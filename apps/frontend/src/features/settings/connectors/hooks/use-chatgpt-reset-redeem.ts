@@ -12,6 +12,7 @@ import type { Messages } from '@mangostudio/shared/i18n';
 import { useCallback, useRef, useState } from 'react';
 
 import { pluralMessage } from '@/hooks/use-plural';
+import { randomId } from '@/lib/random-id';
 
 import { redeemChatGptResetCredit } from '../api';
 
@@ -65,7 +66,7 @@ export function useChatGptResetRedeem({
   const requestIdRef = useRef<string | null>(null);
 
   const redeem = useCallback(async () => {
-    if (requestIdRef.current === null) requestIdRef.current = crypto.randomUUID();
+    if (requestIdRef.current === null) requestIdRef.current = randomId();
     const redeemRequestId = requestIdRef.current;
 
     setIsRedeeming(true);

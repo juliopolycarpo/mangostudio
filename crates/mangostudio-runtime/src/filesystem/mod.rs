@@ -1,5 +1,6 @@
 //! Filesystem operations and their byte-preserving helpers.
 
+mod access;
 mod capability;
 pub mod freshness;
 mod grep_prefilter;
@@ -13,8 +14,12 @@ mod service;
 mod snapshot;
 mod stage;
 mod text;
+#[cfg(windows)]
+mod windows_access_list;
 
+pub(crate) use io::open_read;
 pub(crate) use service::register;
+pub(crate) use stage::{create_private_dir, open_new_private};
 
 /// Why [`open_contained_file`] refused a path.
 #[derive(Debug)]
@@ -52,13 +57,11 @@ pub(crate) fn open_contained_file(
         containment_root: Some(containment_root.to_path_buf()),
     };
     let classify = |error: mango_protocol::RemoteError| {
-        let outside = error
-            .details
-            .as_ref()
-            .and_then(|details| details.get("kind"))
-            .and_then(serde_json::Value::as_str)
-            == Some("path_access");
-        if outside {
+        // A missing file carries the same `path_access` kind as an escape.
+        if io::is_not_found(&error) {
+            return ContainedOpenError::Unopenable(error.message);
+        }
+        if io::detail_str(&error, "kind") == Some("path_access") {
             ContainedOpenError::Outside
         } else {
             ContainedOpenError::Unopenable(error.message)

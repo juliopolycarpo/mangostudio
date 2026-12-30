@@ -1,7 +1,6 @@
 import type {
   ProviderCacheMetrics,
   ProviderCacheName,
-  ProviderProbeOperation,
   ProviderUsageMetrics,
 } from '@mangostudio/shared/observability';
 import { useQuery } from '@tanstack/react-query';
@@ -9,20 +8,20 @@ import { BarChart3 } from 'lucide-react';
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { MicroLabel } from '@/components/ui/MicroLabel';
-import { Skeleton } from '@/components/ui/Skeleton';
 import { formatCompactDuration } from '@/features/settings/connectors/components/ChatGptUsageMeter';
 import { connectorQueryOptions } from '@/features/settings/connectors/hooks/use-connectors';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatDateTime, formatMessage } from '@/lib/i18n-format';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 import { observabilityMetricsQueryOptions } from '../queries';
-import { formatPercent, formatTimestamp, formatTokenCount } from '../utils';
+import { formatPercent, formatTokenCount, probeOperationLabels } from '../utils';
 import { ChatGptMetricsCard } from './ChatGptMetricsCard';
 import { ObservabilityPageActions } from './ObservabilityPageActions';
 
@@ -122,10 +121,9 @@ function UsageSummary(props: {
 }) {
   const lastUsedAgo =
     props.usage.lastUsedAt !== undefined
-      ? props.labels.lastUsedAgoLabel.replace(
-          '{time}',
-          formatCompactDuration(props.now - props.usage.lastUsedAt)
-        )
+      ? formatMessage(props.labels.lastUsedAgoLabel, {
+          time: formatCompactDuration(props.now - props.usage.lastUsedAt),
+        })
       : null;
 
   return (
@@ -143,7 +141,7 @@ function UsageSummary(props: {
 }
 
 export function MetricsSettingsPage() {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const { data, error, isLoading, isFetching, refetch } = useQuery(
     observabilityMetricsQueryOptions()
   );
@@ -159,12 +157,8 @@ export function MetricsSettingsPage() {
   const cacheLabels: Record<ProviderCacheName, string> = {
     'sdk-client': labels.caches.sdkClient,
     'prepared-runtime': labels.caches.preparedRuntime,
-    'provider-route': labels.caches.providerRoute,
   };
-  const operationLabels: Record<ProviderProbeOperation, string> = {
-    healthcheck: labels.operations.healthcheck,
-    'model-list': labels.operations.modelList,
-  };
+  const operationLabels = probeOperationLabels(labels.operations);
 
   return (
     <SettingsPage
@@ -173,10 +167,9 @@ export function MetricsSettingsPage() {
       actions={
         data ? (
           <ObservabilityPageActions
-            updatedLabel={labels.generatedAtLabel.replace(
-              '{value}',
-              formatTimestamp(data.generatedAt, locale)
-            )}
+            updatedLabel={formatMessage(labels.generatedAtLabel, {
+              value: formatDateTime(data.generatedAt, locale),
+            })}
             refreshLabel={labels.refresh}
             refreshing={isFetching}
             onRefresh={() => void refetch()}
@@ -192,32 +185,16 @@ export function MetricsSettingsPage() {
         />
       ))}
 
+      {error && (
+        <SettingsLoadError
+          message={labels.failedToLoad}
+          onRetry={() => void refetch()}
+          retrying={isFetching}
+        />
+      )}
       {isLoading ? (
-        <div
-          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-          role="status"
-          className="space-y-3"
-        >
-          <Skeleton className="h-40 w-full rounded-md" />
-          <span className="sr-only">{t.common.loading}</span>
-        </div>
-      ) : error ? (
-        <Callout
-          tone="danger"
-          action={
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void refetch()}
-              loading={isFetching}
-            >
-              {t.common.retry}
-            </Button>
-          }
-        >
-          {labels.failedToLoad}
-        </Callout>
-      ) : data?.providers.length ? (
+        <SettingsLoading shape="card" count={1} />
+      ) : !data ? null : data.providers.length ? (
         data.providers.map((providerMetrics) => (
           <SettingsSection
             key={providerMetrics.provider}
@@ -226,10 +203,9 @@ export function MetricsSettingsPage() {
               // A count with no weight is easy to miss when it is not zero, so it
               // carries a tone: neutral while healthy, warning once a probe timed out.
               <Badge variant={providerMetrics.totalProbeTimeouts > 0 ? 'warning' : 'neutral'}>
-                {labels.totalProbeTimeoutsLabel.replace(
-                  '{value}',
-                  String(providerMetrics.totalProbeTimeouts)
-                )}
+                {formatMessage(labels.totalProbeTimeoutsLabel, {
+                  value: String(providerMetrics.totalProbeTimeouts),
+                })}
               </Badge>
             }
           >

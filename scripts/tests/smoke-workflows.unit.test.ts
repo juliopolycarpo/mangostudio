@@ -79,6 +79,19 @@ function expectedAssertionCondition(id: string): string {
   throw new Error(`expected a binary/, docker/ or container/ assertion id | received: ${id}`);
 }
 
+test.each(['smoke-binary.yml', 'release-dry-run.yml', 'release.yml'])(
+  'every image build in %s is retried, because Docker Hub answers with a 5xx now and then',
+  (workflow) => {
+    const lines = readText(`.github/workflows/${workflow}`).split('\n');
+    const builds = lines.filter((line) => /^\s*(?!#).*\bdocker (?:buildx )?build\b/.test(line));
+    expect(builds.length, `expected image builds in ${workflow}`).toBeGreaterThan(0);
+    expect(
+      builds.filter((line) => !line.includes('retry_command')),
+      `(${workflow}): image builds without retry_command`
+    ).toEqual([]);
+  }
+);
+
 describe('binary smoke Bun setup', () => {
   test('sets up Bun once through the retrying composite action', () => {
     const steps = readWorkflows().binary.jobs.binary.steps ?? [];
@@ -179,7 +192,7 @@ describe('smoke workflow assertion inventory', () => {
       if (id.startsWith('container/')) {
         const musl = id.endsWith('-musl');
         expect(env.BASE_IMAGE, id).toBe(musl ? 'alpine:3' : 'debian:bookworm-slim');
-        expect(env.PACKAGES, id).toBe(musl ? 'bash libstdc++' : '');
+        expect(env.PACKAGES, id).toBe(musl ? 'bash' : '');
         expect(step.run?.trim(), id).toBe(`../../${PAIRING_SCRIPT}`);
         expect(step['working-directory'], id).toBe('apps/api');
       }

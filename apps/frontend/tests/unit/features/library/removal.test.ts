@@ -21,6 +21,7 @@ import {
   eliminatedGroups,
   initialRemovalDraft,
   isEmptySelection,
+  isIncompleteSelection,
   lastCopyEntries,
   pendingAcknowledgements,
   plannedRemovals,
@@ -199,7 +200,12 @@ describe('eliminatedGroups', () => {
           removalKey('skill:gh', 'local', 'agents-skills')
         )
       )
-    ).toHaveLength(2);
+    ).toMatchObject([
+      {
+        contentHash: '7c21e8',
+        locations: [{ locationId: 'agents-skills' }, { locationId: 'claude-skills' }],
+      },
+    ]);
   });
 });
 
@@ -317,5 +323,55 @@ describe('removal across machines', () => {
       { environmentId: 'local', locationId: 'claude-skills', action: 'keep' },
       { environmentId: 'wsl-ubuntu', locationId: 'claude-skills', action: 'remove' },
     ]);
+  });
+});
+
+describe('copies that are one file', () => {
+  const file = location('claude-instructions', {
+    removesWith: [{ resourceKey: 'skill:gh', locationId: 'codex-instructions', path: '/h/.codex' }],
+  });
+  const link = location('codex-instructions');
+  const taken = preview([entry({ locations: [file, link] })]);
+  const key = (locationId: LibraryLocationId) => removalKey('skill:gh', 'local', locationId);
+
+  it('holds a selection that keeps the link to a removed file', () => {
+    expect(isIncompleteSelection(taken, removing(key('claude-instructions')))).toBe(true);
+  });
+
+  it('accepts the link on its own, and both together', () => {
+    expect(isIncompleteSelection(taken, removing(key('codex-instructions')))).toBe(false);
+    expect(
+      isIncompleteSelection(taken, removing(key('claude-instructions'), key('codex-instructions')))
+    ).toBe(false);
+  });
+});
+
+describe('eliminatedGroups with a converted copy', () => {
+  const converted = preview([
+    entry({
+      locations: [
+        location('mango-instructions'),
+        location('cursor-rules', { contentHash: 'wrapped', comparableHash: 'a3f9c1' }),
+      ].map((row) => ({ ...row, eliminatesContentGroup: true })),
+    }),
+  ]);
+
+  it('reports nothing lost while the source or its converted copy stays', () => {
+    for (const locationId of ['mango-instructions', 'cursor-rules'] as const) {
+      const draft = removing(removalKey('skill:gh', 'local', locationId));
+
+      expect(eliminatedGroups(converted, draft)).toEqual([]);
+    }
+  });
+
+  it('reports one version lost when both go', () => {
+    const draft = removing(
+      removalKey('skill:gh', 'local', 'mango-instructions'),
+      removalKey('skill:gh', 'local', 'cursor-rules')
+    );
+
+    expect(
+      eliminatedGroups(converted, draft).map((group) => [group.contentHash, group.locations.length])
+    ).toEqual([['a3f9c1', 2]]);
   });
 });

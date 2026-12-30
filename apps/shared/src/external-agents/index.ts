@@ -1,4 +1,4 @@
-export { externalAgentLoginAction, externalAgentLoginCommand } from './login';
+export { externalAgentLoginCommand } from './login';
 
 export {
   type ExternalAccountLimitsFreshness,
@@ -9,21 +9,11 @@ export {
   tightestExternalRateLimitWindow,
 } from './account-limits';
 export {
-  parseVendorCliSurface,
-  type VendorCliSurface,
-  vendorCliBareChoiceList,
-  vendorCliOptionBlock,
-  vendorCliQuotedExamples,
-} from './cli-surface';
-export {
   DEFAULT_EXTERNAL_AGENT_SETTINGS,
-  EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH,
   EXTERNAL_DISCLOSURE_VERSION,
   EXTERNAL_WORKSPACE_TRUST_MAX_ENTRIES,
   EXTERNAL_WORKSPACE_TRUST_TARGETS,
   EXTERNAL_WORKSPACE_TRUST_VERSION,
-  type ExternalAgentDisclosure,
-  ExternalAgentDisclosureSchema,
   type ExternalAgentSettings,
   ExternalAgentSettingsSchema,
   type ExternalAgentTargetDefaults,
@@ -39,7 +29,6 @@ export {
   effectivePermissionDefaultOf,
   externalCapabilitiesFingerprint,
   externalDisclosureContextFingerprint,
-  needsExternalDisclosure,
   needsWorkspaceTrust,
   withoutWorkspaceTrust,
   withWorkspaceTrust,
@@ -77,7 +66,6 @@ export {
 } from './remedies';
 export {
   EXTERNAL_ACCOUNT_LIMITS_STALE_MS,
-  EXTERNAL_ACTIVITY_KINDS,
   EXTERNAL_AGENT_TARGET_IDS,
   EXTERNAL_AGENT_UNAVAILABLE_REASONS,
   EXTERNAL_APPROVAL_ROUTINGS,
@@ -235,6 +223,8 @@ export {
   ExternalSteerDeliveryUnknownResultSchema,
   type ExternalSteerRejectedResult,
   ExternalSteerRejectedResultSchema,
+  type ExternalSteerRefusedResponse,
+  ExternalSteerRefusedResponseSchema,
   type ExternalSteerRejectionReason,
   ExternalSteerRejectionReasonSchema,
   type ExternalSteerResponse,
@@ -258,11 +248,12 @@ export {
   NO_EXTERNAL_AGENT_CAPABILITIES,
   VendorText,
 } from './schemas';
-export { externalActivityStatusForTerminal } from './terminal-status';
+export {
+  externalActivityStatusForTerminal,
+  unansweredApprovalSourceForTerminal,
+} from './terminal-status';
 export { type ExternalContextUsage, externalContextUsage, externalReportedTokens } from './usage';
 export {
-  type BoundedVendorText,
-  boundVendorText,
   EXTERNAL_APPROVAL_MAX_OPTIONS,
   EXTERNAL_TEXT_LIMITS,
   EXTERNAL_TURN_MAX_EVENTS,

@@ -11,12 +11,19 @@ export interface PublishedRealtimeMessage {
   readonly message: RealtimeServerMessage;
 }
 
+/** The `userId` a broadcast is recorded under. */
+const EVERY_USER = '*';
+
 /** Records what production code announces, without a socket on the other end. */
 export class RecordingRealtimeBus {
   readonly published: PublishedRealtimeMessage[] = [];
 
   publish(userId: string, message: RealtimeServerMessage): void {
     this.published.push({ userId, message });
+  }
+
+  broadcast(message: RealtimeServerMessage): void {
+    this.published.push({ userId: EVERY_USER, message });
   }
 
   /**

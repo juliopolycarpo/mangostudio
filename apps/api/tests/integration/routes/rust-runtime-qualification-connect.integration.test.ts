@@ -71,6 +71,7 @@ import {
   resolveRustRuntimeBinary,
   scratchMangoHome,
 } from '../../support/rust-runtime-binary';
+import { waitUntil } from '../../support/wait-until';
 
 const binary = resolveRustRuntimeBinary();
 const fakeCursorAgent = resolveFakeCursorAgent();
@@ -147,17 +148,13 @@ async function startHub(environmentId: string): Promise<Hub> {
       void app.server?.stop(true);
     },
     whenAdopted: (count: number) =>
-      waitFor(() => adoptions >= count, `${count} adoption(s); the manager finished ${adoptions}`),
+      waitUntil(
+        () => adoptions >= count,
+        `${count} adoption(s)`,
+        undefined,
+        () => `the manager finished ${adoptions}`
+      ),
   };
-}
-
-/** Resolves once `predicate` holds, so a test never races the route's own turns. */
-async function waitFor(predicate: () => boolean, expected: string): Promise<void> {
-  for (let attempt = 0; attempt < 400; attempt += 1) {
-    if (predicate()) return;
-    await Bun.sleep(25);
-  }
-  throw new Error(`Timed out; expected ${expected}.`);
 }
 
 describe('Real Rust runtime qualification: paired connect', () => {

@@ -1,5 +1,9 @@
 /**
  * Environments section for `mango doctor`.
+ *
+ * The hub runs without every tool listed here, so none of these rows fails: a
+ * missing or broken one is a warning, as for the ssh client, and leaves the
+ * exit code of the command alone.
  */
 
 import type {
@@ -8,13 +12,8 @@ import type {
   RuntimeStatus,
   VersionManagerStatus,
 } from '@mangostudio/shared/environments';
-import { environmentDisplayNamesEn } from '@mangostudio/shared/environments';
+import { findingSeverity, isQuietFinding } from '@mangostudio/shared/environments';
 
-import {
-  environmentProbingService,
-  LOCAL_PROBE_SCOPE,
-  type ProbeOptions,
-} from '../modules/environments/application/probing-service';
 import {
   resolveWslExecutable,
   type WslExecutable,
@@ -23,23 +22,17 @@ import {
 import type { CheckResult } from './doctor-checks';
 import { keyedCheck } from './doctor-checks';
 import {
+  displayName,
   findingParams,
-  findingSeverity,
   renderFinding,
   runtimeHealthToCheckStatus,
 } from './finding-renderer';
+import { type EnvironmentProbes, localEnvironmentProbes } from './local-environment-probes';
 
-export interface EnvironmentDoctorDeps {
-  readonly listRuntimes: (options?: ProbeOptions) => Promise<RuntimeStatus[]>;
-  readonly listVersionManagers: (options?: ProbeOptions) => Promise<VersionManagerStatus[]>;
-  readonly listAgents: (options?: ProbeOptions) => Promise<AgentCliStatus[]>;
+export interface EnvironmentDoctorDeps extends EnvironmentProbes {
   /** Windows only; the row this produces is skipped everywhere else. */
   readonly platform: NodeJS.Platform;
   readonly resolveWslExecutable: () => WslExecutable;
-}
-
-function displayName(id: string): string {
-  return (environmentDisplayNamesEn as Record<string, string | undefined>)[id] ?? id;
 }
 
 /** The tool's product name, which reads the same in every language, so it is a param. */
@@ -53,10 +46,11 @@ function toolParams(id: string): { tool: string } {
  * language, and the params are the ones that template reads.
  */
 function findingRow(id: string, finding: RuntimeFinding): CheckResult {
-  return keyedCheck(findingSeverity(finding), 'env.label.tool', finding.code, {
+  const row = keyedCheck(findingSeverity(finding), 'env.label.tool', finding.code, {
     ...findingParams(finding),
     ...toolParams(id),
   });
+  return isQuietFinding(finding) ? { ...row, quiet: true } : row;
 }
 
 /** A row for an installation the probe found: version and where it is. */
@@ -113,10 +107,11 @@ function versionManagerRow(status: VersionManagerStatus): CheckResult {
     if (only && others.length === 0) return findingRow(status.id, only);
     // Several findings share one row; the row joins their English sentences,
     // as the CLI always has, and the page shows that text as it is.
-    return keyedCheck(worst, 'env.label.tool', 'env.detail.findingsJoined', {
+    const row = keyedCheck(worst, 'env.label.tool', 'env.detail.findingsJoined', {
       ...toolParams(status.id),
       findings: status.findings.map((finding) => renderFinding(finding)).join('; '),
     });
+    return status.findings.every(isQuietFinding) ? { ...row, quiet: true } : row;
   }
 
   // One sentence per count shape, since "1 version" and "2 versions" are
@@ -179,6 +174,11 @@ function wslExecutableRow(executable: WslExecutable): CheckResult {
   });
 }
 
+/** A row of this section, with a failure lowered to a warning. */
+function optionalToolRow(row: CheckResult): CheckResult {
+  return row.status === 'fail' ? { ...row, status: 'warn' } : row;
+}
+
 export async function collectEnvironmentDoctorSection(
   deps: Partial<EnvironmentDoctorDeps> = {}
 ): Promise<CheckResult[]> {
@@ -192,6 +192,8 @@ export async function collectEnvironmentDoctorSection(
   const rows: CheckResult[] = [];
   for (const runtime of runtimes) {
     if (runtime.id === 'mangostudio') continue;
+    // fnm is both a runtime and a version manager; its manager row says more.
+    if (versionManagers.some((manager) => manager.id === runtime.id)) continue;
     rows.push(runtimeRow(runtime));
   }
   for (const manager of versionManagers) {
@@ -203,20 +205,14 @@ export async function collectEnvironmentDoctorSection(
   if (d.platform === 'win32') {
     rows.push(wslExecutableRow(d.resolveWslExecutable()));
   }
-  return rows;
+  return rows.map(optionalToolRow);
 }
 
 function resolveDeps(deps: Partial<EnvironmentDoctorDeps>): EnvironmentDoctorDeps {
   return {
-    listRuntimes:
-      deps.listRuntimes ??
-      ((opts) => environmentProbingService.listRuntimeStatuses(LOCAL_PROBE_SCOPE, opts)),
-    listVersionManagers:
-      deps.listVersionManagers ??
-      ((opts) => environmentProbingService.listVersionManagerStatuses(LOCAL_PROBE_SCOPE, opts)),
-    listAgents:
-      deps.listAgents ??
-      ((opts) => environmentProbingService.listAgentCliStatuses(LOCAL_PROBE_SCOPE, opts)),
+    listRuntimes: deps.listRuntimes ?? localEnvironmentProbes.listRuntimes,
+    listVersionManagers: deps.listVersionManagers ?? localEnvironmentProbes.listVersionManagers,
+    listAgents: deps.listAgents ?? localEnvironmentProbes.listAgents,
     platform: deps.platform ?? process.platform,
     resolveWslExecutable: deps.resolveWslExecutable ?? resolveWslExecutable,
   };

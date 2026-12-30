@@ -6,9 +6,9 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { mkdir, open } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 
 import type {
   RuntimeMutationResult,
@@ -17,8 +17,11 @@ import type {
 import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
+import { getConfig } from '../../../../src/lib/config';
 import { revertMessageFileCheckpoints } from '../../../../src/modules/file-checkpoints/application/revert-message-checkpoints';
 import { hashCheckpointBytes } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
+import { insertCheckpointRow } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
+import { registerActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
 import { executeEditFile } from '../../../../src/services/tools/builtin/edit-file';
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
@@ -27,13 +30,15 @@ import {
   withMutationPersistence,
 } from '../../../../src/services/tools/file-mutation-snapshot';
 import type { ToolContext } from '../../../../src/services/tools/types';
-import { type ChatFixture, insertTestChat, type UserFixture } from '../../../support/factories';
+import { insertCheckpointTurn } from '../../../support/checkpoint-turn';
+import { type ChatFixture, insertTestMessage, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 let tempDir: string;
 let chat: ChatFixture;
 let messageId: string;
+let turnContext: () => ToolContext;
 
 // One user, and one Local runtime connection, for the whole file — the
 // helper's doc comment carries the rationale.
@@ -44,46 +49,15 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  // A fresh directory per case is what isolates read freshness: the runtime
-  // keys it by chat and path and keeps it as long as its process lives.
-  tempDir = mkdtempSync(join(tmpdir(), 'checkpoint-durability-test-'));
-  chat = await insertTestChat(user.id);
-  messageId = fixtures.uuid();
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: messageId,
-      chatId: chat.id,
-      role: 'ai',
-      text: '',
-      imageUrl: null,
-      referenceImage: null,
-      timestamp: Date.now(),
-      isGenerating: 0,
-      generationTime: null,
-      modelName: null,
-      styleParams: null,
-      interactionMode: 'chat',
-      parts: null,
-      providerState: null,
-    })
-    .execute();
+  ({ tempDir, chat, messageId, turnContext } = await insertCheckpointTurn(
+    user.id,
+    'checkpoint-durability-test-'
+  ));
 });
 
 afterEach(() => {
   removeFixtureDirSync({ role: 'checkpoint-durability', path: tempDir });
 });
-
-function turnContext(): ToolContext {
-  return {
-    userId: chat.userId,
-    chatId: chat.id,
-    assistantMessageId: messageId,
-    db: getDb(),
-    workdir: tempDir,
-    parameters: {},
-  };
-}
 
 async function seedAndRead(name: string, content: string): Promise<string> {
   const path = join(tempDir, name);
@@ -134,6 +108,56 @@ async function stubMutation(
       },
     ],
   };
+}
+
+/**
+ * Adds a checkpoint row whose blob is a sparse file, so a size past the 256 MiB
+ * a chat may hold costs no disk. Returns the blob's path.
+ */
+async function insertSparseCheckpoint(
+  owner: string,
+  name: string,
+  mebibytes: number,
+  createdAt = Date.now()
+): Promise<string> {
+  const blobKey = hashOf(fixtures.uuid());
+  const blobPath = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
+  await mkdir(dirname(blobPath), { recursive: true });
+  const handle = await open(blobPath, 'w');
+  await handle.truncate(mebibytes * 1024 * 1024);
+  await handle.close();
+  const id = await insertCheckpointRow(getDb(), {
+    chatId: chat.id,
+    messageId: owner,
+    environmentId: 'local',
+    path: join(tempDir, name),
+    op: 'edit',
+    beforeHash: blobKey,
+    afterHash: hashOf('small'),
+    movedTo: null,
+    blobKey,
+  });
+  await getDb().updateTable('file_checkpoints').set({ createdAt }).where('id', '=', id).execute();
+  return blobPath;
+}
+
+async function insertAssistantMessage(): Promise<string> {
+  const id = fixtures.uuid();
+  await insertTestMessage(chat.id, { id, role: 'ai' });
+  return id;
+}
+
+/** Edits one small file on behalf of `owner`, which runs the retention check. */
+async function editAs(owner: string, name: string): Promise<void> {
+  const path = join(tempDir, name);
+  await withMutationPersistence({ ...turnContext(), assistantMessageId: owner }, [path], () =>
+    stubMutation(path, `${name} before`, `${name} after`)
+  );
+}
+
+/** File names of the chat's checkpoint rows, oldest first. */
+async function checkpointedFiles(): Promise<string[]> {
+  return (await checkpointRows()).map((row) => basename(row.path));
 }
 
 describe('mutation and checkpoint under one lock', () => {
@@ -210,6 +234,79 @@ describe('mutation and checkpoint under one lock', () => {
 
     await revertMessageFileCheckpoints(getDb(), chat.id, messageId);
     expect(await Bun.file(path).text()).toBe('');
+  });
+});
+
+describe('retention while a turn is running', () => {
+  it('keeps every file of a message that passes the chat size limit over several calls', async () => {
+    await editAs(messageId, 'first.txt');
+    for (const name of ['a.bin', 'b.bin', 'c.bin']) {
+      await insertSparseCheckpoint(messageId, name, 100);
+    }
+
+    await editAs(messageId, 'next.txt');
+    await editAs(messageId, 'last.txt');
+
+    expect(await checkpointedFiles()).toEqual([
+      'first.txt',
+      'a.bin',
+      'b.bin',
+      'c.bin',
+      'next.txt',
+      'last.txt',
+    ]);
+  });
+
+  it('drops an oversized message once a later turn writes', async () => {
+    const blobPath = await insertSparseCheckpoint(messageId, 'huge.bin', 300);
+    await editAs(messageId, 'same-turn.txt');
+    expect(await checkpointedFiles()).toEqual(['huge.bin', 'same-turn.txt']);
+
+    await editAs(await insertAssistantMessage(), 'next-turn.txt');
+
+    expect(await checkpointedFiles()).toEqual(['next-turn.txt']);
+    expect(existsSync(blobPath), `expected the evicted blob gone | path: ${blobPath}`).toBe(false);
+  });
+
+  it('keeps the rows of another turn that is still running in the same chat', async () => {
+    await insertSparseCheckpoint(messageId, 'other-tab.bin', 300);
+    const secondMessageId = await insertAssistantMessage();
+    const releaseTurn = registerActiveTurn(messageId, {
+      userId: chat.userId,
+      chatId: chat.id,
+      abort: () => undefined,
+    });
+    try {
+      await editAs(secondMessageId, 'this-tab.txt');
+      expect(await checkpointedFiles()).toEqual(['other-tab.bin', 'this-tab.txt']);
+    } finally {
+      releaseTurn();
+    }
+
+    await editAs(secondMessageId, 'after-release.txt');
+    expect(await checkpointedFiles()).toEqual(['this-tab.txt', 'after-release.txt']);
+  });
+
+  it('keeps the oldest message past the message limit while a retry writes to it', async () => {
+    await insertSparseCheckpoint(messageId, 'retried.bin', 1, 1);
+    for (let index = 0; index < 50; index += 1) {
+      await insertSparseCheckpoint(
+        await insertAssistantMessage(),
+        `turn-${index}.txt`,
+        0,
+        2 + index
+      );
+    }
+
+    await editAs(messageId, 'retry.txt');
+
+    const files = await checkpointedFiles();
+    expect(files).toContain('retried.bin');
+    expect(files).toContain('retry.txt');
+    expect(files, 'expected the oldest finished message evicted instead').not.toContain(
+      'turn-0.txt'
+    );
+    expect(files).toContain('turn-1.txt');
   });
 });
 
@@ -302,8 +399,9 @@ describe('a snapshot that fails its integrity check', () => {
       stubMutation(path, 'v1\n', 'v2\n', { hash: hashOf('something else\n') })
     );
 
-    await expect(revertMessageFileCheckpoints(getDb(), chat.id, messageId)).rejects.toThrow(
-      /was not captured/
-    );
+    await expect(revertMessageFileCheckpoints(getDb(), chat.id, messageId)).rejects.toMatchObject({
+      reason: 'no-copy',
+      message: expect.stringContaining('was not captured'),
+    });
   });
 });

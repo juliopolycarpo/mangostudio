@@ -3,19 +3,20 @@ import {
   copyFileSync,
   cpSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { normalizeChangelogSeparators } from '../lib/changelog';
 import { ROOT_DIR } from '../lib/config';
 import { PROTOCOL_CHANGELOG } from '../lib/protocol';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 describe('committed historical changelog separators', () => {
   for (const file of ['CHANGELOG.md', PROTOCOL_CHANGELOG]) {
@@ -116,19 +117,15 @@ type ChangelogFixture = {
 };
 
 function withChangelogFixture(run: (fixture: ChangelogFixture) => void): void {
-  const root = mkdtempSync(join(tmpdir(), 'changelog-separators-'));
-  try {
-    const script = join(root, 'scripts/changelog-separators.ts');
-    const protocol = join(root, PROTOCOL_CHANGELOG);
-    mkdirSync(dirname(script), { recursive: true });
-    mkdirSync(dirname(protocol), { recursive: true });
-    copyFileSync(join(ROOT_DIR, 'scripts/changelog-separators.ts'), script);
-    cpSync(join(ROOT_DIR, 'scripts/lib'), join(root, 'scripts/lib'), { recursive: true });
-    const application = join(root, 'CHANGELOG.md');
-    run({ root, script, protocol, application });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  const root = makeDir('changelog-separators-');
+  const script = join(root, 'scripts/changelog-separators.ts');
+  const protocol = join(root, PROTOCOL_CHANGELOG);
+  mkdirSync(dirname(script), { recursive: true });
+  mkdirSync(dirname(protocol), { recursive: true });
+  copyFileSync(join(ROOT_DIR, 'scripts/changelog-separators.ts'), script);
+  cpSync(join(ROOT_DIR, 'scripts/lib'), join(root, 'scripts/lib'), { recursive: true });
+  const application = join(root, 'CHANGELOG.md');
+  run({ root, script, protocol, application });
 }
 
 test('separator repair rejects malformed UTF-8 and preserves a valid byte-order mark', () => {

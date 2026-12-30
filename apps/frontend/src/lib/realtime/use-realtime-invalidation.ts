@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
 
 import { authClient } from '@/lib/auth-client';
+import { onSessionReplaced } from '@/lib/auth-navigate';
 
 import {
   bindRealtimeClientToUser,
   getRealtimeClient,
+  type RealtimeClient,
   type RealtimeSignal,
 } from './realtime-client';
 
@@ -12,8 +14,11 @@ type SignalHandler = (signal: RealtimeSignal) => void | Promise<void>;
 type SignalHandlerRef = { current: SignalHandler };
 
 type Concern = {
+  readonly topic: string;
   readonly handlers: Set<SignalHandlerRef>;
-  readonly release: () => void;
+  /** The client the subscription is on; the tab gets another after a rejected session. */
+  client: RealtimeClient;
+  release: () => void;
 };
 
 /**
@@ -27,20 +32,44 @@ function concernId(topic: string, concern: string): string {
   return `${topic}\0${concern}`;
 }
 
-/** Opens the one subscription a concern owns and records it under `id`. */
-function openConcern(id: string, topic: string): Concern {
-  const handlers = new Set<SignalHandlerRef>();
+function subscribeHandlers(
+  topic: string,
+  handlers: Set<SignalHandlerRef>
+): Pick<Concern, 'client' | 'release'> {
+  const client = getRealtimeClient();
   // The handler's promise is returned rather than swallowed, so a rejected
   // refresh stays the client's to absorb — as it was when every component
   // subscribed for itself.
-  const release = getRealtimeClient().subscribe(topic, (signal) => {
+  const release = client.subscribe(topic, (signal) => {
     const [first] = handlers;
     return first?.current(signal);
   });
-  const entry: Concern = { handlers, release };
+  return { client, release };
+}
+
+/** Opens the one subscription a concern owns and records it under `id`. */
+function openConcern(id: string, topic: string): Concern {
+  const handlers = new Set<SignalHandlerRef>();
+  const entry: Concern = { topic, handlers, ...subscribeHandlers(topic, handlers) };
   concerns.set(id, entry);
   return entry;
 }
+
+/**
+ * A rejected session discards the tab's client for good, with every subscription on
+ * it. When the browser holds a new session the components stay mounted, so nothing
+ * else would subscribe them to the client that replaces it.
+ */
+function reopenConcerns(): void {
+  const client = getRealtimeClient();
+  for (const entry of concerns.values()) {
+    if (entry.client === client) continue;
+    entry.release();
+    Object.assign(entry, subscribeHandlers(entry.topic, entry.handlers));
+  }
+}
+
+onSessionReplaced(reopenConcerns);
 
 /**
  * Registers `handler` under its concern's subscription and returns its release.

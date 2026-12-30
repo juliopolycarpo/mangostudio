@@ -1,6 +1,9 @@
 import type { AgentProfile } from '@mangostudio/shared/agents';
 
+import { raceAgainstAbort } from '../../../lib/abort-race';
 import { getAgentProfile } from '../../agents/application/agent-settings-service';
+import { listDelegableAgents } from '../../agents/application/subagents-prompt-section';
+import { AgentSettingsError } from '../../agents/domain/agent-profile';
 import {
   assembleSubagentResult,
   attributeCredentialRejection,
@@ -10,7 +13,6 @@ import {
   logSubagentEvent,
   prepareSubagentTurn,
   recoverSubagentSummary,
-  runPlainSubagentText,
   runSubagentStreamLoop,
   type SubagentTurnSession,
 } from './subagent-turn-stages';
@@ -28,6 +30,7 @@ import {
   type SubagentRuntimeInput,
   type SubagentStatus,
 } from './subagent-turn-types';
+import { describeTurnFailure } from './turn-failure';
 
 export {
   type DelegateToSubagentRequest,
@@ -45,8 +48,8 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
   assertDelegationAllowed(input);
 
   const startedAt = Date.now();
-  const targetProfile = await getAgentProfile(input.db, input.userId, input.request.agentId);
-  assertTargetAllowed(input.parentAgentProfile, targetProfile);
+  const targetProfile = await loadTargetProfile(input);
+  await assertTargetAllowed(input, targetProfile);
   logSubagentEvent('start', {
     chatId: input.chatId,
     userId: input.userId,
@@ -61,17 +64,31 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     task: input.request.task,
   });
 
+  let session: SubagentTurnSession | undefined;
   const childAbort = createLinkedAbortController(input.signal);
-  const timeout = setTimeout(
-    () => childAbort.controller.abort(SUBAGENT_TIMEOUT_CODE),
-    input.settings.timeoutMs
-  );
+  const deadline = new AbortController();
+  const timeout = setTimeout(() => {
+    childAbort.controller.abort(SUBAGENT_TIMEOUT_CODE);
+    deadline.abort();
+  }, input.settings.timeoutMs);
 
   try {
-    const result = await runWithTimeout(
-      executeSubagentTurn({ ...input, targetProfile, signal: childAbort.controller.signal }),
-      childAbort.controller.signal,
-      input.settings.timeoutMs
+    // Stop may land while the profile was loading: do not start the child at all.
+    if (childAbort.controller.signal.aborted) {
+      throw new SubagentDelegationError('Subagent aborted.', 'ABORTED');
+    }
+    // Only the deadline abandons a running child. After a Stop the child still
+    // gets to wind down, so a file write in flight finishes before the parent
+    // turn is finalized and its checkpoint is sealed.
+    const result = await raceAgainstAbort(
+      executeSubagentTurn(
+        { ...input, targetProfile, signal: childAbort.controller.signal },
+        (prepared) => {
+          session = prepared;
+        }
+      ),
+      deadline.signal,
+      () => new SubagentDelegationError(describeTimeout(input.settings.timeoutMs), 'TIMEOUT')
     );
     if (!result.summary.trim()) {
       logSubagentEvent('empty_response_synthesized', {
@@ -87,14 +104,23 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     if (!result.summary.trim()) {
       input.onEvent?.({ type: 'text', agentId: enforced.agentId, text: enforced.summary });
     }
-    input.onEvent?.({
-      type: 'completed',
-      agentId: enforced.agentId,
-      agentName: enforced.agentName,
-      summary: enforced.summary,
-      toolCallCount: enforced.toolCallCount,
-    });
-    logSubagentEvent('completed', {
+    input.onEvent?.(
+      enforced.error
+        ? {
+            type: 'failed',
+            agentId: enforced.agentId,
+            agentName: enforced.agentName,
+            error: enforced.error.message,
+          }
+        : {
+            type: 'completed',
+            agentId: enforced.agentId,
+            agentName: enforced.agentName,
+            summary: enforced.summary,
+            toolCallCount: enforced.toolCallCount,
+          }
+    );
+    logSubagentEvent(enforced.status, {
       chatId: input.chatId,
       userId: input.userId,
       parentAgentId: input.parentAgentProfile.id,
@@ -106,7 +132,11 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     });
     return enforced;
   } catch (error) {
-    const normalized = normalizeSubagentFailure(error, childAbort.controller.signal);
+    const normalized = normalizeSubagentFailure(
+      error,
+      childAbort.controller.signal,
+      input.settings.timeoutMs
+    );
     input.onEvent?.({
       type: 'failed',
       agentId: targetProfile.id,
@@ -115,6 +145,7 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     });
     const failed = createFailedResult({
       profile: targetProfile,
+      session,
       status: normalized.status,
       code: normalized.code,
       message: normalized.message,
@@ -126,8 +157,9 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
       parentAgentId: input.parentAgentProfile.id,
       targetAgentId: targetProfile.id,
       status: failed.status,
-      code: failed.error?.code ?? SUBAGENT_FAILED_CODE,
-      message: failed.summary,
+      code: normalized.code,
+      message: normalized.rawMessage ?? normalized.message,
+      toolCallCount: failed.toolCallCount,
       durationMs: failed.durationMs,
     });
     return failed;
@@ -146,16 +178,45 @@ function assertDelegationAllowed(input: SubagentRuntimeInput): void {
   }
 }
 
-function assertTargetAllowed(parent: AgentProfile, target: AgentProfile): void {
-  if (!parent.subagentIds.includes(target.id)) {
+/** Ends a refusal with the ids the model can use instead. */
+async function allowedSubagentsHint(input: SubagentRuntimeInput): Promise<string> {
+  const agents = await listDelegableAgents(input.db, input.userId, input.parentAgentProfile);
+  if (agents.length === 0) return 'This agent has no subagent it can delegate to.';
+  return `Allowed subagent ids: ${agents.map((agent) => agent.id).join(', ')}.`;
+}
+
+/**
+ * Loads the agent to delegate to. A parent keeps the id of an agent that was
+ * deleted since, and the model needs to hear which one is gone to pick another.
+ */
+async function loadTargetProfile(input: SubagentRuntimeInput): Promise<AgentProfile> {
+  const { agentId } = input.request;
+  try {
+    return await getAgentProfile(input.db, input.userId, agentId);
+  } catch (error) {
+    if (error instanceof AgentSettingsError && error.code === 'NOT_FOUND') {
+      throw new SubagentDelegationError(
+        `Agent "${agentId}" does not exist. It may have been deleted. ${await allowedSubagentsHint(input)}`,
+        'TARGET_NOT_FOUND'
+      );
+    }
+    throw error;
+  }
+}
+
+async function assertTargetAllowed(
+  input: SubagentRuntimeInput,
+  target: AgentProfile
+): Promise<void> {
+  if (!input.parentAgentProfile.subagentIds.includes(target.id)) {
     throw new SubagentDelegationError(
-      `Agent "${target.id}" is not in the parent agent subagent allowlist.`,
+      `Agent "${target.id}" is not in the parent agent subagent allowlist. ${await allowedSubagentsHint(input)}`,
       'TARGET_NOT_ALLOWED'
     );
   }
   if (target.role !== 'subagent' && target.role !== 'both') {
     throw new SubagentDelegationError(
-      `Agent "${target.id}" cannot be used as a subagent.`,
+      `Agent "${target.id}" cannot be used as a subagent. ${await allowedSubagentsHint(input)}`,
       'INVALID_ROLE'
     );
   }
@@ -163,16 +224,19 @@ function assertTargetAllowed(parent: AgentProfile, target: AgentProfile): void {
 
 /**
  * Execute one subagent turn by orchestrating the stage functions: prepare,
- * stream (or plain text), recover, and assemble.
+ * stream, recover, and assemble. `onPrepared` hands out the session, which the
+ * caller needs when the run fails or is abandoned.
  */
 async function executeSubagentTurn(
   input: SubagentRuntimeInput & {
     readonly targetProfile: AgentProfile;
     readonly signal: AbortSignal;
-  }
+  },
+  onPrepared: (session: SubagentTurnSession) => void
 ): Promise<SubagentRunResult> {
   const startedAt = Date.now();
   const session = await prepareSubagentTurn(input);
+  onPrepared(session);
   try {
     return await runPreparedSubagentTurn(session, startedAt);
   } catch (error) {
@@ -186,26 +250,19 @@ async function runPreparedSubagentTurn(
   session: SubagentTurnSession,
   startedAt: number
 ): Promise<SubagentRunResult> {
-  const { input } = session;
+  const loop = await runSubagentStreamLoop(session);
+  let summaryError: string | undefined;
 
-  if (!session.provider.generateAgentTurnStream) {
-    const text = await runPlainSubagentText(session);
-    session.summary = text;
-    const result = assembleSubagentResult(session, Date.now() - startedAt);
-    input.onEvent?.({ type: 'text', agentId: session.runtime.profile.id, text: result.summary });
-    return result;
-  }
-
-  const { providerState } = await runSubagentStreamLoop(session);
-
-  if (!session.summary.trim() && session.tools.length > 0) {
-    const recovered = await recoverSubagentSummary(session, providerState);
-    if (recovered.trim()) {
-      session.summary += recovered;
+  const hasText = session.summary.trim() !== '';
+  if (loop.unansweredToolResults || (!hasText && session.tools.length > 0)) {
+    const recovered = await recoverSubagentSummary(session, loop);
+    summaryError = recovered.error;
+    if (recovered.text.trim()) {
+      session.summary += hasText ? `\n\n${recovered.text}` : recovered.text;
     }
   }
 
-  return assembleSubagentResult(session, Date.now() - startedAt);
+  return assembleSubagentResult(session, Date.now() - startedAt, summaryError);
 }
 
 interface LinkedAbortController {
@@ -230,39 +287,26 @@ function createLinkedAbortController(parent?: AbortSignal): LinkedAbortControlle
   };
 }
 
-function runWithTimeout<T>(
-  promise: Promise<T>,
-  signal: AbortSignal,
-  timeoutMs: number
-): Promise<T> {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => {
-      reject(new SubagentDelegationError(`Subagent timed out after ${timeoutMs}ms.`, 'TIMEOUT'));
-    }, timeoutMs);
-  });
-
-  if (signal.aborted) {
-    return Promise.reject(new SubagentDelegationError('Subagent aborted.', 'ABORTED'));
-  }
-
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timeoutId) clearTimeout(timeoutId);
-  });
+function describeTimeout(timeoutMs: number): string {
+  return `Subagent timed out after ${timeoutMs}ms.`;
 }
 
 function normalizeSubagentFailure(
   error: unknown,
-  signal: AbortSignal
-): { status: Exclude<SubagentStatus, 'completed'>; code: string; message: string } {
+  signal: AbortSignal,
+  timeoutMs: number
+): {
+  status: Exclude<SubagentStatus, 'completed'>;
+  code: string;
+  message: string;
+  /** The error's own text, for the hub log only: it can quote a key or a path. */
+  rawMessage?: string;
+} {
   if (signal.aborted && signal.reason === SUBAGENT_TIMEOUT_CODE) {
-    return { status: 'timeout', code: SUBAGENT_TIMEOUT_CODE, message: 'Subagent timed out.' };
+    return { status: 'timeout', code: SUBAGENT_TIMEOUT_CODE, message: describeTimeout(timeoutMs) };
   }
   if (signal.aborted) {
     return { status: 'aborted', code: SUBAGENT_ABORT_CODE, message: 'Subagent aborted.' };
-  }
-  if (error instanceof SubagentDelegationError && error.code === 'TIMEOUT') {
-    return { status: 'timeout', code: SUBAGENT_TIMEOUT_CODE, message: error.message };
   }
   if (
     error instanceof SubagentModelUnavailableError ||
@@ -270,8 +314,10 @@ function normalizeSubagentFailure(
   ) {
     return { status: 'failed', code: error.code, message: error.message };
   }
-  if (error instanceof Error) {
-    return { status: 'failed', code: SUBAGENT_FAILED_CODE, message: error.message };
+  // The message becomes the summary the parent model reads, so it is never blank.
+  if (error instanceof Error && error.message.trim()) {
+    const { message, rawMessage } = describeTurnFailure(error);
+    return { status: 'failed', code: SUBAGENT_FAILED_CODE, message, rawMessage };
   }
   return { status: 'failed', code: SUBAGENT_FAILED_CODE, message: 'Subagent failed.' };
 }

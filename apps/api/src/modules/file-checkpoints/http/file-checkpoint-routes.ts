@@ -2,6 +2,7 @@ import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors'
 import {
   ChatFileCheckpointsResponseSchema,
   RevertChatFileCheckpointsResponseSchema,
+  type RevertConflictDetails,
 } from '@mangostudio/shared/file-checkpoints';
 import { PathAccessError } from '@mangostudio/shared/runtime-contract';
 import { type Elysia, status, t } from 'elysia';
@@ -67,7 +68,12 @@ export const fileCheckpointRoutes = (app: Elysia) =>
             return await revertMessageFileCheckpoints(getDb(), params.id, params.messageId);
           } catch (error) {
             if (error instanceof FileCheckpointConflictError) {
-              return status(409, { error: error.message, code: ERROR_CODES.CONFLICT });
+              const { resolvedPath: path, reason } = error;
+              return status(409, {
+                error: error.message,
+                code: ERROR_CODES.CONFLICT,
+                details: { path, reason } satisfies RevertConflictDetails,
+              });
             }
             if (error instanceof PathAccessError) {
               return status(403, { error: error.message, code: ERROR_CODES.PERMISSION_DENIED });

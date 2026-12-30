@@ -1,35 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import type { McpToolDescriptor } from '@mangostudio/shared/mcp';
 
-import type { McpServerSelect } from '../../../../src/db/types';
 import {
   classifyMcpProbeError,
   collectMcpDiagnostics,
   type McpDiagnosticsDeps,
 } from '../../../../src/modules/mcp-servers/application/mcp-diagnostics';
 import type { McpServerRuntimeConfig } from '../../../../src/services/mcp/types';
-
-function makeRow(overrides: Partial<McpServerSelect> = {}): McpServerSelect {
-  return {
-    id: 'server-1',
-    userId: 'user-1',
-    name: 'GitHub',
-    slug: 'github',
-    transport: 'stdio',
-    environmentId: LOCAL_ENVIRONMENT_ID,
-    command: 'uvx',
-    argsJson: '[]',
-    envJson: '{}',
-    url: null,
-    enabled: 1,
-    timeoutMs: null,
-    createdAt: 1,
-    updatedAt: 1,
-    ...overrides,
-  };
-}
+import { makeMcpServerRow } from '../../../support/mcp-server-row';
 
 function makeDeps(overrides: Partial<McpDiagnosticsDeps> = {}): McpDiagnosticsDeps {
   return {
@@ -45,7 +24,7 @@ describe('collectMcpDiagnostics', () => {
   it('checks the stdio command on PATH without probing', async () => {
     let probed = false;
     const diag = await collectMcpDiagnostics(
-      [makeRow({ command: 'missing-bin' })],
+      [makeMcpServerRow({ command: 'missing-bin' })],
       { probe: false, serverRunning: false },
       makeDeps({
         resolveCommandOnPath: (command) => command !== 'missing-bin',
@@ -63,7 +42,7 @@ describe('collectMcpDiagnostics', () => {
 
   it('leaves commandPathStatus not_applicable for http servers', async () => {
     const diag = await collectMcpDiagnostics(
-      [makeRow({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
+      [makeMcpServerRow({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
       { probe: false, serverRunning: false },
       makeDeps()
     );
@@ -77,7 +56,7 @@ describe('collectMcpDiagnostics', () => {
     ['   ', 'missing'],
   ] as const)('marks stdio command %p as %p', async (command, status) => {
     const diag = await collectMcpDiagnostics(
-      [makeRow({ command })],
+      [makeMcpServerRow({ command })],
       { probe: false, serverRunning: false },
       makeDeps()
     );
@@ -87,7 +66,7 @@ describe('collectMcpDiagnostics', () => {
 
   it('marks a present stdio command as found when it resolves on PATH', async () => {
     const diag = await collectMcpDiagnostics(
-      [makeRow({ command: 'uvx' })],
+      [makeMcpServerRow({ command: 'uvx' })],
       { probe: false, serverRunning: false },
       makeDeps({ resolveCommandOnPath: () => true })
     );
@@ -98,7 +77,7 @@ describe('collectMcpDiagnostics', () => {
   it('does not resolve PATH for a missing stdio command', async () => {
     let resolved = false;
     await collectMcpDiagnostics(
-      [makeRow({ command: null })],
+      [makeMcpServerRow({ command: null })],
       { probe: false, serverRunning: false },
       makeDeps({
         resolveCommandOnPath: () => {
@@ -114,7 +93,7 @@ describe('collectMcpDiagnostics', () => {
   it('skips the probe for stdio servers with a missing command', async () => {
     let probed = false;
     const diag = await collectMcpDiagnostics(
-      [makeRow({ command: '' })],
+      [makeMcpServerRow({ command: '' })],
       { probe: true, serverRunning: false },
       makeDeps({
         probeServer: () => {
@@ -131,7 +110,7 @@ describe('collectMcpDiagnostics', () => {
 
   it('probes enabled servers and surfaces the tool count', async () => {
     const diag = await collectMcpDiagnostics(
-      [makeRow()],
+      [makeMcpServerRow()],
       { probe: true, serverRunning: false },
       makeDeps({ probeServer: () => Promise.resolve({ ok: true, tools: [tool('a'), tool('b')] }) })
     );
@@ -142,7 +121,7 @@ describe('collectMcpDiagnostics', () => {
   it('skips the probe for disabled servers', async () => {
     let probed = false;
     const diag = await collectMcpDiagnostics(
-      [makeRow({ enabled: 0 })],
+      [makeMcpServerRow({ enabled: 0 })],
       { probe: true, serverRunning: false },
       makeDeps({
         probeServer: () => {
@@ -157,21 +136,9 @@ describe('collectMcpDiagnostics', () => {
     expect(diag.servers[0]?.enabled).toBe(false);
   });
 
-  it('flags namespaced tool names over the provider cap', async () => {
-    const longName = 'x'.repeat(60);
-    const diag = await collectMcpDiagnostics(
-      [makeRow({ slug: 'github' })],
-      { probe: true, serverRunning: false },
-      makeDeps({ probeServer: () => Promise.resolve({ ok: true, tools: [tool(longName)] }) })
-    );
-
-    // mcp__github__ prefix (13) + 60 chars = 73 > 64.
-    expect(diag.servers[0]?.longToolNames).toEqual([`mcp__github__${longName}`]);
-  });
-
   it('carries the typed probe failure reason through', async () => {
     const diag = await collectMcpDiagnostics(
-      [makeRow()],
+      [makeMcpServerRow()],
       { probe: true, serverRunning: false },
       makeDeps({
         probeServer: () =>
@@ -184,7 +151,7 @@ describe('collectMcpDiagnostics', () => {
 
   it('records the running-server flag for the probe note', async () => {
     const diag = await collectMcpDiagnostics(
-      [makeRow()],
+      [makeMcpServerRow()],
       { probe: true, serverRunning: true },
       makeDeps()
     );
@@ -196,7 +163,7 @@ describe('collectMcpDiagnostics', () => {
   it('passes the row userId to the probe seam', async () => {
     const captured: Array<{ userId: string; config: McpServerRuntimeConfig }> = [];
     await collectMcpDiagnostics(
-      [makeRow({ userId: 'user-42' })],
+      [makeMcpServerRow({ userId: 'user-42' })],
       { probe: true, serverRunning: false },
       makeDeps({
         probeServer: (userId, config) => {

@@ -16,7 +16,7 @@ import {
 import { readDistributionManifest } from '../lib/distribution-manifest';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
 import type { NpmCommandResult } from '../lib/npm-publish';
-import { requireJsonRecord } from '../lib/script-guards';
+import { isCommitSha, isGitHubRepository, requireJsonRecord } from '../lib/script-guards';
 
 /** Subprocess I/O retained behind the project-owned command adapter. */
 export interface CanaryTagProcess {
@@ -162,11 +162,7 @@ export class GitHubCanaryTagAncestry implements CanaryTagAncestry {
         `Invalid canary SHA prefix: ${prefix}; expected seven lowercase hex characters`
       );
     const commit = await this.get(`repos/${this.repository}/commits/${prefix}`, signal);
-    if (
-      typeof commit.sha !== 'string' ||
-      !/^[0-9a-f]{40}$/.test(commit.sha) ||
-      !commit.sha.startsWith(prefix)
-    ) {
+    if (!isCommitSha(commit.sha) || !commit.sha.startsWith(prefix)) {
       throw new Error(
         `Invalid resolved canary commit: expected full SHA starting ${prefix}; received ${JSON.stringify(commit.sha)}`
       );
@@ -180,7 +176,7 @@ export class GitHubCanaryTagAncestry implements CanaryTagAncestry {
     head: string,
     signal?: AbortSignal
   ): Promise<'ahead' | 'identical' | 'behind' | 'diverged'> {
-    if (!/^[0-9a-f]{40}$/.test(base) || !/^[0-9a-f]{40}$/.test(head)) {
+    if (!isCommitSha(base) || !isCommitSha(head)) {
       throw new Error(
         `Invalid canary comparison: expected full base/head SHA; received ${base}...${head}`
       );
@@ -191,8 +187,7 @@ export class GitHubCanaryTagAncestry implements CanaryTagAncestry {
     const status = comparison.status;
     if (
       baseCommit.sha !== base ||
-      typeof mergeBase.sha !== 'string' ||
-      !/^[0-9a-f]{40}$/.test(mergeBase.sha) ||
+      !isCommitSha(mergeBase.sha) ||
       comparison.html_url !== `https://github.com/${this.repository}/compare/${base}...${head}` ||
       !['ahead', 'identical', 'behind', 'diverged'].includes(String(status)) ||
       (status === 'ahead' && mergeBase.sha !== base) ||
@@ -275,11 +270,7 @@ export async function runPromoteCanaryTagsCli(
 }
 
 function validateRepository(repository: unknown): asserts repository is string {
-  if (
-    typeof repository !== 'string' ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
-    repository.split('/').some((part) => part === '.' || part === '..')
-  ) {
+  if (!isGitHubRepository(repository)) {
     throw new Error(
       `Invalid REPO: expected owner/repository; received ${JSON.stringify(repository)}`
     );

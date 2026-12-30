@@ -1,17 +1,19 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-contract';
 
 import { splitNameWithOwner } from '../../../../src/modules/github/application/github-repo-resolver';
-import {
-  readCurrentBranch,
-  readPullRequestTemplate,
-} from '../../../../src/modules/github/infrastructure/pull-request-inputs';
+import { readPullRequestTemplate } from '../../../../src/modules/github/infrastructure/pull-request-inputs';
 import type { RuntimeClient } from '../../../../src/services/runtime-client/runtime-client';
 import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../../src/services/runtime-client/runtime-connection-manager';
+import { initFixtureRepository, runFixtureGit } from '../../../support/git-repository';
+import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 
 const SOURCE = {
   workdir: '/remote/repo',
@@ -36,23 +38,11 @@ const POSIX_MANIFEST: RuntimeCapabilityManifest = {
   },
 };
 
-interface ReadFileParams {
-  readonly chatId: string;
-  readonly inputPath: string;
-  readonly resolvedPath: string;
-}
+type AnswerGit = (args: string[], cwd: string) => Promise<string>;
 
-/** A runtime whose `git` and `fs` answer from this test rather than a machine. */
+/** A runtime whose `git` answers from this test rather than a machine. */
 class FakePullRequestRuntime {
-  readonly gitArgs: string[][] = [];
-  readonly readFileParams: ReadFileParams[] = [];
-
-  constructor(
-    private readonly gitStdout = 'feat/panel\n',
-    private readonly readFile: (params: ReadFileParams) => Promise<{ content: string }> = () =>
-      Promise.resolve({ content: '## Summary' }),
-    private readonly manifest: RuntimeCapabilityManifest = POSIX_MANIFEST
-  ) {}
+  constructor(private readonly answerGit: AnswerGit) {}
 
   install(): void {
     setRuntimeConnectionManagerForTests(
@@ -75,21 +65,11 @@ class FakePullRequestRuntime {
 
   private client(): RuntimeClient {
     return {
-      manifest: this.manifest,
+      manifest: POSIX_MANIFEST,
       git: {
-        exec: (params: { args: string[] }) => {
-          this.gitArgs.push(params.args);
-          return Promise.resolve({ stdout: this.gitStdout, stderr: '', exitCode: 0 });
+        exec: async ({ args, cwd }: { args: string[]; cwd: string }) => {
+          return { stdout: await this.answerGit(args, cwd), stderr: '', exitCode: 0 };
         },
-      },
-      fs: {
-        readFile: (params: ReadFileParams) => {
-          this.readFileParams.push(params);
-          return this.readFile(params);
-        },
-      },
-      paths: {
-        join: (base: string, path: string) => `${base}/${path}`,
       },
     } as unknown as RuntimeClient;
   }
@@ -99,51 +79,55 @@ afterEach(() => {
   setRuntimeConnectionManagerForTests(undefined);
 });
 
-describe('current branch', () => {
-  it('reads the branch gh must be told to use as --head', async () => {
-    // gh prompts for where to push when the current branch is not fully
-    // pushed, and the runner disables prompts — so `--head` is not optional.
-    const runtime = new FakePullRequestRuntime();
-    runtime.install();
-
-    await expect(readCurrentBranch(SOURCE)).resolves.toBe('feat/panel');
-    expect(runtime.gitArgs).toEqual([['branch', '--show-current']]);
-  });
-
-  it('refuses a detached HEAD, which has no branch to open a pull request from', async () => {
-    // `git branch --show-current` prints nothing on a detached HEAD, and an
-    // empty `--head=` would be a flag with no value rather than an error.
-    new FakePullRequestRuntime('\n').install();
-
-    await expect(readCurrentBranch(SOURCE)).rejects.toBeInstanceOf(TypeError);
-  });
-});
-
 describe('pull request template', () => {
-  it('reads the template with the target machine’s own path separator', async () => {
-    const runtime = new FakePullRequestRuntime();
-    runtime.install();
+  let repository: string;
 
-    await expect(readPullRequestTemplate(SOURCE, 'chat-1')).resolves.toBe('## Summary');
-    expect(runtime.readFileParams).toEqual([
-      {
-        chatId: 'chat-1',
-        inputPath: '.github/pull_request_template.md',
-        resolvedPath: '/remote/repo/.github/pull_request_template.md',
-        startLine: 1,
-        maxLines: 400,
-      },
-    ] as unknown as ReadFileParams[]);
+  beforeEach(async () => {
+    repository = await mkdtemp(join(tmpdir(), 'mango-pr-template-'));
+    new FakePullRequestRuntime((args, cwd) => runFixtureGit(cwd, args)).install();
+  });
+
+  afterEach(() => removeFixtureDir({ role: 'pr-template-repository', path: repository }));
+
+  /** The template of a repository with `files`, for a chat open in `folder`. */
+  async function templateOf(files: Record<string, string>, folder = ''): Promise<string> {
+    await initFixtureRepository(repository, { files });
+    return readPullRequestTemplate({ ...SOURCE, workdir: join(repository, folder) });
+  }
+
+  it.each([
+    '.github/pull_request_template.md',
+    '.github/PULL_REQUEST_TEMPLATE.md',
+    '.github/pull_request_template.txt',
+    'Pull_Request_Template.md',
+    'docs/PULL_REQUEST_TEMPLATE.md',
+  ])('reads %s', async (path) => {
+    expect(await templateOf({ [path]: '## Summary' })).toBe('## Summary');
+  });
+
+  it('finds the template of the repository for a chat open in a subfolder', async () => {
+    const files = { '.github/PULL_REQUEST_TEMPLATE.md': '## Summary', 'apps/api/index.ts': '' };
+
+    expect(await templateOf(files, 'apps/api')).toBe('## Summary');
+  });
+
+  it('prefers .github, then the root, then docs', async () => {
+    const files = {
+      'docs/pull_request_template.md': 'docs',
+      'pull_request_template.md': 'root',
+      '.github/PULL_REQUEST_TEMPLATE.md': '.github',
+    };
+
+    expect(await templateOf(files)).toBe('.github');
+    await runFixtureGit(repository, ['rm', '-q', '.github/PULL_REQUEST_TEMPLATE.md']);
+    expect(await readPullRequestTemplate({ ...SOURCE, workdir: repository })).toBe('root');
   });
 
   it('treats a repository with no template as an empty body', async () => {
-    // Most repositories have none, so a missing file is the normal case rather
-    // than a failed request.
-    new FakePullRequestRuntime('feat/panel\n', () =>
-      Promise.reject(new Error('ENOENT: no such file'))
-    ).install();
+    // A folder of several templates has no default; GitHub picks one by query parameter.
+    const files = { '.github/PULL_REQUEST_TEMPLATE/release.md': 'one of several' };
 
-    await expect(readPullRequestTemplate(SOURCE, 'chat-1')).resolves.toBe('');
+    expect(await templateOf(files)).toBe('');
   });
 
   it('treats an unreachable runtime as an empty body', async () => {
@@ -154,7 +138,7 @@ describe('pull request template', () => {
       })
     );
 
-    await expect(readPullRequestTemplate(SOURCE, 'chat-1')).resolves.toBe('');
+    await expect(readPullRequestTemplate(SOURCE)).resolves.toBe('');
   });
 });
 

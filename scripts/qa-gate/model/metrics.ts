@@ -220,7 +220,6 @@ export type LocStats = Static<typeof LocStatsSchema>;
 export type DuplicationStats = Static<typeof DuplicationStatsSchema>;
 export type BundleStats = Static<typeof BundleStatsSchema>;
 export type DependencyStats = Static<typeof DependencyStatsSchema>;
-export type { TestErrorHeadline } from './lanes';
 export type TestSuiteStats = Static<typeof TestSuiteStatsSchema>;
 export type ToolingCheckStats = Static<typeof ToolingCheckStatsSchema>;
 export type Component = Static<typeof ComponentSchema>;

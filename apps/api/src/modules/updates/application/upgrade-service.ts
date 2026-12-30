@@ -42,8 +42,8 @@ import {
 } from '../../../cli/detach';
 import {
   createProcessController,
+  HUB_SHUTDOWN_WAIT_MS,
   STOP_POLL_INTERVAL_MS,
-  STOP_TIMEOUT_MS,
   stopPidOrThrow,
   waitForExit,
 } from '../../../cli/process-control';
@@ -51,11 +51,13 @@ import { restartDetachedHub } from '../../../cli/restart-detached';
 import { sleep } from '../../../cli/sleep';
 import { type BuildInfo, getBuildInfo, isKnownBuildSha } from '../../../lib/build-info';
 import {
+  findConfigProblem,
   getConfig,
   getGithubApiToken,
   getVersion,
   RUNTIME_CONFIG_ENV_KEYS,
 } from '../../../lib/config';
+import { listenTarget } from '../../../lib/ip-address';
 import { getUpgradeLogPath } from '../../../lib/mango-paths';
 import type { SafeFetchDeps } from '../../../lib/safe-fetch';
 import { readLiveState, readState, type ServerState } from '../../../lib/server-state';
@@ -74,6 +76,7 @@ import {
   type InstallOrigin,
   type InstallOriginProbe,
   restartLauncher,
+  rollbackTarget,
 } from '../domain/install-origin';
 import { type ReleasePlatformId, resolveBuildPlatformId } from '../domain/platform-id';
 import {
@@ -88,8 +91,8 @@ import type { InstallerKind } from '../infrastructure/embedded-installers';
 import {
   buildScriptEnv,
   installerArgv,
+  rollbackFlags,
   selfInstallFlags,
-  useVersionFlags,
   writeTempScriptReal,
 } from '../infrastructure/installer-invocation';
 import {
@@ -128,6 +131,11 @@ export interface UpgradeServiceDeps {
   /** Same shape `resolveInstallStatus`/`detectInstallOrigin` read; freshly probed each call. */
   readonly probe: () => InstallOriginProbe;
   readonly configuredChannel: () => UpdateChannel | null;
+  /**
+   * Why the configuration on disk cannot be loaded, if it cannot. An upgrade ends in a restart,
+   * and the new hub would refuse to start.
+   */
+  readonly configProblem: () => string | undefined;
   readonly resolveUpgradeTarget: (
     request: UpgradeTargetRequest,
     context: UpgradeTargetContext
@@ -441,7 +449,7 @@ interface LiveHub {
  */
 function comebackArgv(hub: LiveHub): readonly string[] {
   if (hub.launch === 'service') return ['mangostudio', 'restart'];
-  return ['mangostudio', 'serve', '-d', `${hub.state.host}:${hub.state.port}`];
+  return ['mangostudio', 'serve', '-d', listenTarget(hub.state.host, hub.state.port)];
 }
 
 function windowsDelegateMessage(
@@ -635,7 +643,7 @@ async function runInstallScript(
     // value, so an upgrade that installed, moved the pointer and scheduled a
     // restart would report `failed` because Windows still held a handle on the
     // script or the archive. The install scripts sweep leftover `.staging-*` /
-    // `.rollback-*` directories on the next `--prune`/`-Prune`, which is what
+    // `.rollback-*` directories at the end of the next upgrade, which is what
     // makes a failed cleanup recoverable rather than fatal.
     await d.removeDir(stagingDir).catch(() => undefined);
   }
@@ -730,13 +738,18 @@ async function runInner(
   installedViaRef: { current: InstallOrigin }
 ): Promise<UpgradeReport> {
   emit(stageEvent('resolve'));
+  const problem = d.configProblem();
   const { installedVia, channel, plan } = resolveInstallStatus(
     d.probe(),
-    d.configuredChannel(),
-    d.getVersion(),
+    problem === undefined ? d.configuredChannel() : null,
     { channel: request.channel, version: request.version, sha: request.sha }
   );
   installedViaRef.current = installedVia;
+  if (problem !== undefined) {
+    return report('refused', installedVia, d.getVersion(), {
+      message: `Nothing was installed or restarted. ${problem}`,
+    });
+  }
 
   if (plan.kind === 'refused') {
     return report('refused', installedVia, d.getVersion(), {
@@ -756,10 +769,12 @@ async function rollbackInner(
   restart: boolean
 ): Promise<UpgradeReport> {
   emit(stageEvent('resolve'));
+  // A rollback stays possible: it is the way out when only the newer version rejects the file.
+  // It must not restart, though, which could leave no hub running.
+  const problem = d.configProblem();
   const { installedVia, plan } = resolveInstallStatus(
     d.probe(),
-    d.configuredChannel(),
-    d.getVersion()
+    problem === undefined ? d.configuredChannel() : null
   );
   installedViaRef.current = installedVia;
 
@@ -772,8 +787,10 @@ async function rollbackInner(
     });
   }
 
-  const previousVersion = installedVia.record?.previousVersion;
-  if (!previousVersion) {
+  // Only the case with nothing to roll back to is decided here. The script picks
+  // the version itself, by the rule `rollbackTarget` mirrors.
+  const { record } = installedVia;
+  if (!record || rollbackTarget(record, d.getVersion()) === undefined) {
     // Neither a package-manager reason nor a plan command applies here —
     // both fields are optional, and inventing one would misdirect the CLI's
     // "Run: <command>" line toward something that does not fix this.
@@ -781,17 +798,20 @@ async function rollbackInner(
       message: 'No previous version recorded to roll back to.',
     });
   }
-  return await runInstallScript(
+  const rolledBack = await runInstallScript(
     {
       installedVia,
-      stagingName: `.rollback-${previousVersion}-${d.pid}`,
+      stagingName: `.rollback-${record.version}-${d.pid}`,
       firstStage: stageEvent('install'),
-      restart,
-      buildFlags: (_stagingDir, kind) => Promise.resolve(useVersionFlags(kind, previousVersion)),
+      restart: restart && problem === undefined,
+      buildFlags: (_stagingDir, kind) => Promise.resolve(rollbackFlags(kind)),
     },
     d,
     emit
   );
+  if (problem === undefined || rolledBack.outcome !== 'upgraded') return rolledBack;
+  const message = joinMessages(rolledBack.message, `The hub was not restarted. ${problem}`);
+  return { ...rolledBack, message: fitToLimit(message ?? problem, UPDATE_ERROR_MAX) };
 }
 
 /**
@@ -802,11 +822,11 @@ async function rollbackInner(
  */
 async function defaultStopHub(input: { state: ServerState; launch: HubLaunchMode }): Promise<void> {
   const controller = createProcessController();
-  const timeoutMessage = `MangoStudio (PID ${input.state.pid}) did not stop within ${STOP_TIMEOUT_MS / 1000}s.`;
+  const timeoutMessage = `MangoStudio (PID ${input.state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s.`;
   if (input.launch === 'service') {
     await createHubServiceManager().stop();
     const stopped = await waitForExit(controller, input.state.pid, {
-      timeoutMs: STOP_TIMEOUT_MS,
+      timeoutMs: HUB_SHUTDOWN_WAIT_MS,
       intervalMs: STOP_POLL_INTERVAL_MS,
       now: Date.now,
       sleep,
@@ -847,7 +867,7 @@ async function defaultRestartHub(input: {
         stopPidOrThrow(
           { controller, now: Date.now, sleep },
           input.state,
-          `MangoStudio (PID ${input.state.pid}) did not stop within 10s.`
+          `MangoStudio (PID ${input.state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s.`
         ),
     }
   );
@@ -859,6 +879,7 @@ function resolveDeps(deps: Partial<UpgradeServiceDeps>): UpgradeServiceDeps {
   return {
     probe: deps.probe ?? (() => currentInstallOriginProbe()),
     configuredChannel: deps.configuredChannel ?? (() => getConfig().updates.channel),
+    configProblem: deps.configProblem ?? findConfigProblem,
     resolveUpgradeTarget:
       deps.resolveUpgradeTarget ??
       ((request, context) => resolveUpgradeTargetImpl(request, context, safeFetchDeps)),

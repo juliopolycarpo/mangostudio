@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { forceKill, forceKillGroup, readWorkerPids, WORKERS_LOG } from './support/process-tree';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   assertSignalablePid,
   parsePidText,
@@ -13,14 +13,10 @@ import {
   writePidFileAtomically,
 } from './support/signal-pid';
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
+
 function scratchDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-signal-pid-'));
-  dirs.push(dir);
-  return dir;
+  return makeScratchDir('mangostudio-signal-pid-');
 }
 
 describe('assertSignalablePid', () => {

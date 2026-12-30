@@ -1,5 +1,5 @@
 import type { AgentProfile } from '@mangostudio/shared/agents';
-import type { ProviderRuntimeSettings } from '@mangostudio/shared/provider-settings';
+import { isMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import type { SubagentTracePart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
@@ -7,34 +7,40 @@ import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { safeJsonParse } from '../../../lib/safe-parse';
 import { executeMcpTool } from '../../../services/mcp/tool-bridge';
-import { isMcpToolName } from '../../../services/mcp/tool-naming';
 import { ProviderCredentialRejectedError } from '../../../services/providers/core/provider-credential-rejected';
-import {
-  getProvider as getRegisteredProvider,
-  getProviderForModel,
-  resolveProviderTypeForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProvider } from '../../../services/providers/core/provider-registry';
+import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
+import { streamAgentTurn } from '../../../services/providers/core/tool-wire-names';
 import type {
   AgentTurnRequest,
   AIProvider,
-  ModelCapabilities,
   ToolDefinition,
 } from '../../../services/providers/types';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
-import { executeTool, getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
+import { getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
 import { ASK_USER_QUESTION_TOOL_NAME } from '../../../services/tools/builtin/ask-user-question';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
+import {
+  GENERATE_IMAGE_TOOL_NAME,
+  type GenerateImageToolResult,
+  hasFailedImages,
+} from '../../../services/tools/builtin/generate-image';
 import { TODO_READ_TOOL_NAME, TODO_WRITE_TOOL_NAME } from '../../../services/tools/builtin/todo';
-import type { EffectiveToolSettings, WorkdirPolicy } from '../../../services/tools/types';
+import type {
+  EffectiveToolSettings,
+  ToolContext,
+  WorkdirPolicy,
+} from '../../../services/tools/types';
 import { parseStringArray } from '../../../utils/json';
 import { noteUncheckpointedSource } from '../../file-checkpoints/application/note-uncheckpointed-source';
 import { appendSkillsPromptSection } from '../../skills/application/skills-prompt-section';
 import { appendWorkdirPromptSection } from '../../workspaces/application/workdir-prompt-section';
 import { resolveEnvironmentDisplayName } from './environment-display-name';
+import { executeBuiltinTool } from './execute-builtin-tool';
 import type { ResolvedAgentRuntime } from './resolve-agent-runtime';
 import { resolveAgentRuntime } from './resolve-agent-runtime';
 import type { ResolvedModel } from './resolve-model';
-import { resolveModel } from './resolve-model';
+import { NoModelAvailableError, resolveModel } from './resolve-model';
 import type {
   DelegateToSubagentRequest,
   SubagentRuntimeInput,
@@ -49,6 +55,8 @@ import {
   SubagentModelUnavailableError,
   type SubagentRunResult,
 } from './subagent-turn-types';
+import { toolFailureResult } from './tool-result-utils';
+import { describeTurnFailure } from './turn-failure';
 
 const subagentLogger = createDiagnosticLogger('subagent');
 
@@ -76,8 +84,33 @@ export interface SubagentTurnSession {
   readonly allowedToolNames: Set<string>;
   readonly prompt: string;
   readonly transcript: Array<{ role: 'assistant' | 'system'; text: string }>;
+  /** Every call the model made, added when it starts; `isError` is set when it fails. */
   readonly tools: Array<{ callId: string; name: string; isError?: boolean }>;
   summary: string;
+}
+
+/** The pin's model, else the parent's. A refused pin is reported with the agent it belongs to. */
+async function resolveSubagentModel(
+  input: SubagentRuntimeInput & { readonly targetProfile: AgentProfile }
+): Promise<ResolvedModel> {
+  const { targetProfile, userId } = input;
+  try {
+    return await resolveModel({
+      requestedModel: targetProfile.model ?? input.parentModelName,
+      userId,
+      type: 'text',
+    });
+  } catch (error) {
+    // A pinned model outlives the connector or the switch that served it.
+    if (
+      targetProfile.model &&
+      error instanceof NoModelAvailableError &&
+      error.details.reason === 'model-removed'
+    ) {
+      throw new SubagentModelUnavailableError(targetProfile.id, targetProfile.model);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -90,25 +123,10 @@ export async function prepareSubagentTurn(
     readonly signal: AbortSignal;
   }
 ): Promise<SubagentTurnSession> {
-  const resolvedModel = await resolveModel({
-    requestedModel: input.targetProfile.model ?? input.parentModelName,
-    userId: input.userId,
-    type: 'text',
-  });
-  // A pinned model outlives the connector that served it. `resolveModel` accepts
-  // any explicit id, so without this the turn only fails later, deep in provider
-  // resolution, with a registry message that names neither the agent nor the pin.
-  if (input.targetProfile.model) {
-    const route = await resolveProviderTypeForModel(resolvedModel.modelId, input.userId);
-    if (!route) {
-      throw new SubagentModelUnavailableError(input.targetProfile.id, resolvedModel.modelId);
-    }
-  }
-  const provider = resolvedModel.providerType
-    ? getRegisteredProvider(resolvedModel.providerType)
-    : await getProviderForModel(resolvedModel.modelId, input.userId);
+  const resolvedModel = await resolveSubagentModel(input);
+  const provider = getProvider(resolvedModel.providerType);
   const [runtimeClient, environmentName] = await Promise.all([
-    getRuntimeClient(input.userId, input.environmentId),
+    getRuntimeClient(input.userId, input.environmentId, input.signal),
     resolveEnvironmentDisplayName(input.userId, input.environmentId),
   ]);
   const runtime = await resolveAgentRuntime({
@@ -116,7 +134,6 @@ export async function prepareSubagentTurn(
     userId: input.userId,
     agentId: input.targetProfile.id,
     provider: provider.providerType,
-    requestRuntimeSettings: getSubagentRuntimeSettings(input.targetProfile),
     profile: input.targetProfile,
     runtimeManifest: runtimeClient.manifest,
     environmentId: input.environmentId,
@@ -225,26 +242,15 @@ async function findConnectorNamesForModel(
     .map((row) => row.name);
 }
 
-/**
- * Stream text from a provider that lacks `generateAgentTurnStream`. Returns the
- * raw text; the orchestrator is responsible for enforcing a non-empty summary.
- */
-export async function runPlainSubagentText(session: SubagentTurnSession): Promise<string> {
-  return await generatePlainSubagentText({
-    provider: session.provider,
-    userId: session.input.userId,
-    environmentId: session.input.environmentId,
-    prompt: session.prompt,
-    modelName: session.resolvedModel.modelId,
-    systemPrompt: session.runtime.effectiveSystemPrompt,
-    settings: session.runtime.runtimeSettings,
-    signal: session.input.signal,
-  });
-}
-
 /** Provider state after the stream loop completes, for downstream recovery. */
 export interface SubagentStreamLoopResult {
   readonly providerState: string | null;
+  /**
+   * Results of the last tool calls when the turn limit was reached before the
+   * model saw them. The provider state ends in those calls, so the next request
+   * must answer them.
+   */
+  readonly unansweredToolResults: AgentTurnRequest['toolResults'];
 }
 
 /**
@@ -256,8 +262,6 @@ export async function runSubagentStreamLoop(
   session: SubagentTurnSession
 ): Promise<SubagentStreamLoopResult> {
   const { input, resolvedModel, runtime, toolDefinitions, provider } = session;
-  const generateAgentTurnStream = provider.generateAgentTurnStream;
-  if (!generateAgentTurnStream) return { providerState: null };
   const maxTurns = Math.min(
     input.request.maxTurns ?? input.settings.defaultMaxTurns,
     input.settings.defaultMaxTurns
@@ -273,13 +277,8 @@ export async function runSubagentStreamLoop(
     // Scoped to the iteration: a tool round between two thoughts separates them.
     let openReasoningEntry: { role: 'system'; text: string } | undefined;
 
-    for await (const event of generateAgentTurnStream({
+    for await (const event of streamAgentTurn(provider, {
       userId: input.userId,
-      environmentId: input.environmentId,
-      chatId: input.chatId,
-      assistantMessageId: input.assistantMessageId,
-      workdir: input.workdir,
-      workdirPolicy: input.workdirPolicy,
       modelName: resolvedModel.modelId,
       agentId: runtime.profile.id,
       agentRuntimeHash: runtime.runtimeHash,
@@ -291,14 +290,7 @@ export async function runSubagentStreamLoop(
       providerState,
       signal: input.signal,
       modelCapabilities: resolvedModel.capabilities,
-      generationConfig: {
-        thinkingEnabled: runtime.runtimeSettings.thinkingEnabled ?? true,
-        reasoningEffort: runtime.runtimeSettings.reasoningEffort ?? 'medium',
-        maxToolIterations: maxTurns,
-        maxOutputTokens: runtime.runtimeSettings.maxOutputTokens,
-        promptCachePreference: runtime.runtimeSettings.promptCachePreference,
-        parallelToolCallsEnabled: runtime.runtimeSettings.parallelToolCallsEnabled,
-      },
+      generationConfig: buildGenerationConfig(runtime.runtimeSettings),
     })) {
       assertSubagentActive(input.signal);
       // Reasoning arrives per token. The stored trace is embedded in the parent
@@ -345,7 +337,11 @@ export async function runSubagentStreamLoop(
       }
     }
 
-    if (!turnCompleted || pendingCalls.size === 0) break;
+    // Without a completed turn the provider state is the previous one, which
+    // these tool results still belong to.
+    if (!turnCompleted) break;
+    toolResults = undefined;
+    if (pendingCalls.size === 0) break;
     toolResults = await executeSubagentTools({
       calls: pendingCalls,
       db: input.db,
@@ -359,70 +355,81 @@ export async function runSubagentStreamLoop(
       workdir: input.workdir,
       workdirPolicy: input.workdirPolicy,
       signal: input.signal,
+      // The child's messages are never shown, so its images go to the parent's.
+      onImageGenerated: (image) => input.onEvent?.({ type: 'image_generated', image }),
     });
     isFirstIteration = false;
   }
 
-  return { providerState };
+  return { providerState, unansweredToolResults: toolResults };
+}
+
+/** What the follow-up turn wrote, and why it stopped when it failed. */
+export interface SubagentSummaryRecovery {
+  readonly text: string;
+  readonly error?: string;
 }
 
 /**
- * Run a follow-up summarize turn when the model produced tool calls but no
- * text. Returns the recovered text (may be empty). Appends nothing to the
- * session — the orchestrator decides whether to merge it into the summary.
+ * Run a follow-up summarize turn when the model ran tools and either wrote no
+ * text or reached its turn limit before it saw the last results, which go out
+ * with this request. Appends nothing to the session: the orchestrator decides
+ * whether to merge the text into the summary.
  */
 export async function recoverSubagentSummary(
   session: SubagentTurnSession,
-  providerState: string | null
-): Promise<string> {
-  const { input, resolvedModel, runtime, provider } = session;
-
-  logSubagentEvent('provider_completed_without_text', {
+  { providerState, unansweredToolResults }: SubagentStreamLoopResult
+): Promise<SubagentSummaryRecovery> {
+  const { input, runtime } = session;
+  const metadata = {
     chatId: input.chatId,
     userId: input.userId,
     agentId: runtime.profile.id,
     toolCallCount: session.tools.length,
-  });
+  };
 
-  const followUpText = await streamSubagentSummarizeTurn({
-    provider,
-    userId: input.userId,
-    environmentId: input.environmentId,
-    modelName: resolvedModel.modelId,
-    runtime,
+  logSubagentEvent(
+    unansweredToolResults ? 'turn_limit_reached' : 'provider_completed_without_text',
+    metadata
+  );
+  const { rawMessage, ...recovery } = await streamSubagentSummarizeTurn(
+    session,
     providerState,
-    signal: input.signal,
-    modelCapabilities: resolvedModel.capabilities,
-    onTextDelta: (text) => {
-      input.onEvent?.({ type: 'text', agentId: runtime.profile.id, text });
-    },
-  });
-
-  if (followUpText.trim()) {
+    unansweredToolResults
+  );
+  if (recovery.error !== undefined) {
+    logSubagentError('summarize_turn_failed', {
+      ...metadata,
+      message: rawMessage ?? recovery.error,
+    });
+  } else if (recovery.text.trim()) {
     logSubagentEvent('summarize_turn_recovered', {
-      chatId: input.chatId,
-      userId: input.userId,
-      agentId: runtime.profile.id,
-      toolCallCount: session.tools.length,
-      summaryLength: followUpText.length,
+      ...metadata,
+      summaryLength: recovery.text.length,
     });
   }
-
-  return followUpText;
+  return recovery;
 }
 
 /**
  * Enforce a non-empty summary, append the assistant message to the transcript,
- * and build the completed {@link SubagentRunResult}.
+ * and build the {@link SubagentRunResult}. With `summaryError` the run failed at
+ * its last step: the result says so and still tells which tools ran, because
+ * what they changed stays.
  */
 export function assembleSubagentResult(
   session: SubagentTurnSession,
-  durationMs: number
+  durationMs: number,
+  summaryError?: string
 ): SubagentRunResult {
-  const trimmedSummary = enforceSubagentSummary(session.summary.trim(), session.tools);
+  const trimmedSummary =
+    summaryError === undefined
+      ? enforceSubagentSummary(session.summary.trim(), session.tools)
+      : describeFailure(`Subagent could not write its final summary: ${summaryError}`, session);
   session.transcript.push({ role: 'assistant', text: trimmedSummary });
-  return createCompletedResult({
+  return createRunResult({
     profile: session.runtime.profile,
+    error: summaryError,
     summary: trimmedSummary,
     messages: session.transcript,
     tools: session.tools,
@@ -437,12 +444,26 @@ function enforceSubagentSummary(summary: string, tools: ReadonlyArray<{ name: st
   const trimmed = summary.trim();
   if (trimmed) return trimmed;
   if (tools.length === 0) return SUBAGENT_EMPTY_TEXT_FALLBACK;
+  return `${SUBAGENT_EMPTY_TEXT_FALLBACK} ${describeExecutedTools(tools)}`;
+}
 
+/** The failure, then what the run had done by then, so the parent model does not repeat it. */
+function describeFailure(failure: string, session?: SubagentTurnSession): string {
+  const tools = session?.tools ?? [];
+  const text = session?.summary.trim();
+  return [
+    failure,
+    ...(tools.length > 0 ? [describeExecutedTools(tools)] : []),
+    ...(text ? [`Text before the failure:\n${text}`] : []),
+  ].join('\n');
+}
+
+function describeExecutedTools(tools: ReadonlyArray<{ name: string }>): string {
   const names = tools.map((tool) => tool.name).filter(Boolean);
   const unique = Array.from(new Set(names));
   const shown = unique.slice(0, 8);
   const suffix = unique.length > shown.length ? ` (+${unique.length - shown.length} more)` : '';
-  return `${SUBAGENT_EMPTY_TEXT_FALLBACK} Tools executed: ${shown.join(', ')}${suffix}.`;
+  return `Tools executed: ${shown.join(', ')}${suffix}.`;
 }
 
 export function enforceSubagentRunResult(result: SubagentRunResult): SubagentRunResult {
@@ -467,59 +488,79 @@ export function enforceSubagentRunResult(result: SubagentRunResult): SubagentRun
   };
 }
 
-function createCompletedResult(input: {
+function createRunResult(input: {
   readonly profile: AgentProfile;
   readonly summary: string;
   readonly messages: ReadonlyArray<{ role: 'assistant' | 'system'; text: string }>;
   readonly tools: ReadonlyArray<{ callId: string; name: string; isError?: boolean }>;
   readonly modelName?: string;
   readonly durationMs: number;
+  /** Set when the run failed. */
+  readonly error?: string;
 }): SubagentRunResult {
+  const status = input.error === undefined ? 'completed' : 'failed';
   const trace = createTracePart({
     profile: input.profile,
-    status: 'completed',
+    status,
     summary: input.summary,
     messages: input.messages,
     tools: input.tools,
+    error: input.error,
   });
   return {
     agentId: input.profile.id,
     agentName: input.profile.name,
-    status: 'completed',
+    status,
     summary: input.summary,
     messages: input.messages,
     toolCallCount: input.tools.length,
     tools: input.tools,
     modelName: input.modelName,
     durationMs: input.durationMs,
+    ...(input.error === undefined
+      ? {}
+      : { error: { code: SUBAGENT_FAILED_CODE, message: input.error } }),
     trace,
   };
 }
 
+/**
+ * Builds the result of a run that threw, was stopped or ran out of time. It keeps
+ * what the session did until then: tools that ran have changed what they changed.
+ * Without a session the run failed before its first model call.
+ */
 export function createFailedResult(input: {
   readonly profile: AgentProfile;
+  readonly session?: SubagentTurnSession;
   readonly status: Exclude<SubagentStatus, 'completed'>;
   readonly code: string;
   readonly message: string;
   readonly durationMs: number;
 }): SubagentRunResult {
-  const messages = [{ role: 'assistant' as const, text: input.message }];
+  const summary = describeFailure(input.message, input.session);
+  // Copies: a child abandoned at its deadline may still be writing to the session.
+  const tools = structuredClone(input.session?.tools ?? []);
+  const messages = [
+    ...structuredClone(input.session?.transcript ?? []),
+    { role: 'assistant' as const, text: summary },
+  ];
   const trace = createTracePart({
     profile: input.profile,
     status: input.status,
-    summary: input.message,
+    summary,
     messages,
-    tools: [],
+    tools,
     error: input.message,
   });
   return {
     agentId: input.profile.id,
     agentName: input.profile.name,
     status: input.status,
-    summary: input.message,
+    summary,
     messages,
-    toolCallCount: 0,
-    tools: [],
+    toolCallCount: tools.length,
+    tools,
+    modelName: input.session?.resolvedModel.modelId,
     durationMs: input.durationMs,
     error: { code: input.code, message: input.message },
     trace,
@@ -565,123 +606,51 @@ function buildSubagentPrompt(request: DelegateToSubagentRequest): string {
   return sections.join('\n\n');
 }
 
-function getSubagentRuntimeSettings(profile: AgentProfile): Partial<ProviderRuntimeSettings> {
-  return {
-    ...(profile.thinkingEnabled !== undefined ? { thinkingEnabled: profile.thinkingEnabled } : {}),
-    ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
-    ...(profile.maxToolIterations !== undefined
-      ? { maxToolIterations: profile.maxToolIterations }
-      : {}),
-  };
-}
-
-async function generatePlainSubagentText(input: {
-  readonly provider: AIProvider;
-  readonly userId: string;
-  readonly environmentId: string;
-  readonly prompt: string;
-  readonly modelName: string;
-  readonly systemPrompt?: string;
-  readonly settings: ProviderRuntimeSettings;
-  readonly signal: AbortSignal;
-}): Promise<string> {
-  if (input.provider.generateTextStream) {
-    let text = '';
-    for await (const chunk of input.provider.generateTextStream({
-      userId: input.userId,
-      environmentId: input.environmentId,
-      history: [],
-      prompt: input.prompt,
-      systemPrompt: input.systemPrompt,
-      modelName: input.modelName,
-      signal: input.signal,
-      generationConfig: {
-        thinkingEnabled: input.settings.thinkingEnabled ?? true,
-        reasoningEffort: input.settings.reasoningEffort ?? 'medium',
-      },
-    })) {
-      if (chunk.type === 'text' && chunk.text) text += chunk.text;
-      if (chunk.type === 'error') {
-        throw new SubagentDelegationError(
-          chunk.content ?? 'Subagent provider stream failed.',
-          SUBAGENT_FAILED_CODE
-        );
-      }
-    }
-    return text;
-  }
-
-  const result = await input.provider.generateText({
-    userId: input.userId,
-    environmentId: input.environmentId,
-    history: [],
-    prompt: input.prompt,
-    systemPrompt: input.systemPrompt,
-    modelName: input.modelName,
-    signal: input.signal,
-    generationConfig: {
-      thinkingEnabled: input.settings.thinkingEnabled ?? true,
-      reasoningEffort: input.settings.reasoningEffort ?? 'medium',
-    },
-  });
-  return result.text;
-}
-
 /**
- * One follow-up streaming turn that forces the subagent to emit a final text
- * summary. The model is given NO tool definitions so it cannot dodge into
- * another tool call. Errors are swallowed — the caller falls back to a
- * synthesized tool summary.
+ * One follow-up streaming turn that makes the subagent write its final text.
+ * `toolChoice: 'none'` keeps it from answering with another tool call. A
+ * provider failure is returned with the text written so far; an abort and a
+ * rejected key are thrown, as in the tool loop. `rawMessage` is for the hub log only.
  */
-async function streamSubagentSummarizeTurn(input: {
-  readonly provider: AIProvider;
-  readonly userId: string;
-  readonly environmentId: string;
-  readonly modelName: string;
-  readonly runtime: ResolvedAgentRuntime;
-  readonly providerState: string | null;
-  readonly signal: AbortSignal;
-  readonly modelCapabilities?: ModelCapabilities;
-  readonly onTextDelta?: (text: string) => void;
-}): Promise<string> {
-  if (!input.provider.generateAgentTurnStream) return '';
+async function streamSubagentSummarizeTurn(
+  { input, provider, resolvedModel, runtime, toolDefinitions }: SubagentTurnSession,
+  providerState: string | null,
+  toolResults: AgentTurnRequest['toolResults']
+): Promise<SubagentSummaryRecovery & { rawMessage?: string }> {
   let text = '';
   try {
-    for await (const event of input.provider.generateAgentTurnStream({
+    for await (const event of streamAgentTurn(provider, {
       userId: input.userId,
-      environmentId: input.environmentId,
-      modelName: input.modelName,
-      agentId: input.runtime.profile.id,
-      agentRuntimeHash: input.runtime.runtimeHash,
-      systemPrompt: input.runtime.effectiveSystemPrompt,
+      modelName: resolvedModel.modelId,
+      agentId: runtime.profile.id,
+      agentRuntimeHash: runtime.runtimeHash,
+      systemPrompt: runtime.effectiveSystemPrompt,
       history: [],
       prompt: SUBAGENT_SUMMARIZE_PROMPT,
-      toolResults: undefined,
-      toolDefinitions: [],
-      providerState: input.providerState,
+      toolResults,
+      toolDefinitions,
+      toolChoice: 'none',
+      providerState,
       signal: input.signal,
-      modelCapabilities: input.modelCapabilities,
-      generationConfig: {
-        thinkingEnabled: input.runtime.runtimeSettings.thinkingEnabled ?? true,
-        reasoningEffort: input.runtime.runtimeSettings.reasoningEffort ?? 'medium',
-        maxToolIterations: 1,
-        maxOutputTokens: input.runtime.runtimeSettings.maxOutputTokens,
-        promptCachePreference: input.runtime.runtimeSettings.promptCachePreference,
+      modelCapabilities: resolvedModel.capabilities,
+      generationConfig: buildGenerationConfig(runtime.runtimeSettings, {
         parallelToolCallsEnabled: false,
-      },
+      }),
     })) {
-      if (input.signal.aborted) break;
+      assertSubagentActive(input.signal);
       if (event.type === 'assistant_text_delta') {
         text += event.text;
-        input.onTextDelta?.(event.text);
+        input.onEvent?.({ type: 'text', agentId: runtime.profile.id, text: event.text });
       }
+      if (event.type === 'turn_error') throw new Error(event.error);
       if (event.type === 'turn_completed') break;
-      if (event.type === 'turn_error') break;
     }
-  } catch {
-    // Swallow: the caller will fall back to the synthesized tool summary.
+  } catch (error) {
+    if (input.signal.aborted || error instanceof ProviderCredentialRejectedError) throw error;
+    const { message, rawMessage } = describeTurnFailure(error);
+    return { text, error: message, rawMessage };
   }
-  return text;
+  return { text };
 }
 
 // Migrated from ESLint
@@ -698,12 +667,15 @@ async function executeSubagentTools(input: {
   readonly settingsByToolName: ReadonlyMap<string, EffectiveToolSettings>;
   readonly tools: Array<{ callId: string; name: string; isError?: boolean }>;
   readonly signal: AbortSignal;
+  readonly onImageGenerated: ToolContext['onImageGenerated'];
 }): Promise<NonNullable<AgentTurnRequest['toolResults']>> {
   return Promise.all(
     Array.from(input.calls.entries()).map(async ([callId, call]) => {
       let result: unknown;
       let isError = false;
       const startedAt = Date.now();
+      const toolRecord: SubagentTurnSession['tools'][number] = { callId, name: call.name };
+      input.tools.push(toolRecord);
       logSubagentEvent('tool_call', {
         chatId: input.chatId,
         userId: input.userId,
@@ -756,8 +728,12 @@ async function executeSubagentTools(input: {
           const tool = getTool(call.name);
           if (!tool)
             throw new SubagentDelegationError(`Unknown tool: "${call.name}"`, 'UNKNOWN_TOOL');
-          result = await executeTool(
-            call.name,
+          const effectiveSettings = getSafeEffectiveToolSettings(
+            tool,
+            input.settingsByToolName.get(call.name)
+          );
+          result = await executeBuiltinTool(
+            { tool, effectiveSettings },
             safeJsonParse(call.argsStr) ?? {},
             {
               userId: input.userId,
@@ -775,16 +751,21 @@ async function executeSubagentTools(input: {
               // provider request in flight after the delegating turn is stopped,
               // which is the hard kill this signal exists to replace.
               signal: input.signal,
-            },
-            getSafeEffectiveToolSettings(tool, input.settingsByToolName.get(call.name))
+              onImageGenerated: input.onImageGenerated,
+            }
           );
+          // The image tool reports missing images in its result, not by throwing, because
+          // the images it did make have to reach the model too.
+          if (call.name === GENERATE_IMAGE_TOOL_NAME) {
+            isError = hasFailedImages(result as GenerateImageToolResult);
+          }
         }
       } catch (error) {
-        result = { error: error instanceof Error ? error.message : 'Subagent tool failed' };
+        result = toolFailureResult(error);
         isError = true;
       }
 
-      input.tools.push({ callId, name: call.name, ...(isError ? { isError } : {}) });
+      if (isError) toolRecord.isError = true;
       logSubagentEvent(isError ? 'tool_error' : 'tool_completed', {
         chatId: input.chatId,
         userId: input.userId,

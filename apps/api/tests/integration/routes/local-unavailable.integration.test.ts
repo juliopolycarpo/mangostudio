@@ -8,7 +8,7 @@
  * done the work, so those stay 500 and are never presented as retryable.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import { DEFAULT_LIBRARY_LOCATION_SETTINGS } from '@mangostudio/shared/app-settings';
@@ -19,7 +19,6 @@ import { Elysia } from 'elysia';
 import Value from 'typebox/value';
 
 import { app } from '../../../src/app';
-import { getDb } from '../../../src/db/database';
 import {
   ENVIRONMENT_UNAVAILABLE_REASONS,
   EnvironmentUnavailableError,
@@ -73,8 +72,7 @@ function managerWith(connector: () => Promise<never>): RuntimeConnectionManager 
 
 beforeEach(async () => {
   user = await insertTestUser();
-  chatId = (await insertTestChat(user.id)).id;
-  await getDb().updateTable('chats').set({ workdir: '/tmp' }).where('id', '=', chatId).execute();
+  chatId = (await insertTestChat(user.id, { workdir: '/tmp' })).id;
   // Real detection, so the settings routes that probe Local really do.
   setLibraryLocationDefaultsForTest(null);
   manager = managerWith(refuseLocalConnect);
@@ -93,10 +91,16 @@ afterEach(async () => {
 interface LocalReachingRoute {
   readonly method: 'GET' | 'POST' | 'PUT';
   readonly path: (chatId: string) => string;
-  readonly body?: unknown;
+  readonly body?: object | ((chatId: string) => object);
 }
 
 const get = (path: string): LocalReachingRoute => ({ method: 'GET', path: () => path });
+
+const chatPost = (path: string, body: object = {}): LocalReachingRoute => ({
+  method: 'POST',
+  path: () => path,
+  body: (id: string) => ({ chatId: id, ...body }),
+});
 
 /** Every route found to reach an environment; the guard test covers the rest. */
 const LOCAL_REACHING_ROUTES: readonly LocalReachingRoute[] = [
@@ -110,21 +114,29 @@ const LOCAL_REACHING_ROUTES: readonly LocalReachingRoute[] = [
   get('/api/environments/version-managers/nvm'),
   get('/api/environments/agents'),
   get('/api/environments/agents/claude'),
-  get('/api/settings/agents'),
-  get('/api/settings/agents/default'),
   get('/api/skills'),
   { method: 'PUT', path: () => '/api/settings/app', body: {} },
   get('/api/workspace/fs/'),
   { method: 'POST', path: () => '/api/workspace/fs/validate', body: { path: '/tmp' } },
   { method: 'GET', path: (id) => `/api/chats/${id}/capabilities` },
+  { method: 'GET', path: (id) => `/api/git/state?chatId=${id}` },
+  { method: 'GET', path: (id) => `/api/git/branches?chatId=${id}` },
+  chatPost('/api/git/init'),
+  chatPost('/api/git/stage', { all: true }),
+  chatPost('/api/git/commit-message'),
+  chatPost('/api/git/fetch'),
+  get('/api/github/inbox'),
+  { method: 'GET', path: (id) => `/api/github/context?chatId=${id}` },
+  { method: 'GET', path: (id) => `/api/github/prs?chatId=${id}` },
 ];
 
 function request(route: LocalReachingRoute): Request {
+  const body = typeof route.body === 'function' ? route.body(chatId) : route.body;
   return new Request(`http://localhost${route.path(chatId)}`, {
     method: route.method,
-    ...(route.body === undefined
+    ...(body === undefined
       ? {}
-      : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(route.body) }),
+      : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   });
 }
 
@@ -179,6 +191,49 @@ describe('routes that reach an unavailable Local environment', () => {
       retryAfter > 0 && retryAfter <= MAX_RETRY_AFTER_SECONDS,
       `(runtimes retry): expected Retry-After in 1..${MAX_RETRY_AFTER_SECONDS} seconds | received: ${retried.headers.get('retry-after')}`
     ).toBe(true);
+  });
+});
+
+describe('agent settings with Local unavailable', () => {
+  it.each(['/api/settings/agents', '/api/settings/agents/default'])(
+    'GET %s answers, because an agent holds nothing the machine decides',
+    async (path) => {
+      const response = await app.handle(new Request(`http://localhost${path}`));
+
+      expect(
+        response.status,
+        `(GET ${path}): expected status 200 | received: ${response.status} ${await response.text()}`
+      ).toBe(200);
+    }
+  );
+});
+
+describe('the sidebar git batch with Local unavailable', () => {
+  it('answers without the chat and logs no batch failure', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const response = await app.handle(
+        new Request('http://localhost/api/git/state/batch', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ chatIds: [chatId] }),
+        })
+      );
+      const answer = { status: response.status, body: await response.json() };
+      const batchLines = warn.mock.calls.filter(([line]) => line === '[git] batch summary failed');
+
+      expect(answer, '(git batch): expected 200 with no summary for the chat').toEqual({
+        status: 200,
+        body: { states: {} },
+      });
+      // The connection manager already logged the attempt; this read recurs on every refetch.
+      expect(
+        batchLines.length,
+        `(git batch): expected no batch failure line | received: ${batchLines.length}`
+      ).toBe(0);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

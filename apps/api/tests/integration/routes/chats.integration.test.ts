@@ -1,7 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
-import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Chat } from '@mangostudio/shared/chat';
@@ -16,16 +14,20 @@ import {
 import { startStaleTurnReconcileSweep } from '../../../src/server/stale-turn-reconcile-sweep';
 import { buildPersistedContextSnapshot } from '../../../src/services/providers/core/context-policy';
 import {
-  getProvider,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import type { AIProvider } from '../../../src/services/providers/types';
-import { insertTestChat, insertTestUser, type UserFixture } from '../../support/factories';
+  insertTestChat,
+  insertTestConnector,
+  insertTestExternalChat,
+  insertTestMessage,
+  insertTestUser,
+  type UserFixture,
+} from '../../support/factories';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useProviderOverride } from '../../support/providers/fake-agent-provider';
+import { refuseAgentTurn } from '../../support/providers/refuse-agent-turn';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 let TEST_USER!: UserFixture;
 
@@ -34,65 +36,27 @@ beforeAll(async () => {
 });
 
 let restoreAuth: (() => void) | null = null;
-let previousOpenAICompatibleProvider: AIProvider | null = null;
-const tempDirs: string[] = [];
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
-  if (previousOpenAICompatibleProvider) {
-    registerProvider(previousOpenAICompatibleProvider);
-  }
-  previousOpenAICompatibleProvider = null;
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'chats', path: path }))
-  );
 });
 
-async function createTempDir(): Promise<string> {
-  const path = await realpath(await mkdtemp(join(tmpdir(), 'mango-chat-workdir-')));
-  tempDirs.push(path);
-  return path;
-}
+const makeFixtureDir = useFixtureDirs('chats');
+const installProvider = useProviderOverride();
 
 function registerSummaryProvider(summaryText: string) {
-  try {
-    previousOpenAICompatibleProvider = getProvider('openai-compatible');
-  } catch {
-    previousOpenAICompatibleProvider = null;
-  }
-
-  registerProvider({
+  installProvider({
     providerType: 'openai-compatible',
     generateText: () => Promise.resolve({ text: summaryText }),
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   });
 }
 
 async function insertSummaryConnector(modelId: string) {
-  await getDb()
-    .insertInto('secret_metadata')
-    .values({
-      // Several tests insert a connector for the same model and the table is
-      // not cleared between them, so a timestamp suffix can repeat.
-      id: `summary-connector-${modelId}-${randomUUID()}`,
-      name: `Summary ${modelId}`,
-      provider: 'openai-compatible',
-      configured: 1,
-      source: 'config-file',
-      maskedSuffix: 'test',
-      updatedAt: Date.now(),
-      lastValidatedAt: Date.now(),
-      lastValidationError: null,
-      enabledModels: JSON.stringify([modelId]),
-      userId: TEST_USER.id,
-      baseUrl: null,
-      organizationId: null,
-      projectId: null,
-    })
-    .execute();
+  await insertTestConnector(TEST_USER.id, { enabledModels: [modelId] });
 }
 
 describe('GET /chats', () => {
@@ -134,8 +98,6 @@ describe('GET /chats', () => {
   });
 
   it('returns persisted context info without provider internals', async () => {
-    const db = getDb();
-    const chatId = `context-list-${Date.now()}`;
     const lastContextState = JSON.stringify(
       buildPersistedContextSnapshot(
         {
@@ -148,18 +110,7 @@ describe('GET /chats', () => {
       )
     );
 
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Context Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-        lastContextState,
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id, { lastContextState });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -340,18 +291,7 @@ describe('DELETE /chats/:id', () => {
 
   it('deletes an owned chat and returns success', async () => {
     const db = getDb();
-    const chatId = `delete-target-${Date.now()}`;
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'To Be Deleted',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -401,18 +341,7 @@ describe('PUT /chats/:id', () => {
 
   it('updates a chat title and returns success', async () => {
     const db = getDb();
-    const chatId = `update-target-${Date.now()}`;
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Original Title',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id, { title: 'Original Title' });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -439,18 +368,7 @@ describe('PUT /chats/:id', () => {
 
   it('switches a chat without turns to an external runner', async () => {
     const db = getDb();
-    const chatId = `external-runner-${Date.now()}`;
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'External Runner Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -475,24 +393,7 @@ describe('PUT /chats/:id', () => {
 
   it('persists the runner permission pair', async () => {
     const db = getDb();
-    const chatId = `runner-permissions-${Date.now()}`;
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Permissions Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        runnerKind: 'external',
-        // Null, not the column default: `runnerColumns` clears the companion
-        // column the kind does not use, so a fixture that kept 'default' would
-        // be a row shape the hub never writes.
-        runnerAgentId: null,
-        runnerTargetId: 'codex',
-        userId: TEST_USER.id,
-      })
-      .execute();
+    const { id: chatId } = await insertTestExternalChat(TEST_USER.id);
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -524,21 +425,7 @@ describe('PUT /chats/:id', () => {
    */
   it('persists and reads back the external model and effort', async () => {
     const db = getDb();
-    const chatId = `model-target-${Date.now()}`;
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Model Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        runnerKind: 'external',
-        runnerAgentId: null,
-        runnerTargetId: 'claude',
-        userId: TEST_USER.id,
-      })
-      .execute();
+    const { id: chatId } = await insertTestExternalChat(TEST_USER.id, { runnerTargetId: 'claude' });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -577,19 +464,7 @@ describe('PUT /chats/:id', () => {
    * shape the client would render as a choice nobody made.
    */
   it('reads a chat that chose no model as having chosen none', async () => {
-    const db = getDb();
-    const chatId = `model-unset-${Date.now()}`;
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Unset Model Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -603,20 +478,9 @@ describe('PUT /chats/:id', () => {
 
   it('sets and clears a validated working directory', async () => {
     const db = getDb();
-    const chatId = `workdir-target-${Date.now()}`;
-    const workdir = await createTempDir();
+    const workdir = await realpath(makeFixtureDir());
     await mkdir(join(workdir, 'project'));
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Workdir Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -643,22 +507,10 @@ describe('PUT /chats/:id', () => {
   });
 
   it('rejects a workdir that is missing or not a directory', async () => {
-    const db = getDb();
-    const chatId = `invalid-workdir-${Date.now()}`;
-    const root = await createTempDir();
+    const root = await realpath(makeFixtureDir());
     const file = join(root, 'file.txt');
     await writeFile(file, 'file');
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Invalid Workdir Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -698,12 +550,10 @@ describe('PUT /chats/:id', () => {
         updatedAt: suffix,
       })
       .execute();
-    const chat = await insertTestChat(TEST_USER.id, { title: 'Environment Target' });
-    await db
-      .updateTable('chats')
-      .set({ workdir: '/local-only/path' })
-      .where('id', '=', chat.id)
-      .execute();
+    const chat = await insertTestChat(TEST_USER.id, {
+      title: 'Environment Target',
+      workdir: '/local-only/path',
+    });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -840,47 +690,17 @@ describe('POST /chats/:id/compact', () => {
     await insertSummaryConnector('summary-model');
 
     const db = getDb();
-    const chatId = `compact-${Date.now()}`;
-    // Compact writes Date.now(); keep fixtures older so the summary sorts last.
     const base = Date.now() - 10_000;
-
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Compact Me',
-        createdAt: base,
-        updatedAt: base,
-        model: null,
-        textModel: 'summary-model',
-        userId: TEST_USER.id,
-        lastProviderState: 'stale-cursor',
-      })
-      .execute();
-
-    await db
-      .insertInto('messages')
-      .values([
-        {
-          id: `compact-user-${chatId}`,
-          chatId,
-          role: 'user',
-          text: 'Summarize this discussion',
-          timestamp: base + 1,
-          isGenerating: 0,
-          interactionMode: 'chat',
-        },
-        {
-          id: `compact-ai-${chatId}`,
-          chatId,
-          role: 'ai',
-          text: 'Here is the long answer',
-          timestamp: base + 2,
-          isGenerating: 0,
-          interactionMode: 'chat',
-        },
-      ])
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id, {
+      textModel: 'summary-model',
+      lastProviderState: 'stale-cursor',
+    });
+    await insertTestMessage(chatId, { text: 'Summarize this discussion', timestamp: base + 1 });
+    await insertTestMessage(chatId, {
+      role: 'ai',
+      text: 'Here is the long answer',
+      timestamp: base + 2,
+    });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -926,56 +746,53 @@ describe('POST /chats/:id/compact', () => {
   });
 });
 
+describe('POST /chats/:id/compact during a turn', () => {
+  it('answers 409 CONFLICT while the chat has a generating message', async () => {
+    registerSummaryProvider('Unused summary');
+    await insertSummaryConnector('summary-model');
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
+    await insertTestMessage(chatId, { role: 'ai', text: 'partial', isGenerating: true });
+
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      new Request(`http://localhost/chats/${chatId}/compact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'summary-model' }),
+      })
+    );
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'CONFLICT' });
+  });
+});
+
 describe('POST /chats/:id/summarize-to-new-chat', () => {
   it('creates a new chat seeded with a summary and keeps the source chat intact', async () => {
     registerSummaryProvider('Handoff summary');
     await insertSummaryConnector('summary-model-2');
 
     const db = getDb();
-    const sourceChatId = `handoff-${Date.now()}`;
     const base = Date.now();
-
-    await db
-      .insertInto('chats')
-      .values({
-        id: sourceChatId,
-        title: 'Source Chat',
-        createdAt: base,
-        updatedAt: base,
-        model: null,
-        textModel: 'summary-model-2',
-        imageModel: 'image-model',
-        runnerKind: 'mangostudio',
-        runnerAgentId: 'user:reviewer',
-        workdir: '/workspace/source-project',
-        restrictToolsToWorkdir: 1,
-        userId: TEST_USER.id,
-      })
-      .execute();
-
-    await db
-      .insertInto('messages')
-      .values([
-        {
-          id: `handoff-user-${sourceChatId}`,
-          chatId: sourceChatId,
-          role: 'user',
-          text: 'Move this chat forward',
-          timestamp: base + 1,
-          isGenerating: 0,
-          interactionMode: 'chat',
-        },
-        {
-          id: `handoff-ai-${sourceChatId}`,
-          chatId: sourceChatId,
-          role: 'ai',
-          text: 'Previous answer',
-          timestamp: base + 2,
-          isGenerating: 0,
-          interactionMode: 'chat',
-        },
-      ])
-      .execute();
+    const { id: sourceChatId } = await insertTestChat(TEST_USER.id, {
+      title: 'Source Chat',
+      textModel: 'summary-model-2',
+      imageModel: 'image-model',
+      runnerAgentId: 'user:reviewer',
+      workdir: '/workspace/source-project',
+      restrictToolsToWorkdir: 1,
+    });
+    await insertTestMessage(sourceChatId, {
+      text: 'Move this chat forward',
+      timestamp: base + 1,
+    });
+    await insertTestMessage(sourceChatId, {
+      role: 'ai',
+      text: 'Previous answer',
+      timestamp: base + 2,
+    });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -1059,44 +876,10 @@ describe('GET /chats/:id/messages', () => {
   });
 
   it('returns messages array and nextCursor for an owned chat', async () => {
-    const db = getDb();
-    const chatId = `messages-target-${Date.now()}`;
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Messages Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
-
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
     const now = Date.now();
-    await db
-      .insertInto('messages')
-      .values([
-        {
-          id: `msg-a-${chatId}`,
-          chatId,
-          role: 'user',
-          text: 'Hello',
-          timestamp: now,
-          isGenerating: 0,
-          interactionMode: 'chat',
-        },
-        {
-          id: `msg-b-${chatId}`,
-          chatId,
-          role: 'ai',
-          text: 'World',
-          timestamp: now + 1,
-          isGenerating: 0,
-          interactionMode: 'chat',
-        },
-      ])
-      .execute();
+    await insertTestMessage(chatId, { text: 'Hello', timestamp: now });
+    await insertTestMessage(chatId, { role: 'ai', text: 'World', timestamp: now + 1 });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -1115,7 +898,6 @@ describe('GET /chats/:id/messages', () => {
   it('does not reconcile stale turns while reading messages', async () => {
     const db = getDb();
     const now = Date.now();
-    const chatId = `messages-stale-turn-${now}`;
     const messageId = `stale-turn-${now}`;
     const checkpoint = createTurnCheckpointPart({
       turnId: messageId,
@@ -1124,30 +906,15 @@ describe('GET /chats/:id/messages', () => {
       modelName: 'gpt-test',
       agentId: 'default',
     });
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Stale Turn Chat',
-        createdAt: now,
-        updatedAt: now,
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
-    await db
-      .insertInto('messages')
-      .values({
-        id: messageId,
-        chatId,
-        role: 'ai',
-        text: 'durable partial response',
-        timestamp: now,
-        isGenerating: 1,
-        interactionMode: 'chat',
-        parts: JSON.stringify([checkpoint]),
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
+    await insertTestMessage(chatId, {
+      id: messageId,
+      role: 'ai',
+      text: 'durable partial response',
+      timestamp: now,
+      isGenerating: true,
+      parts: JSON.stringify([checkpoint]),
+    });
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
 
@@ -1184,8 +951,6 @@ describe('GET /chats/:id/messages', () => {
   });
 
   it('returns persisted context info on the first messages page', async () => {
-    const db = getDb();
-    const chatId = `messages-context-${Date.now()}`;
     const lastContextState = JSON.stringify(
       buildPersistedContextSnapshot(
         {
@@ -1198,31 +963,8 @@ describe('GET /chats/:id/messages', () => {
       )
     );
 
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Messages Context Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-        lastContextState,
-      })
-      .execute();
-
-    await db
-      .insertInto('messages')
-      .values({
-        id: `msg-context-${chatId}`,
-        chatId,
-        role: 'ai',
-        text: 'Context response',
-        timestamp: Date.now(),
-        isGenerating: 0,
-        interactionMode: 'chat',
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id, { lastContextState });
+    await insertTestMessage(chatId, { role: 'ai', text: 'Context response' });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
     restoreAuth = restore;
@@ -1244,32 +986,8 @@ describe('GET /chats/:id/messages', () => {
   it('returns attachments linked to messages', async () => {
     const db = getDb();
     const now = Date.now();
-    const chatId = `messages-attachments-${now}`;
-    const messageId = `msg-attachments-${now}`;
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Messages Attachments Chat',
-        createdAt: now,
-        updatedAt: now,
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
-
-    await db
-      .insertInto('messages')
-      .values({
-        id: messageId,
-        chatId,
-        role: 'user',
-        text: 'Please inspect the reference.',
-        timestamp: now,
-        isGenerating: 0,
-        interactionMode: 'chat',
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
+    const messageId = await insertTestMessage(chatId, { text: 'Please inspect the reference.' });
 
     await db
       .insertInto('chat_attachments')
@@ -1315,18 +1033,7 @@ describe('GET /chats/:id/messages', () => {
 
   it('returns nextCursor when results exceed the limit', async () => {
     const db = getDb();
-    const chatId = `paginated-${Date.now()}`;
-    await db
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'Paginated Chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-      })
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
 
     const base = Date.now();
     const rows = Array.from({ length: 3 }, (_, i) => ({
@@ -1353,4 +1060,57 @@ describe('GET /chats/:id/messages', () => {
     expect(body.messages.length).toBe(2);
     expect(body.nextCursor).not.toBeNull();
   });
+});
+
+describe('compaction when the provider refuses', () => {
+  const refusals: ReadonlyArray<[string, string, string]> = [
+    [
+      'a full context',
+      '400 Maximum context length is 8192 tokens. However, you requested 9000 tokens.',
+      'Maximum context length is 8192 tokens',
+    ],
+    [
+      'a quota that quotes a key',
+      '429 {"error":{"message":"You exceeded your current quota for sk-revoked-0000."}}',
+      'You exceeded your current quota for [key].',
+    ],
+  ];
+
+  function registerRefusingProvider(error: Error) {
+    installProvider({
+      providerType: 'openai-compatible',
+      generateText: () => Promise.reject(error),
+      listModels: () => Promise.resolve([]),
+      generateAgentTurnStream: refuseAgentTurn,
+      healthcheck: () => Promise.resolve(),
+    });
+  }
+
+  for (const route of ['compact', 'summarize-to-new-chat']) {
+    it.each(refusals)(`POST /:id/${route} answers 502 with the reason for %s`, async (...args) => {
+      const [, vendorText, shown] = args;
+      registerRefusingProvider(new Error(vendorText));
+      await insertSummaryConnector('refused-model');
+      const { id: chatId } = await insertTestChat(TEST_USER.id);
+      await insertTestMessage(chatId, { text: 'Where did we leave off?' });
+      const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
+      restoreAuth = restore;
+
+      const response = await app.handle(
+        new Request(`http://localhost/chats/${chatId}/${route}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'refused-model' }),
+        })
+      );
+      const body = (await response.json()) as { error: string; code: string };
+
+      expect(response.status, `expected 502 | received ${response.status}: ${body.error}`).toBe(
+        502
+      );
+      expect(body.code).toBe('PROVIDER_ERROR');
+      expect(body.error).toContain(shown);
+      expect(body.error).not.toContain('sk-revoked');
+    });
+  }
 });

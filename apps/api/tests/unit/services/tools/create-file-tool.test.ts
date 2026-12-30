@@ -5,55 +5,31 @@ import { join } from 'node:path';
 
 import {
   executeCreateFile,
-  normalizeCreateFileToolSettings,
   register as registerCreateFileTool,
 } from '../../../../src/services/tools/builtin/create-file';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
-import { registerTools } from '../../../../src/services/tools/register-tools';
-import { clearRegistry, executeTool, getTool } from '../../../../src/services/tools/registry';
+import { executeTool, getTool } from '../../../../src/services/tools/registry';
 import type { ToolContext } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 let tempDir: string;
 
+useIsolatedToolRegistry(registerCreateFileTool);
+
 beforeEach(() => {
-  clearRegistry();
-  registerCreateFileTool();
   // A fresh directory per case is what isolates read freshness: the runtime
   // keys it by chat and path and keeps it as long as its process lives.
   tempDir = mkdtempSync(join(tmpdir(), 'create-file-test-'));
 });
 
 afterEach(() => {
-  clearRegistry();
-  registerTools();
   removeFixtureDirSync({ role: 'create-file-tool', path: tempDir });
 });
 
 function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
   return { userId: 'u1', chatId: 'c1', parameters };
 }
-
-describe('normalizeCreateFileToolSettings', () => {
-  it('normalizes current and legacy path lists', () => {
-    expect(normalizeCreateFileToolSettings({})).toEqual({
-      allowedPaths: [],
-      deniedPaths: [],
-    });
-    expect(
-      normalizeCreateFileToolSettings({
-        allowedPaths: [{ path: '/home', enabled: true }],
-        deniedPaths: '/etc\n/root',
-      })
-    ).toEqual({
-      allowedPaths: [{ path: '/home', enabled: true }],
-      deniedPaths: [
-        { path: '/etc', enabled: true },
-        { path: '/root', enabled: true },
-      ],
-    });
-  });
-});
 
 describe('executeCreateFile', () => {
   it('creates a new file and missing parents, returning its digest', async () => {

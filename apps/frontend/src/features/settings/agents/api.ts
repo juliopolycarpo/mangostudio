@@ -1,47 +1,51 @@
 import type {
   AgentMarkdownPreviewBody,
   AgentMarkdownPreviewResponse,
-  AgentProfile,
   AgentProfileUpsertBody,
   CreateAgentProfileBody,
   DeleteAgentProfileResponse,
+  StoredAgentProfile,
 } from '@mangostudio/shared/agents';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { revisionedWriteHeaders, tabWriterHeaders } from '@/lib/realtime/writer-id';
+import { unwrapApi } from '@/lib/utils';
 
-export async function updateAgentProfile(
+/** Replaces an agent. The hub answers 409 when `revision` is no longer the stored one. */
+export function updateAgentProfile(
   agentId: string,
-  body: AgentProfileUpsertBody
-): Promise<AgentProfile> {
-  const { data, error } = await client.api.settings
-    .agents({ agentId })
-    .put(toMutableAgentBody(body));
-  if (error) throw new ApiError(error.value);
-  return data as AgentProfile;
+  body: AgentProfileUpsertBody,
+  revision?: string
+): Promise<StoredAgentProfile> {
+  return unwrapApi(
+    client.api.settings
+      .agents({ agentId })
+      .put(toMutableAgentBody(body), { headers: revisionedWriteHeaders(revision) })
+  );
 }
 
-export async function createAgentProfile(body: CreateAgentProfileBody): Promise<AgentProfile> {
-  const { data, error } = await client.api.settings.agents.post({
-    ...toMutableAgentBody(body),
-    ...(body.slug ? { slug: body.slug } : {}),
-  });
-  if (error) throw new ApiError(error.value);
-  return data as AgentProfile;
+export function createAgentProfile(body: CreateAgentProfileBody): Promise<StoredAgentProfile> {
+  return unwrapApi(
+    client.api.settings.agents.post(
+      {
+        ...toMutableAgentBody(body),
+        ...(body.slug ? { slug: body.slug } : {}),
+      },
+      { headers: tabWriterHeaders() }
+    )
+  );
 }
 
-export async function deleteAgentProfile(agentId: string): Promise<DeleteAgentProfileResponse> {
-  const { data, error } = await client.api.settings.agents({ agentId }).delete();
-  if (error) throw new ApiError(error.value);
-  return data as DeleteAgentProfileResponse;
+export function deleteAgentProfile(agentId: string): Promise<DeleteAgentProfileResponse> {
+  return unwrapApi(
+    client.api.settings.agents({ agentId }).delete(undefined, { headers: tabWriterHeaders() })
+  );
 }
 
-export async function previewAgentMarkdown(
+export function previewAgentMarkdown(
   body: AgentMarkdownPreviewBody
 ): Promise<AgentMarkdownPreviewResponse> {
-  const { data, error } = await client.api.settings.agents.preview.post(body);
-  if (error) throw new ApiError(error.value);
-  return data as AgentMarkdownPreviewResponse;
+  return unwrapApi(client.api.settings.agents.preview.post(body));
 }
 
 function toMutableAgentBody(body: AgentProfileUpsertBody) {

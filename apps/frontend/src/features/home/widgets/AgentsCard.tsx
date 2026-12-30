@@ -17,10 +17,12 @@ import type { CoreMessages, Messages } from '@mangostudio/shared/i18n';
 import { Link } from '@tanstack/react-router';
 
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Callout } from '@/components/ui/Callout';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { StatusDot } from '@/components/ui/StatusDot';
-import { ExternalAccountLimitsChip } from '@/features/external-agents/ExternalAccountLimitsChip';
-import { useExternalAccountLimits } from '@/features/external-agents/use-external-account-limits';
+import { externalUnavailableText } from '@/features/external-agents/external-unavailable-text';
+import { ExternalAccountLimitsChipFor } from '@/features/external-agents/ExternalAccountLimitsChip';
 import { useExternalAgents } from '@/features/external-agents/useExternalAgents';
 import { useI18n } from '@/hooks/use-i18n';
 import { agentIdentityTokens } from '@/lib/agent-identity';
@@ -34,10 +36,10 @@ interface AgentsCardProps {
   /** The chat's runner, when it is an external one — decides whose quota shows. */
   activeTargetId?: ExternalAgentTargetId;
   /**
-   * Sessions per harness over the reporting window, keyed the way
-   * `runnerKey` keys them. Passed in rather than derived here so the card stays
+   * Sessions per harness over the last week, keyed by target id as in
+   * `ChatOverview.weeklySessions`. Passed in rather than derived here so the card stays
    * a view of discovery: a chat-scoped surface has no reason to count sessions,
-   * and the dashboard already holds the list to count them from.
+   * and the dashboard already reads them for its folders.
    */
   sessionCounts?: Readonly<Record<string, number>>;
   className?: string;
@@ -73,8 +75,24 @@ export function AgentsCard({
     >
       {external.isLoading ? <HubSkeletonLines /> : null}
 
+      {/* A failed request also leaves the list empty, and must not read as an
+          answer about the machine. */}
       {!external.isLoading && external.agents.length === 0 ? (
-        <p className="text-xs text-fg-muted">{labels.empty}</p>
+        external.isError ? (
+          <Callout
+            tone="danger"
+            role="alert"
+            action={
+              <Button variant="secondary" size="sm" onClick={external.retry}>
+                {t.common.retry}
+              </Button>
+            }
+          >
+            {labels.discoveryFailed}
+          </Callout>
+        ) : (
+          <p className="text-xs text-fg-muted">{labels.empty}</p>
+        )
       ) : null}
 
       {external.agents.length > 0 ? (
@@ -92,7 +110,7 @@ export function AgentsCard({
       {/* Only rendered for a vendor that reports account usage at all, and the
           chip itself stays quiet until the numbers say something. */}
       {activeDescriptor?.capabilities.accountUsage ? (
-        <AgentQuotaLine descriptor={activeDescriptor} />
+        <ExternalAccountLimitsChipFor descriptor={activeDescriptor} />
       ) : null}
     </SectionCard>
   );
@@ -138,10 +156,13 @@ function AgentRow({
       <StatusDot tone="neutral" className={agentIdentityTokens(descriptor.targetId).dotClass} />
       {/* The harness name never truncates and the version always may: a vendor
           can report anything here (Claude answers `2.1.241 (Claude Code)`) and
-          the row was cutting "Claude Code" down to "Claude C…" to keep it. */}
+          the row was cutting "Claude Code" down to "Claude C…" to keep it. It
+          gives way before the state does, whose badge would leave the card. */}
       <span className="shrink-0 text-fg">{name}</span>
       {version ? (
-        <span className="min-w-0 truncate font-mono text-micro text-fg-muted">{version}</span>
+        <span className="min-w-0 shrink-999 truncate font-mono text-micro text-fg-muted">
+          {version}
+        </span>
       ) : null}
       {/* Allowed to shrink, with the usage figure giving way before the badge
           does: a long state word in Portuguese must not push the row past the
@@ -184,7 +205,9 @@ function displayVersion(version: string, name: string): string {
  */
 function availabilityNote(descriptor: ExternalAgentDescriptor, t: CoreMessages): string {
   const labels = t.externalAgents;
-  if (descriptor.unavailableReason) return labels.unavailable[descriptor.unavailableReason];
+  if (descriptor.unavailableReason) {
+    return externalUnavailableText(descriptor.unavailableReason, t, descriptor.requiredVersion);
+  }
   if (!descriptor.installed) return labels.unavailable['not-installed'];
   if (descriptor.authState === 'signed-out') return labels.unavailable['signed-out'];
   if (descriptor.discoveryState === 'undetermined') return labels.selector.discoveryUndetermined;
@@ -233,14 +256,4 @@ function availabilityStatus(
     return { variant: 'warning', word: labels.unconfirmed };
   }
   return { variant: 'success', word: labels.ready };
-}
-
-/**
- * Split out so the quota query is only mounted for a descriptor that has one:
- * `useExternalAccountLimits(null)` is inert, but a hook that runs on every
- * card render for every agent would still hold four cache entries.
- */
-function AgentQuotaLine({ descriptor }: { descriptor: ExternalAgentDescriptor }) {
-  const { limits, refreshing, refresh } = useExternalAccountLimits(descriptor);
-  return <ExternalAccountLimitsChip limits={limits} refreshing={refreshing} onRefresh={refresh} />;
 }

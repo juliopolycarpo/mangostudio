@@ -6,6 +6,7 @@ import { MarkdownContent } from '@/components/MarkdownContent';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useI18n } from '@/hooks/use-i18n';
+import { hubFileUrl } from '@/lib/api-base-url';
 import { formatClockTime } from '@/lib/i18n-format';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
@@ -29,7 +30,7 @@ function isImageAttachment(attachment: MessageAttachment): boolean {
 function AttachmentChip({ attachment }: { attachment: MessageAttachment }) {
   return (
     <a
-      href={attachment.url}
+      href={hubFileUrl(attachment.url)}
       target="_blank"
       rel="noreferrer"
       className="flex h-7 items-center gap-1.5 rounded-sm border border-stroke px-2 text-xs text-fg-muted transition-colors hover:bg-fill-hover hover:text-fg"
@@ -50,14 +51,14 @@ function AttachmentThumbnail({ attachment }: { attachment: MessageAttachment }) 
   if (failed) return <AttachmentChip attachment={attachment} />;
   return (
     <a
-      href={attachment.url}
+      href={hubFileUrl(attachment.url)}
       target="_blank"
       rel="noreferrer"
       title={attachment.originalName}
       className="block size-14 shrink-0 overflow-hidden rounded-xs border border-stroke bg-canvas"
     >
       <img
-        src={attachment.url}
+        src={hubFileUrl(attachment.url)}
         alt={attachment.originalName}
         className="size-full object-cover"
         loading="lazy"

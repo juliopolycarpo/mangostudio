@@ -17,6 +17,7 @@ import {
 } from '@/features/chat/lib/composer-draft-store';
 import { githubMessages } from '@/features/github/github-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { writeClipboardText } from '@/lib/clipboard';
 
 export interface GithubReferenceTarget {
   readonly url: string;
@@ -48,8 +49,7 @@ export function useGithubQuickActions(chatId: string): GithubQuickActions {
       // Clipboard writes reject on an unfocused document and in browsers that
       // withhold the permission. A silent failure would look like a dead
       // button, so the toast reports either way.
-      void navigator.clipboard
-        .writeText(text)
+      void writeClipboardText(text)
         .then(() => toast(t.github.actions.copied, 'success'))
         .catch(() => toast(t.github.errors.action, 'error'));
     },

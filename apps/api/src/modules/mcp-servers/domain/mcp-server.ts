@@ -5,7 +5,7 @@ export class McpServerError extends Error {
   constructor(
     message: string,
     // Literals, not `number`, so `status(error.status, ...)` types into Eden's error channel.
-    readonly status: 404 | 409 | 422 | 502,
+    readonly status: 404 | 409 | 422 | 502 | 503,
     readonly code: string
   ) {
     super(message);

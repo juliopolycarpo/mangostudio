@@ -5,15 +5,14 @@
 
 import type { RuntimePatchOperation } from '@mangostudio/shared/runtime-contract';
 
-import { getRuntimeClient } from '../../runtime-client';
 import { getRequiredTextArg, ToolArgumentError } from '../arg-parsing';
 import { snapshotCaptureParams, withMutationPersistence } from '../file-mutation-snapshot';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
-  normalizePathValidationSettings,
+  fileToolPolicy,
+  openFsCall,
   pathPolicyParameterDescriptors,
-  type PathValidationSettings,
   resolveAndValidatePath,
   type ResolvePathOptions,
   runtimePathPolicy,
@@ -37,8 +36,6 @@ export interface ApplyPatchToolResult {
   readonly files: readonly ApplyPatchFileResult[];
   readonly summary: string;
 }
-
-export type ApplyPatchToolSettings = PathValidationSettings;
 
 const definition = {
   name: APPLY_PATCH_TOOL_NAME,
@@ -68,36 +65,23 @@ const definition = {
   },
 };
 
-export function normalizeApplyPatchToolSettings(
-  parameters: Record<string, unknown>
-): ApplyPatchToolSettings {
-  return normalizePathValidationSettings(parameters);
-}
-
 export async function executeApplyPatch(
   args: ApplyPatchToolArgs,
   context: ToolContext
 ): Promise<ApplyPatchToolResult> {
   const parsed = parseV4aPatch(args.patch);
-  const settings = normalizeApplyPatchToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const validationOptions = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
+  const { fs, options: validationOptions, callOptions } = await openFsCall(context);
   const operations = resolveOperations(parsed.operations, validationOptions);
   const snapshotParams = await snapshotCaptureParams(context);
   const { result } = await withMutationPersistence(context, lockedPaths(operations), () =>
-    runtime.fs.applyPatch(
+    fs.applyPatch(
       {
         chatId: context.chatId,
         operations,
         ...snapshotParams,
         ...runtimePathPolicy(validationOptions),
       },
-      context.signal ? { signal: context.signal } : undefined
+      callOptions
     )
   );
   return result;
@@ -206,8 +190,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'confirmation_required',
-      requiredCapabilities: ['fsWrite'],
+      ...fileToolPolicy('write'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],

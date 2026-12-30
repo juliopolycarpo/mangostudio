@@ -26,6 +26,7 @@ import type {
   GithubUnavailableState,
 } from '@mangostudio/shared/github';
 
+import { createDiagnosticLogger } from '../../../lib/logger';
 import { summarizeCheckBuckets } from '../domain/check-rollup';
 import {
   GhCheckRunListSchema,
@@ -52,22 +53,30 @@ import {
   resolveGhHomeCwd,
 } from '../infrastructure/gh-cli';
 import { type GithubCache, githubCache } from './github-cache';
-import {
-  createGithubRepoResolver,
-  type ResolveGithubRepo,
-  splitNameWithOwner,
-} from './github-repo-resolver';
+import { createGithubRepoResolver, splitNameWithOwner } from './github-repo-resolver';
+import { type ReadPullRequestHead, readPullRequestHead } from './pull-request-head';
+
+const logger = createDiagnosticLogger('github-read');
+
+/** The entry every repository-scoped read of one checkout shares. */
+const REPO_VARIANT = 'repo';
 
 /** The subject a cross-repo answer is filed under, where a workdir would go. */
 const INBOX_SUBJECT = 'inbox';
 
 const EMPTY_CHECK_SUMMARY = { passed: 0, failed: 0, pending: 0, total: 0 } as const;
 
-/** Everything a repository-scoped read needs to reach the right machine. */
+/**
+ * Everything a repository-scoped read needs to reach the right machine.
+ *
+ * No abort signal, here or on the inbox request: the cache hands one in-flight
+ * load to every concurrent reader, so a load tied to the first client's request
+ * would fail for all of them when that client disconnects. An abandoned load
+ * runs to completion under the runtime's own timeout and fills the cache.
+ */
 export interface GithubRepoRequest {
   readonly workdir: string;
   readonly selection: GhRuntimeSelection;
-  readonly signal?: AbortSignal;
   /** Bypasses the read-through cache for this call; see `GithubCacheReadOptions`. */
   readonly refresh?: boolean;
 }
@@ -89,7 +98,6 @@ export interface GithubPrRefRequest extends GithubRepoRequest {
 export interface GithubInboxRequest {
   readonly selection: GhRuntimeSelection;
   readonly limit: number;
-  readonly signal?: AbortSignal;
   /** Bypasses the read-through cache for this call; see `GithubCacheReadOptions`. */
   readonly refresh?: boolean;
 }
@@ -105,11 +113,12 @@ export interface GithubReadService {
 
 export interface GithubReadServiceOptions {
   readonly client?: GithubCli;
-  readonly resolveRepo?: ResolveGithubRepo;
   readonly cache?: GithubCache;
   readonly now?: () => number;
   /** Where an environment-wide `gh` call runs; the inbox has no repository. */
   readonly homeCwd?: (selection: GhRuntimeSelection) => Promise<string>;
+  /** Injected so a test can name the checked-out branch without a checkout. */
+  readonly readHead?: ReadPullRequestHead;
 }
 
 /** An `ok` response gains `canMutate`; every unavailable state passes through unchanged. */
@@ -124,14 +133,16 @@ type WithMutateFlag<R> = R extends { state: 'ok' } ? R & { canMutate: boolean } 
  */
 export function createGithubReadService(options: GithubReadServiceOptions = {}): GithubReadService {
   const client = options.client ?? ghCli;
-  const resolveRepo = options.resolveRepo ?? createGithubRepoResolver(client);
   const cache = options.cache ?? githubCache;
   const now = options.now ?? Date.now;
   const homeCwd = options.homeCwd ?? resolveGhHomeCwd;
+  const readHead = options.readHead ?? readPullRequestHead;
 
   /**
    * Ladder, cache and `cachedAt` for every repository-scoped read, so each one
-   * below only says which command it runs.
+   * below only says which command it runs. The repository has its own entry,
+   * so a second kind of read on the same checkout does not spawn `gh repo view`
+   * again; a refresh bypasses it along with the read itself.
    */
   function readRepoScoped<T extends object>(
     request: GithubRepoRequest,
@@ -139,11 +150,14 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
     load: (repo: GithubRepo) => Promise<T>
   ): Promise<GithubUnavailableState | ({ state: 'ok'; cachedAt: number; repo: GithubRepo } & T)> {
     const scope = { ...request.selection, subject: request.workdir };
+    const resolveRepo = createGithubRepoResolver(client, (loadRepo) =>
+      cache.read(scope, REPO_VARIANT, loadRepo, { bypass: request.refresh })
+    );
     return cache.read(
       scope,
       variant,
       async () => {
-        const resolution = await resolveRepo(request.workdir, request.selection, request.signal);
+        const resolution = await resolveRepo(request.workdir, request.selection);
         if (resolution.state !== 'ok') return resolution;
         const payload = await load(resolution.repo);
         return { state: 'ok' as const, cachedAt: now(), repo: resolution.repo, ...payload };
@@ -172,10 +186,30 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
     } as WithMutateFlag<R>;
   }
 
+  /**
+   * The checked-out branch when no pull request can be opened from it. Not cached: a branch
+   * switch must not wait out the cache. A failed read leaves the list as it is, because the
+   * write service asks again before it pushes.
+   */
+  async function readCheckedOutBaseBranch(
+    { workdir, selection }: GithubRepoRequest,
+    repo: GithubRepo
+  ): Promise<string | undefined> {
+    try {
+      const head = await readHead({ workdir, selection });
+      return head?.baseConflict(repo) === 'head-is-base' ? head.branch : undefined;
+    } catch (error) {
+      logger.warn('pull_request_head_unreadable', {
+        environmentId: selection.environmentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+  }
+
   const target = (request: GithubRepoRequest) => ({
     cwd: request.workdir,
     selection: request.selection,
-    ...(request.signal ? { signal: request.signal } : {}),
   });
 
   /**
@@ -203,7 +237,6 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
           {
             cwd: await homeCwd(request.selection),
             selection: request.selection,
-            ...(request.signal ? { signal: request.signal } : {}),
           }
         );
         return {
@@ -217,8 +250,8 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
   }
 
   return {
-    listPullRequests: async (request) =>
-      await withMutateFlag(
+    listPullRequests: async (request) => {
+      const listed = await withMutateFlag(
         request,
         await readRepoScoped(request, `prs:${request.filter}:${request.limit}`, async () => {
           const result = await client.run(
@@ -230,7 +263,11 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
             prs: readGhOutput('pr.list', result.stdout, GhPrSummaryListSchema, toPrSummaries),
           };
         })
-      ),
+      );
+      if (listed.state !== 'ok') return listed;
+      const checkedOutBaseBranch = await readCheckedOutBaseBranch(request, listed.repo);
+      return checkedOutBaseBranch ? { ...listed, checkedOutBaseBranch } : listed;
+    },
 
     listIssues: (request) =>
       readRepoScoped(request, `issues:${request.filter}:${request.limit}`, async () => {

@@ -16,13 +16,16 @@ import {
 } from '@mangostudio/shared/machine/service';
 import { parseRuntimeEnvFile } from '@mangostudio/shared/runtime-env';
 
+import { BACKGROUND_HUB_ENV_KEYS } from '../../../cli/detach';
 import {
   getConfig,
   getConfigEnvFilePath,
   getVersion,
+  isContainerRuntime,
   type MangoConfig,
   RUNTIME_CONFIG_ENV_KEYS,
 } from '../../../lib/config';
+import { HUB_LOG_FILE_ENV, HUB_SERVICE_UNIT_ENV } from '../../../lib/hub-launch-env';
 import { getLogsDir, getRunDir } from '../../../lib/mango-paths';
 import { isStandaloneExecutable } from '../../../lib/runtime-paths';
 import { readTomlDocument } from '../../../lib/toml';
@@ -37,7 +40,7 @@ import {
   type HubExecutableProbe,
   resolveHubExecutable,
 } from '../domain/hub-executable';
-import { HUB_SERVICE_IDENTITY, HUB_SERVICE_UNIT_ENV } from '../domain/hub-service-identity';
+import { HUB_SERVICE_IDENTITY } from '../domain/hub-service-identity';
 
 /**
  * Configuration this hub may hold in its environment that a unit must still not
@@ -61,36 +64,7 @@ const SERVICE_ENV_ALLOWLIST: readonly string[] = [
   // install a unit that starts on defaults, and watch their chats disappear
   // behind a fresh database.
   ...RUNTIME_CONFIG_ENV_KEYS.filter((key) => !SERVICE_ENV_SECRETS.has(key)),
-  // Read straight from `process.env` rather than through `ENV_KEY_MAP`, and
-  // carried for the same reason `DETACH_ENV_ALLOWLIST` carries them: a unit
-  // that dropped them would report version `dev` next to a checkout that
-  // reports otherwise (a doctor build-identity failure), and would turn
-  // diagnostic logging off the moment the hub handed over.
-  'VERSION',
-  'MANGOSTUDIO_DIAGNOSTIC_LOGS',
-  // getRuntimeBinaryOverride (config.ts) reads this directly from
-  // process.env on every stdio launch, exactly as DETACH_ENV_ALLOWLIST's own
-  // comment describes for a detached child — an operator who exports it
-  // before `service install` means the installed unit to honor it too, not
-  // silently fall back to the sibling binary or Bun the moment the hub hands
-  // over to the service manager.
-  'MANGOSTUDIO_RUNTIME_BINARY',
-  'PATH',
-  'MANGO_HOME',
-  'TZ',
-  'LANG',
-  'LC_ALL',
-  'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'ALL_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
-  'all_proxy',
+  ...BACKGROUND_HUB_ENV_KEYS,
 ];
 
 const PROXY_KEYS = new Set([
@@ -171,7 +145,7 @@ export function buildHubServiceDefinition(input: HubServiceDefinitionInput): Use
   }
   if (input.target?.host !== undefined) env.API_HOST = input.target.host;
   if (input.target?.port !== undefined) env.API_PORT = String(input.target.port);
-  env.MANGO_LOG_FILE = input.logFile;
+  env[HUB_LOG_FILE_ENV] = input.logFile;
   env[HUB_SERVICE_UNIT_ENV] = input.unitName;
 
   return {
@@ -348,7 +322,7 @@ export function currentInstallOriginProbe(
     execPath: base.execPath,
     version: getVersion(),
     standalone: base.standalone,
-    container: getConfig().environments.container,
+    container: isContainerRuntime(),
     home: base.home,
     localAppData: base.localAppData,
     readFile: (path) => {

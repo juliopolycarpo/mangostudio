@@ -3,11 +3,10 @@ import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
+import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProvider } from '../../../services/providers/core/provider-registry';
+import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
 import { generateId } from '../../../utils/id';
 import { resolveProviderRuntimeAttachments } from '../../attachments/application/runtime-attachment-resolver';
 import { assertChatAttachmentIdsAvailable } from '../../attachments/infrastructure/attachment-repository';
@@ -16,14 +15,19 @@ import { getOwnedChatOrThrow } from '../../chats/domain/chat-ownership';
 import type { OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
 import { expandNativeSlashCommand } from '../../library/application/native-command-expansion';
 import { loadHistory } from '../../messages/infrastructure/message-repository';
+import { getProviderSettings } from '../../provider-settings/infrastructure/provider-settings-repository';
 import {
   persistAiResponse,
   persistUserMessage,
   updateChatAfterTurn,
 } from '../infrastructure/conversation-persistence';
 import { persistFailedTextTurn } from './persist-failed-text-turn';
+import { runTrackedReply } from './reply-shutdown';
 import { resolveModel } from './resolve-model';
+import { resolveRunnerAgentProfile } from './resolve-runner-agent';
+import { selectTurnModel } from './select-turn-model';
 import { assertTextTurnHasContent, normalizeTextTurnAttachmentIds } from './text-turn-content';
+import { ProviderReplyError } from './turn-failure';
 
 export class UnsupportedChatRunnerError extends Error {
   constructor(chatId: string) {
@@ -77,7 +81,16 @@ export interface SendTextMessageResult {
   };
 }
 
-export async function sendTextMessage(
+export function sendTextMessage(
+  input: SendTextMessageInput,
+  db: Kysely<Database>
+): Promise<SendTextMessageResult> {
+  return runTrackedReply(input.userId, input.signal, (signal) =>
+    writeTextReply({ ...input, signal }, db)
+  );
+}
+
+async function writeTextReply(
   input: SendTextMessageInput,
   db: Kysely<Database>
 ): Promise<SendTextMessageResult> {
@@ -90,19 +103,28 @@ export async function sendTextMessage(
     db
   );
 
+  // This route runs no agent of its own, but the chat's agent still says which
+  // model it uses, as on the streaming route.
+  const { profile } = await resolveRunnerAgentProfile({
+    db,
+    userId: input.userId,
+    runner: chat.runner,
+  });
   const { modelId, capabilities, providerType } = await resolveModel({
-    requestedModel: input.model,
+    requestedModel: await selectTurnModel(
+      { chat, chatId: input.chatId, requestedModel: input.model, agentModel: profile.model },
+      db
+    ),
     userId: input.userId,
     type: 'text',
+    needsCapabilities: attachmentIds.length > 0,
   });
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
+  const provider = getProvider(providerType);
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,
-    purpose: 'text',
   });
+  const providerSettings = await getProviderSettings(db, input.userId, provider.providerType);
 
   const now = Date.now();
   const userMsgId = generateId();
@@ -110,7 +132,7 @@ export async function sendTextMessage(
   // typed, with the expansion beside it so later turns replay what the model saw.
   const effectivePrompt = await expandNativeSlashCommand(db, input.userId, input.prompt);
 
-  const attachments = await persistUserMessage(
+  const { attachments, timestamp: askedAt } = await persistUserMessage(
     {
       id: userMsgId,
       userId: input.userId,
@@ -125,7 +147,7 @@ export async function sendTextMessage(
   );
 
   // The prompt is saved, so a failure from here on must leave a reply the
-  // transcript can show; the original error still reaches the caller.
+  // transcript can show; the error still reaches the caller.
   let startTime: number;
   let result: Awaited<ReturnType<typeof generateTextWithIdleDeadline>>;
   try {
@@ -146,15 +168,18 @@ export async function sendTextMessage(
     // a whole-response deadline, and a client that hangs up cancels the vendor call.
     result = await generateTextWithIdleDeadline(provider, {
       userId: input.userId,
-      environmentId: chat.environmentId,
-      chatId: input.chatId,
       history,
       prompt: effectivePrompt,
       systemPrompt: input.systemPrompt,
       modelName: modelId,
       signal: input.signal,
+      generationConfig: buildGenerationConfig(providerSettings),
       attachments: runtimeAttachments,
       modelCapabilities: capabilities,
+    }).catch((error: unknown) => {
+      // An abort is not the vendor's refusal, and a deadline has its own answer.
+      if (input.signal?.aborted || error instanceof GenerationDeadlineError) throw error;
+      throw new ProviderReplyError(error);
     });
   } catch (error) {
     await persistFailedTextTurn(
@@ -173,15 +198,14 @@ export async function sendTextMessage(
   }
 
   const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
-  const aiTimestamp = Date.now();
   const aiMsgId = generateId();
 
-  await persistAiResponse(
+  const aiTimestamp = await persistAiResponse(
     {
       id: aiMsgId,
       chatId: input.chatId,
       text: result.text,
-      timestamp: aiTimestamp,
+      timestamp: Date.now(),
       generationTime,
       modelName: modelId,
     },
@@ -201,7 +225,7 @@ export async function sendTextMessage(
       chatId: input.chatId,
       role: 'user',
       text: input.prompt,
-      timestamp: now,
+      timestamp: askedAt,
       isGenerating: false,
       interactionMode: 'chat',
       attachments: attachments.length > 0 ? attachments : undefined,

@@ -213,6 +213,7 @@ export const laneRows = (metrics: Metrics | null): LaneRow[] =>
 export interface LaneTally {
   readonly passed: number;
   readonly failed: number;
+  readonly errors: number;
   readonly skipped: number;
   readonly todo: number;
   readonly recovered: number;
@@ -229,12 +230,21 @@ export interface LaneTally {
  * // Usage: tallyLanes(laneRows(head).map((row) => row.cell))
  */
 export const tallyLanes = (cells: readonly (Measurement<LaneResult> | null)[]): LaneTally => {
-  const tally = { passed: 0, failed: 0, skipped: 0, todo: 0, recovered: 0, withValue: 0 };
+  const tally = {
+    passed: 0,
+    failed: 0,
+    errors: 0,
+    skipped: 0,
+    todo: 0,
+    recovered: 0,
+    withValue: 0,
+  };
   for (const cell of cells) {
     const lane = presentValue(cell);
     if (!lane) continue;
     tally.passed += lane.passed;
     tally.failed += lane.failed;
+    tally.errors += lane.errors ?? 0;
     tally.skipped += lane.skipped;
     tally.todo += lane.todo;
     tally.recovered += lane.recovered;

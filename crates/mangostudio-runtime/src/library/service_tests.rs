@@ -1,9 +1,7 @@
 //! The acceptance-named behaviours of the five read methods, exercised
 //! through [`LibraryService`] with an injected path seam, clock and
-//! filesystem — the Rust counterparts of
-//! `apps/runtime/tests/unit/services/library/library-service.test.ts` plus
-//! the cases the Rust host adds (remote isolation, relocated home, bounded
-//! workers, capability truth).
+//! filesystem, including remote isolation, a relocated home, bounded workers
+//! and capability truth.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,10 +17,12 @@ use super::discovery::{LocationSettings, ScanDeps};
 use super::fs::{DirEntries, FileMeta, LibraryFs, NativeLibraryFs, ReadFailure};
 use super::service::{
     LibraryService, PathEnvOnlyParams, PathEnvParams, ReadParams, ReadTreeParams, ScanParams,
+    describe_locations,
 };
 use super::tree::{TreeError, read_library_tree};
 use crate::consent::source::ConsentSource;
-use crate::probing::host::compose_runtime_path_env;
+use crate::probing::host::{RealLocationFsProbe, compose_runtime_path_env};
+use crate::probing::locations::{LOCATION_DEFINITIONS, LocationFsProbe, LocationLayout};
 use crate::runtime_home::RuntimeSlot;
 use crate::test_support::{ScratchDir, scratch_dir};
 
@@ -95,6 +95,7 @@ fn scan_params(settings: &[(&str, &str)], pins: Option<&[(&str, &str)]>) -> Scan
         force: None,
         kinds: None,
         location_path_overrides: None,
+        sharing: None,
         path_env: pins.map(|pins| PathEnvParams {
             env: Some(
                 pins.iter()
@@ -123,6 +124,30 @@ fn skill_dir(root: &Path, slug: &str) -> PathBuf {
         SKILL.replace("alpha", slug).as_bytes(),
     );
     dir
+}
+
+/// The library page scans without asking, so a slow location the user switched
+/// off cannot hold it up.
+#[tokio::test]
+async fn only_a_scan_that_asks_reports_which_copies_share_a_file() {
+    let home = scratch_dir("library-scan-sharing");
+    let harness = harness(&home, &[], Arc::new(NativeLibraryFs));
+    for (asked, reported) in [(None, false), (Some(false), false), (Some(true), true)] {
+        let mut params = scan_params(&[], None);
+        params.sharing = asked;
+        let answer = harness
+            .service
+            .scan_and_sharing(params, CancellationToken::new())
+            .await
+            .unwrap();
+        let wire = serde_json::to_value(&answer).unwrap();
+        assert_eq!(
+            wire.get("sharing").is_some(),
+            reported,
+            "expected sharing: {asked:?} to report it only when asked | received {wire}"
+        );
+        assert!(wire["entries"].is_array(), "received {wire}");
+    }
 }
 
 #[tokio::test]
@@ -290,6 +315,116 @@ async fn scan_memo_invalidates_on_ttl_and_force() {
         hash(&expired),
         "force must bypass the memo inside the TTL"
     );
+}
+
+/// A folder on a lost network drive: a call that touches it does not come back
+/// while the test runs.
+fn hang_in(folder: &str, path: &str) {
+    if path.contains(folder) {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+
+struct HangingFs {
+    folder: &'static str,
+}
+
+impl LibraryFs for HangingFs {
+    fn read_dir<'a>(&'a self, path: &Path) -> std::io::Result<DirEntries<'a>> {
+        hang_in(self.folder, &path.to_string_lossy());
+        NativeLibraryFs.read_dir(path)
+    }
+    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        NativeLibraryFs.real_path(path)
+    }
+    fn has_entry(&self, path: &Path) -> std::io::Result<bool> {
+        NativeLibraryFs.has_entry(path)
+    }
+    fn stat(&self, path: &Path) -> std::io::Result<FileMeta> {
+        NativeLibraryFs.stat(path)
+    }
+    fn read_file(
+        &self,
+        root: Option<&Path>,
+        path: &Path,
+        max: u64,
+    ) -> Result<Vec<u8>, ReadFailure> {
+        NativeLibraryFs.read_file(root, path, max)
+    }
+}
+
+#[tokio::test]
+async fn a_scan_reports_a_folder_that_hangs_and_reads_the_others() {
+    let home = scratch_dir("library-scan-hang");
+    skill_dir(&home.join(".mango/skills"), "alpha");
+    let folder = ".claude";
+    let harness = harness(&home, &[], Arc::new(HangingFs { folder }));
+    let scan = harness.service.scan(
+        scan_params(&[("home", "claude-skills")], None),
+        CancellationToken::new(),
+    );
+    let scanned = tokio::time::timeout(std::time::Duration::from_secs(30), scan)
+        .await
+        .expect("expected the scan to stop waiting after 5 s | received no answer in 30 s")
+        .unwrap();
+    assert_eq!(slugs(&scanned), ["alpha"]);
+    let diagnostics: Vec<_> = scanned
+        .location_diagnostics
+        .iter()
+        .map(|row| (row.location_id, row.reason))
+        .collect();
+    assert_eq!(diagnostics, [("claude-skills", "unreadable")]);
+}
+
+struct HangingProbe {
+    folder: &'static str,
+}
+
+impl LocationFsProbe for HangingProbe {
+    fn exists(&self, path: &str) -> bool {
+        hang_in(self.folder, path);
+        RealLocationFsProbe.exists(path)
+    }
+    fn is_writable(&self, path: &str) -> bool {
+        RealLocationFsProbe.is_writable(path)
+    }
+    fn is_readable(&self, path: &str) -> bool {
+        RealLocationFsProbe.is_readable(path)
+    }
+    fn count_entries(&self, path: &str, layout: LocationLayout) -> Option<usize> {
+        RealLocationFsProbe.count_entries(path, layout)
+    }
+}
+
+#[test]
+fn a_location_that_hangs_is_described_as_unreadable_beside_the_others() {
+    let home = scratch_dir("library-locations-hang");
+    skill_dir(&home.join(".mango/skills"), "alpha");
+    skill_dir(&home.join(".claude/skills"), "beta");
+    let env = compose_runtime_path_env(
+        HashMap::new(),
+        home.to_string_lossy().into_owned(),
+        crate::health::node_platform(),
+        None,
+    );
+    let started = std::time::Instant::now();
+    let limit = std::time::Duration::from_secs(1);
+    let hanging = Arc::new(HangingProbe { folder: ".claude" });
+    let described = describe_locations(limit, &env, hanging);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "expected an answer after 1 s | received one after {:?}",
+        started.elapsed()
+    );
+    let ids: Vec<_> = described.iter().map(|status| status.id).collect();
+    let registry: Vec<_> = LOCATION_DEFINITIONS.iter().map(|row| row.id).collect();
+    assert_eq!(ids, registry, "expected registry order");
+    let state = |id: &str| {
+        let status = described.iter().find(|status| status.id == id).unwrap();
+        (status.exists, status.readable, status.writable)
+    };
+    assert_eq!(state("claude-skills"), (true, false, false));
+    assert_eq!(state("mango-skills"), (true, true, true));
 }
 
 /// Counts reads so an unchanged fingerprint provably never reopens bytes
@@ -499,8 +634,7 @@ fn read_params(path: &Path, location_id: &str) -> ReadParams {
     }
 }
 
-/// `library-service.test.ts` "library.read resolves its own root from the
-/// location": the single-file boundary is the agent home around it.
+/// The single-file boundary is the agent home around the location.
 #[cfg(unix)]
 #[tokio::test]
 async fn read_containment_follows_the_location_not_the_request() {
@@ -591,9 +725,7 @@ async fn read_argument_errors_are_tool_argument_errors() {
     );
 }
 
-/// A `LibraryFs` that cancels the call while a file read is in flight
-/// (`library-service.test.ts` "refuses after a file read that was cancelled
-/// while in flight").
+/// A `LibraryFs` that cancels the call while a file read is in flight.
 struct CancellingFs {
     cancel: CancellationToken,
 }
@@ -702,8 +834,7 @@ async fn every_method_refuses_a_call_cancelled_before_it_starts() {
 
 /// Consent is re-read inside every call: withdrawing `library` between
 /// calls refuses each method as a consent denial naming it, with no
-/// filesystem work done (`consent-gate.test.ts` "re-reads consent on every
-/// call so a mid-connection setup takes effect").
+/// filesystem work done.
 #[tokio::test]
 async fn withdrawn_library_consent_refuses_every_read() {
     let home = scratch_dir("library-consent-withdrawn");

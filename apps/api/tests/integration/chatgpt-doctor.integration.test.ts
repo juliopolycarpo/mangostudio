@@ -76,7 +76,7 @@ function makeDeps(): ChatGptDoctorDeps {
   const tokenService = createChatGptTokenService({
     secretStore,
     authBaseUrl: fakeChatGpt.authBaseUrl,
-    upsertMetadata: () => Promise.resolve(),
+    recordValidation: () => Promise.resolve(true),
   });
   return {
     secretStore,

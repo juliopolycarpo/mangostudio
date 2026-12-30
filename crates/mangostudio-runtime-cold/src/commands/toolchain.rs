@@ -5,14 +5,16 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::sync::OnceLock;
 
+use mangostudio_runtime_core::verbatim_path::simplify_verbatim;
 use serde::Deserialize;
 
 mod read_cache;
 
+use super::environment::overlay;
 use crate::probing::detection::{
     fnm::{fnm_default_alias_bin_dir, fnm_root_candidates},
-    lts_policy::{normalize_node_version, parse_exact_node_version},
-    nvm::is_safe_nvm_alias,
+    lts_policy::normalize_node_version,
+    nvm::{NvmAliasStep, NvmDefaultWalk, nvm_root_candidates},
     path_env::{PathEnv, dirname_path, join_path},
     runtime_definitions::well_known_node_directories,
     types::{RuntimeAutoReason, RuntimeAutoSelection, RuntimeId, RuntimeInstallation},
@@ -141,11 +143,7 @@ pub fn auto_selection(
     installations: &[RuntimeInstallation],
     fs: &dyn ToolchainFs,
 ) -> Option<RuntimeAutoSelection> {
-    let name = match runtime {
-        RuntimeId::Node => "node",
-        RuntimeId::Bun => "bun",
-        _ => return None,
-    };
+    let name = toolchain_name(runtime)?;
     let Some(resolved) = resolve(host, name, "auto", fs) else {
         let effective = installations.iter().find(|entry| entry.effective)?;
         return Some(RuntimeAutoSelection {
@@ -170,6 +168,31 @@ pub fn auto_selection(
         dir: Some(resolved.dir),
         installation_path,
     })
+}
+
+/// The directory `auto` puts in front of `PATH` for `runtime`, if any. The probe searches it too:
+/// nvm's default lives in a folder named after a version, which no fixed list of directories has.
+///
+/// # Example
+///
+/// ```
+/// use mangostudio_runtime_cold::commands::toolchain::{auto_directory, NativeToolchainFs};
+/// use mangostudio_runtime_cold::probing::detection::path_env::PathEnv;
+/// use mangostudio_runtime_cold::probing::detection::types::RuntimeId;
+/// assert_eq!(auto_directory(&PathEnv::default(), RuntimeId::Git, &NativeToolchainFs), None);
+/// ```
+pub fn auto_directory(host: &PathEnv, runtime: RuntimeId, fs: &dyn ToolchainFs) -> Option<String> {
+    let name = toolchain_name(runtime)?;
+    resolve(host, name, "auto", fs).map(|resolved| resolved.dir)
+}
+
+/// The name a toolchain selection has for `runtime`; `None` for a runtime without one.
+fn toolchain_name(runtime: RuntimeId) -> Option<&'static str> {
+    match runtime {
+        RuntimeId::Node => Some("node"),
+        RuntimeId::Bun => Some("bun"),
+        _ => None,
+    }
 }
 
 /// Prepends the selected Node and Bun directories to an environment snapshot.
@@ -208,15 +231,12 @@ pub fn build(
         .flatten()
         .map(|value| value.dir.as_str())
         .collect();
-    for (key, value) in resolved
+    let managers = resolved
         .iter()
         .flatten()
         .filter_map(|value| value.manager.as_ref())
-    {
-        if host.non_blank_var(key).is_none() {
-            env.insert((*key).into(), value.clone());
-        }
-    }
+        .map(|(key, value)| ((*key).to_string(), value.clone()));
+    overlay(&mut env, managers, host.is_windows());
     if dirs.is_empty() {
         return env;
     }
@@ -272,8 +292,11 @@ fn resolve_selection(
 
 fn resolve(host: &PathEnv, runtime: &str, choice: &str, fs: &dyn ToolchainFs) -> Option<Resolved> {
     if choice != "auto" {
+        // A pin is the probe's canonical path, which on Windows is verbatim (`\\?\C:\...`). The
+        // `npm` and `npx` scripts do not run when PATH finds them under that spelling.
+        let win32 = simplify_verbatim(choice);
         return Some(Resolved {
-            dir: dirname_path(&host.platform, choice),
+            dir: dirname_path(&host.platform, win32.as_deref().unwrap_or(choice)),
             manager: None,
             reason: None,
         });
@@ -313,18 +336,14 @@ fn managed(
     }
     Some(Resolved {
         dir,
-        manager: host
-            .non_blank_var(key)
-            .is_none()
-            .then(|| (key, root.into())),
+        // Also when the user's own variable leads nowhere: the command must not see another folder.
+        manager: (host.non_blank_var(key) != Some(root)).then(|| (key, root.into())),
         reason: Some(RuntimeAutoReason::ManagerDefault),
     })
 }
 
 fn auto_node(host: &PathEnv, fs: &dyn ToolchainFs) -> Option<Resolved> {
-    if !host.is_windows()
-        && let Some(nvm) = auto_nvm(host, fs)
-    {
+    if let Some(nvm) = auto_nvm(host, fs) {
         return Some(nvm);
     }
     for root in fnm_root_candidates(host) {
@@ -366,10 +385,9 @@ fn auto_node(host: &PathEnv, fs: &dyn ToolchainFs) -> Option<Resolved> {
 }
 
 fn auto_nvm(host: &PathEnv, fs: &dyn ToolchainFs) -> Option<Resolved> {
-    let root = host
-        .non_blank_var("NVM_DIR")
-        .map(str::to_owned)
-        .unwrap_or_else(|| join_path("linux", &[&host.home_dir, ".nvm"]));
+    let (root, _) = nvm_root_candidates(host)
+        .into_iter()
+        .find(|(_, script)| fs.exists(script))?;
     let version = nvm_default(fs, &root)?;
     let dir = join_path(
         "linux",
@@ -379,61 +397,31 @@ fn auto_nvm(host: &PathEnv, fs: &dyn ToolchainFs) -> Option<Resolved> {
 }
 
 fn nvm_default(fs: &dyn ToolchainFs, root: &str) -> Option<String> {
-    let mut current = fs.read_alias(&join_path("linux", &[root, "alias", "default"]))?;
-    let mut seen = HashSet::new();
-    for _ in 0..8 {
-        let alias = current.trim();
-        if let Some(version) = normalize_node_version(alias) {
-            return Some(version);
+    let mut walk = NvmDefaultWalk::default();
+    let mut alias = "default".to_owned();
+    loop {
+        let content = fs.read_alias(&join_path("linux", &[root, "alias", &alias]))?;
+        match walk.step(&content, || nvm_installed(fs, root)) {
+            NvmAliasStep::Version(version) => return Some(version),
+            NvmAliasStep::Follow(next) => alias = next,
+            NvmAliasStep::Unresolved => return None,
         }
-        if let Some(version) = newest(fs, root, alias) {
-            return Some(version);
-        }
-        if !safe_alias(alias) || !seen.insert(alias.to_owned()) {
-            return None;
-        }
-        current = fs.read_alias(&join_path("linux", &[root, "alias", alias]))?;
     }
-    None
 }
 
-fn safe_alias(alias: &str) -> bool {
-    is_safe_nvm_alias(alias) && !alias.split('/').any(|part| part == "..")
-}
-
-fn newest(fs: &dyn ToolchainFs, root: &str, selector: &str) -> Option<String> {
-    let partial: Vec<u32> = if matches!(selector, "node" | "stable" | "unstable") {
-        Vec::new()
-    } else {
-        let parts: Vec<_> = selector
-            .strip_prefix('v')
-            .unwrap_or(selector)
-            .split('.')
-            .collect();
-        if parts.len() > 2
-            || parts
-                .iter()
-                .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return None;
-        }
-        parts
-            .into_iter()
-            .map(str::parse)
-            .collect::<Result<_, _>>()
-            .ok()?
-    };
-    fs.entries(&join_path("linux", &[root, "versions", "node"]))
+/// The versions with a Node binary, as `major.minor.patch`.
+fn nvm_installed(fs: &dyn ToolchainFs, root: &str) -> Vec<String> {
+    let versions = join_path("linux", &[root, "versions", "node"]);
+    fs.entries(&versions)
         .iter()
-        .filter_map(|entry| parse_exact_node_version(entry))
+        .filter_map(|entry| normalize_node_version(entry))
         .filter(|version| {
-            partial
-                .iter()
-                .zip([version.major, version.minor])
-                .all(|(wanted, actual)| *wanted == actual)
+            fs.exists(&join_path(
+                "linux",
+                &[&versions, &format!("v{version}"), "bin", "node"],
+            ))
         })
-        .max()
-        .map(|version| version.to_string())
+        .collect()
 }
 
 #[cfg(test)]
@@ -561,6 +549,22 @@ mod tests {
         );
     }
 
+    /// Regression: a pin holds the probe's canonical path, `\\?\C:\...`. With that spelling on
+    /// `PATH`, `node` started but the `npm` and `npx` scripts beside it did not.
+    #[test]
+    fn a_pin_reaches_path_in_its_win32_spelling() {
+        let host = host("win32");
+        let selection = Selection {
+            node: r"\\?\C:\node\node.exe".into(),
+            bun: r"\\?\UNC\srv\tools\bun\bun.exe".into(),
+        };
+        let path = build(&host, Some(&selection), &FakeFs::default())["PATH"].clone();
+        assert_eq!(
+            path, r"C:\node;\\srv\tools\bun;/base",
+            "expected no \\\\?\\ entry on PATH | received {path}"
+        );
+    }
+
     #[test]
     fn windows_snapshot_path_aliases_do_not_override_selected_toolchains() {
         let mut host = host("win32");
@@ -582,6 +586,8 @@ mod tests {
     #[test]
     fn aliases_are_resolved_fresh_and_manager_variables_are_inferred() {
         let mut fs = FakeFs::default();
+        fs.files
+            .insert("/home/test/.nvm/nvm.sh".into(), String::new());
         fs.files
             .insert("/home/test/.nvm/alias/default".into(), "lts/*".into());
         fs.files
@@ -609,31 +615,6 @@ mod tests {
     }
 
     #[test]
-    fn partial_versions_choose_newest_and_alias_cycles_or_traversal_stop() {
-        let mut fs = FakeFs::default();
-        fs.directories.insert(
-            "/nvm/versions/node".into(),
-            ["v22.1.0", "v22.9.1", "v24.0.0", "junk"]
-                .map(str::to_owned)
-                .to_vec(),
-        );
-        assert_eq!(newest(&fs, "/nvm", "22"), Some("22.9.1".into()));
-        assert_eq!(newest(&fs, "/nvm", "v22.1"), Some("22.1.0".into()));
-        assert_eq!(newest(&fs, "/nvm", "stable"), Some("24.0.0".into()));
-        for invalid in ["", "22.", "22.1.0.0", "lts/*"] {
-            assert_eq!(newest(&fs, "/nvm", invalid), None);
-        }
-        for alias in ["../secret", "lts/../../secret", "bad value"] {
-            assert!(!safe_alias(alias));
-            fs.files.insert("/nvm/alias/default".into(), alias.into());
-            assert_eq!(nvm_default(&fs, "/nvm"), None);
-        }
-        fs.files.insert("/nvm/alias/default".into(), "cycle".into());
-        fs.files.insert("/nvm/alias/cycle".into(), "default".into());
-        assert_eq!(nvm_default(&fs, "/nvm"), None);
-    }
-
-    #[test]
     fn fnm_fallback_preserves_configured_manager_and_windows_skips_nvm() {
         let mut host = host("win32");
         host.env.insert("FNM_DIR".into(), "C:\\fnm".into());
@@ -645,6 +626,46 @@ mod tests {
         assert_eq!(env["FNM_DIR"], "C:\\fnm");
         assert_eq!(env["PATH"], format!("{dir};/base"));
         assert!(!env.contains_key("NVM_DIR"));
+    }
+
+    #[test]
+    fn a_windows_manager_variable_replaces_the_hosts_spelling() {
+        let mut host = host("win32");
+        // Detection reads the exact name, so it takes the default root and sets it.
+        host.env
+            .insert("Bun_Install".into(), "C:\\elsewhere".into());
+        let root = join_path("win32", &[&host.home_dir, ".bun"]);
+        let mut fs = FakeFs::default();
+        fs.files.insert(
+            join_path("win32", &[&root, "bin", "bun.exe"]),
+            String::new(),
+        );
+        let env = build(&host, Some(&auto()), &fs);
+        let spelled: Vec<_> = env
+            .keys()
+            .filter(|key| key.eq_ignore_ascii_case("BUN_INSTALL"))
+            .collect();
+        assert_eq!(spelled, ["BUN_INSTALL"], "expected one BUN_INSTALL");
+    }
+
+    #[test]
+    fn fnm_dir_names_the_folder_whose_node_is_used() {
+        let dir = fnm_default_alias_bin_dir("linux", "/home/test/.local/share/fnm");
+        let mut fs = FakeFs::default();
+        fs.files
+            .insert(join_path("linux", &[&dir, "node"]), String::new());
+        for inherited in [None, Some("/gone/fnm")] {
+            let mut host = host("linux");
+            if let Some(root) = inherited {
+                host.env.insert("FNM_DIR".into(), root.into());
+            }
+            let env = build(&host, Some(&auto()), &fs);
+            assert_eq!(env["PATH"], format!("{dir}:/base"));
+            assert_eq!(
+                env["FNM_DIR"], "/home/test/.local/share/fnm",
+                "FNM_DIR of a command that started with {inherited:?}"
+            );
+        }
     }
 
     #[test]
@@ -698,6 +719,8 @@ mod tests {
     #[test]
     fn auto_selection_names_the_nvm_default_that_a_spawn_would_put_first() {
         let mut fs = FakeFs::default();
+        fs.files
+            .insert("/home/test/.nvm/nvm.sh".into(), String::new());
         fs.files
             .insert("/home/test/.nvm/alias/default".into(), "v22.1.0".into());
         let nvm_node = "/home/test/.nvm/versions/node/v22.1.0/bin/node";
@@ -792,6 +815,7 @@ mod tests {
         host.env.insert("NVM_DIR".into(), "/custom/nvm".into());
         host.env.insert("BUN_INSTALL".into(), "/custom/bun".into());
         let mut fs = FakeFs::default();
+        fs.files.insert("/custom/nvm/nvm.sh".into(), String::new());
         fs.files
             .insert("/custom/nvm/alias/default".into(), "v22.1.0".into());
         fs.files.insert(

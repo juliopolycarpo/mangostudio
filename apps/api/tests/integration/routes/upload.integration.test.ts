@@ -1,8 +1,12 @@
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 
-import { UploadChatAttachmentResponseSchema } from '@mangostudio/shared/chat';
+import {
+  CHAT_ATTACHMENT_MAX_SIZE_BYTES,
+  CHAT_ATTACHMENT_MAX_SIZE_MB,
+  UploadChatAttachmentResponseSchema,
+} from '@mangostudio/shared/chat';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
 import { sql } from 'kysely';
 import Value from 'typebox/value';
@@ -11,83 +15,12 @@ import { getDb } from '../../../src/db/database';
 import { getConfig } from '../../../src/lib/config';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { uploadRoutes } from '../../../src/routes/upload';
+import { insertTestChat, insertTestUser } from '../../support/factories';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-
-// Minimal 1×1 PNG file (valid magic bytes: 89 50 4E 47)
-const TINY_PNG = new Uint8Array([
-  0x89,
-  0x50,
-  0x4e,
-  0x47,
-  0x0d,
-  0x0a,
-  0x1a,
-  0x0a, // PNG signature
-  0x00,
-  0x00,
-  0x00,
-  0x0d,
-  0x49,
-  0x48,
-  0x44,
-  0x52, // IHDR chunk length + type
-  0x00,
-  0x00,
-  0x00,
-  0x01,
-  0x00,
-  0x00,
-  0x00,
-  0x01, // width=1, height=1
-  0x08,
-  0x02,
-  0x00,
-  0x00,
-  0x00,
-  0x90,
-  0x77,
-  0x53,
-  0xde, // bit depth, color type, etc.
-  0x00,
-  0x00,
-  0x00,
-  0x0c,
-  0x49,
-  0x44,
-  0x41,
-  0x54, // IDAT chunk
-  0x08,
-  0xd7,
-  0x63,
-  0xf8,
-  0xcf,
-  0xc0,
-  0x00,
-  0x00,
-  0x00,
-  0x02,
-  0x00,
-  0x01,
-  0xe2,
-  0x21,
-  0xbc,
-  0x33,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x49,
-  0x45,
-  0x4e,
-  0x44,
-  0xae,
-  0x42,
-  0x60,
-  0x82, // IEND chunk
-]);
+import { TINY_PNG } from '../../support/tiny-png';
 
 const TEST_USER = {
   id: 'test-user-upload',
@@ -116,54 +49,10 @@ function listUploadedFiles(): string[] {
 let restoreAuth: (() => void) | null = null;
 
 beforeAll(async () => {
-  const now = Date.now();
-  const db = getDb();
-
-  await db
-    .insertInto('user')
-    .values([
-      {
-        id: TEST_USER.id,
-        name: TEST_USER.name,
-        email: TEST_USER.email,
-        emailVerified: 0,
-        image: null,
-        createdAt: new Date(now).toISOString(),
-        updatedAt: new Date(now).toISOString(),
-      },
-      {
-        id: OTHER_USER.id,
-        name: OTHER_USER.name,
-        email: OTHER_USER.email,
-        emailVerified: 0,
-        image: null,
-        createdAt: new Date(now).toISOString(),
-        updatedAt: new Date(now).toISOString(),
-      },
-    ])
-    .execute();
-
-  await db
-    .insertInto('chats')
-    .values([
-      {
-        id: OWNED_CHAT_ID,
-        title: 'Upload Owned Chat',
-        createdAt: now,
-        updatedAt: now,
-        model: null,
-        userId: TEST_USER.id,
-      },
-      {
-        id: OTHER_CHAT_ID,
-        title: 'Upload Other Chat',
-        createdAt: now,
-        updatedAt: now,
-        model: null,
-        userId: OTHER_USER.id,
-      },
-    ])
-    .execute();
+  await insertTestUser(TEST_USER);
+  await insertTestUser(OTHER_USER);
+  await insertTestChat(TEST_USER.id, { id: OWNED_CHAT_ID, title: 'Upload Owned Chat' });
+  await insertTestChat(OTHER_USER.id, { id: OTHER_CHAT_ID, title: 'Upload Other Chat' });
 });
 
 afterEach(() => {
@@ -265,6 +154,67 @@ describe('POST /upload', () => {
       error: 'Unsupported file type',
       code: ERROR_CODES.VALIDATION,
     });
+  });
+});
+
+describe('upload size', () => {
+  function upload(path: string, field: string, bytes: Uint8Array): Request {
+    const formData = new FormData();
+    if (path === '/upload/chat') formData.append('chatId', OWNED_CHAT_ID);
+    formData.append(field, new File([bytes], 'reference.png', { type: 'image/png' }));
+    return new Request(`http://localhost${path}`, { method: 'POST', body: formData });
+  }
+
+  it.each([
+    ['/upload', 'image'],
+    ['/upload/chat', 'file'],
+  ])('names the limit when a file sent to %s is over it', async (path, field) => {
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, errorHandler, uploadRoutes);
+    restoreAuth = restore;
+    const oversized = new Uint8Array(CHAT_ATTACHMENT_MAX_SIZE_BYTES + 1);
+    oversized.set(TINY_PNG);
+
+    const response = await app.handle(upload(path, field, oversized));
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: `The file is larger than the ${CHAT_ATTACHMENT_MAX_SIZE_MB} MB limit.`,
+      code: ERROR_CODES.VALIDATION,
+    });
+  });
+
+  it('says an empty chat attachment is empty', async () => {
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, errorHandler, uploadRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(upload('/upload/chat', 'file', new Uint8Array(0)));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: 'Attachment file cannot be empty.',
+      code: ERROR_CODES.VALIDATION,
+    });
+  });
+});
+
+describe('POST /upload stored name', () => {
+  it.each([
+    ['a mismatched extension', 'x.svg', 'GIF89a<p>not an image body</p>', '.gif'],
+    ['no extension', 'photo', TINY_PNG, '.png'],
+  ])('takes the extension from the bytes for %s', async (_case, name, bytes, extension) => {
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, errorHandler, uploadRoutes);
+    restoreAuth = restore;
+
+    const formData = new FormData();
+    formData.append('image', new File([bytes], name, { type: 'image/gif' }));
+    const response = await app.handle(
+      new Request('http://localhost/upload', { method: 'POST', body: formData })
+    );
+
+    expect(response.status).toBe(200);
+    const { imageUrl } = (await response.json()) as { imageUrl: string };
+    expect(extname(imageUrl)).toBe(extension);
+    expect(existsSync(join(getConfig().uploads.dir, basename(imageUrl)))).toBe(true);
   });
 });
 

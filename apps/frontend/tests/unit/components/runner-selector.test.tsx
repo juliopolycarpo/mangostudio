@@ -9,6 +9,7 @@
 
 import { describe, expect, it, jest, mock } from 'bun:test';
 
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 // The remedy for a missing or outdated agent is a link into the surface that
@@ -17,11 +18,8 @@ void mock.module('@tanstack/react-router', await routerWithLinkStub());
 
 import type { AgentProfile } from '@mangostudio/shared/agents';
 import type { EnvironmentTransportKind } from '@mangostudio/shared/environments';
-import type {
-  ExternalAgentDescriptor,
-  ExternalAgentUnavailableReason,
-} from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
+import type { ExternalAgentUnavailableReason } from '@mangostudio/shared/external-agents';
+import { en } from '@mangostudio/shared/i18n';
 import { fireEvent, screen, within } from '@testing-library/react';
 
 import { RunnerSelector } from '../../../src/components/layout/RunnerSelector';
@@ -38,24 +36,12 @@ const AGENTS: AgentProfile[] = [
   agent('user:helper', 'Sub only', 'subagent'),
 ];
 
-function descriptor(overrides: Partial<ExternalAgentDescriptor> = {}): ExternalAgentDescriptor {
-  return {
-    targetId: 'codex',
-    environmentId: 'local',
-    installed: true,
-    authState: 'signed-in',
-    capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-    supportedConfigurations: [],
-    ...overrides,
-  };
-}
-
 function renderSelector(overrides: Partial<React.ComponentProps<typeof RunnerSelector>> = {}) {
   const props = {
     runner: { kind: 'mangostudio', agentId: 'default' } as const,
     agents: AGENTS,
     isAgentListLoading: false,
-    externalAgents: [descriptor()],
+    externalAgents: [externalAgentDescriptor()],
     environmentName: 'this laptop',
     hasTurns: false,
     onSelectAgent: jest.fn(),
@@ -82,6 +68,13 @@ describe('runner selector groups', () => {
     expect(within(list).queryByRole('option', { name: /Sub only/ })).toBeNull();
   });
 
+  // jsdom lays nothing out, so this pins the class that keeps the menu on a phone.
+  it('caps the menu to what is left of a narrow screen beside the trigger', () => {
+    renderSelector();
+
+    expect(screen.getByRole('listbox')).toHaveClass('max-w-[calc(100vw-4.25rem)]');
+  });
+
   it('says so when a machine reports no external agents at all', () => {
     renderSelector({ externalAgents: [] });
     expect(screen.getByText(/No external agents found/i)).toBeInTheDocument();
@@ -92,7 +85,7 @@ describe('external availability states', () => {
   // The name says which agents exist; the line under it says why this one is out
   // of reach. Fading the row to 50% would put the name under the text floor.
   it('does not fade the name of a runner that cannot run here', () => {
-    renderSelector({ externalAgents: [descriptor({ installed: false })] });
+    renderSelector({ externalAgents: [externalAgentDescriptor({ installed: false })] });
 
     expect(codexOption()).toBeDisabled();
     expect(codexOption().className).not.toContain('opacity');
@@ -101,7 +94,7 @@ describe('external availability states', () => {
 
   it('explains undetermined discovery and still selects the installed target without a version', () => {
     const { props } = renderSelector({
-      externalAgents: [descriptor({ discoveryState: 'undetermined' })],
+      externalAgents: [externalAgentDescriptor({ discoveryState: 'undetermined' })],
     });
     expect(codexOption()).toBeEnabled();
     expect(
@@ -118,7 +111,7 @@ describe('external availability states', () => {
   it('announces uncertain discovery in the active runner pill instead of promising availability', () => {
     renderSelector({
       runner: { kind: 'external', targetId: 'codex' },
-      externalAgents: [descriptor({ discoveryState: 'undetermined' })],
+      externalAgents: [externalAgentDescriptor({ discoveryState: 'undetermined' })],
     });
     expect(screen.getByText('availability undetermined')).toBeInTheDocument();
   });
@@ -130,7 +123,7 @@ describe('external availability states', () => {
       { authState: 'signed-out' },
     ] as const) {
       const view = renderSelector({
-        externalAgents: [descriptor({ discoveryState: 'undetermined', ...refusal })],
+        externalAgents: [externalAgentDescriptor({ discoveryState: 'undetermined', ...refusal })],
       });
       expect(codexOption()).toBeDisabled();
       expect(screen.queryByText(/You can still try a turn/)).toBeNull();
@@ -140,7 +133,7 @@ describe('external availability states', () => {
 
   it('lets a signed-in agent be selected and reports the account', () => {
     const { props } = renderSelector({
-      externalAgents: [descriptor({ account: { label: 'ada@example.test' } })],
+      externalAgents: [externalAgentDescriptor({ account: { label: 'ada@example.test' } })],
     });
     expect(codexOption()).toBeEnabled();
     expect(screen.getByText('ada@example.test')).toBeInTheDocument();
@@ -154,12 +147,12 @@ describe('external availability states', () => {
     renderSelector({
       hasTurns: true,
       runner: { kind: 'mangostudio', agentId: 'default' },
-      externalAgents: [descriptor({ account: { label: 'ada@example.test' } })],
+      externalAgents: [externalAgentDescriptor({ account: { label: 'ada@example.test' } })],
     });
     const option = codexOption();
     const name = within(option).getByText('Codex CLI');
     expect(name).not.toHaveClass('truncate');
-    expect(within(option).getByText(/continue in a new chat/i)).toHaveClass('truncate');
+    expect(within(option).getByText(/start a new chat/i)).toHaveClass('truncate');
     // Under the name, in the same block, never on the name's own line.
     expect(name.parentElement).not.toContainElement(within(option).getByText('ada@example.test'));
     expect(option).toHaveAccessibleDescription(/ada@example\.test/);
@@ -169,14 +162,16 @@ describe('external availability states', () => {
     // Claude may keep credentials in an OS keychain, so a missing credential
     // file is not a signed-out verdict. Disabling here would make an installed,
     // signed-in agent unusable.
-    renderSelector({ externalAgents: [descriptor({ authState: 'unknown' })] });
+    renderSelector({ externalAgents: [externalAgentDescriptor({ authState: 'unknown' })] });
     expect(codexOption()).toBeEnabled();
     expect(screen.getByText(/sign-in state unknown/i)).toBeInTheDocument();
   });
 
   it('disables a signed-out agent and shows the vendor login command', () => {
     renderSelector({
-      externalAgents: [descriptor({ authState: 'signed-out', loginCommand: 'codex login' })],
+      externalAgents: [
+        externalAgentDescriptor({ authState: 'signed-out', loginCommand: 'codex login' }),
+      ],
     });
     expect(codexOption()).toBeDisabled();
     expect(screen.getByText('codex login')).toBeInTheDocument();
@@ -184,7 +179,7 @@ describe('external availability states', () => {
   });
 
   it('names the environment when the agent is not installed there', () => {
-    renderSelector({ externalAgents: [descriptor({ installed: false })] });
+    renderSelector({ externalAgents: [externalAgentDescriptor({ installed: false })] });
     expect(codexOption()).toBeDisabled();
     expect(screen.getByText(/Not installed in this laptop/)).toBeInTheDocument();
   });
@@ -196,7 +191,9 @@ describe('external availability states', () => {
     ['environment-unreachable', /Could not reach this machine/i],
   ] as const)('disables %s with its own reason', (reason, copy) => {
     renderSelector({
-      externalAgents: [descriptor({ unavailableReason: reason as ExternalAgentUnavailableReason })],
+      externalAgents: [
+        externalAgentDescriptor({ unavailableReason: reason as ExternalAgentUnavailableReason }),
+      ],
     });
     expect(codexOption()).toBeDisabled();
     expect(screen.getByText(copy)).toBeInTheDocument();
@@ -210,7 +207,7 @@ describe('external availability states', () => {
   it('disables a CLI the operating system refused to start and says what to check', () => {
     renderSelector({
       externalAgents: [
-        descriptor({
+        externalAgentDescriptor({
           discoveryState: 'determined',
           unavailableReason: 'launch-refused',
           remedy: { kind: 'none' },
@@ -240,7 +237,7 @@ describe('external availability states', () => {
   ] as const)('offers what would fix %s', (reason, action) => {
     renderSelector({
       externalAgents: [
-        descriptor({
+        externalAgentDescriptor({
           unavailableReason: reason as ExternalAgentUnavailableReason,
           remedy: { kind: reason === 'not-installed' ? 'install' : 'update' },
           ...(reason === 'version-unsupported' ? { requiredVersion: '2.1.211' } : {}),
@@ -253,12 +250,15 @@ describe('external availability states', () => {
   });
 
   // The remedy is on the name's line, beside the agent it fixes, the way a usable
-  // row puts "Continue in a new chat" there: the row is a name and a reason, not a
+  // row puts "Start a new chat" there: the row is a name and a reason, not a
   // name, a reason and a link stacked under them, indented a second time.
   it('puts the remedy on the same line as the agent it is for', () => {
     renderSelector({
       externalAgents: [
-        descriptor({ unavailableReason: 'not-installed', remedy: { kind: 'install' } }),
+        externalAgentDescriptor({
+          unavailableReason: 'not-installed',
+          remedy: { kind: 'install' },
+        }),
       ],
     });
 
@@ -272,7 +272,10 @@ describe('external availability states', () => {
     // *agent* would not help. A button that does nothing is worse than none.
     renderSelector({
       externalAgents: [
-        descriptor({ unavailableReason: 'runtime-unsupported', remedy: { kind: 'none' } }),
+        externalAgentDescriptor({
+          unavailableReason: 'runtime-unsupported',
+          remedy: { kind: 'none' },
+        }),
       ],
     });
 
@@ -288,7 +291,7 @@ describe('external availability states', () => {
     const { props } = renderSelector({
       hasTurns: true,
       externalAgents: [
-        descriptor({
+        externalAgentDescriptor({
           unavailableReason: 'disclosure-required',
           remedy: { kind: 'accept-disclosure' },
         }),
@@ -304,9 +307,28 @@ describe('external availability states', () => {
     expect(props.onForkWithRunner).toHaveBeenCalledWith({ kind: 'external', targetId: 'codex' });
   });
 
+  it.each([
+    ['shows the quota of a usable runner', undefined, 1],
+    ['leaves the quota off a row whose notice is unread', 'disclosure-required', 0],
+  ] as const)('%s', (_name, unavailableReason, pills) => {
+    const descriptor = externalAgentDescriptor({
+      ...(unavailableReason && { unavailableReason, remedy: { kind: 'accept-disclosure' } }),
+    });
+    renderSelector({
+      externalAgents: [
+        { ...descriptor, capabilities: { ...descriptor.capabilities, accountUsage: true } },
+      ],
+    });
+
+    expect(screen.queryAllByTestId('external-account-limits')).toHaveLength(pills);
+  });
+
   it('marks each row with the identity colour of the runner it picks', () => {
     renderSelector({
-      externalAgents: [descriptor(), descriptor({ targetId: 'claude', installed: false })],
+      externalAgents: [
+        externalAgentDescriptor(),
+        externalAgentDescriptor({ targetId: 'claude', installed: false }),
+      ],
     });
 
     const list = screen.getByRole('listbox');
@@ -340,7 +362,7 @@ describe('external availability states', () => {
 describe('isolation-unproven guidance', () => {
   function renderUnproven(transportKind?: EnvironmentTransportKind) {
     renderSelector({
-      externalAgents: [descriptor({ unavailableReason: 'isolation-unproven' })],
+      externalAgents: [externalAgentDescriptor({ unavailableReason: 'isolation-unproven' })],
       ...(transportKind ? { environmentTransportKind: transportKind } : {}),
     });
   }
@@ -376,7 +398,11 @@ describe('isolation-unproven guidance', () => {
 describe('D14 — one runner kind per chat', () => {
   it('offers a fork rather than a switch once the chat has turns', () => {
     const { props } = renderSelector({ hasTurns: true });
-    expect(screen.getAllByText(/Continue in a new chat/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Start a new chat').length).toBeGreaterThan(0);
+    // The new agent gets only the new message, so the menu says it before the pick.
+    expect(screen.getByRole('listbox')).toHaveAccessibleDescription(
+      en.externalAgents.selector.historyStays
+    );
 
     fireEvent.click(codexOption());
     expect(props.onForkWithRunner).toHaveBeenCalledWith({ kind: 'external', targetId: 'codex' });
@@ -385,7 +411,8 @@ describe('D14 — one runner kind per chat', () => {
 
   it('switches in place while the chat is still empty', () => {
     const { props } = renderSelector({ hasTurns: false });
-    expect(screen.queryByText(/Continue in a new chat/i)).toBeNull();
+    expect(screen.queryByText(/Start a new chat/i)).toBeNull();
+    expect(screen.queryByText(en.externalAgents.selector.historyStays)).toBeNull();
     fireEvent.click(codexOption());
     expect(props.onSelectExternal).toHaveBeenCalledTimes(1);
     expect(props.onForkWithRunner).not.toHaveBeenCalled();
@@ -419,7 +446,7 @@ describe('D14 — one runner kind per chat', () => {
   it('forks a vendor swap from an external chat with turns', () => {
     const { props } = renderSelector({
       runner: { kind: 'external', targetId: 'claude' },
-      externalAgents: [descriptor(), descriptor({ targetId: 'claude' })],
+      externalAgents: [externalAgentDescriptor(), externalAgentDescriptor({ targetId: 'claude' })],
       hasTurns: true,
     });
     fireEvent.click(codexOption());
@@ -445,7 +472,7 @@ describe('runner pill availability', () => {
       runner: { kind: 'external', targetId: 'codex' },
       agents: AGENTS,
       isAgentListLoading: false,
-      externalAgents: [descriptor()],
+      externalAgents: [externalAgentDescriptor()],
       environmentName: 'this laptop',
       hasTurns: false,
       onSelectAgent: jest.fn(),
@@ -511,7 +538,7 @@ describe('runner pill availability', () => {
   ] as const)('grades %s as %s and says why', (reason, tone, sentence) => {
     const pill = renderPill({
       externalAgents: [
-        descriptor({
+        externalAgentDescriptor({
           unavailableReason: reason,
           ...(reason === 'not-installed' ? { installed: false } : {}),
         }),
@@ -524,7 +551,7 @@ describe('runner pill availability', () => {
 
   it('reads an untyped signed-out or absent agent the same way', () => {
     const signedOut = renderPill({
-      externalAgents: [descriptor({ authState: 'signed-out' })],
+      externalAgents: [externalAgentDescriptor({ authState: 'signed-out' })],
     });
     expect(toneOf(signedOut)).toBe('warning');
     expect(within(signedOut).getByText(/signed out/i)).toBeInTheDocument();

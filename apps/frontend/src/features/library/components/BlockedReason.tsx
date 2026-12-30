@@ -12,14 +12,18 @@ import { Ban } from 'lucide-react';
 
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
 export function BlockedReason({
   reason,
+  paths = [],
   action,
 }: {
   /** Both flows block for mostly the same reasons, and read the same catalog. */
   readonly reason: PropagationBlockedReason | RemovalBlockedReason;
+  /** The other library paths the reason is about. */
+  readonly paths?: readonly string[];
   readonly action?: React.ReactNode;
 }) {
   const { t } = useI18n(libraryMessages);
@@ -32,7 +36,7 @@ export function BlockedReason({
       data-reason={reason}
     >
       <Ban size={ICON_SM} aria-hidden="true" className="shrink-0 text-danger" />
-      <span>{messages[reason] ?? reason}</span>
+      <span>{formatMessage(messages[reason] ?? reason, { paths: paths.join(', ') })}</span>
       {action}
     </span>
   );

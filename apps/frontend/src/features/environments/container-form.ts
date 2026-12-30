@@ -17,7 +17,10 @@ import type {
   ContainerMount,
   ContainerMountRefusal,
 } from '@mangostudio/shared/environments';
-import { containerConfigRefusal } from '@mangostudio/shared/environments/values';
+import {
+  CONTAINER_RUN_AS_PATTERN,
+  containerConfigRefusal,
+} from '@mangostudio/shared/environments/values';
 
 /** Mirrors `ContainerEnvironmentConfigSchema.image`; the server is the authority. */
 const CONTAINER_IMAGE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/;
@@ -34,6 +37,8 @@ export interface ContainerFormFields {
   readonly network: boolean;
   readonly cpus: string;
   readonly memoryMib: string;
+  /** `uid:gid`, or empty for the image's own user. */
+  readonly runAs: string;
   readonly mounts: readonly ContainerMountFields[];
 }
 
@@ -42,7 +47,7 @@ export function emptyContainerMount(): ContainerMountFields {
 }
 
 export function defaultContainerForm(engine: ContainerEngine = 'docker'): ContainerFormFields {
-  return { image: '', engine, network: true, cpus: '', memoryMib: '', mounts: [] };
+  return { image: '', engine, network: true, cpus: '', memoryMib: '', runAs: '', mounts: [] };
 }
 
 /** Reads a stored config back into form state, tolerating an unknown shape. */
@@ -54,6 +59,7 @@ export function containerConfigToForm(config: unknown): ContainerFormFields {
     network: stored.network !== false,
     cpus: typeof stored.cpus === 'number' ? String(stored.cpus) : '',
     memoryMib: typeof stored.memoryMib === 'number' ? String(stored.memoryMib) : '',
+    runAs: typeof stored.runAs === 'string' ? stored.runAs : '',
     mounts: Array.isArray(stored.mounts)
       ? stored.mounts.map((mount) => ({
           hostPath: typeof mount?.hostPath === 'string' ? mount.hostPath : '',
@@ -74,6 +80,7 @@ export function containerConfigToForm(config: unknown): ContainerFormFields {
 export function containerFormToConfig(form: ContainerFormFields): ContainerEnvironmentConfig {
   const cpus = Number(form.cpus.trim());
   const memory = Number(form.memoryMib.trim());
+  const runAs = form.runAs.trim();
   const mounts = usableMounts(form);
   return {
     image: form.image.trim(),
@@ -83,6 +90,7 @@ export function containerFormToConfig(form: ContainerFormFields): ContainerEnvir
     ...(form.memoryMib.trim() && Number.isInteger(memory) && memory > 0
       ? { memoryMib: memory }
       : {}),
+    ...(runAs ? { runAs } : {}),
     ...(mounts.length > 0 ? { mounts } : {}),
   };
 }
@@ -105,6 +113,9 @@ const CPU_LIMIT_MAX = 1_024;
 const MEMORY_LIMIT_MIN = 64;
 const MEMORY_LIMIT_MAX = 1_048_576;
 
+/** The schema's own pattern; the server is the authority. */
+const RUN_AS_PATTERN = new RegExp(CONTAINER_RUN_AS_PATTERN);
+
 /** Mirrors `ContainerMountSchema`; the server is the authority. */
 const MOUNT_PATH_MAX = 1_024;
 const MOUNT_CONTAINER_PATTERN = /^\/[^\s:]*$/;
@@ -113,7 +124,7 @@ const MOUNT_CONTAINER_PATTERN = /^\/[^\s:]*$/;
 export type ContainerMountIssue = 'incomplete' | 'too-long' | 'container-path';
 
 export interface ContainerFormError {
-  readonly field: 'image' | 'cpus' | 'memoryMib' | 'mounts';
+  readonly field: 'image' | 'cpus' | 'memoryMib' | 'runAs' | 'mounts';
   /**
    * Why a mount was refused, as shared's code and its interpolation params.
    * Only mounts carry one: "not a valid image" is obvious beside an image box,
@@ -158,6 +169,9 @@ export function validateContainerForm(form: ContainerFormFields): readonly Conta
   ) {
     errors.push({ field: 'memoryMib' });
   }
+
+  const runAs = form.runAs.trim();
+  if (runAs && !RUN_AS_PATTERN.test(runAs)) errors.push({ field: 'runAs' });
 
   const mounts = mountError(form);
   if (mounts) errors.push(mounts);

@@ -1,5 +1,8 @@
 import {
+  ChatActivityListSchema,
+  ChatDeletionPreviewSchema,
   ChatListPageSchema,
+  ChatOverviewSchema,
   ChatSchema,
   CompactChatBodySchema,
   ContextCompactionResponseSchema,
@@ -23,8 +26,11 @@ import { type Elysia, status, t } from 'elysia';
 import { getDb } from '../../../db/database';
 import { generationDeadlineResponse } from '../../../lib/generation-deadline-response';
 import { requireAuth } from '../../../plugins/auth-middleware';
+import { listChatActivity } from '../../generation/application/active-turn-registry';
 import { NoModelAvailableError } from '../../generation/application/resolve-model';
+import { ProviderReplyError } from '../../generation/application/turn-failure';
 import { modelUnavailableResponse } from '../../generation/http/model-unavailable-response';
+import { providerReplyErrorResponse } from '../../generation/http/provider-reply-error-response';
 import { InvalidTranscriptCursorError } from '../../messages/domain/transcript-cursor';
 import {
   OperationConflictError,
@@ -32,6 +38,7 @@ import {
 } from '../../operations/application/product-operation';
 import { WorkdirValidationError } from '../../workspaces/application/workdir-validation';
 import {
+  ChatTurnRunningCompactionError,
   compactChatUseCase,
   EmptyChatCompactionError,
   ExternalChatCompactionUnsupportedError,
@@ -45,7 +52,9 @@ import {
 } from '../application/generate-chat-title';
 import { getChatUseCase } from '../application/get-chat';
 import { getChatMessagesUseCase } from '../application/get-chat-messages';
+import { getChatOverviewUseCase } from '../application/get-chat-overview';
 import { listChatsUseCase } from '../application/list-chats';
+import { previewChatDeletionUseCase } from '../application/preview-chat-deletion';
 import { EnvironmentSelectionError, updateChatUseCase } from '../application/update-chat';
 import {
   type ChatListCursor,
@@ -77,8 +86,17 @@ function compactionFailure(err: unknown) {
   if (err instanceof ExternalChatCompactionUnsupportedError) {
     return status(409, apiError(err.message, ERROR_CODES.UNSUPPORTED));
   }
+  if (err instanceof ChatTurnRunningCompactionError) {
+    return status(409, apiError(err.message, ERROR_CODES.CONFLICT));
+  }
   if (err instanceof NoModelAvailableError) {
     const refusal = modelUnavailableResponse(err);
+    return status(refusal.status, refusal.body);
+  }
+  if (err instanceof ProviderReplyError) {
+    // Only the safe text: the cause can quote the key.
+    console.error('[compaction] Provider failed:', err.message);
+    const refusal = providerReplyErrorResponse(err);
     return status(refusal.status, refusal.body);
   }
   throw err;
@@ -122,6 +140,16 @@ export const chatRoutes = (app: Elysia) =>
             getDb()
           );
         }
+      )
+
+      /** The chats with a live turn, and which of them wait for the person. */
+      .get('/activity', { response: { 200: ChatActivityListSchema } }, ({ user }) => ({
+        items: listChatActivity(user?.id ?? ''),
+      }))
+
+      /** Folders and weekly use over all of the authenticated user's chats. */
+      .get('/overview', { response: { 200: ChatOverviewSchema } }, ({ user }) =>
+        getChatOverviewUseCase(user?.id ?? '', getDb())
       )
 
       /**
@@ -240,18 +268,7 @@ export const chatRoutes = (app: Elysia) =>
               {
                 chatId: params.id,
                 userId: user?.id ?? '',
-                updates: {
-                  title: body.title,
-                  model: body.model,
-                  textModel: body.textModel,
-                  imageModel: body.imageModel,
-                  runner: body.runner,
-                  runnerPermissions: body.runnerPermissions,
-                  runnerModelSelection: body.runnerModelSelection,
-                  workdir: body.workdir,
-                  environmentId: body.environmentId,
-                  restrictToolsToWorkdir: body.restrictToolsToWorkdir,
-                },
+                updates: body,
               },
               getDb()
             );
@@ -285,6 +302,7 @@ export const chatRoutes = (app: Elysia) =>
             400: ApiErrorResponseSchema,
             404: ApiErrorResponseSchema,
             409: ApiErrorResponseSchema,
+            502: ApiErrorResponseSchema,
             503: ApiErrorResponseSchema,
             504: ApiErrorResponseSchema,
           },
@@ -316,6 +334,7 @@ export const chatRoutes = (app: Elysia) =>
             400: ApiErrorResponseSchema,
             404: ApiErrorResponseSchema,
             409: ApiErrorResponseSchema,
+            502: ApiErrorResponseSchema,
             503: ApiErrorResponseSchema,
             504: ApiErrorResponseSchema,
           },
@@ -337,7 +356,29 @@ export const chatRoutes = (app: Elysia) =>
         }
       )
 
-      /** Delete a chat and its messages (cascades) if owned by the user. */
+      /** What deleting the chat would remove beyond its messages, to say so before asking. */
+      .get(
+        '/:id/deletion-preview',
+        {
+          params: t.Object({ id: t.String() }),
+          response: { 200: ChatDeletionPreviewSchema, 404: ApiErrorResponseSchema },
+        },
+        async ({ params, user }) => {
+          try {
+            return await previewChatDeletionUseCase(
+              { chatId: params.id, userId: user?.id ?? '' },
+              getDb()
+            );
+          } catch (err) {
+            if (err instanceof ChatNotFoundError) {
+              return status(404, apiError('Chat not found', ERROR_CODES.NOT_FOUND));
+            }
+            throw err;
+          }
+        }
+      )
+
+      /** Delete a chat, its messages and its images (rows cascade) if owned by the user. */
       .delete('/:id', { params: t.Object({ id: t.String() }) }, async ({ params, user }) => {
         await deleteChatUseCase({ chatId: params.id, userId: user?.id ?? '' }, getDb());
         return { success: true };

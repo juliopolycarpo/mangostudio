@@ -2,14 +2,15 @@
  * Unit tests for ToolSettingsPage component.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 
+import { ptBR } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { ToolSettingsPage } from '../../../src/features/settings/tools/components/ToolSettingsPage';
 import { act, fireEvent, render, screen, waitFor, within } from '../../support/harness/render';
 import { advanceTimersByTimeAsync, useFakeTimers } from '../../support/harness/timers';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const TOOLS_RESPONSE = {
   tools: [
@@ -55,19 +56,12 @@ const TOOLS_RESPONSE = {
 };
 
 describe('ToolSettingsPage', () => {
-  const fetchScenario = createFetchScenario();
-  const setMaxToolIterations = jest.fn();
+  afterEach(() => localStorage.removeItem('mangostudio:locale'));
 
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('shows loading state', () => {
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
     expect(screen.getByText(/loading/i)).toBeInTheDocument();
   });
 
@@ -77,7 +71,7 @@ describe('ToolSettingsPage', () => {
       body: { error: 'Failed to load tools' },
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     const retryButton = await screen.findByText(/retry/i);
     expect(retryButton).toBeInTheDocument();
@@ -88,7 +82,7 @@ describe('ToolSettingsPage', () => {
       body: TOOLS_RESPONSE,
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Current date and time');
     expect(screen.getByText('Current date and time')).toBeInTheDocument();
@@ -98,6 +92,50 @@ describe('ToolSettingsPage', () => {
     expect(screen.getByText('System')).toBeInTheDocument();
     expect(screen.getByText('Image')).toBeInTheDocument();
     expect(screen.getByText('Interaction')).toBeInTheDocument();
+  });
+
+  it('shows tools and their settings in Portuguese, and an unknown tool as the hub sent it', async () => {
+    localStorage.setItem('mangostudio:locale', 'pt-BR');
+    const timeout = {
+      name: 'timeoutSeconds',
+      label: 'Timeout (seconds)',
+      description: 'Maximum time.',
+      type: 'number',
+      required: true,
+    };
+    const tool = (name: string, title: string) => ({
+      ...TOOLS_RESPONSE.tools[0],
+      name,
+      title,
+      parameters: { timeoutSeconds: 30 },
+      parameterDescriptors: [timeout],
+    });
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', {
+      body: {
+        tools: [
+          TOOLS_RESPONSE.tools[0],
+          tool('bash', 'Bash shell'),
+          tool('generate_image', 'Image generation'),
+          tool('newer_tool', 'Newer tool'),
+        ],
+      },
+    });
+
+    render(<ToolSettingsPage />);
+
+    expect(await screen.findByText('Data e hora atuais')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Fuso horário padrão' })).toHaveValue('UTC');
+    expect(screen.getByText('Shell Bash')).toBeInTheDocument();
+    expect(screen.getAllByRole('spinbutton', { name: 'Tempo limite (segundos)' })).toHaveLength(2);
+    // The same parameter name means something else on the image tool.
+    expect(
+      screen.getByText(ptBR.settings.tools.parameters.timeoutSeconds.description)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(ptBR.settings.tools.parametersOf.generate_image.timeoutSeconds.description)
+    ).toBeInTheDocument();
+    expect(screen.getByText('Newer tool')).toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: 'Timeout (seconds)' })).toBeInTheDocument();
   });
 
   it('uses localized names and descriptions for file mutation tools', async () => {
@@ -123,7 +161,7 @@ describe('ToolSettingsPage', () => {
       },
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     expect(await screen.findByText('Create file')).toBeInTheDocument();
     expect(screen.getByText('Edit file')).toBeInTheDocument();
@@ -143,39 +181,20 @@ describe('ToolSettingsPage', () => {
       body: TOOLS_RESPONSE,
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Current date and time');
     expect(screen.getByText(/cannot be disabled/i)).toBeInTheDocument();
   });
 
-  it('renders the max tool iterations control', async () => {
-    fetchScenario.respondWithJson('GET', '/api/settings/tools', {
-      body: TOOLS_RESPONSE,
-    });
+  // The provider and agent pages hold the limit a turn uses.
+  it('offers no tool iteration limit of its own', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
 
-    render(<ToolSettingsPage maxToolIterations={7} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Current date and time');
-    expect(screen.getAllByLabelText(/max tool iterations/i).length).toBeGreaterThanOrEqual(1);
-  });
-
-  it('commits max tool iterations once after the user finishes editing', async () => {
-    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
-    const commitIterations = jest.fn();
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={commitIterations} />);
-
-    const input = await screen.findByRole('spinbutton', { name: /max tool iterations/i });
-    fireEvent.change(input, { target: { value: '7' } });
-    expect(commitIterations).not.toHaveBeenCalled();
-    fireEvent.change(input, { target: { value: '75' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
-    fireEvent.blur(input);
-    expect(commitIterations.mock.calls).toEqual([[75]]);
-
-    fireEvent.change(input, { target: { value: '1100' } });
-    fireEvent.blur(input);
-    expect(commitIterations.mock.calls).toEqual([[75], [1000]]);
+    expect(screen.queryByLabelText(/max tool iterations/i)).toBeNull();
   });
 
   it('renders string parameter field with default value', async () => {
@@ -183,7 +202,7 @@ describe('ToolSettingsPage', () => {
       body: TOOLS_RESPONSE,
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Current date and time');
 
@@ -198,7 +217,7 @@ describe('ToolSettingsPage', () => {
       body: TOOLS_RESPONSE,
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Current date and time');
 
@@ -229,7 +248,7 @@ describe('ToolSettingsPage', () => {
       body: TOOLS_RESPONSE,
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Current date and time');
 
@@ -266,9 +285,7 @@ describe('ToolSettingsPage', () => {
     // put back by hand below.
     const originalFetch = globalThis.fetch;
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const { unmount } = render(
-      <ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />
-    );
+    const { unmount } = render(<ToolSettingsPage />);
 
     await screen.findByText('Current date and time');
 
@@ -368,7 +385,7 @@ describe('ToolSettingsPage', () => {
       body: CATALOG_RESPONSE,
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Image generation');
 
@@ -419,7 +436,7 @@ describe('ToolSettingsPage', () => {
       },
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Image generation');
 
@@ -474,7 +491,7 @@ describe('ToolSettingsPage', () => {
       body: TOOLS_WITH_LET_AI_DECIDE,
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Image generation');
 

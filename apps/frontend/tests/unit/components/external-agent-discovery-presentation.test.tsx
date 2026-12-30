@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 
-import { render, screen, within } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
+import { fireEvent, render, screen, within } from '../../support/harness/render';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 void mock.module('@tanstack/react-router', await routerWithLinkStub());
@@ -14,22 +14,14 @@ void mock.module('@/lib/app-context', () => ({ useApp: () => appState }));
 import { AgentsCard } from '../../../src/features/home/widgets/AgentsCard';
 import { ExternalAgentDiscoveryLog } from '../../../src/features/settings/observability/components/ExternalAgentDiscoveryLog';
 
-const UNDETERMINED: ExternalAgentDescriptor = {
+const UNDETERMINED = externalAgentDescriptor({
   targetId: 'claude',
-  environmentId: 'local',
-  installed: true,
   discoveryState: 'undetermined',
-  authState: 'signed-in',
-  capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-  supportedConfigurations: [],
   discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-};
+});
 
 describe('discovery uncertainty outside the runner selector', () => {
-  const scenario = createFetchScenario();
-
-  beforeEach(() => scenario.install());
-  afterEach(() => scenario.restore());
+  const scenario = installFetchScenario();
 
   it('shows an uncertain home target without creating an empty version label', async () => {
     scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
@@ -43,6 +35,23 @@ describe('discovery uncertainty outside the runner selector', () => {
     expect(within(pill).getByText('Unconfirmed')).toHaveClass('bg-warning-subtle');
     expect(pill.querySelector('.truncate')).toBeNull();
     expect(pill.textContent).not.toContain('undefined');
+  });
+
+  it('reports a failed discovery in the log instead of an environment with no agents', async () => {
+    scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
+      status: 500,
+      body: { error: 'injected failure', code: 'INTERNAL' },
+    });
+    render(<ExternalAgentDiscoveryLog />);
+
+    expect(await screen.findByText(/could not be checked for external agents/)).toBeInTheDocument();
+    expect(screen.queryByText(/No external agents were described/)).toBeNull();
+
+    scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
+      body: { environmentId: 'local', agents: [UNDETERMINED] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /retry|try again/i }));
+    expect(await screen.findByText('Claude Code')).toBeInTheDocument();
   });
 
   it('says in words why an agent is unusable and keeps its identity colour', async () => {
@@ -71,6 +80,24 @@ describe('discovery uncertainty outside the runner selector', () => {
     expect(signedOut?.querySelector('[data-tone]')).toHaveClass('bg-agent-cursor');
     // The full sentence stays where a row can hold it.
     expect(missing).toHaveAttribute('title', 'Not installed on this machine');
+  });
+
+  it('names the version an outdated agent needs', async () => {
+    const OUTDATED: ExternalAgentDescriptor = {
+      ...UNDETERMINED,
+      discoveryState: 'determined',
+      unavailableReason: 'version-unsupported',
+      requiredVersion: '2.1.0',
+    };
+    scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
+      body: { environmentId: 'local', agents: [OUTDATED] },
+    });
+    render(<AgentsCard environmentId="local" />);
+
+    const pill = await screen.findByTestId('hub-agent-pill');
+    const sentence = 'Update this agent to 2.1.0 or later on this machine';
+    expect(pill).toHaveAttribute('title', sentence);
+    expect(within(pill).getByText(sentence)).toBeInTheDocument();
   });
 
   it('keeps red for a fault: an absent CLI is a neutral fact and a sign-in is a warning', async () => {
@@ -179,6 +206,33 @@ describe('discovery uncertainty outside the runner selector', () => {
       environmentId: null,
       claimsNoneDetected: false,
     });
+  });
+
+  it('reports a failed discovery as a failure and retries it on request', async () => {
+    const path = '/api/external-agents?environmentId=local';
+    scenario.respondWithJson('GET', path, {
+      status: 503,
+      body: { error: 'The environment is unavailable.', code: 'ENVIRONMENT_UNAVAILABLE' },
+    });
+    render(<AgentsCard environmentId="local" />);
+
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(
+      screen.getByText('Could not check this environment for agent CLIs.')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('No agent CLI detected in this environment.')
+    ).not.toBeInTheDocument();
+
+    scenario.respondWithJson('GET', path, {
+      body: { environmentId: 'local', agents: [UNDETERMINED] },
+    });
+    fireEvent.click(retry);
+
+    expect(await screen.findByTestId('hub-agent-pill')).toHaveAttribute('data-target', 'claude');
+    expect(
+      screen.queryByText('Could not check this environment for agent CLIs.')
+    ).not.toBeInTheDocument();
   });
 
   it('explains a cut-off discovery in Settings and retains its probe diagnostics', async () => {

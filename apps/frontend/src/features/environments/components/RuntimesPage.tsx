@@ -11,18 +11,19 @@
 
 import { useI18n } from '@/hooks/use-i18n';
 
+import { environmentsMessages } from '../environments-i18n';
 import { renderableVersionManagers } from '../format';
 import { useRuntimesScreenData } from '../hooks/use-runtime-status';
 import { useEnvironmentScope } from '../use-environment-scope';
 import { EnvironmentPageState } from './EnvironmentPageState';
 import { EnvironmentScopeHeader } from './EnvironmentScopeHeader';
-import { EnvironmentScopeNotice } from './EnvironmentScopeNotice';
 import { NodeVersionTable } from './NodeVersionTable';
 import { PrerequisiteCard } from './PrerequisiteCard';
 import { RuntimeCard } from './RuntimeCard';
+import { ScopedEnvironmentPage } from './ScopedEnvironmentPage';
 
 export function RuntimesPage() {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const e = t.environments;
   const scope = useEnvironmentScope();
   const { runtimes, versionManagers, recipes, isPending, error, refetch } = useRuntimesScreenData(
@@ -39,41 +40,14 @@ export function RuntimesPage() {
     />
   );
 
-  if (scope.environment && !scope.permitsProbing) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <EnvironmentScopeNotice environment={scope.environment} reason="not-permitted" />
-      </div>
-    );
-  }
-
-  if (isPending && runtimes.length === 0) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <EnvironmentPageState variant="loading" />
-      </div>
-    );
-  }
-
-  if (error && runtimes.length === 0) {
-    return (
-      <div className="space-y-4">
-        {header}
-        {scope.environment && !scope.isConnected ? (
-          <EnvironmentScopeNotice environment={scope.environment} reason="disconnected" />
-        ) : (
-          <EnvironmentPageState variant="error" onRetry={refetch} />
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
-      {header}
-
+    <ScopedEnvironmentPage
+      scope={scope}
+      header={header}
+      loading={isPending && runtimes.length === 0}
+      failed={Boolean(error) && runtimes.length === 0}
+      onRetry={refetch}
+    >
       {runtimes.length === 0 ? (
         <EnvironmentPageState
           variant="empty"
@@ -118,6 +92,6 @@ export function RuntimesPage() {
           )}
         </div>
       )}
-    </div>
+    </ScopedEnvironmentPage>
   );
 }

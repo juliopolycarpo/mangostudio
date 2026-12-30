@@ -1045,7 +1045,7 @@ $startedChild.Dispose()
             } elseif ($case -eq 'new-live-member-after-refresh') {
                 Assert-NativeProbe (-not $failure -and -not $snapshot.Empty -and $snapshot.Members.Count -eq 1 -and $snapshot.Members[0].Identity -eq $fresh.Current.Identity -and $snapshot.Races -eq 1) 'a fresh still-present process is independently attested and remains visible after refresh, even with reused PID'
             } else {
-                Assert-NativeProbe ($failure -match 'Unstable member identity after12 refreshes' -and -not $snapshot) 'a kernel list which still contains the exited object cannot be converted into an empty census'
+                Assert-NativeProbe ($failure -match 'UnstableMembershipException: Unstable member identity after12 refreshes' -and -not $snapshot) 'a kernel list which still contains the exited object cannot be converted into an empty census'
             }
             $cases.Add([pscustomobject]@{ name = $case; snapshot = $snapshot; error = $failure; events = @($fixture.Events); diagnostics = @($fixture.Diagnostics) })
         }
@@ -1131,6 +1131,30 @@ $startedChild.Dispose()
             $results.Add(@{ name=$case; error=$failure; headers=@($fixture.LastTrace.ProcessListAttempts) })
         }
         return @{ cases=@($results); exactProductionMethods=$true; nativeProcessListAPIInvocations=0 }
+    }
+
+    Invoke-NativeProbe 'process list instability is a missed sample within the bound and a failure beyond it' {
+        $clock = [pscustomobject]@{ ElapsedMilliseconds = [long]0 }
+        $child = [pscustomobject]@{ failure = $null }
+        $child | Add-Member -MemberType ScriptMethod -Name Query -Value { if ($this.failure) { throw $this.failure }; return [pscustomobject]@{ Empty = $true } }
+        $sampling = New-NativeJobSampling
+        $child.failure = [Mango.NativeJobProbe.UnstableMembershipException]::new()
+        $clock.ElapsedMilliseconds = 60000
+        $skipped = Get-NativeJobSample $child $sampling 'command' $clock
+        Assert-NativeProbe ($null -eq $skipped -and $sampling.commandSamples -eq 0 -and $sampling.missed.Count -eq 1 -and $sampling.missed[0].sinceSampleMs -eq 60000 -and $sampling.missed[0].phase -eq 'command') 'an unstable list at the bound must be recorded and skipped'
+        $child.failure = $null
+        $taken = Get-NativeJobSample $child $sampling 'command' $clock
+        Assert-NativeProbe ($taken.Empty -and $sampling.commandSamples -eq 1 -and $sampling.lastSampleMs -eq 60000) 'a complete sample must restart the bound'
+        $child.failure = [Mango.NativeJobProbe.UnstableMembershipException]::new()
+        $clock.ElapsedMilliseconds = 120001
+        $refused = $null
+        try { Get-NativeJobSample $child $sampling 'observation' $clock | Out-Null } catch { $refused = $_.Exception.Message }
+        Assert-NativeProbe ($refused -like 'No complete job membership sample for 60001ms*') "a miss beyond the bound must fail: $refused"
+        $child.failure = [InvalidOperationException]::new('named other failure')
+        $other = $null
+        try { Get-NativeJobSample $child $sampling 'command' $clock | Out-Null } catch { $other = $_.Exception.ToString() }
+        Assert-NativeProbe ($other -match 'named other failure' -and $sampling.missed.Count -eq 2) 'any other failure must still throw and is not a missed sample'
+        return @{ missed = @($sampling.missed); refused = $refused }
     }
 
     Invoke-NativeProbe 'native query error and short process lists never report empty' {

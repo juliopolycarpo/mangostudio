@@ -4,6 +4,7 @@
  */
 
 import type { ResourceKind } from '@mangostudio/shared/library';
+import { isResourceKind } from '@mangostudio/shared/library/values';
 import {
   isUserServiceAction,
   USER_SERVICE_ACTIONS,
@@ -15,6 +16,7 @@ import {
   UPGRADE_VERSION_PATTERN,
 } from '@mangostudio/shared/updates';
 
+import { parseIpAddress } from '../lib/ip-address';
 import { CliError } from './errors';
 
 export interface ServeArgs {
@@ -69,17 +71,18 @@ export interface KillServerArgs {
   force: boolean;
 }
 
+export interface ResetPasswordArgs {
+  /** The account to change; omitted means the sole one. */
+  email?: string;
+}
+
 export interface StatusArgs {
   /** Emit the shared hub status document instead of plain text. */
   json: boolean;
 }
 
-// The manager's own verb list, so a verb added there is not rejected here.
-export const HUB_SERVICE_ACTIONS = USER_SERVICE_ACTIONS;
-export type HubServiceAction = UserServiceAction;
-
 export interface ServiceArgs {
-  action: HubServiceAction;
+  action: UserServiceAction;
   /** `install` only: an explicit bind target baked into the unit. */
   host?: string;
   port?: number;
@@ -140,13 +143,13 @@ const HOST_ALIASES: Record<string, string> = {
 };
 
 /**
- * The bind target `serve` and `setup` both accept, read once.
+ * The bind target `serve`, `setup` and `service install` accept, read once.
  *
  * `takeFlag` is what each command's own options are: it answers whether it
  * consumed the argument, and everything it does not consume is either the one
  * positional target or an error. Sharing the loop is what keeps "a second
- * target is an error" and "an unknown dash-argument is an error" true of both
- * commands rather than of whichever one was edited last.
+ * target is an error" and "an unknown dash-argument is an error" true of all
+ * of them rather than of whichever one was edited last.
  *
  * @example
  * parseTargetArgs(['3000', '-d'], 'serve', (arg) => arg === '-d');
@@ -203,70 +206,66 @@ export function parseSetupArgs(rest: string[]): SetupArgs {
   return { host, port, service, open };
 }
 
-/** Parse `doctor` args: optional --all, --chatgpt-refresh, and --probe flags. */
-export function parseDoctorArgs(rest: string[]): DoctorArgs {
-  let all = false;
-  let chatgptRefresh = false;
-  let probe = false;
-  let envOnly = false;
-  let libraryOnly = false;
-  let json = false;
-
+/**
+ * The options of a command that takes nothing but boolean flags, all off
+ * unless given.
+ *
+ * @example
+ * parseBooleanFlags(['--json'], 'status', { '--json': 'json' }); // { json: true }
+ */
+function parseBooleanFlags<Name extends string>(
+  rest: string[],
+  command: string,
+  flags: Readonly<Record<string, Name>>
+): Record<Name, boolean> {
+  const parsed = Object.fromEntries(Object.values(flags).map((name) => [name, false])) as Record<
+    Name,
+    boolean
+  >;
   for (const arg of rest) {
-    if (arg === '--all') {
-      all = true;
-      continue;
-    }
-    if (arg === '--chatgpt-refresh') {
-      chatgptRefresh = true;
-      continue;
-    }
-    if (arg === '--probe') {
-      probe = true;
-      continue;
-    }
-    if (arg === '--env') {
-      envOnly = true;
-      continue;
-    }
-    if (arg === '--library') {
-      libraryOnly = true;
-      continue;
-    }
-    if (arg === '--json') {
-      json = true;
-      continue;
-    }
-    throw new CliError(`Unknown option for doctor: ${arg}`);
+    if (!Object.hasOwn(flags, arg)) throw new CliError(`Unknown option for ${command}: ${arg}`);
+    parsed[flags[arg] as Name] = true;
   }
+  return parsed;
+}
 
-  return { all, chatgptRefresh, probe, envOnly, libraryOnly, json };
+/** Parse `doctor` args. // Usage: parseDoctorArgs(['--all', '--probe']) */
+export function parseDoctorArgs(rest: string[]): DoctorArgs {
+  return parseBooleanFlags(rest, 'doctor', {
+    '--all': 'all',
+    '--chatgpt-refresh': 'chatgptRefresh',
+    '--probe': 'probe',
+    '--env': 'envOnly',
+    '--library': 'libraryOnly',
+    '--json': 'json',
+  });
 }
 
 /** Parse `status` args: optional --json. // Usage: parseStatusArgs(['--json']) */
 export function parseStatusArgs(rest: string[]): StatusArgs {
-  let json = false;
-  for (const arg of rest) {
-    if (arg === '--json') {
-      json = true;
-      continue;
-    }
-    throw new CliError(`Unknown option for status: ${arg}`);
-  }
-  return { json };
+  return parseBooleanFlags(rest, 'status', { '--json': 'json' });
 }
 
 /** Parse `killserver` args: optional --force. // Usage: parseKillServerArgs(['--force']) */
 export function parseKillServerArgs(rest: string[]): KillServerArgs {
-  let force = false;
-  for (const arg of rest) {
-    if (arg === '--force') {
-      force = true;
-      continue;
-    }
-    throw new CliError(`Unknown option for killserver: ${arg}`);
+  return parseBooleanFlags(rest, 'killserver', { '--force': 'force' });
+}
+
+/**
+ * Parse `reset-password` args: an optional email. The password is never one: an argument
+ * shows in the shell's history and the process list.
+ * // Usage: parseResetPasswordArgs(['me@example.com'])
+ */
+export function parseResetPasswordArgs(rest: string[]): ResetPasswordArgs {
+  const [email, ...extra] = rest;
+  const option = rest.find((arg) => arg.startsWith('-'));
+  // Names neither argument: one of them may be a password.
+  if (option !== undefined || extra.length > 0) {
+    throw new CliError(
+      'reset-password takes only an email. It asks for the new password, or reads it from stdin.'
+    );
   }
-  return { force };
+  return email === undefined ? {} : { email };
 }
 
 /** Parse `service` args: an action, an install target, --json. // Usage: parseServiceArgs(['install', 'lan:3000']) */
@@ -274,34 +273,26 @@ export function parseServiceArgs(rest: string[]): ServiceArgs {
   const [action, ...options] = rest;
   if (action === undefined) {
     throw new CliError(
-      `Missing service action. Expected one of: ${HUB_SERVICE_ACTIONS.join(', ')}`
+      `Missing service action. Expected one of: ${USER_SERVICE_ACTIONS.join(', ')}`
     );
   }
   if (!isUserServiceAction(action)) {
     throw new CliError(
-      `Unknown service action: ${action}. Expected one of: ${HUB_SERVICE_ACTIONS.join(', ')}`
+      `Unknown service action: ${action}. Expected one of: ${USER_SERVICE_ACTIONS.join(', ')}`
     );
   }
 
   let json = false;
-  let host: string | undefined;
-  let port: number | undefined;
-  for (const arg of options) {
+  const { host, port } = parseTargetArgs(options, 'service', (arg) => {
     if (arg === '--json') {
       json = true;
-      continue;
+      return true;
     }
-    if (arg.startsWith('-')) {
-      throw new CliError(`Unknown option for service: ${arg}`);
-    }
-    if (action !== 'install') {
+    if (action !== 'install' && !arg.startsWith('-')) {
       throw new CliError(`Unexpected argument for service ${action}: ${arg}`);
     }
-    if (host !== undefined || port !== undefined) {
-      throw new CliError(`Unexpected argument: ${arg}`);
-    }
-    ({ host, port } = parseServeTarget(arg));
-  }
+    return false;
+  });
 
   return { action, host, port, json };
 }
@@ -428,9 +419,7 @@ export function parseUpgradeArgs(rest: string[]): UpgradeArgs {
   // run the rollback for real (moving the pointer, restarting the hub), which
   // is the opposite of what --check promises everywhere else.
   if (rollback && check) {
-    throw new CliError(
-      'upgrade --rollback has nothing to preview; drop --check, or run "mangostudio status" to see the version it would roll back to.'
-    );
+    throw new CliError('upgrade --rollback has nothing to preview; drop --check to roll back.');
   }
 
   return {
@@ -454,6 +443,31 @@ const ENV_VALUE_FLAGS = {
 
 type EnvValueFlag = keyof typeof ENV_VALUE_FLAGS;
 
+/** The value options each subcommand uses. The read-only reports always describe this machine. */
+const ENV_SUBCOMMAND_FLAGS = new Map<string | undefined, readonly EnvValueFlag[]>([
+  [undefined, []],
+  ['runtimes', []],
+  ['agents', []],
+  ['install', ['--environment', '--version', '--user']],
+  ['update', ['--environment', '--version', '--user']],
+  ['toolchain', ['--environment', '--user']],
+]);
+
+/** An option that would do nothing must not look like it did something. */
+function rejectUnusedEnvFlags(
+  subcommand: string | undefined,
+  given: readonly EnvValueFlag[]
+): void {
+  const used = ENV_SUBCOMMAND_FLAGS.get(subcommand);
+  // An unknown subcommand gets its own error.
+  if (used === undefined) return;
+  const unused = given.find((flag) => !used.includes(flag));
+  if (unused === undefined) return;
+  const command = subcommand === undefined ? 'env' : `env ${subcommand}`;
+  const accepted = [...used, '--json'].join(', ');
+  throw new CliError(`${command} does not use ${unused}. Its options are: ${accepted}.`);
+}
+
 function isEnvValueFlag(arg: string | undefined): arg is EnvValueFlag {
   return arg !== undefined && arg in ENV_VALUE_FLAGS;
 }
@@ -466,6 +480,7 @@ function isEnvValueFlag(arg: string | undefined): arg is EnvValueFlag {
 export function parseEnvArgs(rest: string[]): EnvArgs {
   let json = false;
   const values: Partial<Record<(typeof ENV_VALUE_FLAGS)[EnvValueFlag], string>> = {};
+  const givenFlags: EnvValueFlag[] = [];
   const positionals: string[] = [];
 
   for (let index = 0; index < rest.length; index += 1) {
@@ -475,12 +490,13 @@ export function parseEnvArgs(rest: string[]): EnvArgs {
       continue;
     }
     const field = isEnvValueFlag(arg) ? ENV_VALUE_FLAGS[arg] : undefined;
-    if (field) {
+    if (field && isEnvValueFlag(arg)) {
       const value = rest[index + 1];
       if (!value || value.startsWith('-')) {
         throw new CliError(`Missing value for env ${arg}`);
       }
       values[field] = value;
+      givenFlags.push(arg);
       index += 1;
       continue;
     }
@@ -492,6 +508,7 @@ export function parseEnvArgs(rest: string[]): EnvArgs {
 
   const { environmentId, version, user } = values;
   const subcommand = positionals[0];
+  rejectUnusedEnvFlags(subcommand, givenFlags);
   if (subcommand === undefined) {
     return { subcommand: null, json };
   }
@@ -555,15 +572,6 @@ function parseEnvToolchainArgs(
   return { ...base, runtime, choice };
 }
 
-const LIBRARY_KINDS = new Set<ResourceKind>([
-  'skill',
-  'subagent',
-  'command',
-  'instruction',
-  'setting',
-  'hook',
-]);
-
 /** Parse `library` args: optional subcommand, filters, and --json. */
 export function parseLibraryArgs(rest: string[]): LibraryArgs {
   let json = false;
@@ -586,10 +594,10 @@ export function parseLibraryArgs(rest: string[]): LibraryArgs {
       if (!value || value.startsWith('-')) {
         throw new CliError('Missing value for library --kind');
       }
-      if (!LIBRARY_KINDS.has(value as ResourceKind)) {
+      if (!isResourceKind(value)) {
         throw new CliError(`Unknown library kind: ${value}`);
       }
-      kind = value as ResourceKind;
+      kind = value;
       index += 1;
       continue;
     }
@@ -620,6 +628,9 @@ interface ServeTarget {
 
 /** Parse and validate a positional serve target. // Usage: parseServeTarget('lan:3000') */
 function parseServeTarget(value: string): ServeTarget {
+  if (value.startsWith('[')) return parseBracketedTarget(value);
+  // A bare IPv6 address is full of colons and names no port: `[::1]:4555` does.
+  if (isIPv6(value)) return { host: value };
   const split = splitHostPort(value);
   if (split) {
     return { host: parseHost(split.host), port: parsePort(split.port) };
@@ -631,6 +642,23 @@ function parseServeTarget(value: string): ServeTarget {
     throw new CliError(`Invalid serve target: ${value}`);
   }
   return { host: parseHost(value) };
+}
+
+/** `[addr]` or `[addr]:port`, the way an IPv6 address is written in a URL. */
+function parseBracketedTarget(value: string): ServeTarget {
+  const match = /^\[([^\]]*)\](?::(.*))?$/.exec(value);
+  const host = match?.[1];
+  if (host === undefined || !isIPv6(host)) {
+    throw new CliError(
+      `Invalid serve target: ${value} (expected [IPv6 address] or [IPv6 address]:port)`
+    );
+  }
+  const port = match?.[2];
+  return port === undefined ? { host } : { host, port: parsePort(port) };
+}
+
+function isIPv6(value: string): boolean {
+  return parseIpAddress(value)?.family === 6;
 }
 
 function looksLikeInvalidNumericTarget(value: string): boolean {

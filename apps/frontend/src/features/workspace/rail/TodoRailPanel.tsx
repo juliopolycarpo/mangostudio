@@ -3,6 +3,7 @@ import { summarizeTodos, type TodoList } from '@mangostudio/shared/todos';
 import { Card } from '@/components/ui/Card';
 import { TodoItemRow } from '@/features/chat/components/TodoItemRow';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
 
 interface TodoRailPanelProps {
@@ -27,9 +28,10 @@ export function TodoRailPanel({ todos }: TodoRailPanelProps) {
   const summary = summarizeTodos(todos);
   const progress = summary.total === 0 ? 0 : Math.round((summary.completed / summary.total) * 100);
   const done = summary.total > 0 && summary.completed === summary.total;
-  const summaryLabel = labels.summary
-    .replace('{completed}', String(summary.completed))
-    .replace('{total}', String(summary.total));
+  const summaryLabel = formatMessage(labels.summary, {
+    completed: String(summary.completed),
+    total: String(summary.total),
+  });
 
   return (
     <section aria-label={labels.title} className="app-scrollbar h-full overflow-y-auto p-4">

@@ -1,5 +1,4 @@
 export {
-  clampMaxToolIterations,
   DEFAULT_APP_SETTINGS,
   DEFAULT_CHAT_DISPLAY_SETTINGS,
   DEFAULT_CHAT_TITLE_SETTINGS,
@@ -11,7 +10,6 @@ export {
   DEFAULT_PROFILE_SETTINGS,
   DEFAULT_PROMPT_SETTINGS,
   DEFAULT_WORKSPACE_SETTINGS,
-  IMAGE_QUALITY_OPTIONS,
   libraryLocationsFor,
   MAX_SUBAGENT_CALLS_DEFAULT,
   MAX_SUBAGENT_CALLS_MAX,
@@ -34,8 +32,6 @@ export {
   SUBAGENT_MAX_TURNS_DEFAULT,
   SUBAGENT_MAX_TURNS_MAX,
   SUBAGENT_MAX_TURNS_MIN,
-  withLibraryLocations,
-  withOnboarding,
 } from './defaults';
 export {
   appSettingsPatchExcludingProfiles,
@@ -66,8 +62,6 @@ export {
   ExternalApiSettingsSchema,
   type GitSettings,
   GitSettingsSchema,
-  type ImageQuality,
-  ImageQualitySchema,
   type LibraryLocationSettings,
   LibraryLocationSettingsSchema,
   type LibraryLocationToggles,

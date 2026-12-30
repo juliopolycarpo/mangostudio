@@ -1,11 +1,8 @@
 //! Every environment variable the Rust runtime host reads, parsed here and
-//! nowhere else — the root `AGENTS.md` rule this module exists to satisfy,
-//! and the discipline the deleted TypeScript host's `apps/runtime/src/config.ts`
-//! kept before it.
+//! nowhere else — the root `AGENTS.md` rule this module exists to satisfy.
 //!
-//! Mirrors `loadRuntimeConfig` in `apps/runtime/src/config.ts`, with one
-//! deliberate omission: `NODE_ENV`. See [`RuntimeConfig`]'s doc comment for
-//! why it does not cross over.
+//! `NODE_ENV` is deliberately not read; [`RuntimeConfig`]'s doc comment says
+//! why.
 
 use std::path::PathBuf;
 
@@ -16,8 +13,7 @@ use crate::runtime_home::{home_dir, mango_home_dir};
 ///
 /// `std::env::var` already returns `Option<String>` for "set to valid
 /// Unicode", which is exactly the lookup this module needs — a variable set
-/// to invalid Unicode is treated the same as unset, matching Node, which
-/// would hand `config.ts` a `string | undefined` either way.
+/// to invalid Unicode is treated the same as unset.
 pub trait EnvSource {
     /// The value of `key`, or `None` when it is unset (or not valid Unicode).
     fn var(&self, key: &str) -> Option<String>;
@@ -83,24 +79,10 @@ pub const MANGOSTUDIO_RUNTIME_SETUP: &str = "MANGOSTUDIO_RUNTIME_SETUP";
 
 /// Runtime-owned environment parsing for the Rust host.
 ///
-/// Deliberately carries no `validate_in_process_frames` or
-/// `validate_handler_results` field, unlike the TypeScript
-/// [`RuntimeConfig`](https://github.com/juliopolycarpo/mangostudio/blob/ef72e2f09cb82a4e73a06c6ea6ef91ff66032992/apps/runtime/src/config.ts):
-///
-/// - `validateHandlerResults` is `!production` in TypeScript, off in
-///   production so an invalid result still reaches a caller who did nothing
-///   wrong rather than becoming a 500. That check is unconditional in
-///   this Rust host instead — an invalid result must never serialise as
-///   success, with no environment escape — so there is no flag left to
-///   read here, in either environment.
-/// - `validateInProcessFrames` exists only for the hub-embeds-runtime
-///   in-process transport, which was a Node concept (the since-deleted
-///   `apps/api/src/services/runtime-client/connect-in-process-runtime.ts`).
-///   A Rust binary is never embedded in the hub process, so the transport
-///   the flag guards does not exist here to guard.
-///
-/// `NODE_ENV` therefore has nothing left to control on this side and is not
-/// read at all.
+/// Deliberately carries no development/production switch, so `NODE_ENV` is
+/// not read at all. Handler results are checked against the contract in
+/// every environment: an invalid result must never serialise as success,
+/// with no environment escape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeConfig {
     /// Pairing credential for `connect`. Never a command-line argument —
@@ -225,8 +207,8 @@ mod tests {
 
     #[test]
     fn the_setup_profile_is_read_verbatim_and_not_validated() {
-        // Mirrors config.ts: an unrecognised value is still reported, not
-        // discarded here — `setup` is the surface that judges it.
+        // An unrecognised value is still reported, not discarded here —
+        // `setup` is the surface that judges it.
         let env = MapEnv::from([("MANGOSTUDIO_RUNTIME_SETUP", "not-a-real-profile")]);
         assert_eq!(
             RuntimeConfig::from_env(&env)

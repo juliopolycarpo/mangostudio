@@ -63,6 +63,7 @@ interface AgentEditorActionBarProps {
   readonly isUserAgent: boolean;
   readonly isNew: boolean;
   readonly isSaving: boolean;
+  readonly isPreviewing: boolean;
   readonly dirty: boolean;
   readonly onDelete: (agent: AgentProfile) => void;
   readonly onReset: () => void;
@@ -75,6 +76,7 @@ export function AgentEditorActionBar({
   isUserAgent,
   isNew,
   isSaving,
+  isPreviewing,
   dirty,
   onDelete,
   onReset,
@@ -97,7 +99,12 @@ export function AgentEditorActionBar({
           <RotateCcw size={ICON_MD} />
           {labels.reset}
         </Button>
-        <Button type="button" loading={isSaving} disabled={!dirty && !isNew} onClick={onSave}>
+        <Button
+          type="button"
+          loading={isSaving}
+          disabled={isPreviewing || (!dirty && !isNew)}
+          onClick={onSave}
+        >
           <Save size={ICON_MD} />
           {isSaving ? labels.saving : labels.save}
         </Button>

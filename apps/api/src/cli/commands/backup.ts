@@ -1,6 +1,10 @@
+import type { BackupSkippedEntry, BackupSkipReason } from '@mangostudio/shared/backup';
+
 import { captureBackup, type CaptureOptions } from '../../backup/capture';
+import { BACKUP_EXCLUSIONS } from '../../backup/privacy';
 import { getConfig, getVersion } from '../../lib/config';
 import { isStateLive, readState } from '../../lib/server-state';
+import { cancelOnSignal } from '../cancel-on-signal';
 import { CliError } from '../errors';
 import { writeLine } from '../output';
 import { createProcessController } from '../process-control';
@@ -24,6 +28,54 @@ export function parseBackupArgs(args: string[]): CaptureOptions {
   return { output, checkpoints, includeSecrets };
 }
 
+const MAX_SKIPPED_PATHS_SHOWN = 20;
+
+/**
+ * The lines that name the paths the capture left out, or none when it took them all.
+ * The fixed categories every archive leaves out are not repeated here.
+ *
+ * @example
+ * skippedPathLines(['skills/notes/.env']);
+ */
+export function skippedPathLines(exclusions: readonly string[]): string[] {
+  const skipped = exclusions.filter((entry) => !BACKUP_EXCLUSIONS.includes(entry));
+  if (skipped.length === 0) return [];
+  const hidden = skipped.length - MAX_SKIPPED_PATHS_SHOWN;
+  return [
+    `Left out of the archive (${skipped.length}):`,
+    // Quoted: a file name may hold control characters.
+    ...skipped.slice(0, MAX_SKIPPED_PATHS_SHOWN).map((path) => `  ${JSON.stringify(path)}`),
+    ...(hidden > 0 ? [`  and ${hidden} more, listed in the archive's manifest.json`] : []),
+  ];
+}
+
+const SKIP_REASONS: Record<BackupSkipReason, string> = {
+  symlink: 'a symlink; copy its target into the folder to include it',
+  'special-file': 'not a regular file',
+  'hard-link': 'a hard link to a file that has another name; copy it to include it',
+  'unsupported-name': 'a name some systems cannot store; rename it to include it',
+  'name-collision':
+    'the same name as its neighbour apart from upper and lower case; rename it to include it',
+};
+
+/**
+ * The warning that names user files the archive does not hold, or none when it holds them all.
+ *
+ * @example
+ * skippedEntryLines([{ path: 'skills/shared', reason: 'symlink' }]);
+ */
+export function skippedEntryLines(skipped: readonly BackupSkippedEntry[]): string[] {
+  if (skipped.length === 0) return [];
+  const hidden = skipped.length - MAX_SKIPPED_PATHS_SHOWN;
+  return [
+    `WARNING: the archive is missing ${skipped.length} of your files or folders, with everything inside them:`,
+    ...skipped
+      .slice(0, MAX_SKIPPED_PATHS_SHOWN)
+      .map(({ path, reason }) => `  ${JSON.stringify(path)}: ${SKIP_REASONS[reason]}`),
+    ...(hidden > 0 ? [`  and ${hidden} more, listed in the archive's manifest.json`] : []),
+  ];
+}
+
 /** Capture configured user data only after the running Hub has stopped. */
 export async function runBackup(options: CaptureOptions): Promise<void> {
   const state = await readState();
@@ -36,11 +88,11 @@ export async function runBackup(options: CaptureOptions): Promise<void> {
     );
   }
   const controller = new AbortController();
-  const cancel = () =>
-    controller.abort(new CliError('Backup canceled. No complete archive was published.'));
-  process.once('SIGINT', cancel);
-  process.once('SIGTERM', cancel);
+  const stopListening = cancelOnSignal(() =>
+    controller.abort(new CliError('Backup canceled. No complete archive was published.'))
+  );
   try {
+    writeLine('Writing the archive. This can take several minutes for a large hub.');
     const manifest = await captureBackup(
       getConfig(),
       { ...options, signal: controller.signal },
@@ -49,12 +101,13 @@ export async function runBackup(options: CaptureOptions): Promise<void> {
     writeLine(
       `Backup captured: ${manifest.files.length} files. Reauthorize connectors and environments after recovery.`
     );
+    for (const line of skippedPathLines(manifest.exclusions)) writeLine(line);
+    for (const line of skippedEntryLines(manifest.skipped ?? [])) writeLine(line);
   } catch (error) {
     throw error instanceof CliError
       ? error
       : new CliError(error instanceof Error ? error.message : 'Backup failed.');
   } finally {
-    process.removeListener('SIGINT', cancel);
-    process.removeListener('SIGTERM', cancel);
+    stopListening();
   }
 }

@@ -1,10 +1,12 @@
 import { Link, useRouterState } from '@tanstack/react-router';
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { FIELD_CLASS } from '@/components/ui/Input';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { SELECTION_BAR } from '@/components/ui/selection-bar';
+import { settingsMessages } from '@/features/settings/settings-i18n';
+import { useFocusReturn } from '@/hooks/use-dismissable';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
@@ -34,7 +36,7 @@ const LIST_BASE =
 const LIST_DESKTOP = 'lg:block lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto';
 
 /**
- * Navigation for the settings surface: fifteen pages under five headings.
+ * Navigation for the settings surface: sixteen pages under five headings.
  *
  * One list in the DOM, not one per breakpoint. A desktop copy plus a mobile
  * copy would put every settings link on the page twice — two tab stops per
@@ -47,7 +49,7 @@ const LIST_DESKTOP = 'lg:block lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto';
  * each visit.
  */
 export function SettingsNav() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const [open, setOpen] = useState(false);
   const listId = useId();
   const groups = settingsNavGroups(t.settings);
@@ -61,9 +63,18 @@ export function SettingsNav() {
   // is sitting on top of the page you just reached.
   useEffect(() => setOpen(false), [pathname]);
 
+  const navRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  useFocusReturn(open, toggleRef, navRef);
+
   return (
-    <nav aria-label={t.common.settingsNavigation} className="lg:sticky lg:top-6 lg:self-start">
+    <nav
+      ref={navRef}
+      aria-label={t.common.settingsNavigation}
+      className="lg:sticky lg:top-6 lg:self-start"
+    >
       <button
+        ref={toggleRef}
         type="button"
         onClick={() => setOpen((wasOpen) => !wasOpen)}
         aria-expanded={open}

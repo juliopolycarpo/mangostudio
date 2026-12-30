@@ -35,10 +35,11 @@ export function SettingsPage({ title, description, actions, children }: Settings
           <h2 className="text-title font-semibold text-fg">{title}</h2>
           {description ? <p className="text-sm text-fg-muted">{description}</p> : null}
         </div>
-        {/* The title's own line height, centring what it holds: a 44px touch
-            button or a 16px caption then overflows equally above and below, so
-            its centre is the title's centre at every size. */}
-        <div className="flex h-7 shrink-0 items-center gap-3">
+        {/* As high as the title's own line, so a 28px button or a 16px caption is
+            centred on the title. On a touch screen the row is 44px high and gives 8px
+            back on each side, which keeps the same centre. It wraps when the buttons
+            are wider than a phone, and then grows downwards. */}
+        <div className="flex min-h-7 max-w-full flex-wrap items-center gap-x-3 gap-y-2 pointer-coarse:-my-2 pointer-coarse:min-h-11">
           <SettingsSaveIndicator />
           {actions}
         </div>

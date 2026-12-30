@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -11,47 +10,27 @@ import {
 import { GIT_SCOPES, gitTopic, type RealtimeInvalidateEvent } from '@mangostudio/shared/realtime';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import {
   createRealtimeBus,
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
 import { asGitPath } from '../../support/git-path';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
 let restoreAuth: (() => void) | null = null;
 
-async function createTempDir(): Promise<string> {
-  const path = await mkdtemp(join(tmpdir(), 'mango-git-routes-'));
-  tempDirs.push(path);
+function createTempDir(): Promise<string> {
   // `git rev-parse --show-toplevel` resolves symlinks, and the system temp dir
   // is one on macOS, so compare against the real path the routes will report.
-  return realpath(path);
-}
-
-async function bindWorkdir(chatId: string, workdir: string): Promise<void> {
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chatId).execute();
-}
-
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<void> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'ignore',
-    stderr: 'pipe',
-  });
-  const stderr = await new Response(proc.stderr).text();
-  const exitCode = await proc.exited;
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
+  return realpath(makeFixtureDir());
 }
 
 function getState(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], chatId: string) {
@@ -60,21 +39,19 @@ function getState(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], 
   return app.handle(new Request(url.toString()));
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   setRealtimeBusForTests(undefined);
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-state', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-state');
 
 describe('git routes', () => {
   it.skipIf(!hasGit)('moves from not-a-repo through init to a clean repository', async () => {
     const workdir = await createTempDir();
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, workdir);
+    const chat = await insertTestChat(user.id, { workdir });
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
     const bus = createRealtimeBus();
@@ -120,30 +97,13 @@ describe('git routes', () => {
 
   it.skipIf(!hasGit)('reports staged and unstaged edits from a real repository', async () => {
     const workdir = await createTempDir();
-    await runFixtureGit(workdir, ['init']);
-    // Developer machines may set core.hooksPath globally; point at this repo's
-    // own hooks directory so global hooks cannot fail the fixture commit.
-    await runFixtureGit(workdir, ['config', 'core.hooksPath', join(workdir, '.git', 'hooks')]);
-    await writeFile(join(workdir, 'tracked.txt'), 'initial\n');
-    await runFixtureGit(workdir, ['add', 'tracked.txt']);
-    await runFixtureGit(workdir, [
-      '-c',
-      'user.email=git-routes@mangostudio.test',
-      '-c',
-      'user.name=Git Routes Test',
-      '-c',
-      'commit.gpgSign=false',
-      'commit',
-      '-m',
-      'initial',
-    ]);
+    await initFixtureRepository(workdir, { files: { 'tracked.txt': 'initial\n' } });
     await writeFile(join(workdir, 'tracked.txt'), 'staged\n');
     await runFixtureGit(workdir, ['add', 'tracked.txt']);
     await writeFile(join(workdir, 'tracked.txt'), 'unstaged\n');
 
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, workdir);
+    const chat = await insertTestChat(user.id, { workdir });
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
 

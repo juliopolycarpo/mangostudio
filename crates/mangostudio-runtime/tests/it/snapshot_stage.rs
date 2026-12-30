@@ -484,17 +484,17 @@ fn a_proc_status_text_without_an_anon_counter_names_the_missing_line() {
 /// size: anonymous memory settled near 37 MiB for 16, 32, 64 and 192 MiB
 /// files alike, so the runtime does not buffer the file. After the 16-chunk
 /// warm-up the growth measured 0.04-4.3 MB over 16 runs, idle and with 24
-/// busy loops, so the bound has a 3.9x margin above the worst run and sits
-/// at a quarter of the file. A regression that buffers the file grows by the
-/// file's size (66.8 MiB observed with `copy_hashing` reading it whole).
+/// busy loops, but 21.4 MB once under `cargo llvm-cov` on a hosted runner,
+/// where the warm-up had left the arenas at 24 MB. The bound is therefore half
+/// the file: above that constant, and well below what a regression that buffers
+/// the file adds (66.8 MiB observed with `copy_hashing` reading it whole).
 /// `RssFile` is left out because the kernel's readahead and memory pressure
-/// move it, not the program. Not yet measured under `cargo llvm-cov`: do not
-/// tighten the bound before that.
+/// move it, not the program.
 ///
 /// The file is 64 MiB so the debug build finishes in about a minute; set
 /// `SNAPSHOT_STAGE_MEMORY_FILE_MIB` (for example 200) to measure a larger one.
-/// The allowed growth is a quarter of the file, so a regression that buffers
-/// the whole file fails at any size.
+/// The allowed growth is half the file, so a regression that buffers the whole
+/// file fails at any size.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn capturing_and_restoring_a_large_file_keeps_runtime_memory_bounded() {
@@ -503,7 +503,7 @@ async fn capturing_and_restoring_a_large_file_keeps_runtime_memory_bounded() {
         .and_then(|value| value.parse().ok())
         .unwrap_or(64);
     let file_bytes = file_mib * 1024 * 1024;
-    let allowed_growth_bytes = (file_bytes / 4) as u64;
+    let allowed_growth_bytes = (file_bytes / 2) as u64;
 
     let home = scratch_home("memory");
     let runtime = StdioRuntime::start(&home).await;

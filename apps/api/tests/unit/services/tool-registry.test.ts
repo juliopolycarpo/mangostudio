@@ -1,36 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
+import { registerTools } from '../../../src/services/tools/register-tools';
 import {
   clearRegistry,
   executeTool,
-  getAllToolDefinitions,
   getAllTools,
   getTool,
-  getToolDefinitionsForSettings,
   getToolDescriptors,
   registerTool,
 } from '../../../src/services/tools/registry';
 import type { RegisteredTool, ToolContext, ToolExecutor } from '../../../src/services/tools/types';
+import { useIsolatedToolRegistry } from '../../support/setup/tool-registry-baseline';
 
 const ctx: ToolContext = { userId: 'u1', chatId: 'c1', parameters: {} };
-
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => {
-    return {
-      definition: { ...tool.definition },
-      settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-      execute: tool.execute,
-      buildDefinition: tool.buildDefinition,
-    };
-  });
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
 
 function makeTool(
   name: string,
@@ -52,16 +34,8 @@ function makeTool(
 }
 
 describe('registerTool / getTool', () => {
-  let snapshot: RegisteredTool[];
+  useIsolatedToolRegistry();
 
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
   it('registers and retrieves a tool by name', () => {
     registerTool(makeTool('my_tool', () => Promise.resolve('result')));
 
@@ -85,29 +59,13 @@ describe('registerTool / getTool', () => {
   });
 });
 
-describe('getAllTools / getAllToolDefinitions', () => {
-  let snapshot: RegisteredTool[];
+describe('getAllTools / getToolDescriptors', () => {
+  useIsolatedToolRegistry();
 
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
   it('returns all registered tools', () => {
     registerTool(makeTool('a'));
     registerTool(makeTool('b'));
     expect(getAllTools()).toHaveLength(2);
-  });
-
-  it('returns only definitions via getAllToolDefinitions', () => {
-    registerTool(makeTool('x'));
-    const defs = getAllToolDefinitions();
-    expect(defs).toHaveLength(1);
-    expect(defs[0].name).toBe('x');
-    expect(defs[0].description).toBe('desc');
   });
 
   it('returns descriptors without executing tools', () => {
@@ -123,67 +81,10 @@ describe('getAllTools / getAllToolDefinitions', () => {
       category: 'system',
     });
   });
-
-  it('filters disabled tools from provider definitions', () => {
-    registerTool(makeTool('enabled_tool'));
-    registerTool(makeTool('disabled_tool'));
-
-    const defs = getToolDefinitionsForSettings(
-      new Map([['disabled_tool', { enabled: false, parameters: {} }]])
-    );
-
-    expect(defs.map((definition) => definition.name)).toEqual(['enabled_tool']);
-  });
-
-  it('builds provider definitions from effective settings', () => {
-    const tool = makeTool('dynamic_schema_tool');
-
-    registerTool({
-      ...tool,
-      settings: {
-        ...tool.settings,
-        defaultParameters: { maxItems: 4 },
-        parameterDescriptors: [
-          {
-            name: 'maxItems',
-            label: 'Max items',
-            type: 'number',
-            required: true,
-            defaultValue: 4,
-            min: 1,
-            max: 8,
-          },
-        ],
-      },
-      buildDefinition: (settings) => ({
-        ...tool.definition,
-        parameters: {
-          ...tool.definition.parameters,
-          maxItems: settings.parameters.maxItems,
-        },
-      }),
-    });
-
-    const defs = getToolDefinitionsForSettings(
-      new Map([['dynamic_schema_tool', { enabled: true, parameters: { maxItems: 2 } }]])
-    );
-
-    expect(defs).toHaveLength(1);
-    expect(defs[0].parameters).toMatchObject({ maxItems: 2 });
-  });
 });
 
 describe('executeTool', () => {
-  let snapshot: RegisteredTool[];
-
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
+  useIsolatedToolRegistry();
 
   it('executes a registered tool and returns its result', async () => {
     registerTool(
@@ -244,15 +145,8 @@ describe('executeTool', () => {
 });
 
 describe('clearRegistry', () => {
-  let snapshot: RegisteredTool[];
+  useIsolatedToolRegistry(registerTools);
 
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
   it('removes all registrations', () => {
     registerTool(makeTool('z'));
     clearRegistry();

@@ -1,10 +1,11 @@
-import type { Messages } from './types';
+import type { FeatureMessages } from './types';
 
 /**
- * The English `onboarding` namespace. It is not part of the eager dictionary:
- * the frontend loads it with the setup flow (see `lib/locale-dictionaries.ts`).
+ * The English `onboarding` namespace, none of which is in the eager dictionary. The
+ * lazy chunks that read it import this file, so the strings arrive with the code
+ * that renders them (see `FeatureNamespace` in `types.ts`).
  */
-export const messages: Pick<Messages, 'onboarding'> = {
+export const messages: FeatureMessages<'onboarding'> = {
   onboarding: {
     progress: 'Step {step} of {total} · {name}',
     stepList: 'Setup steps',
@@ -72,7 +73,7 @@ export const messages: Pick<Messages, 'onboarding'> = {
       probeFailed:
         'This machine could not be asked which agent CLIs it has. That is not the same as having none \u2014 try again, or skip this step and pick a runner later.',
       noModels:
-        'No model provider is configured yet, so MangoStudio cannot answer on its own. Add a key under Settings \u2192 Providers once setup is done, or pick an agent CLI below.',
+        'No model provider is configured yet, so MangoStudio cannot answer on its own. Add a key under Settings \u2192 Connectors once setup is done, or pick an agent CLI below.',
       signedIn: 'Signed in',
       signedOut: 'Not signed in',
       signInUnknown: 'Sign-in state unknown',
@@ -118,13 +119,17 @@ export const messages: Pick<Messages, 'onboarding'> = {
       chatUnavailable: 'This setup chat is no longer available. You can start a new chat.',
       retryRecovery: 'Save the chat again',
       newRequest: 'Start a new request',
-      waiting: 'Waiting for the answer…',
-      failed: 'The answer did not arrive. Open the chat and try again there.',
+      failed: 'The answer did not arrive.',
+      /** Under the line above, when the hub gave no reason of its own. */
+      failedHint: 'Open the chat and try again there.',
       openChat: 'Open the chat',
       resume: 'This setup already started a chat. Sending again continues that one.',
       needsFolder: 'Choose a folder first, or skip that step.',
       // Navigates to the folder step; it does not open the picker, so it says "go", not "choose".
       goToFolder: 'Go to the folder step',
+      needsModel:
+        'No model is enabled, so MangoStudio cannot answer yet. Under Connectors, add an API key and choose its models.',
+      goToConnectors: 'Finish and open Connectors',
       summary: 'Sending to {runner} in {workdir}',
     },
     reenter: {

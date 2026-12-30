@@ -11,8 +11,9 @@
  */
 
 import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
-import { Elysia, type ElysiaStatus, NotFound, ParseError, status, ValidationError } from 'elysia';
+import { Elysia, ElysiaStatus, NotFound, ParseError, status, ValidationError } from 'elysia';
 
+import { DISK_FULL_MESSAGE, isDiskFull } from '../lib/disk-full';
 import { environmentUnavailableResponse } from '../lib/environment-unavailable';
 import { generationDeadlineResponse } from '../lib/generation-deadline-response';
 import { negotiateErrorRepresentation } from './error-negotiation';
@@ -33,6 +34,25 @@ function isFileTypeRejection(errors: unknown): boolean {
     errors.length > 0 &&
     errors.every((entry) => typeof entry === 'object' && entry !== null && !('keyword' in entry))
   );
+}
+
+/**
+ * The limit an uploaded file broke, such as `20 MB`, or undefined when no file
+ * was too large.
+ *
+ * Elysia reports `t.File({ maxSize })` only as a sentence that repeats `maxSize`
+ * as the route wrote it (`20m`, or a number of bytes).
+ */
+function exceededFileLimit(errors: unknown): string | undefined {
+  if (!Array.isArray(errors)) return undefined;
+  for (const entry of errors as readonly { readonly message?: unknown }[]) {
+    const match = /^Expect file size to be less than (\d+)([km]?)$/.exec(String(entry?.message));
+    if (!match) continue;
+    const unitBytes = { k: 1024, m: 1024 ** 2 }[match[2] ?? ''] ?? 1;
+    const kilobytes = (Number(match[1]) * unitBytes) / 1024;
+    return kilobytes >= 1024 ? `${kilobytes / 1024} MB` : `${kilobytes} KB`;
+  }
+  return undefined;
 }
 
 export const errorHandler = new Elysia({ name: 'error-handler' })
@@ -67,6 +87,13 @@ export const errorHandler = new Elysia({ name: 'error-handler' })
       if (isFileTypeRejection(error.errors)) {
         return status(422, { error: 'Unsupported file type', code: ERROR_CODES.VALIDATION });
       }
+      const fileLimit = exceededFileLimit(error.errors);
+      if (fileLimit) {
+        return status(422, {
+          error: `The file is larger than the ${fileLimit} limit.`,
+          code: ERROR_CODES.VALIDATION,
+        });
+      }
       return status(422, { error: 'Invalid request body', code: ERROR_CODES.VALIDATION });
     }
   )
@@ -84,9 +111,16 @@ export const errorHandler = new Elysia({ name: 'error-handler' })
       error,
       set,
     }):
+      | ElysiaStatus<415, ApiErrorResponse>
       | ElysiaStatus<503, ApiErrorResponse>
       | ElysiaStatus<504, ApiErrorResponse>
       | ElysiaStatus<500, ApiErrorResponse> => {
+      // Elysia throws this status, not an error class, for a body whose content type the
+      // route does not read. The caller's mistake, so it is not logged as a fault.
+      if (error instanceof ElysiaStatus && error.status === 415) {
+        return status(415, { error: 'Unsupported content type', code: ERROR_CODES.VALIDATION });
+      }
+
       // An environment that cannot be reached is a recoverable 503, not a fault.
       // It is not logged here: the connection manager logged the connect attempt
       // once, and a client polling a down environment must not log per request.
@@ -105,6 +139,10 @@ export const errorHandler = new Elysia({ name: 'error-handler' })
       // The raw error is deliberately logged server-side — it is the only record
       // of what actually failed — while the client is told nothing about it.
       console.error(`[error-handler][${error instanceof Error ? error.name : 'unknown'}]`, error);
-      return status(500, { error: 'An internal error occurred', code: ERROR_CODES.INTERNAL });
+      // The one internal fault the person at the screen can fix.
+      return status(500, {
+        error: isDiskFull(error) ? DISK_FULL_MESSAGE : 'An internal error occurred',
+        code: ERROR_CODES.INTERNAL,
+      });
     }
   );

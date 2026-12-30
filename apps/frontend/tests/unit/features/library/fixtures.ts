@@ -21,6 +21,11 @@ import type {
   PropagationSourceGroup,
 } from '@mangostudio/shared/library';
 
+import type {
+  BackupUndoController,
+  BackupUndoState,
+} from '../../../../src/features/library/hooks/use-backup-undo';
+
 const TARGET_IDS: readonly LibraryTargetId[] = ['mangostudio', 'claude', 'codex', 'cursor'];
 
 function targetDescriptor(
@@ -121,14 +126,13 @@ export function sourceGroup(
 ): PropagationSourceGroup {
   return {
     contentHash: 'a3f9c1',
-    locationIds: ['agents-skills'],
+    placements: [{ environmentId: 'local', locationId: 'agents-skills' }],
     instanceCount: 1,
     formats: ['markdown-frontmatter'],
     newestModifiedAtMs: 1_700_000_000_000,
     sizeBytes: 512,
     contentLocationId: 'agents-skills',
     contentPath: '/home/dev/.agents/skills/gh',
-    environmentIds: ['local'],
     contentEnvironmentId: 'local',
     ...overrides,
   };
@@ -166,4 +170,18 @@ export function previewEntry(
 
 export function preview(entries: PropagationPreviewEntry[] = [previewEntry()]): PropagationPreview {
   return { previewToken: 'token', stateHash: 'state', entries };
+}
+
+/** An undo controller frozen in the given state per machine; `undo` does nothing. */
+export function backupUndoIn(states: Record<string, BackupUndoState> = {}): BackupUndoController {
+  return {
+    isPending: Object.values(states).some((state) => state.status === 'pending'),
+    undo: () => undefined,
+    stateOf: ({ environmentId }) => states[environmentId],
+  };
+}
+
+/** Sorts elements into the order the page shows them. */
+export function byPosition(left: Element, right: Element): number {
+  return left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
 }

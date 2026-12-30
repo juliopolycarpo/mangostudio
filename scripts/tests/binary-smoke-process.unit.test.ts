@@ -96,7 +96,7 @@ describe('artifact process lifetime', () => {
     expect(env.PATH).toBe(resolve('system-bin'));
     expect(env.BETTER_AUTH_SECRET).toBeUndefined();
     expect(env.MANGOSTUDIO_RUNTIME_BINARY).toBeUndefined();
-    expect(env.NODE_ENV).toBe('production');
+    expect(env.NODE_ENV).toBeUndefined();
     expect(env.HOME).toBe(home);
     expect(env.USERPROFILE).toBe(home);
     expect(env.MANGO_HOME).toBe(home);

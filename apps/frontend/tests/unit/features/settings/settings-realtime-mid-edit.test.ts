@@ -21,6 +21,11 @@ import { getTabWriterId } from '@/lib/realtime/writer-id';
 import { act, renderHook, screen, waitFor } from '../../../support/harness/render';
 import { setTestSession } from '../../../support/setup/auth-client-stub';
 
+const EXPANDED_DIFFS = {
+  ...DEFAULT_APP_SETTINGS.chatDisplaySettings,
+  diffPreviewMode: 'expanded',
+} as const;
+
 const mockGet = jest.fn();
 const mockPut = jest.fn();
 const mockSubscribe = jest.fn();
@@ -92,7 +97,11 @@ describe('app settings auto-save with realtime invalidation on the same cache', 
 
     act(() => result.current.settings.setTextSystemPrompt(PROMPT_A));
     mockGet.mockResolvedValue({
-      data: { ...DEFAULT_APP_SETTINGS, revision: '"r2"', globalImageQuality: '4K' },
+      data: {
+        ...DEFAULT_APP_SETTINGS,
+        revision: '"r2"',
+        chatDisplaySettings: EXPANDED_DIFFS,
+      },
       error: null,
     });
     const readsBeforeEvent = mockGet.mock.calls.length;
@@ -103,7 +112,9 @@ describe('app settings auto-save with realtime invalidation on the same cache', 
       mockGet.mock.calls.length,
       `expected another tab's write to refetch immediately mid-edit | received: ${mockGet.mock.calls.length - readsBeforeEvent} reads`
     ).toBe(readsBeforeEvent + 1);
-    await waitFor(() => expect(result.current.settings.globalImageQuality).toBe('4K'));
+    await waitFor(() =>
+      expect(result.current.settings.chatDisplaySettings).toEqual(EXPANDED_DIFFS)
+    );
     expect(result.current.settings.promptSettings.textSystemPrompt).toBe(PROMPT_A);
   });
 
@@ -164,7 +175,11 @@ describe('app settings auto-save with realtime invalidation on the same cache', 
 
     await act(async () => {
       refetch.resolve({
-        data: { ...DEFAULT_APP_SETTINGS, revision: '"r2"', globalImageQuality: '4K' },
+        data: {
+          ...DEFAULT_APP_SETTINGS,
+          revision: '"r2"',
+          chatDisplaySettings: EXPANDED_DIFFS,
+        },
         error: null,
       });
       await delivered;
@@ -176,7 +191,7 @@ describe('app settings auto-save with realtime invalidation on the same cache', 
       sent.promptSettings?.textSystemPrompt,
       'expected the PUT to carry the key typed during the refetch | received: the fetched value'
     ).toBe(PROMPT_A);
-    expect(sent.globalImageQuality).toBe('4K');
+    expect(sent.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
     const options = mockPut.mock.calls[0]?.[1] as { headers: Record<string, string> };
     expect(options.headers['if-match']).toBe('"r2"');
     expect(screen.queryByText(en.errors.settingsSaveFailed)).toBeNull();

@@ -7,10 +7,11 @@ import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
 import { SettingToggle } from '@/components/settings/SettingToggle';
 import { SELECTION_BAR } from '@/components/ui/selection-bar';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useGlobalSettings } from '@/hooks/use-global-settings';
 import { useI18n } from '@/hooks/use-i18n';
 import type { CodeThemeConfig, ThemeConfig } from '@/hooks/use-theme';
-import { useTheme } from '@/hooks/use-theme';
+import { manualCodeTheme, useTheme } from '@/hooks/use-theme';
 import { CODE_THEMES, type CodeThemeId } from '@/lib/code-themes';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
@@ -85,7 +86,7 @@ const DIFF_PREVIEW_MODES = ['expanded', 'collapsed', 'collapse_older'] as const;
  * card, then code theme and file change previews.
  */
 export function AppearanceSettings() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { config, setConfig } = useTheme();
   const { chatDisplaySettings, setDiffPreviewsEnabled, setDiffPreviewMode } = useGlobalSettings();
   const s = t.settings.appearance;
@@ -97,6 +98,8 @@ export function AppearanceSettings() {
     setConfig({ codeTheme: { ...codeTheme, darkTheme } });
   const setLightTheme = (lightTheme: CodeThemeId) =>
     setConfig({ codeTheme: { ...codeTheme, lightTheme } });
+  const setManualTheme = (manualTheme: CodeThemeId) =>
+    setConfig({ codeTheme: { ...codeTheme, manualTheme } });
 
   const darkThemes = CODE_THEMES.filter(
     (id) => id === 'one-dark-pro' || id === 'github-dark-dimmed'
@@ -201,8 +204,8 @@ export function AppearanceSettings() {
               <ThemeCard
                 key={id}
                 themeId={id}
-                selected={codeTheme.darkTheme === id}
-                onClick={() => setDarkTheme(id)}
+                selected={manualCodeTheme(codeTheme) === id}
+                onClick={() => setManualTheme(id)}
                 label={s.codeTheme[THEME_I18N_KEYS[id]]}
               />
             ))}

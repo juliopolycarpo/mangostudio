@@ -1,3 +1,5 @@
+import { writeBrowserStorage } from '@/lib/browser-storage';
+
 const GIT_PANEL_PREFS_KEY = 'mangostudio:git-panel-prefs';
 
 export interface GitPanelPrefs {
@@ -26,9 +28,5 @@ export function readGitPanelPrefs(): GitPanelPrefs {
 }
 
 export function writeGitPanelPrefs(prefs: GitPanelPrefs): void {
-  try {
-    window.localStorage.setItem(GIT_PANEL_PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    // Panel preferences are best-effort when storage is unavailable.
-  }
+  writeBrowserStorage('localStorage', GIT_PANEL_PREFS_KEY, JSON.stringify(prefs));
 }

@@ -79,7 +79,10 @@ interface MessagesTable {
   interactionMode: InteractionMode;
   parts: string | null; // JSON-serialized MessagePart[]
   providerState: string | null; // opaque provider continuity JSON
-  /** What the model received in place of `text` for a slash-command user message; never sent to clients. */
+  /**
+   * What history replays in place of `text`: an expanded slash command, a
+   * first-turn rule file sent with the user prompt, or both. Never sent to clients.
+   */
   expandedText: string | null;
 }
 
@@ -271,6 +274,9 @@ interface ConnectorUsageSamplesTable {
   sampledAt: number;
 }
 
+/** `none`: the server has no secret values, whatever a keychain that refused a removal still holds. */
+export type McpSecretSlot = 'primary' | 'spare' | 'none';
+
 interface McpServersTable {
   id: string;
   userId: string;
@@ -291,6 +297,8 @@ interface McpServersTable {
   enabled: number;
   /** Per-request cap in ms; null falls back to the built-in default. */
   timeoutMs: number | null;
+  /** Which keychain entry holds the secret values; see `mcp-secret-bundle.ts`. */
+  secretSlot: Generated<McpSecretSlot>;
   createdAt: number;
   updatedAt: number;
 }
@@ -308,6 +316,17 @@ interface FileCheckpointsTable {
   afterHash: string | null;
   movedTo: string | null;
   blobKey: string | null;
+  /**
+   * POSIX permission bits before the mutation. NULL for a created path, on
+   * Windows, and for rows from before the column or from an older runtime.
+   */
+  beforeMode: number | null;
+  /**
+   * Owner, group and access list before the mutation, in the runtime's own
+   * notation. NULL for a file on Windows without a list of its own, and for rows
+   * from before the column.
+   */
+  beforeOwner: string | null;
   createdAt: number;
   revertedAt: number | null;
   /** How the row was found; see `FileCheckpointRowSource`. */
@@ -332,6 +351,18 @@ interface MessageUncheckpointedSourcesTable {
   messageId: string;
   /** `UncheckpointedWriteSource`: `shell` | `mcp`. */
   source: string;
+  createdAt: number;
+}
+
+/** A runtime write without a known outcome; see migration 080. */
+interface MessagePendingWritesTable {
+  id: string;
+  chatId: string;
+  messageId: string;
+  /** `file` | `shell`. */
+  source: string;
+  /** JSON array of paths. */
+  paths: string;
   createdAt: number;
 }
 
@@ -528,6 +559,20 @@ interface ExternalAccountLimitsCacheTable {
   updatedAt: number;
 }
 
+/** One deleted account, without naming it; see migration 074. */
+interface AccountDeletionsTable {
+  id: string;
+  deletedAt: number;
+}
+
+/** What a deletion still has to remove outside the database; see migration 079. */
+interface PendingRemovalsTable {
+  id: string;
+  createdAt: number;
+  /** JSON names by kind (`Leftovers`). The row goes once everything is removed. */
+  leftoversJson: string;
+}
+
 interface ActivityEventsTable {
   id: string;
   userId: string;
@@ -625,6 +670,7 @@ export interface Database {
   message_checkpoint_deltas: MessageCheckpointDeltasTable;
   file_checkpoints: FileCheckpointsTable;
   message_uncheckpointed_sources: MessageUncheckpointedSourcesTable;
+  message_pending_writes: MessagePendingWritesTable;
   environment_install_runs: EnvironmentInstallRunsTable;
   library_divergence_acks: LibraryDivergenceAcksTable;
   library_backups: LibraryBackupsTable;
@@ -637,8 +683,12 @@ export interface Database {
   external_agent_disclosures: ExternalAgentDisclosuresTable;
   external_account_limits_cache: ExternalAccountLimitsCacheTable;
   activity_events: ActivityEventsTable;
+  account_deletions: AccountDeletionsTable;
+  pending_removals: PendingRemovalsTable;
   environment_toolchains: EnvironmentToolchainsTable;
 }
+
+export type MessageSelect = Selectable<MessagesTable>;
 
 export type GeneratedImageSelect = Selectable<GeneratedImagesTable>;
 

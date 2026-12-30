@@ -1,6 +1,7 @@
 import type { GitStatus, GitSummary } from '@mangostudio/shared/git';
 import { mapWithConcurrency } from '@mangostudio/shared/utils/concurrency';
 
+import { isEnvironmentUnavailable } from '../../../lib/environment-unavailable';
 import {
   GitCliError,
   type GitRuntimeSelection,
@@ -144,12 +145,13 @@ export async function getBatchGitSummaries(
       if (!summary) return;
       for (const chatId of group.chatIds) summaries[chatId] = summary;
     } catch (error) {
-      // A cancelled request is the client hanging up, and a deleted workdir is
-      // a chat that outlived its directory — both recur on every refetch and
-      // have no badge to show. Anything else leaves its chats unanswered
+      // A cancelled request is the client hanging up, a deleted workdir is a
+      // chat that outlived its directory, and an unreachable environment was
+      // already logged by the connection manager — all recur on every refetch
+      // and have no badge to show. Anything else leaves its chats unanswered
       // without taking the rest of the batch down.
       if (error instanceof GitCliError && error.aborted) return;
-      if (isMissingWorkdirError(error)) return;
+      if (isMissingWorkdirError(error) || isEnvironmentUnavailable(error)) return;
       console.warn('[git] batch summary failed', { workdir: group.workdir, error });
     }
   });

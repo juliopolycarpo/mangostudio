@@ -3,18 +3,28 @@ import type {
   ChatRunnerConfiguration,
   ChatRunnerPermissions,
   ExternalAgentTargetId,
+  UpdateChatBody,
 } from '@mangostudio/shared/chat';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useToast } from '@/components/ui/Toast';
 import type { ChatWithContext } from '@/features/chat/queries';
 import { agentSettingsListQueryOptions } from '@/features/settings/agents/queries';
+import { resolveApiErrorMessage } from '@/lib/utils';
+
+import { useI18n } from './use-i18n';
 
 const DEFAULT_AGENT_ID = 'default';
 const DEFAULT_RUNNER: ChatRunnerConfiguration = { kind: 'mangostudio', agentId: DEFAULT_AGENT_ID };
 /** No choice made. Resolved restrictively server-side, never to a vendor default. */
 const EMPTY_PERMISSIONS: ChatRunnerPermissions = {};
+
+type SelectionField = 'runner' | 'runnerPermissions';
+
+/** Names one chat's runner or permission choice in the set of choices the hub did not store. */
+const choiceKey = (chatId: string, field: SelectionField) => `${field}:${chatId}`;
 
 interface RunnerSelectionOverride {
   readonly chatId: string | null;
@@ -29,25 +39,23 @@ interface RunnerPermissionsOverride {
 interface UseRunnerSelectionParams {
   readonly currentChatId: string | null;
   readonly currentChat: ChatWithContext | null;
-  readonly updateChatRunner: (chatId: string, runner: ChatRunnerConfiguration) => Promise<void>;
-  readonly updateChatRunnerPermissions: (
-    chatId: string,
-    permissions: ChatRunnerPermissions
-  ) => Promise<void>;
+  /** True also while the transcript has not loaded; see `useChatHasTurns`. */
+  readonly currentChatHasTurns: boolean;
+  readonly updateChat: (chatId: string, updates: UpdateChatBody) => Promise<void>;
   readonly defaultWorkdir: string;
-  readonly updateChatWorkdir: (chatId: string, workdir: string | null) => Promise<void>;
   readonly addRecentWorkdir: (workdir: string) => void;
 }
 
 export function useRunnerSelection({
   currentChatId,
   currentChat,
-  updateChatRunner,
-  updateChatRunnerPermissions,
+  currentChatHasTurns,
+  updateChat,
   defaultWorkdir,
-  updateChatWorkdir,
   addRecentWorkdir,
 }: UseRunnerSelectionParams) {
+  const { t } = useI18n();
+  const { toast } = useToast();
   const [runnerOverride, setRunnerOverride] = useState<RunnerSelectionOverride | null>(null);
   const [permissionsOverride, setPermissionsOverride] = useState<RunnerPermissionsOverride | null>(
     null
@@ -63,52 +71,123 @@ export function useRunnerSelection({
     permissionsOverride?.chatId === currentChatId
       ? permissionsOverride.permissions
       : persistedPermissions;
-  const selectedAgentId = activeRunner.kind === 'mangostudio' ? activeRunner.agentId : null;
+  const storedAgentId = activeRunner.kind === 'mangostudio' ? activeRunner.agentId : null;
+  // A deleted agent's chats answer as Default, so that is what they show. The chat keeps the
+  // stored id until the user picks another one, and turns still send it: the hub decides
+  // whether it exists, which a list that is behind another tab cannot.
+  const isStoredAgentGone =
+    storedAgentId !== null &&
+    agentsQuery.data !== undefined &&
+    !agents.some((agent) => agent.id === storedAgentId);
+  const shownRunner = isStoredAgentGone ? DEFAULT_RUNNER : activeRunner;
+  const selectedAgentId = isStoredAgentGone ? DEFAULT_AGENT_ID : storedAgentId;
   const selectedAgent = useMemo(
     () => agents.find((agent) => agent.id === selectedAgentId) ?? null,
     [agents, selectedAgentId]
   );
 
   /**
-   * The runner write that has been sent but not yet answered, if any.
+   * The last runner or permission write not yet answered, if any.
    *
    * Held so a send can wait for it. The hub dispatches a turn on the *stored*
-   * runner, and this selector writes optimistically, so a turn submitted inside
-   * that window would run on the runner the user just replaced.
+   * selection, and this selector writes optimistically, so a turn submitted
+   * inside that window would run on the choice the user just replaced.
+   *
+   * The next write starts after this one, so the hub stores the choices in the
+   * order they were made and the last one wins.
+   *
+   * It resolves to the choices the hub refused in this run of writes, by
+   * {@link choiceKey}, so a write that fails before another one succeeds still
+   * reaches the send that waits for both. A later stored choice of the same kind
+   * takes its key out: that one is what the user wants.
    */
-  const pendingRunnerWrite = useRef<Promise<void> | null>(null);
+  const pendingSelectionWrite = useRef<Promise<ReadonlySet<string>> | null>(null);
 
-  const persistRunner = useCallback(
-    (runner: ChatRunnerConfiguration) => {
-      setRunnerOverride({ chatId: currentChatId, runner });
-      if (!currentChatId) return;
-      // The override is optimistic, so a rejected write has to take it back:
-      // otherwise the picker keeps showing an agent the chat does not store,
-      // and turns keep being sent against it.
-      const write = updateChatRunner(currentChatId, runner).catch(() => {
-        setRunnerOverride((current) =>
-          current?.chatId === currentChatId && current.runner === runner ? null : current
-        );
+  /**
+   * Resolves to whether the hub stored the write; `onSettled` runs either way.
+   * A refusal is reported here, since every picker drops the result.
+   */
+  const writeSelection = useCallback(
+    (
+      chatId: string,
+      field: SelectionField,
+      updates: Pick<UpdateChatBody, SelectionField>,
+      onSettled: () => void
+    ): Promise<boolean> => {
+      const key = choiceKey(chatId, field);
+      const store = async (refusedBefore: ReadonlySet<string>): Promise<ReadonlySet<string>> => {
+        const refused = new Set(refusedBefore);
+        try {
+          await updateChat(chatId, updates);
+          refused.delete(key);
+        } catch (error) {
+          refused.add(key);
+          const fallback =
+            field === 'runner' ? t.chat.runnerChangeFailed : t.chat.permissionsChangeFailed;
+          toast(resolveApiErrorMessage(error, fallback), 'error');
+        }
+        return refused;
+      };
+      const previous = pendingSelectionWrite.current;
+      const write = (previous ? previous.then(store) : store(new Set())).finally(() => {
+        if (pendingSelectionWrite.current === write) pendingSelectionWrite.current = null;
+        onSettled();
       });
-      pendingRunnerWrite.current = write;
-      void write.finally(() => {
-        if (pendingRunnerWrite.current === write) pendingRunnerWrite.current = null;
-      });
+      pendingSelectionWrite.current = write;
+      return write.then((refused) => !refused.has(key));
     },
-    [currentChatId, updateChatRunner]
+    [t, toast, updateChat]
   );
 
   /**
-   * Settles an open runner write before the caller acts on the selection.
+   * Shows the choice at once and stores it when there is a chat to store it on.
+   *
+   * The override lasts only as long as its own write. After a success the chat
+   * cache already holds the value, and an override left behind would hide what
+   * another tab stores later; after a rejection it would show a choice the chat
+   * does not have. A newer override is not this write's to clear.
+   */
+  const applyRunner = useCallback(
+    (chatId: string | null, runner: ChatRunnerConfiguration): Promise<boolean> => {
+      const override = { chatId, runner };
+      setRunnerOverride(override);
+      if (!chatId) return Promise.resolve(false);
+      return writeSelection(chatId, 'runner', { runner }, () =>
+        setRunnerOverride((current) => (current === override ? null : current))
+      );
+    },
+    [writeSelection]
+  );
+
+  /** {@link applyRunner} for the permission pair. */
+  const applyPermissions = useCallback(
+    (chatId: string | null, permissions: ChatRunnerPermissions): Promise<boolean> => {
+      const override = { chatId, permissions };
+      setPermissionsOverride(override);
+      if (!chatId) return Promise.resolve(false);
+      return writeSelection(chatId, 'runnerPermissions', { runnerPermissions: permissions }, () =>
+        setPermissionsOverride((current) => (current === override ? null : current))
+      );
+    },
+    [writeSelection]
+  );
+
+  /**
+   * Settles the open runner and permission writes before the caller acts on
+   * the selection. Resolves to false when the hub refused one for `chatId`: it
+   * still holds the choice the user replaced, which may allow more, so the
+   * caller must not start a turn.
    *
    * Free unless a write is actually open, which is only the moment right after
-   * the picker was used. This closes the dispatch half of the race — the turn
-   * runs on the runner the user chose. The label half survives a *rejected*
-   * write: the turn header is already on screen by then, and closing that would
-   * take the hub naming the runner it actually used on the wire.
+   * the picker was used. A refusal from before that is not reported again: the
+   * picker already shows the stored choice, and the next send is made on it.
    */
-  const whenRunnerPersisted = useCallback(async () => {
-    await pendingRunnerWrite.current;
+  const whenRunnerPersisted = useCallback(async (chatId: string): Promise<boolean> => {
+    const refused = await pendingSelectionWrite.current;
+    return !(
+      refused?.has(choiceKey(chatId, 'runner')) ||
+      refused?.has(choiceKey(chatId, 'runnerPermissions'))
+    );
   }, []);
 
   const runnerAgentSelection = useCallback(
@@ -121,49 +200,41 @@ export function useRunnerSelection({
 
   const setRunnerAgentId = useCallback(
     (agentId: string) => {
-      persistRunner({ kind: 'mangostudio', agentId: isAgentId(agentId) ? agentId : 'default' });
+      void applyRunner(currentChatId, {
+        kind: 'mangostudio',
+        agentId: isAgentId(agentId) ? agentId : 'default',
+      });
     },
-    [persistRunner]
+    [applyRunner, currentChatId]
   );
 
   const setRunnerTarget = useCallback(
     (targetId: ExternalAgentTargetId) => {
-      persistRunner({ kind: 'external', targetId });
+      void applyRunner(currentChatId, { kind: 'external', targetId });
     },
-    [persistRunner]
+    [applyRunner, currentChatId]
   );
 
-  /**
-   * The permission pair, optimistically applied.
-   *
-   * Local first because the composer chip has to move the moment it is pressed,
-   * and reverted on a rejected write for the same reason the runner override is:
-   * a control showing a choice the chat does not store would keep sending turns
-   * under a permission level the user thinks they changed.
-   */
   const setRunnerPermissions = useCallback(
     (permissions: ChatRunnerPermissions) => {
-      setPermissionsOverride({ chatId: currentChatId, permissions });
-      if (!currentChatId) return;
-      void updateChatRunnerPermissions(currentChatId, permissions).catch(() => {
-        setPermissionsOverride((current) =>
-          current?.chatId === currentChatId && current.permissions === permissions ? null : current
-        );
-      });
+      void applyPermissions(currentChatId, permissions);
     },
-    [currentChatId, updateChatRunnerPermissions]
+    [applyPermissions, currentChatId]
   );
 
   const openWorkdirPicker = useCallback(() => setWorkdirPickerOpen(true), []);
   const closeWorkdirPicker = useCallback(() => setWorkdirPickerOpen(false), []);
+  const currentEnvironmentId = currentChat?.environmentId;
   const selectWorkdir = useCallback(
     async (workdir: string) => {
       if (!currentChatId) return;
-      await updateChatWorkdir(currentChatId, workdir);
-      addRecentWorkdir(workdir);
+      await updateChat(currentChatId, { workdir });
+      // The recent list has no machine attached, and Home reads every entry as a
+      // folder on Local.
+      if (currentEnvironmentId === LOCAL_ENVIRONMENT_ID) addRecentWorkdir(workdir);
       setWorkdirPickerOpen(false);
     },
-    [addRecentWorkdir, currentChatId, updateChatWorkdir]
+    [addRecentWorkdir, currentChatId, currentEnvironmentId, updateChat]
   );
 
   // Every chat carries a runner from creation, so the workdir default fires
@@ -196,7 +267,7 @@ export function useRunnerSelection({
   /**
    * Binds a chat that was just created mid-submit, before its first turn opens.
    *
-   * Neither of the two paths below can cover this window: `persistRunner` had
+   * Neither of the two paths below can cover this window: `applyRunner` had
    * no chat id to write to when the picker was used on the empty state, and the
    * workdir effect cannot fire until React has observed the new record — by
    * which time generation has already started. Left alone, the first turn runs
@@ -209,58 +280,47 @@ export function useRunnerSelection({
    * whose permissions are most likely to have been chosen deliberately — runs on
    * the chat defaults instead.
    *
-   * Returns the agent selection that was actually bound, rather than leaving
-   * the caller to re-read `selectedAgentId` afterwards: that value is a stale
-   * closure captured before this awaited call, so it can still show the
-   * override this function just reverted after a rejected persist.
+   * Returns the agent selection that was bound, rather than leaving the caller
+   * to re-read `selectedAgentId` afterwards: that value is a stale closure
+   * captured before this awaited call. Null when the hub refused the runner or
+   * the permissions: the chat holds its defaults then, not what the user chose,
+   * and the caller must not start the turn. The folder is set either way,
+   * because the chat stays.
    */
   const bindNewChat = useCallback(
     async (chatId: string) => {
       const pendingRunner = runnerOverride?.chatId === null ? runnerOverride.runner : null;
       const pendingPermissions =
         permissionsOverride?.chatId === null ? permissionsOverride.permissions : null;
-      let effectiveRunner: ChatRunnerConfiguration = DEFAULT_RUNNER;
-      if (pendingRunner) {
-        setRunnerOverride({ chatId, runner: pendingRunner });
-        effectiveRunner = await updateChatRunner(chatId, pendingRunner)
-          .then(() => pendingRunner)
-          .catch(() => {
-            setRunnerOverride((current) => (current?.chatId === chatId ? null : current));
-            return DEFAULT_RUNNER;
-          });
-      }
-
-      if (pendingPermissions) {
-        setPermissionsOverride({ chatId, permissions: pendingPermissions });
-        // Awaited before the caller opens the turn stream, so the hub reads the
-        // chosen pair rather than racing the write it was sent alongside.
-        await updateChatRunnerPermissions(chatId, pendingPermissions).catch(() => {
-          setPermissionsOverride((current) => (current?.chatId === chatId ? null : current));
-        });
-      }
+      // Awaited before the caller opens the turn stream, so the hub reads the
+      // chosen pair rather than racing the write it was sent alongside.
+      const runnerStored = !pendingRunner || (await applyRunner(chatId, pendingRunner));
+      const permissionsStored =
+        !pendingPermissions || (await applyPermissions(chatId, pendingPermissions));
 
       if (!workdirDefaultedChatIds.current.has(chatId)) {
         workdirDefaultedChatIds.current.add(chatId);
         if (!defaultWorkdir) {
           setWorkdirPickerOpen(true);
         } else {
-          await updateChatWorkdir(chatId, defaultWorkdir)
+          await updateChat(chatId, { workdir: defaultWorkdir })
             .then(() => addRecentWorkdir(defaultWorkdir))
             .catch(() => setWorkdirPickerOpen(true));
         }
       }
 
-      return runnerAgentSelection(effectiveRunner);
+      if (!runnerStored || !permissionsStored) return null;
+      return runnerAgentSelection(pendingRunner ?? DEFAULT_RUNNER);
     },
     [
       addRecentWorkdir,
+      applyPermissions,
+      applyRunner,
       defaultWorkdir,
       permissionsOverride,
       runnerAgentSelection,
       runnerOverride,
-      updateChatRunner,
-      updateChatRunnerPermissions,
-      updateChatWorkdir,
+      updateChat,
     ]
   );
 
@@ -270,6 +330,10 @@ export function useRunnerSelection({
     // would write the default over whatever the server actually has — and,
     // because the id is then marked as defaulted, never retry.
     if (!currentChatId || !currentChat || currentChat.workdir) return;
+    // The default is for new chats. One with messages worked without a folder so
+    // far, as every chat of a version that had none did: opening it to read must
+    // neither ask for a folder nor store one. The header offers the picker there.
+    if (currentChatHasTurns) return;
     // A held default is deferred, not skipped: the hold count is state, so its
     // release re-runs this effect against the record the setup actually left —
     // crucially before the id is marked as defaulted.
@@ -292,24 +356,27 @@ export function useRunnerSelection({
       return;
     }
 
-    void updateChatWorkdir(currentChatId, defaultWorkdir)
+    void updateChat(currentChatId, { workdir: defaultWorkdir })
       .then(() => addRecentWorkdir(defaultWorkdir))
       .catch(() => setWorkdirPickerOpen(true));
   }, [
     addRecentWorkdir,
     currentChat,
+    currentChatHasTurns,
     currentChatId,
     defaultWorkdir,
-    updateChatWorkdir,
+    updateChat,
     workdirDefaultHolds,
   ]);
 
   return {
     agents,
     isAgentListLoading: agentsQuery.isLoading,
-    runner: activeRunner,
+    runner: shownRunner,
     runnerPermissions,
     selectedAgentId,
+    /** What a turn names; differs from `selectedAgentId` only while that agent is deleted. */
+    turnAgentId: storedAgentId,
     selectedAgent,
     currentWorkdir: currentChat?.workdir ?? null,
     isWorkdirPickerOpen,

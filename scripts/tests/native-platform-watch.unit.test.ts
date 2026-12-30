@@ -3,8 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { parseWatchArguments } from '../ci/native-platform-watch';
 import { GithubNativeWatchApi, NATIVE_WATCH_REQUEST_TIMEOUT_MS } from '../ci/native-watch/api';
 import {
-  parseNativeVerdict,
-  reportNativeResult,
+  reportScheduledResult,
   shouldSkipScheduledRun,
   trackingMarker,
 } from '../ci/native-watch/decide';
@@ -26,16 +25,17 @@ const RUN_URL = 'https://github.com/owner/repo/actions/runs/7';
 
 function report(
   api: FakeNativeWatchApi,
-  overrides: Partial<Parameters<typeof reportNativeResult>[0]> = {}
+  overrides: Partial<Parameters<typeof reportScheduledResult>[0]> = {}
 ) {
   const lines: string[] = [];
-  const done = reportNativeResult({
+  const done = reportScheduledResult({
     api,
+    watch: 'native',
     ref: MAIN,
     sha: SHA_B,
     runId: 7,
     runUrl: RUN_URL,
-    verdict: 'failure',
+    results: ['failure'],
     event: 'schedule',
     dryRun: false,
     log: (line) => lines.push(line),
@@ -83,7 +83,7 @@ describe('shouldSkipScheduledRun', () => {
   });
 });
 
-describe('reportNativeResult', () => {
+describe('reportScheduledResult', () => {
   test('opens one labelled issue naming the failing jobs and the run URL', async () => {
     const api = failingApi();
     await report(api);
@@ -91,7 +91,7 @@ describe('reportNativeResult', () => {
       'create #100 ci: native platform tests failing on main [type: ci, status: needs triage]',
     ]);
     const body = api.issues[0].body;
-    expect(body).toContain(trackingMarker(MAIN));
+    expect(body).toContain(trackingMarker('native', MAIN));
     expect(body).toContain('- Native candidate (windows-latest): failure');
     expect(body).toContain('- Native candidate (ubuntu-latest): failure');
     expect(body).not.toContain('macos-latest');
@@ -105,7 +105,7 @@ describe('reportNativeResult', () => {
     await report(api, { runId: 8, runUrl: 'https://github.com/owner/repo/actions/runs/8' });
     expect(api.calls.filter((call) => call.startsWith('create'))).toHaveLength(1);
     expect(api.calls).toContain('comment #100');
-    expect(api.comments.get(100)?.[0]).toContain('actions/runs/8');
+    expect(api.comments.get(100)?.[0].body).toContain('actions/runs/8');
   });
 
   test('reporting the same run twice does not repeat its comment', async () => {
@@ -130,27 +130,27 @@ describe('reportNativeResult', () => {
     await report(api, { runId: 70, runUrl: 'https://github.com/owner/repo/actions/runs/70' });
     await report(api);
     expect(api.calls.filter((call) => call.startsWith('comment'))).toHaveLength(2);
-    expect(api.comments.get(100)?.[1]).toContain(`Run: ${RUN_URL}`);
+    expect(api.comments.get(100)?.[1].body).toContain(`Run: ${RUN_URL}`);
   });
 
   test('a green run comments on and closes the open issue', async () => {
     const api = failingApi();
     await report(api);
-    await report(api, { verdict: 'success' });
+    await report(api, { results: ['success'] });
     expect(api.calls.slice(1)).toEqual(['comment #100', 'close #100']);
     expect(api.issues).toEqual([]);
   });
 
   test('a green run with no open issue does nothing', async () => {
     const api = new FakeNativeWatchApi();
-    await report(api, { verdict: 'success' });
+    await report(api, { results: ['success'] });
     expect(api.calls).toEqual([]);
   });
 
   test('a skipped run leaves the issue alone', async () => {
     const api = failingApi();
     await report(api);
-    await report(api, { verdict: 'skipped' });
+    await report(api, { results: ['success', 'skipped'] });
     expect(api.calls).toHaveLength(1);
   });
 
@@ -163,16 +163,56 @@ describe('reportNativeResult', () => {
       { name: 'Native candidate (macos-latest)', conclusion: 'success' },
       { name: 'Report scheduled native result', conclusion: null },
     ];
-    await report(api, { verdict: 'cancelled' });
+    await report(api, { results: ['success', 'cancelled'] });
     expect(api.calls).toEqual([expect.stringContaining('create #100')]);
     expect(api.issues[0].body).toContain('- Native candidate (windows-latest): cancelled');
     expect(api.issues[0].body).not.toContain('macos-latest');
   });
 
+  // Runs 50814635263 and 51336750963: GitHub cancelled macOS jobs it found no runner for.
+  test('a run that only lacked runners leaves the issue alone and says so', async () => {
+    const api = failingApi();
+    await report(api);
+    api.jobs = [
+      { name: 'npm linux-x64', conclusion: 'success' },
+      { name: 'npm darwin-arm64', conclusion: 'cancelled', unassigned: true },
+      { name: 'Report scheduled result', conclusion: null },
+    ];
+    const lines = await report(api, { results: ['success', 'cancelled'], runUrl: `${RUN_URL}1` });
+    expect(api.calls).toHaveLength(1);
+    expect(lines).toEqual([
+      '::warning::no job failed, but GitHub assigned no runner to: npm darwin-arm64. The tracking issue is left as it is',
+    ]);
+  });
+
+  test('a failure beside a job without a runner is reported, naming both', async () => {
+    const api = new FakeNativeWatchApi();
+    api.jobs = [
+      { name: 'npm linux-x64', conclusion: 'failure' },
+      { name: 'npm darwin-arm64', conclusion: 'cancelled', unassigned: true },
+    ];
+    await report(api, { results: ['failure'] });
+    expect(api.issues[0].body).toContain(
+      '- npm linux-x64: failure\n- npm darwin-arm64: cancelled, GitHub assigned no runner'
+    );
+  });
+
+  test('a result GitHub does not document (abandoned) opens an issue that names it', async () => {
+    const api = new FakeNativeWatchApi();
+    api.jobs = [
+      { name: 'Native candidate (macos-latest)', conclusion: 'abandoned' },
+      { name: 'Native candidate (windows-latest)', conclusion: 'skipped' },
+    ];
+    await report(api, { results: ['success', 'abandoned'] });
+    expect(api.calls).toEqual([expect.stringContaining('create #100')]);
+    expect(api.issues[0].body).toContain('- Native candidate (macos-latest): abandoned');
+    expect(api.issues[0].body).not.toContain('windows-latest');
+  });
+
   test('a manual dispatch reports nothing, failed or green', async () => {
     const api = failingApi();
     await report(api, { event: 'workflow_dispatch', ref: BRANCH });
-    await report(api, { event: 'workflow_dispatch', verdict: 'success' });
+    await report(api, { event: 'workflow_dispatch', results: ['success'] });
     expect(api.calls).toEqual([]);
   });
 
@@ -184,7 +224,9 @@ describe('reportNativeResult', () => {
 
   test('a rehearsal on main without a dry run is refused before it touches any issue', async () => {
     const api = new FakeNativeWatchApi();
-    api.issues = [{ number: 5, body: trackingMarker(MAIN), author: 'github-actions[bot]' }];
+    api.issues = [
+      { number: 5, body: trackingMarker('native', MAIN), author: 'github-actions[bot]' },
+    ];
     await expect(report(api, { event: 'workflow_dispatch', rehearsal: 'success' })).rejects.toThrow(
       'Invalid rehearsal success on refs/heads/main without a dry run'
     );
@@ -193,7 +235,9 @@ describe('reportNativeResult', () => {
 
   test('a rehearsal on main with a dry run only logs', async () => {
     const api = new FakeNativeWatchApi();
-    api.issues = [{ number: 5, body: trackingMarker(MAIN), author: 'github-actions[bot]' }];
+    api.issues = [
+      { number: 5, body: trackingMarker('native', MAIN), author: 'github-actions[bot]' },
+    ];
     const lines = await report(api, {
       event: 'workflow_dispatch',
       rehearsal: 'success',
@@ -203,11 +247,31 @@ describe('reportNativeResult', () => {
     expect(lines.join('\n')).toContain('dry run: would comment on and close issue #5');
   });
 
+  test('each watch opens and closes its own issue', async () => {
+    const api = failingApi();
+    await report(api, { watch: 'distribution' });
+    await report(api, { watch: 'randomized-order' });
+    await report(api, { watch: 'protocol-fuzz' });
+    await report(api, { watch: 'distribution', results: ['success', 'success'] });
+    expect(api.calls).toEqual([
+      expect.stringContaining('create #100 ci: published distribution checks failing on main'),
+      expect.stringContaining('create #101 ci: randomized-order tests failing on main'),
+      expect.stringContaining('create #102 ci: protocol fuzzing failing on main'),
+      'comment #100',
+      'close #100',
+    ]);
+    expect(api.issues.map((issue) => issue.number)).toEqual([101, 102]);
+  });
+
   test('ignores issues from other authors, other refs and unmarked bodies', async () => {
     const api = failingApi();
     api.issues = [
-      { number: 1, body: trackingMarker(MAIN), author: 'someone' },
-      { number: 2, body: trackingMarker('refs/heads/other'), author: 'github-actions[bot]' },
+      { number: 1, body: trackingMarker('native', MAIN), author: 'someone' },
+      {
+        number: 2,
+        body: trackingMarker('native', 'refs/heads/other'),
+        author: 'github-actions[bot]',
+      },
       { number: 3, body: 'no marker', author: 'github-actions[bot]' },
     ];
     await report(api);
@@ -218,7 +282,7 @@ describe('reportNativeResult', () => {
     const api = failingApi();
     await report(api, { ref: 'refs/heads/ci/probe' });
     expect(api.calls[0]).toContain('failing on ci/probe');
-    expect(api.issues[0].body).toContain(trackingMarker('refs/heads/ci/probe'));
+    expect(api.issues[0].body).toContain(trackingMarker('native', 'refs/heads/ci/probe'));
   });
 
   test('dry run reads but performs no mutation', async () => {
@@ -230,7 +294,7 @@ describe('reportNativeResult', () => {
 
   test('a failure rehearsal opens the issue without any native job', async () => {
     const api = new FakeNativeWatchApi();
-    await report(api, { verdict: 'success', rehearsal: 'failure', ref: BRANCH });
+    await report(api, { results: ['success'], rehearsal: 'failure', ref: BRANCH });
     expect(api.issues[0].body).toContain('rehearsal: no native job ran');
   });
 
@@ -245,29 +309,30 @@ describe('reportNativeResult', () => {
 describe('command line', () => {
   test('parses gate and report', () => {
     expect(parseWatchArguments(['gate'])).toEqual({ kind: 'gate' });
-    expect(parseWatchArguments(['report', '--verdict', 'failure', '--dry-run'])).toEqual({
+    const args = ['report', '--watch', 'distribution', '--results', 'success failure'];
+    expect(parseWatchArguments([...args, '--dry-run'])).toEqual({
       kind: 'report',
-      verdict: 'failure',
+      watch: 'distribution',
+      results: ['success', 'failure'],
       dryRun: true,
       rehearsal: undefined,
     });
-    expect(
-      parseWatchArguments(['report', '--verdict', 'success', '--rehearse', 'failure'])
-    ).toMatchObject({ rehearsal: 'failure' });
+    expect(parseWatchArguments([...args, '--rehearse', 'failure'])).toMatchObject({
+      rehearsal: 'failure',
+    });
   });
 
   test.each([
     [[]],
     [['gate', 'x']],
     [['report']],
-    [['report', '--verdict']],
-    [['report', '--rehearse', 'maybe']],
+    [['report', '--results', 'failure']],
+    [['report', '--watch', 'native']],
+    [['report', '--watch', 'native', '--results', ' ']],
+    [['report', '--watch', 'toString', '--results', 'failure']],
+    [['report', '--watch', 'native', '--results', 'failure', '--rehearse', 'maybe']],
   ])('rejects %j', (args) => {
     expect(() => parseWatchArguments(args)).toThrow(/Invalid/);
-  });
-
-  test('rejects a verdict outside the four results', () => {
-    expect(() => parseNativeVerdict('neutral')).toThrow('Invalid verdict "neutral"');
   });
 });
 
@@ -374,7 +439,7 @@ describe('GithubNativeWatchApi', () => {
           body: [
             {
               number: 3,
-              body: trackingMarker(MAIN),
+              body: trackingMarker('native', MAIN),
               user: { login: 'github-actions[bot]' },
             },
           ],
@@ -387,13 +452,14 @@ describe('GithubNativeWatchApi', () => {
         { status: 200, body: [] },
         { status: 201, body: {} },
       ]);
-      await reportNativeResult({
+      await reportScheduledResult({
         api,
+        watch: 'native',
         ref: MAIN,
         sha: SHA_B,
         runId: 7,
         runUrl: RUN_URL,
-        verdict: 'failure',
+        results: ['failure'],
         event: 'schedule',
         dryRun: false,
         log: () => undefined,
@@ -439,9 +505,35 @@ describe('GithubNativeWatchApi', () => {
 
     test('a comment listing that is not an array names the issue, the page and the body', async () => {
       const { api } = fixture([{ status: 200, body: { message: 'Not Found' } }]);
-      await expect(api.listIssueCommentBodies(7)).rejects.toThrow(
+      await expect(api.listIssueComments(7)).rejects.toThrow(
         'Invalid GET /issues/7/comments page 1; expected a JSON array | received {"message":"Not Found"}'
       );
+    });
+
+    test('a cancelled job counts as unassigned only when no runner and no step ran', async () => {
+      const job = (name: string, conclusion: string, runner_id: number, steps: object[]) => ({
+        name,
+        conclusion,
+        runner_id,
+        steps,
+      });
+      const { api } = fixture([
+        {
+          status: 200,
+          body: {
+            jobs: [
+              job('never started', 'cancelled', 0, []),
+              job('timed out', 'cancelled', 12, [{ name: 'Set up job' }]),
+              job('skipped', 'skipped', 0, []),
+            ],
+          },
+        },
+      ]);
+      expect(await api.listJobs(7)).toEqual([
+        { name: 'never started', conclusion: 'cancelled', unassigned: true },
+        { name: 'timed out', conclusion: 'cancelled', unassigned: false },
+        { name: 'skipped', conclusion: 'skipped', unassigned: false },
+      ]);
     });
 
     test('a job listing without a jobs array is an error on the page that was read', async () => {
@@ -473,6 +565,8 @@ describe('workflow wiring', () => {
     permissions?: Record<string, string>;
     needs?: string[] | string;
     'runs-on'?: string;
+    if?: string;
+    steps?: { run?: string; if?: string; env?: Record<string, string> }[];
   };
   const load = (file: string) =>
     Bun.YAML.parse(readText(file)) as {
@@ -480,27 +574,42 @@ describe('workflow wiring', () => {
       jobs: Record<string, Job>;
     };
 
-  test('the native workflow is scheduled daily and grants issues: write to the report job only', () => {
+  test('the native workflow is scheduled daily', () => {
     const workflow = load('.github/workflows/native-bun-qualification.yml');
     expect(workflow.on.schedule).toEqual([{ cron: '43 8 * * *' }]);
-    const writers = Object.entries(workflow.jobs)
-      .filter(([, job]) => job.permissions?.issues === 'write')
-      .map(([name]) => name);
-    expect(writers).toEqual(['report']);
   });
 
-  test('only a schedule or a rehearsal reports, and a person-cancelled run does not', () => {
-    const workflow = load('.github/workflows/native-bun-qualification.yml') as {
-      jobs: Record<string, { if?: string; steps?: { name?: string; if?: string }[] }>;
-    };
-    const report = workflow.jobs.report;
-    expect(report.if).toContain("github.event_name == 'schedule'");
+  test.each([
+    ['native-bun-qualification.yml', 'native'],
+    ['nightly-distribution-health.yml', 'distribution'],
+    ['randomized-order-nightly.yml', 'randomized-order'],
+    ['protocol-fuzz.yml', 'protocol-fuzz'],
+  ])(
+    '%s reports every other job under the %s watch, from one job that may write issues',
+    (file, watch) => {
+      const { jobs } = load(`.github/workflows/${file}`);
+      const writers = Object.entries(jobs).filter(([, job]) => job.permissions?.issues === 'write');
+      expect(writers.map(([name]) => name)).toEqual(['report']);
+      const { report } = jobs;
+      expect(report.permissions).toEqual({ contents: 'read', actions: 'read', issues: 'write' });
+      expect(report.if).toContain('always()');
+      expect(report.if).toContain("github.event_name == 'schedule'");
+      const lanes = Object.keys(jobs).filter(
+        (name) => !['report', 'health-summary'].includes(name)
+      );
+      expect([report.needs].flat()).toEqual(lanes);
+      const step = report.steps?.find((candidate) => candidate.run?.includes('report --watch'));
+      expect(step?.run).toContain(`--watch ${watch} --results "$RESULTS"`);
+      expect(step?.env?.RESULTS).toBe('$' + "{{ join(needs.*.result, ' ') }}");
+      // A timed-out job is cancelled, so only cancelled() may skip the report.
+      expect(step?.if).toBe('$' + '{{ !cancelled() }}');
+    }
+  );
+
+  test('a native rehearsal reports, and a plain dispatch does not', () => {
+    const { report } = load('.github/workflows/native-bun-qualification.yml').jobs;
     expect(report.if).toContain("inputs.rehearse != ''");
     expect(report.if).not.toContain("!= 'pull_request'");
-    const step = report.steps?.find((candidate) => candidate.name?.startsWith('Open, update'));
-    expect(step?.if, 'a timed-out job is cancelled, so only cancelled() may skip the report').toBe(
-      '$' + '{{ !cancelled() }}'
-    );
   });
 
   test('the Windows pull-request workflow is path-filtered and sits behind no gate', () => {

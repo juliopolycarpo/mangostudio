@@ -15,6 +15,7 @@ import userEvent from '@testing-library/user-event';
 import { MessageParts } from '@/features/chat/components/MessageParts';
 import { ToolCallBlock } from '@/features/chat/components/ToolCallBlock';
 import { ToolCallRetryProvider } from '@/features/chat/components/ToolCallRetryContext';
+import { useChatFileCheckpoints } from '@/features/chat/hooks/use-chat-file-checkpoints';
 import { deriveTurnStatus } from '@/features/chat/lib/turn-status';
 
 import { render } from '../../support/harness/render';
@@ -33,12 +34,17 @@ interface RecordedRetryRequest {
  */
 class FakeRetryEndpoint {
   readonly requests: RecordedRetryRequest[] = [];
+  checkpointReads = 0;
   refusal: { status: number; error: string } | null = null;
   private readonly originalFetch = globalThis.fetch;
 
   install(): void {
     globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/chats/chat-1/checkpoints')) {
+        this.checkpointReads++;
+        return Promise.resolve(Response.json({ checkpoints: [] }));
+      }
       // The app fetches other things around a card (settings, queries); only the
       // retry endpoint is faked, and the rest is answered as absent.
       if (!url.endsWith('/retry')) return Promise.resolve(new Response(null, { status: 404 }));
@@ -176,6 +182,7 @@ describe('running a retry', () => {
   afterEach(() => {
     endpoint.restore();
     endpoint.requests.length = 0;
+    endpoint.checkpointReads = 0;
     endpoint.refusal = null;
   });
 
@@ -194,6 +201,31 @@ describe('running a retry', () => {
       '/api/chats/chat-1/messages/msg-1/tool-calls/call-1/retry'
     );
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('reads the revertable files again, as the retried call may have written', async () => {
+    const user = userEvent.setup();
+    function RevertableFiles() {
+      useChatFileCheckpoints('chat-1');
+      return null;
+    }
+    render(
+      <ToolCallRetryProvider chatId="chat-1" messageId="msg-1" retriedCallIds={new Set()}>
+        <RevertableFiles />
+        <ToolCallBlock
+          toolCallId="call-1"
+          name="read_file"
+          args={{ path: 'notes.md' }}
+          status="failed"
+          execution={snapshot({ retrySafety: 'safe_read' })}
+        />
+      </ToolCallRetryProvider>
+    );
+    await waitFor(() => expect(endpoint.checkpointReads).toBe(1));
+
+    await user.click(retryButton() as HTMLElement);
+
+    await waitFor(() => expect(endpoint.checkpointReads).toBe(2));
   });
 
   it('asks first for any other call, naming the tool and its arguments', async () => {

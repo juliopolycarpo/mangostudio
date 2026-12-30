@@ -3,10 +3,24 @@ import { describe, expect, it } from 'bun:test';
 import Value from 'typebox/value';
 
 import {
+  isValidToolParameterText,
   ToolSettingsDescriptorSchema,
   ToolSettingsListResponseSchema,
   UpdateToolSettingsBodySchema,
 } from '../../src/tool-settings';
+
+describe('isValidToolParameterText', () => {
+  it.each([
+    ['timezone', 'America/Sao_Paulo', true],
+    ['timezone', 'UTC', true],
+    ['timezone', 'Sao Paulo', false],
+    ['timezone', 'Mars/Olympus_Mons', false],
+    ['locale', 'pt-BR', true],
+    ['locale', 'pt_BR', false],
+  ] as const)('%s %s: %p', (format, value, expected) => {
+    expect(isValidToolParameterText(format, value)).toBe(expected);
+  });
+});
 
 describe('tool settings contracts', () => {
   it('validates a tool settings descriptor response shape', () => {

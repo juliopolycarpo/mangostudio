@@ -135,6 +135,9 @@ describe('checked Shiki renderer', () => {
 
   it('preserves the tokenizer receiver and arguments without changing the original grammar', () => {
     const grammar = highlighter.getLanguage('typescript');
+    // A grammar compiles its rules into itself on first use. Do that before the snapshot below, so
+    // it only sees what the checked renderer changes.
+    highlighter.codeToTokensBase('const value = 1;', { lang: 'typescript', theme: 'one-dark-pro' });
     const original = grammar.tokenizeLine2;
     const calls: { receiver: unknown; args: Parameters<typeof original> }[] = [];
     const tokenizer = spyOn(grammar, 'tokenizeLine2').mockImplementation(function (

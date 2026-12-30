@@ -19,7 +19,7 @@ describe('createProviderLifecycle', () => {
       },
     });
 
-    await lifecycle.warmup({ userId: 'user-1', modelName: 'model-a', purpose: 'text' });
+    await lifecycle.warmup({ userId: 'user-1', modelName: 'model-a' });
 
     const warmed = await lifecycle.prepareRuntime('user-1', 'model-a');
     const cached = await lifecycle.prepareRuntime('user-1', 'model-a');
@@ -59,28 +59,5 @@ describe('createProviderLifecycle', () => {
     await lifecycle.prepareRuntime('user-2', 'model-b');
 
     expect(loadCount).toBe(4);
-  });
-
-  it('delegates connector sync when configured and no-ops otherwise', async () => {
-    const syncedUsers: string[] = [];
-
-    const withSync = createProviderLifecycle({
-      provider: 'deepseek',
-      loadPreparedRuntime: () => Promise.resolve({}),
-      syncConfigFileConnectors: (userId: string) => {
-        syncedUsers.push(userId);
-        return Promise.resolve();
-      },
-    });
-
-    const withoutSync = createProviderLifecycle({
-      provider: 'gemini',
-      loadPreparedRuntime: () => Promise.resolve({}),
-    });
-
-    await withSync.syncConfigFileConnectors('user-1');
-    await expect(withoutSync.syncConfigFileConnectors('user-2')).resolves.toBeUndefined();
-
-    expect(syncedUsers).toEqual(['user-1']);
   });
 });

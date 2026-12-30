@@ -2,52 +2,51 @@
 
 import { isAgentId } from '@mangostudio/shared/agents';
 import type { ChatTitleSettings } from '@mangostudio/shared/app-settings';
-import type { Message } from '@mangostudio/shared/chat';
+import type { ChatAttachment, Message } from '@mangostudio/shared/chat';
 import {
   type ContextCompactionResponse,
   type ContextSettings,
   createPromptChatTitle,
   type ExternalAgentTargetId,
-  isTimestampChatTitle,
+  isUnnamedChatTitle,
 } from '@mangostudio/shared/chat';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
-import type {
-  ExternalAgentUnavailableReason,
-  ExternalReviewTarget,
-} from '@mangostudio/shared/external-agents';
-import {
-  EXTERNAL_AGENT_UNAVAILABLE_REASONS,
-  isExternalAgentKindCode,
-} from '@mangostudio/shared/external-agents/values';
+import type { ExternalReviewTarget } from '@mangostudio/shared/external-agents';
+import { isExternalAgentKindCode } from '@mangostudio/shared/external-agents/values';
 import type {
   ExternalTurnRequest,
   ModelUnavailableDetails,
   RespondStreamBody,
   ToolIntent,
 } from '@mangostudio/shared/generation';
-import type { CoreMessages } from '@mangostudio/shared/i18n';
 import type { PromptSettings } from '@mangostudio/shared/prompt-rules';
 import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
 import type { MessagePart, ReasoningEffort } from '@mangostudio/shared/types';
-import { type QueryClient, useQueryClient } from '@tanstack/react-query';
+import { hashKey, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 
-import { invalidateChatFileCheckpoints } from '@/features/chat/hooks/use-chat-file-checkpoints';
+import { useToast } from '@/components/ui/Toast';
+import {
+  chatFileCheckpointKeys,
+  invalidateChatFileCheckpoints,
+} from '@/features/chat/hooks/use-chat-file-checkpoints';
 import { useChatStream } from '@/features/chat/hooks/use-chat-stream';
-import { setChatTodos } from '@/features/chat/hooks/use-chat-todos';
+import { chatTodoKeys, setChatTodos } from '@/features/chat/hooks/use-chat-todos';
 import type { useChats } from '@/features/chat/hooks/use-chats';
-import { getComposerDraft, setComposerDraft } from '@/features/chat/lib/composer-draft-store';
-import { chatKeys, messageKeys } from '@/features/chat/queries';
+import { moveNewChatDraft, returnToComposer } from '@/features/chat/lib/composer-draft-store';
+import { forgetRefusedSend, keepRefusedSend } from '@/features/chat/lib/refused-sends';
+import { chatKeys, deletedChatIds, messageKeys, useRunningReplyId } from '@/features/chat/queries';
 import { generateChatTitleSuggestion } from '@/features/chat/services/chat-title';
 import { compactChat, summarizeToNewChat } from '@/features/chat/services/context-compaction';
+import type { MessagesCache } from '@/features/chat/transcript-pages';
 import { publishExternalCommands } from '@/features/external-agents/command-catalog';
+import { externalRefusalReasonText } from '@/features/external-agents/external-unavailable-text';
 import {
   publishExternalAccountLimits,
   publishExternalCommandCatalog,
 } from '@/features/external-agents/queries';
 import { sendWithExternalConsent } from '@/features/external-agents/send-with-consent';
-import { externalUnavailableText } from '@/features/external-agents/useExternalAgents';
 import type { useOptimisticMessages } from '@/features/generation/hooks/use-optimistic-messages';
 import { StreamUpdateCoalescer } from '@/features/generation/stream-update-coalescer';
 import {
@@ -59,6 +58,8 @@ import {
 } from '@/features/generation/text-generation-stream-reducer';
 import { invalidateGitState } from '@/features/workspace/hooks/use-git-state';
 import { useI18n } from '@/hooks/use-i18n';
+import { randomId } from '@/lib/random-id';
+import { invalidateForSignal } from '@/lib/realtime/read-after-subscribe';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 import {
@@ -84,32 +85,6 @@ function deprecatedProviderRefusal(error: unknown): ModelUnavailableDetails | un
   return { ...details, reason: 'provider-deprecated', action: details.action };
 }
 
-/**
- * The refusal's own reason, said in the user's language.
- *
- * The server sends `unavailableReason` as a field rather than interpolating it
- * into its sentence, and this is the half that makes that worth doing: the wire
- * token is developer vocabulary (`version-unsupported` is not something to show
- * anyone) and the catalog that turns it into a sentence lives here. The English
- * `message` beside it stays as the fallback for an External API consumer that
- * renders nothing itself.
- *
- * `{version}` is the one reason whose copy names a build. The refusal carries it
- * as `requiredVersion` when the descriptor knew one; without it the selector's
- * fallback keeps the sentence readable rather than printing a literal placeholder.
- */
-function unavailableReasonText(error: unknown, t: CoreMessages): string | undefined {
-  if (!(error instanceof ApiError)) return undefined;
-  const reason = error.details?.unavailableReason;
-  if (!reason || !isExternalAgentUnavailableReason(reason)) return undefined;
-  const required = error.details?.requiredVersion;
-  return externalUnavailableText(reason, t, typeof required === 'string' ? required : undefined);
-}
-
-function isExternalAgentUnavailableReason(value: string): value is ExternalAgentUnavailableReason {
-  return (EXTERNAL_AGENT_UNAVAILABLE_REASONS as readonly string[]).includes(value);
-}
-
 interface UseTextGenerationOptions {
   chats: ReturnType<typeof useChats>;
   getActiveModel: () => string;
@@ -120,12 +95,11 @@ interface UseTextGenerationOptions {
    * resolved.
    */
   isModelResolving?: boolean;
-  systemPrompt: string;
   promptSettings?: PromptSettings;
   optimistic: ReturnType<typeof useOptimisticMessages>;
-  thinkingEnabled: boolean;
-  reasoningEffort: ReasoningEffort;
-  maxToolIterations: number;
+  /** Both undefined while unknown: the hub then applies the provider's setting. */
+  thinkingEnabled?: boolean;
+  reasoningEffort?: ReasoningEffort;
   contextSettings: ContextSettings;
   chatTitleSettings: ChatTitleSettings;
   currentChatId: string | null;
@@ -151,56 +125,26 @@ interface UseTextGenerationOptions {
    * enough runs on the runner the user just replaced, whatever the composer
    * shows. Resolves immediately when no write is open, which is every send but
    * the one right after a switch.
+   *
+   * False when the hub refused the write. It still holds the choice the user
+   * replaced, which may allow more, so the turn is not sent.
    */
-  whenRunnerPersisted?: () => Promise<void>;
+  whenRunnerPersisted?: (chatId: string) => Promise<boolean>;
   /**
    * Applies the selection the empty state was holding — runner and default
    * workdir — to a chat auto-created by this turn. Awaited before the stream
    * opens so the first turn resolves against the same configuration every
    * later turn will, and its return value (not `getAgentSelection`) is what
-   * that first turn runs as.
+   * that first turn runs as. Null when the hub refused that selection, which
+   * stops the turn as {@link whenRunnerPersisted} does.
    */
   onChatCreated?: (chatId: string) => Promise<{
     readonly agentId: string;
     readonly agentName?: string;
-  }>;
+  } | null>;
 }
 
 type RecoveryRequest = NonNullable<RespondStreamBody['recovery']>;
-
-type TranscriptListQueryData = {
-  pages: Array<{ messages: Message[] }>;
-};
-
-/**
- * Puts back the rows of a refused send that a re-read replaced, at the end of the newest page.
- *
- * A row the re-read already holds is left alone, so a server that does store one wins.
- *
- * @example
- * restoreRefusalRows(queryClient, ['messages', 'chat-1'], rowsOfTheRefusedSend);
- */
-function restoreRefusalRows(
-  queryClient: QueryClient,
-  queryKey: readonly unknown[],
-  rows: Message[] | undefined
-): void {
-  if (!rows?.length) return;
-  queryClient.setQueryData<TranscriptListQueryData>(queryKey, (data) => {
-    const firstPage = data?.pages[0];
-    if (!data || !firstPage) return data;
-    const held = new Set(data.pages.flatMap((page) => page.messages.map((row) => row.id)));
-    const missing = rows.filter((row) => !held.has(row.id));
-    if (missing.length === 0) return data;
-    return {
-      ...data,
-      pages: [
-        { ...firstPage, messages: [...firstPage.messages, ...missing] },
-        ...data.pages.slice(1),
-      ],
-    };
-  });
-}
 
 /**
  * One turn, however it was started.
@@ -214,7 +158,7 @@ function restoreRefusalRows(
 interface RunTurnOptions {
   readonly prompt: string;
   readonly toolIntent?: ToolIntent;
-  readonly attachmentIds?: string[];
+  readonly attachments?: ChatAttachment[];
   readonly recovery?: RecoveryRequest;
   readonly review?: ExternalReviewTarget;
 }
@@ -232,7 +176,7 @@ function shouldRenameChatFromPrompt(
 ): boolean {
   if (!chatTitleSettings.autoRenameEnabled) return false;
   if (createdChatDuringRequest) return true;
-  return currentTitle !== undefined && isTimestampChatTitle(currentTitle);
+  return currentTitle !== undefined && isUnnamedChatTitle(currentTitle);
 }
 
 function resolveChatTitleModel(settings: ChatTitleSettings, currentModel: string): string {
@@ -273,7 +217,7 @@ async function renameChatFromPrompt({
 }): Promise<void> {
   const promptTitle = await createAutoChatTitle(prompt, chatTitleSettings, currentModel);
   if (promptTitle) {
-    await chats.updateChatTitle(chatId, promptTitle);
+    await chats.updateChat(chatId, { title: promptTitle });
   }
 }
 
@@ -310,12 +254,10 @@ export function useTextGeneration({
   chats,
   getActiveModel,
   isModelResolving = false,
-  systemPrompt,
   promptSettings,
   optimistic,
   thinkingEnabled,
   reasoningEffort,
-  maxToolIterations,
   contextSettings,
   chatTitleSettings,
   currentChatId,
@@ -327,56 +269,22 @@ export function useTextGeneration({
 }: UseTextGenerationOptions) {
   const queryClient = useQueryClient();
   const { t } = useI18n();
+  const { toast } = useToast();
   const pendingSubagentName = t.chat.feed.subagentPendingName;
   const stream = useChatStream({ currentChatId });
-  const { appendOptimisticMessages, updateOptimisticMessage } = optimistic;
-  const activeTurnRef = useRef<{ readonly chatId: string; readonly messageId: string } | null>(
-    null
+  const { appendOptimisticMessages, updateOptimisticMessage, removeOptimisticMessages } =
+    optimistic;
+  // Keyed by chat, so everything below answers for the open chat alone.
+  const isTurnHere = stream.turnOf(currentChatId) !== undefined;
+  const isStreamedHere = currentChatId !== null && isTurnHere;
+  const runningReplyId = useRunningReplyId(currentChatId, isStreamedHere);
+  // The chats being compacted or summarized. Each holds its own sends only.
+  const [contextActionChatIds, setContextActionChatIds] = useState<ReadonlySet<string>>(
+    () => new Set()
   );
-  /** The turn a stop has already been handed to the server for — see `handleStop`. */
-  const stopRequestedRef = useRef<string | null>(null);
-  /**
-   * Chats whose transcripts still owe a re-read of the server's truth.
-   *
-   * Armed when a stream ends by throwing — a dropped socket, a hard kill — and
-   * the server may still be unwinding the turn: it only learns the reader is
-   * gone at its next write, so for up to the length of an in-flight tool call
-   * the persisted row still says `isGenerating`. Refetching right then would
-   * replace the terminal error row with one that reads as working forever.
-   * Instead the refetch waits for the signal below, or for the next turn's
-   * `finally`, whichever comes first — and an entry leaves the set only once
-   * the re-read shows the row settled, because the chats topic is
-   * user-scoped: a reconnect ack or a turn in another chat also lands here,
-   * and treating any signal as the finalize would end the wait early and pin
-   * the mid-unwind row. A signal that arrives while the wait is gated off
-   * (see `signalDuringReadRef`) is not lost either — it is redeemed the
-   * moment the gate opens.
-   */
-  const pendingTranscriptReconciles = useRef<Set<string>>(new Set());
-  /**
-   * Set when a chats signal arrives while a stream is still being read.
-   *
-   * The gate below skips reconciling mid-turn, but the server may have
-   * finished and published exactly then — a persisted turn whose final SSE
-   * frame or connection close never reaches this tab. If that was the only
-   * finalize this turn was ever going to get, the chat it just armed above
-   * would wait on a signal that has already happened and will not repeat.
-   * Read once and cleared unconditionally in the turn's `finally`, so it
-   * never leaks into a later turn's decision.
-   */
-  const signalDuringReadRef = useRef(false);
-  /**
-   * The rows of a send the hub refused before it stored anything, by chat.
-   *
-   * The refusal card exists only in those optimistic rows, and a re-read an earlier dropped stream
-   * armed would replace them with rows that hold none of it. The re-read puts back the ones the
-   * server does not have, after the rows it needs from the earlier turn. Forgotten when the chat's
-   * next send starts, so a card never outlives the turn that follows it.
-   */
-  const refusalRows = useRef<Map<string, Message[]>>(new Map());
-  const [pendingContextAction, setPendingContextAction] = useState<'compact' | 'new-chat' | null>(
-    null
-  );
+  // For handlers that finish long after their render: the chat open at that moment.
+  const openChatIdRef = useRef(currentChatId);
+  openChatIdRef.current = currentChatId;
   /**
    * The last deprecated-provider refusal, held so the composer can offer the
    * migration. Keyed by the chat that was refused: this hook lives on the
@@ -390,60 +298,29 @@ export function useTextGeneration({
     details: ModelUnavailableDetails;
   } | null>(null);
 
-  /**
-   * Re-reads each pending transcript and retires only the ones the server
-   * shows settled.
-   *
-   * A chat with a row still at `isGenerating` stays pending: the signal that
-   * triggered this read was not the finalize, and the next one gets another
-   * chance. An evicted query is retired — with nothing cached there is nothing
-   * stale, and the next mount fetches fresh anyway.
-   *
-   * The refetch this triggers can land mid-unwind and write a server row that
-   * still reads `isGenerating` over a terminal optimistic row the client
-   * already painted (e.g. the error state a dropped socket produced). That
-   * would undo the client's own settled state until the next signal arrives.
-   * Snapshot before refetching and restore it whenever the re-read is not
-   * actually settled — only an unsettled snapshot has anything worth undoing.
-   *
-   * @example
-   * await reconcilePendingTranscripts((chatId) => chatId !== justArmedChatId);
-   */
-  const reconcilePendingTranscripts = useCallback(
-    async (include: (chatId: string) => boolean = () => true) => {
-      for (const chatId of [...pendingTranscriptReconciles.current].filter(include)) {
-        const queryKey = messageKeys.list(chatId);
-        const snapshot = queryClient.getQueryData<TranscriptListQueryData>(queryKey);
-        await queryClient.invalidateQueries({ queryKey });
-        restoreRefusalRows(queryClient, queryKey, refusalRows.current.get(chatId));
-        const data = queryClient.getQueryData<TranscriptListQueryData>(queryKey);
-        const settled = !data?.pages.some((page) =>
-          page.messages.some((message) => message.isGenerating)
-        );
-        if (settled) {
-          pendingTranscriptReconciles.current.delete(chatId);
-          continue;
-        }
-        if (snapshot !== undefined) queryClient.setQueryData(queryKey, snapshot);
-      }
-    },
-    [queryClient]
-  );
-
-  // Every turn finalizer — success, interrupt, error, exhausted — publishes on
-  // the chats topic once the row is persisted, and the subscription's
-  // `subscribed` ack fires on reconnect, so a finalize published while the
-  // socket was down is not lost. That makes this the signal that can end the
-  // wait armed above. Gated off while a stream is being read: mid-turn the
-  // optimistic state is fresher than the database, and the turn's own end
-  // paths decide what reconciliation it needs. A signal that lands during
-  // that gate is deferred, not dropped — the read's own `finally` redeems it.
-  useRealtimeInvalidation(CHATS_TOPIC, 'transcript-reconcile', async () => {
-    if (stream.abortControllerRef.current) {
-      signalDuringReadRef.current = true;
-      return;
-    }
-    await reconcilePendingTranscripts();
+  // The hub publishes on the chats topic when a turn starts, when it ends, and the
+  // subscription's ack covers what was published while the socket was down. That is
+  // how a page follows a turn it does not stream: one it lost the stream of, or one
+  // another tab or device started. A chat streamed here is left alone, because its
+  // rows are newer than the hub's and the end of the stream decides what to read.
+  // A chat deleted here has nothing left to read.
+  // Chats that are not open are only marked stale, and read when they are opened.
+  // The todos and the Revert buttons change with the turns too, and a revert publishes.
+  useRealtimeInvalidation(CHATS_TOPIC, 'transcripts', async (signal) => {
+    const skippedChatIds = [...stream.streamedChatIds(), ...deletedChatIds(queryClient)];
+    await Promise.all(
+      [
+        { all: messageKeys.lists(), ofChat: messageKeys.list },
+        { all: chatFileCheckpointKeys.all, ofChat: chatFileCheckpointKeys.detail },
+        { all: chatTodoKeys.all, ofChat: chatTodoKeys.detail },
+      ].map(({ all, ofChat }) => {
+        const skippedHashes = new Set(skippedChatIds.map((chatId) => hashKey(ofChat(chatId))));
+        return invalidateForSignal(queryClient, signal, {
+          queryKey: all,
+          predicate: (query) => !skippedHashes.has(query.queryHash),
+        });
+      })
+    );
   });
 
   const syncContextInfo = useCallback(
@@ -465,14 +342,27 @@ export function useTextGeneration({
     [chats, queryClient]
   );
 
+  /**
+   * Resolves to false when nothing was sent and the prompt went back to the
+   * composer, which then puts its attachments back too.
+   */
   const runTurn = useCallback(
-    async ({ prompt, toolIntent, attachmentIds, recovery, review }: RunTurnOptions) => {
-      if (stream.abortControllerRef.current) return;
+    async ({
+      prompt,
+      toolIntent,
+      attachments,
+      recovery,
+      review,
+    }: RunTurnOptions): Promise<boolean> => {
       // Before anything is created or shown: the composer already refuses this,
       // and this is the backstop for any other way a turn can be started.
-      if (isModelResolving && !getExternalRunnerTargetId?.()) return;
-      setModelUnavailable(null);
-      stream.setIsGenerating(true);
+      if (isModelResolving && !getExternalRunnerTargetId?.()) return true;
+      // One turn per chat. Other chats' turns are no reason to refuse this one.
+      const turn = stream.beginTurn(chats.currentChatId);
+      if (!turn) return true;
+      // Both notices are one chat's: another chat's send leaves them standing.
+      setModelUnavailable((refused) => (refused?.chatId === chats.currentChatId ? null : refused));
+      stream.clearFallbackNotice(chats.currentChatId);
 
       let activeChatId = chats.currentChatId;
       let createdChatDuringRequest = false;
@@ -483,12 +373,39 @@ export function useTextGeneration({
       let activeEnvironmentId = chats.currentChat?.environmentId ?? null;
       let boundAgentSelection: { agentId: string; agentName?: string } | null = null;
       if (!activeChatId) {
-        const newChat = await chats.createChat();
-        activeChatId = newChat.id;
-        activeChatTitle = newChat.title;
-        activeEnvironmentId = newChat.environmentId ?? null;
-        createdChatDuringRequest = true;
-        boundAgentSelection = (await onChatCreated?.(newChat.id)) ?? null;
+        // The composer cleared on submit and nothing was sent. The text goes
+        // back to whichever chat is open now: the new one once it exists, none
+        // when it was never created.
+        const giveMessageBack = () => {
+          stream.endTurn(turn);
+          returnToComposer(activeChatId, prompt);
+        };
+        try {
+          const newChat = await chats.createChat();
+          activeChatId = newChat.id;
+          activeChatTitle = newChat.title;
+          activeEnvironmentId = newChat.environmentId ?? null;
+          createdChatDuringRequest = true;
+          stream.assignTurn(turn, newChat.id);
+          moveNewChatDraft(newChat.id);
+          if (onChatCreated) {
+            boundAgentSelection = await onChatCreated(newChat.id);
+            if (!boundAgentSelection) {
+              giveMessageBack();
+              toast(t.chat.sendStoppedUnsavedChoice, 'error');
+              return false;
+            }
+          }
+        } catch (error) {
+          console.error('[respond] Failed to start a chat for this message', error);
+          giveMessageBack();
+          toast(resolveApiErrorMessage(error, t.chat.newChatFailed), 'error');
+          return false;
+        }
+        if (turn.controller.signal.aborted) {
+          giveMessageBack();
+          return false;
+        }
       }
 
       const model = getActiveModel();
@@ -511,25 +428,8 @@ export function useTextGeneration({
         : model;
       const agentSelection = boundAgentSelection ?? getAgentSelection();
 
-      // A review's prompt is the button's own label, the same words every time.
-      // Renaming a chat to it would replace a timestamp with something even
-      // less descriptive.
-      if (
-        !recovery &&
-        !review &&
-        shouldRenameChatFromPrompt(chatTitleSettings, activeChatTitle, createdChatDuringRequest)
-      ) {
-        startChatAutoRename({
-          chats,
-          chatId: activeChatId,
-          prompt,
-          chatTitleSettings,
-          currentModel: model,
-        });
-      }
-
-      const optimisticUserMsgId = `optimistic-user-${crypto.randomUUID()}`;
-      const optimisticAiMsgId = `optimistic-ai-${crypto.randomUUID()}`;
+      const optimisticUserMsgId = `optimistic-user-${randomId()}`;
+      const optimisticAiMsgId = `optimistic-ai-${randomId()}`;
 
       const optimisticUserMsg: Message = {
         id: optimisticUserMsgId,
@@ -538,6 +438,7 @@ export function useTextGeneration({
         text: prompt,
         timestamp: Date.now(),
         interactionMode: 'agent',
+        ...(attachments?.length ? { attachments } : {}),
         agentId: agentSelection.agentId,
         agentName: agentSelection.agentName,
       };
@@ -555,11 +456,13 @@ export function useTextGeneration({
         agentName: agentSelection.agentName,
       };
 
-      refusalRows.current.delete(activeChatId);
-      appendOptimisticMessages(activeChatId, [optimisticUserMsg, optimisticAiMsg]);
+      forgetRefusedSend(activeChatId);
+      const interruptedRead = appendOptimisticMessages(activeChatId, [
+        optimisticUserMsg,
+        optimisticAiMsg,
+      ]);
 
-      const controller = new AbortController();
-      stream.setAbortController(controller);
+      const { controller } = turn;
       let streamState = createTextGenerationStreamState({
         userMessageId: optimisticUserMsgId,
         aiMessageId: optimisticAiMsgId,
@@ -575,6 +478,16 @@ export function useTextGeneration({
       // refusal and its sign-in command exist. A re-read would replace them with the server's
       // rows, which hold neither.
       let refusedBeforeStart = false;
+      // The stream ended without the hub ending the turn: it stopped, or the network did.
+      let connectionLost = false;
+      let givenBack = false;
+      // The composer cleared on submit and nothing was stored, so a reload would lose the text for
+      // good. A review's prompt is a button label and a recovery's is ours, not the user's.
+      const giveMessageBack = () => {
+        if (recovery || review) return;
+        returnToComposer(activeChatId, prompt);
+        givenBack = true;
+      };
       // Text deltas reach the cache once per frame; see `STREAMED_DELTA_CHUNK_TYPES`. Every other
       // write below flushes first, so the cache never sees a row's updates out of order.
       const streamUpdates = new StreamUpdateCoalescer((update) =>
@@ -587,14 +500,41 @@ export function useTextGeneration({
         // opens — but the echo above and the abort controller are what make the
         // composer feel immediate, and a stop pressed during this wait still
         // lands because the controller is already registered.
-        await whenRunnerPersisted?.();
+        const isChoiceStored = (await whenRunnerPersisted?.(activeChatId)) ?? true;
+        if (!isChoiceStored || controller.signal.aborted) {
+          removeOptimisticMessages(activeChatId, [optimisticUserMsgId, optimisticAiMsgId]);
+          giveMessageBack();
+          if (!isChoiceStored) toast(t.chat.sendStoppedUnsavedChoice, 'error');
+          return !givenBack;
+        }
+
+        // A review's prompt is the button's own label, the same words every time.
+        // Renaming a chat to it would replace a timestamp with something even
+        // less descriptive.
+        if (
+          !recovery &&
+          !review &&
+          shouldRenameChatFromPrompt(chatTitleSettings, activeChatTitle, createdChatDuringRequest)
+        ) {
+          startChatAutoRename({
+            chats,
+            chatId: activeChatId,
+            prompt,
+            chatTitleSettings,
+            currentModel: model,
+          });
+        }
 
         await sendWithExternalConsent(activeChatId, () => {
           const onChunk = (chunk: StreamChunk) => {
             if (chunk.type === 'done') sawDoneChunk = true;
+            // The hub names the stored user message right after it stored one, so an error of a
+            // send without that id (see `refusalIsOnlyCopy`) is a refusal, whatever it says.
             if (
               chunk.type === 'error' &&
-              (chunk.unavailableReason || isExternalAgentKindCode(chunk.code))
+              ((!recovery && !review) ||
+                chunk.unavailableReason ||
+                isExternalAgentKindCode(chunk.code))
             )
               refusedBeforeStart = true;
             streamState = reduceTextGenerationStreamChunk(streamState, chunk, {
@@ -617,14 +557,14 @@ export function useTextGeneration({
             }
 
             if (chunk.type === 'assistant_message_id') {
-              activeTurnRef.current = { chatId: activeChatId, messageId: chunk.messageId };
+              turn.messageId = chunk.messageId;
               if (recovery) {
                 void queryClient.invalidateQueries({ queryKey: messageKeys.list(activeChatId) });
               }
             }
 
             if (chunk.type === 'context_info') {
-              stream.updateContextInfo(activeChatId, {
+              stream.seedContextInfo(activeChatId, {
                 estimatedInputTokens: chunk.estimatedInputTokens,
                 contextLimit: chunk.contextLimit,
                 estimatedUsageRatio: chunk.estimatedUsageRatio,
@@ -638,7 +578,11 @@ export function useTextGeneration({
             }
 
             if (chunk.type === 'fallback_notice') {
-              stream.setFallbackNotice({ from: chunk.from, to: chunk.to, reason: chunk.reason });
+              stream.setFallbackNotice(activeChatId, {
+                from: chunk.from,
+                to: chunk.to,
+                reason: chunk.reason,
+              });
             }
 
             if (chunk.type === 'todo_update') {
@@ -694,13 +638,11 @@ export function useTextGeneration({
                 {
                   chatId: activeChatId,
                   prompt,
-                  attachmentIds,
+                  attachmentIds: attachments?.map((attachment) => attachment.id),
                   model,
-                  systemPrompt: systemPrompt || undefined,
                   promptSettings,
                   thinkingEnabled,
                   reasoningEffort,
-                  maxToolIterations,
                   contextSettings,
                   toolIntent,
                   // Vendor ids, not MangoStudio's: a Codex model and one of that
@@ -729,16 +671,22 @@ export function useTextGeneration({
           // A vendor turn record outlives `isGenerating`: it is the second
           // piece of evidence `isRunning` reads, so it has to be sealed here
           // too or the row stays `working` until the re-read below lands.
+          connectionLost = !turn.stopRequested;
           streamState = settleUnfinishedExternalTurn(
             streamState,
-            stopRequestedRef.current ? 'cancelled-by-user' : 'runtime-disconnected'
+            connectionLost ? 'runtime-disconnected' : 'cancelled-by-user'
           );
+          const parts = settleUnfinishedImageParts(
+            streamState.parts,
+            t.errors.imageGenerationInterrupted
+          );
+          // A hub that stops closes the stream like this, and the re-read below then fails too:
+          // without the note, the half reply would look finished until the hub is back.
           updateOptimisticMessage(activeChatId, streamState.currentAiMessageId, {
             isGenerating: false,
-            parts: settleUnfinishedImageParts(
-              streamState.parts,
-              t.errors.imageGenerationInterrupted
-            ),
+            parts: connectionLost
+              ? [...parts, { type: 'error', text: t.errors.connectionLost }]
+              : parts,
           });
         }
       } catch (error) {
@@ -770,16 +718,25 @@ export function useTextGeneration({
           });
         } else {
           console.error('[respond]', error);
+          // What `fetch` throws when nothing answers, and what its body throws when cut.
+          connectionLost = error instanceof TypeError;
           // Surfaced above the composer as well as in the transcript: the
           // transcript says what happened, the notice is where the way out is.
           const deprecated = deprecatedProviderRefusal(error);
           if (deprecated) setModelUnavailable({ chatId: activeChatId, details: deprecated });
-          const reasonText = unavailableReasonText(error, t);
+          const reasonText = externalRefusalReasonText(error, t);
           // The hub refused this send before it stored anything, so these optimistic rows are
           // the only copy of the refusal: keep them past the re-read in `finally`.
-          if (reasonText) refusedBeforeStart = true;
+          // Every error status is answered before the first row is written; a dropped connection
+          // throws something else, and the hub may well have the turn then.
+          const isRefusedSend = !recovery && !review && error instanceof ApiError;
+          if (reasonText || isRefusedSend) refusedBeforeStart = true;
           const errorText =
-            reasonText ?? resolveApiErrorMessage(error, t.errors.textGenerationFailed);
+            reasonText ??
+            resolveApiErrorMessage(
+              error,
+              connectionLost ? t.errors.connectionLost : t.errors.textGenerationFailed
+            );
           const alreadyHasError = settledParts.some((part) => part.type === 'error');
           const nextParts: MessagePart[] = alreadyHasError
             ? settledParts
@@ -797,10 +754,7 @@ export function useTextGeneration({
       } finally {
         streamUpdates.flush();
         streamUpdates.dispose();
-        activeTurnRef.current = null;
-        stopRequestedRef.current = null;
-        stream.setAbortController(null);
-        stream.setIsGenerating(false);
+        stream.endTurn(turn);
         // Realtime normally refreshes mounted Git panels; keep this as the
         // degradation path when the socket is unavailable or reconnecting.
         void invalidateGitState(queryClient, activeChatId);
@@ -815,68 +769,60 @@ export function useTextGeneration({
         // Not for a refusal the hub made before it stored anything: a review reports one by
         // throwing, and the re-read the next chats signal would run replaces the refusal
         // card with rows that hold nothing of it.
-        const refusalIsOnlyCopy = refusedBeforeStart && !streamState.receivedServerUserMessageId;
+        // The hub names the stored question first, so a connection lost before that most likely
+        // took the message with it. The next read says so if the hub has it after all.
+        const wasNamed = streamState.receivedServerUserMessageId;
+        const isUnconfirmedSend = connectionLost && !wasNamed && !recovery && !review;
+        const refusalIsOnlyCopy = isUnconfirmedSend || (refusedBeforeStart && !wasNamed);
         if (refusalIsOnlyCopy) {
-          const rows = queryClient
-            .getQueryData<TranscriptListQueryData>(messageKeys.list(activeChatId))
-            ?.pages.flatMap((page) => page.messages)
-            .filter((row) => row.id === optimisticUserMsgId || row.id === optimisticAiMsgId);
-          if (rows?.length) refusalRows.current.set(activeChatId, rows);
-          // The composer cleared on submit and nothing was stored, so a reload would lose the
-          // text for good. Back into the draft, unless the user has already typed something
-          // else; a review's prompt is a button label and a recovery's is ours, not theirs.
-          if (!recovery && !review && getComposerDraft(activeChatId) === '') {
-            setComposerDraft(activeChatId, prompt);
-          }
+          queryClient.setQueryData<MessagesCache>(
+            messageKeys.list(activeChatId),
+            (transcript) =>
+              transcript &&
+              keepRefusedSend(
+                activeChatId,
+                transcript,
+                [optimisticUserMsgId, optimisticAiMsgId],
+                isUnconfirmedSend
+              )
+          );
+          giveMessageBack();
         }
-        if (streamThrew && !refusalIsOnlyCopy) {
-          pendingTranscriptReconciles.current.add(activeChatId);
-        }
-        // Reconciles an earlier turn armed must not wait forever on a signal
-        // that may never come — retry them here. The one this turn just armed
-        // is excluded: its server may still be mid-unwind, which is the whole
-        // reason it went into the set instead of the branch below. Unless a
-        // signal already landed mid-read (see `signalDuringReadRef`) — that may
-        // have been this chat's only finalize, so it is worth an immediate
-        // look instead of waiting on a signal that will not repeat.
-        const missedSignalDuringRead = signalDuringReadRef.current;
-        signalDuringReadRef.current = false;
-        void reconcilePendingTranscripts(
-          (chatId) => missedSignalDuringRead || !(streamThrew && chatId === activeChatId)
-        );
         // A clean close is the server's word that the turn was finalized: the
         // route closes the stream only after the generator — finalizers
         // included — has returned. So a clean close without `done` (a stopped
         // turn, a terminal error chunk) re-reads now, which is what puts the
         // persisted checkpoint's resume affordance on screen without a reload.
-        // A thrown end gets no immediate re-read (see the pending set) unless
-        // the server ids never arrived, where the optimistic rows are
-        // provisional and the persisted user message is worth having even
-        // mid-unwind.
+        // After a thrown end the turn may still be running on the hub: the row
+        // then reads as unfinished, and this page follows it like one it never
+        // streamed, Stop included.
         if (
-          !refusalIsOnlyCopy &&
-          (recovery ||
-            !streamState.receivedServerUserMessageId ||
-            !streamState.receivedServerAiMessageId ||
-            (!streamThrew && !sawDoneChunk))
+          isUnconfirmedSend ||
+          (!refusalIsOnlyCopy &&
+            (recovery ||
+              !streamState.receivedServerUserMessageId ||
+              !streamState.receivedServerAiMessageId ||
+              interruptedRead ||
+              streamThrew ||
+              !sawDoneChunk))
         ) {
           void queryClient.invalidateQueries({ queryKey: messageKeys.list(activeChatId) });
         }
       }
+      return !givenBack;
     },
     [
       chats,
       getActiveModel,
       isModelResolving,
-      systemPrompt,
       promptSettings,
       t,
       appendOptimisticMessages,
       updateOptimisticMessage,
+      removeOptimisticMessages,
       queryClient,
       thinkingEnabled,
       reasoningEffort,
-      maxToolIterations,
       contextSettings,
       chatTitleSettings,
       getAgentSelection,
@@ -886,7 +832,7 @@ export function useTextGeneration({
       onChatCreated,
       stream,
       pendingSubagentName,
-      reconcilePendingTranscripts,
+      toast,
     ]
   );
 
@@ -894,10 +840,10 @@ export function useTextGeneration({
     async (
       prompt: string,
       toolIntent?: ToolIntent,
-      attachmentIds?: string[],
+      attachments?: ChatAttachment[],
       recovery?: RecoveryRequest
     ) => {
-      await runTurn({ prompt, toolIntent, attachmentIds, recovery });
+      return await runTurn({ prompt, toolIntent, attachments, recovery });
     },
     [runTurn]
   );
@@ -917,31 +863,43 @@ export function useTextGeneration({
     });
   }, [chats.currentChatId, runTurn, t.externalAgents.review.userMessage]);
 
+  /** Stops a reply this page does not stream. The chats signal then brings its end. */
+  const stopFollowedReply = useCallback(
+    async (chatId: string, messageId: string) => {
+      try {
+        await cancelInterruptedTurn(chatId, messageId);
+      } catch (error) {
+        // A conflict says the reply ended first; the read below shows it.
+        if (!(error instanceof ApiError && error.code === ERROR_CODES.CONFLICT)) {
+          console.warn('[turn-recovery] Failed to stop a followed reply', error);
+          toast(resolveApiErrorMessage(error, t.chat.stopFailed), 'error');
+        }
+      }
+      await queryClient.invalidateQueries({ queryKey: messageKeys.list(chatId) });
+    },
+    [queryClient, t, toast]
+  );
+
+  /** Stops the open chat's reply, never another chat's. */
   const handleStop = useCallback(() => {
-    const activeTurn = activeTurnRef.current;
-    if (!activeTurn) {
-      stream.handleStop();
+    const turn = stream.turnOf(currentChatId);
+    if (!turn) {
+      if (currentChatId && runningReplyId) void stopFollowedReply(currentChatId, runningReplyId);
       return;
     }
 
-    // A second press on the same turn is the hard kill. The first hands the
-    // stop to the server and waits for it to close the stream, which is what
-    // lets the cancelled turn settle its own cards — but the server cannot
-    // always end one promptly. An image already in flight with the provider
-    // outlives the cancel, because `generateImage` is never given the signal,
-    // and without this the user's only way out of that wait is a reload.
-    if (stopRequestedRef.current === activeTurn.messageId) {
-      stream.handleStop();
+    // Nothing for the server to cancel yet. And a second press on the same turn
+    // is the hard kill: the first hands the stop to the server and waits for it
+    // to close the stream, which is what lets the cancelled turn settle its own
+    // cards — but the server closes it only once the turn has unwound, and a
+    // tool or a vendor that is slow to honour the cancel holds that up. Without
+    // this the user's only way out of that wait is a reload.
+    const { chatId, messageId, controller } = turn;
+    if (!chatId || !messageId || turn.stopRequested) {
+      controller.abort();
       return;
     }
-    stopRequestedRef.current = activeTurn.messageId;
-
-    // Captured, not read again in the handler below. That call settles whenever
-    // the network lets it, by which time the ref may hold the controller of a
-    // turn the user has since sent — `runTurn`'s `finally` clears it and the
-    // next send installs its own. Aborting this one is a no-op if the stream it
-    // belongs to has already ended, which is exactly the intent.
-    const cancelledStream = stream.abortControllerRef.current;
+    turn.stopRequested = true;
 
     // Cancel, then keep reading. `/recovery/cancel` returns as soon as the turn
     // is told to stop, and a cancelled turn is not finished talking: the
@@ -950,19 +908,19 @@ export function useTextGeneration({
     // call has already resolved. Aborting the fetch here dropped exactly those,
     // leaving the open tab pulsing until a reload. The server closes the stream
     // once the cancelled turn unwinds, and this request ends with it.
-    void cancelInterruptedTurn(activeTurn.chatId, activeTurn.messageId).catch((error: unknown) => {
+    void cancelInterruptedTurn(chatId, messageId).catch((error: unknown) => {
       console.warn('[turn-recovery] Failed to persist turn cancellation', error);
       // Nothing told the turn to stop, so nothing is going to close this
       // stream. Tearing the reader down is the only stop left.
-      cancelledStream?.abort();
+      controller.abort();
     });
-  }, [stream]);
+  }, [currentChatId, runningReplyId, stopFollowedReply, stream]);
 
   const handleResumeInterruptedTurn = useCallback(
     async (messageId: string, retryCallIds: string[]) => {
       await handleRespond(t.chat.recovery.resumeUserMessage, undefined, undefined, {
         messageId,
-        requestId: crypto.randomUUID(),
+        requestId: randomId(),
         retryCallIds,
       });
     },
@@ -979,42 +937,65 @@ export function useTextGeneration({
     [chats.currentChatId, queryClient]
   );
 
+  const holdChatDuring = useCallback(async <T>(chatId: string, action: () => Promise<T>) => {
+    setContextActionChatIds((held) => new Set(held).add(chatId));
+    try {
+      return await action();
+    } finally {
+      setContextActionChatIds((held) => new Set([...held].filter((id) => id !== chatId)));
+    }
+  }, []);
+
   const handleCompactCurrentChat = useCallback(async () => {
     const chatId = chats.currentChatId;
     if (!chatId) throw new Error('No active chat available for compaction.');
 
-    setPendingContextAction('compact');
-    try {
+    await holdChatDuring(chatId, async () => {
       const response = await compactChat(chatId, {
         model: resolveSummaryModelId(contextSettings, getActiveModel()),
       });
       syncContextInfo(response);
       await refreshChatState(chatId);
-    } finally {
-      setPendingContextAction(null);
-    }
-  }, [chats.currentChatId, contextSettings, getActiveModel, refreshChatState, syncContextInfo]);
+    });
+  }, [
+    chats.currentChatId,
+    contextSettings,
+    getActiveModel,
+    holdChatDuring,
+    refreshChatState,
+    syncContextInfo,
+  ]);
 
+  /**
+   * Opens the summarized chat, unless the user has gone to another chat meanwhile.
+   * In that case it resolves to the summarized chat's title, for the caller to name.
+   */
   const handleStartSummarizedChat = useCallback(async () => {
     const chatId = chats.currentChatId;
     if (!chatId) throw new Error('No active chat available for summary handoff.');
+    const title = chats.currentChat?.title;
 
-    setPendingContextAction('new-chat');
-    try {
+    return await holdChatDuring(chatId, async () => {
       const response = await summarizeToNewChat(chatId, {
         model: resolveSummaryModelId(contextSettings, getActiveModel()),
       });
       syncContextInfo(response);
       await chats.loadChats();
-      chats.setCurrentChatId(response.chatId);
+      const stayed = openChatIdRef.current === chatId;
+      if (stayed) chats.setCurrentChatId(response.chatId);
       await queryClient.invalidateQueries({ queryKey: messageKeys.list(response.chatId) });
-    } finally {
-      setPendingContextAction(null);
-    }
-  }, [chats, contextSettings, getActiveModel, queryClient, syncContextInfo]);
+      return stayed ? undefined : title;
+    });
+  }, [chats, contextSettings, getActiveModel, holdChatDuring, queryClient, syncContextInfo]);
 
   return {
-    isGenerating: stream.isGenerating,
+    /**
+     * The open chat is answering: a turn this page is sending or reading, or one
+     * started elsewhere. Another chat's turn does not count.
+     */
+    isGenerating: isTurnHere || runningReplyId !== null,
+    /** The open chat's reply is being read here as it is written, not followed. */
+    isReplyStreamedHere: isStreamedHere,
     handleRespond,
     handleReviewChanges,
     handleCompactCurrentChat,
@@ -1027,7 +1008,8 @@ export function useTextGeneration({
     fallbackNotice: stream.fallbackNotice,
     seedContextInfo: stream.seedContextInfo,
     contextCache: stream.contextCache,
-    isContextActionPending: pendingContextAction !== null,
+    /** The open chat is being compacted or summarized. */
+    isContextActionPending: currentChatId !== null && contextActionChatIds.has(currentChatId),
     modelUnavailable:
       modelUnavailable !== null && modelUnavailable.chatId === currentChatId
         ? modelUnavailable.details

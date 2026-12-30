@@ -4,12 +4,12 @@
 
 import type { LibraryStagedRemoval } from '@mangostudio/shared/library';
 import { LIBRARY_LOCATION_DEFINITIONS } from '@mangostudio/shared/library/host';
+import { findStagedRemovalsForLocations } from '@mangostudio/shared/library/machine';
 
 import {
   createLibraryPathEnv,
   describeLocation,
 } from '../modules/library/infrastructure/location-probe';
-import { findStagedRemovalsForLocations } from '../modules/library/infrastructure/tree-removal';
 import type { CheckResult, CheckStatus } from './doctor-checks';
 import { keyedCheck } from './doctor-checks';
 
@@ -28,12 +28,9 @@ export async function collectLibraryDoctorSection(
   const writable = present.filter((location) => location.writable);
 
   const allWritable = writable.length === present.length && present.length > 0;
+  // Never a failure: a machine where no agent has kept a skill yet has none of these folders.
   const locationStatus: CheckStatus =
-    present.length === supported.length && writable.length === present.length
-      ? 'ok'
-      : present.length === 0
-        ? 'fail'
-        : 'warn';
+    present.length === supported.length && writable.length === present.length ? 'ok' : 'warn';
 
   const rows: CheckResult[] = [
     allWritable

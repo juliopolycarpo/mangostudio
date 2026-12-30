@@ -164,29 +164,6 @@ describe('NDJSON port', () => {
     expect(closures).toEqual([{ kind: 'closed', reason: 'write EPIPE' }]);
   });
 
-  it('fails a broken sink behind queued input when the transport supplies afterQueuedInput', () => {
-    const sink = new FakeByteSink();
-    const queued: Array<() => void> = [];
-    const handle = createNdjsonPort({ sink, afterQueuedInput: (event) => queued.push(event) });
-    const closures: PortClosure[] = [];
-    handle.port.onClosed((closure) => closures.push(closure));
-    sink.failWith = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
-
-    // The refusal names the failure even though the port has not reported it.
-    expect(() => handle.port.send({ type: 'ping' })).toThrow(
-      /cannot write \(write EPIPE\).*closes once frames already received are delivered/
-    );
-    expect(closures).toEqual([]);
-    expect(queued).toHaveLength(1);
-    // A second refused send does not queue a second failure.
-    expect(() => handle.port.send({ type: 'ping' })).toThrow(/cannot write/);
-    expect(queued).toHaveLength(1);
-
-    queued[0]?.();
-    expect(closures).toEqual([{ kind: 'closed', reason: 'write EPIPE' }]);
-    expect(sink.ended).toBe(true);
-  });
-
   it('writes a close frame, ends the sink, and never reports its own close', () => {
     const sink = new FakeByteSink();
     const handle = createNdjsonPort({ sink });
@@ -234,6 +211,67 @@ describe('NDJSON port', () => {
     expect(() =>
       handle.port.send({ type: 'req', id: 'r', method: 'a.b', params: 'x'.repeat(5000) })
     ).toThrow(CodecError);
+  });
+});
+
+describe('NDJSON port before anyone listens', () => {
+  const HELLO =
+    '{"type":"hello","protocol":{"major":1,"minor":0},"peer":{"name":"early","version":"0","role":"tool"},"capabilities":{}}\n';
+
+  it('holds an early hello, the frames behind it and the closure, in order', async () => {
+    const handle = createNdjsonPort({ sink: new FakeByteSink() });
+    handle.feed(encoder.encode(`${HELLO}{"type":"ping"}\n`));
+    handle.eof();
+    await Promise.resolve();
+
+    const order: string[] = [];
+    handle.port.onClosed((closure) => order.push(`closure:${closure.kind}`));
+    handle.port.onFrame((frame) => order.push(frame.type));
+    await Promise.resolve();
+
+    expect(order).toEqual(['hello', 'ping', 'closure:closed']);
+  });
+
+  it('keeps the frames that came before a refused line', async () => {
+    const handle = createNdjsonPort({ sink: new FakeByteSink() });
+    handle.feed(encoder.encode('{"type":"ping"}\nnot json\n'));
+
+    const order: string[] = [];
+    handle.port.onFrame((frame) => order.push(frame.type));
+    handle.port.onClosed((closure) => order.push(`${closure.kind}:${closure.code}`));
+    await Promise.resolve();
+
+    expect(order).toEqual(['ping', 'protocol-error:4400']);
+  });
+
+  it('does not count the transport observers as the owner listening', async () => {
+    const handle = createNdjsonPort({ sink: new FakeByteSink() });
+    const observed: string[] = [];
+    handle.observeFrames((frame) => observed.push(frame.type));
+    handle.observeClosure((closure) => observed.push(`closure:${closure.kind}`));
+    handle.feed(encoder.encode('{"type":"ping"}\n'));
+    handle.eof();
+    expect(observed).toEqual(['ping', 'closure:closed']);
+
+    const owned: string[] = [];
+    handle.port.onFrame((frame) => owned.push(frame.type));
+    handle.port.onClosed((closure) => owned.push(`closure:${closure.kind}`));
+    await Promise.resolve();
+    expect(owned).toEqual(['ping', 'closure:closed']);
+  });
+
+  it('closes with 4400 when more than one frame limit waits for a listener', () => {
+    const sink = new FakeByteSink();
+    const handle = createNdjsonPort({ sink, maxFrameBytes: 4096 });
+    const closures: PortClosure[] = [];
+    handle.observeClosure((closure) => closures.push(closure));
+
+    handle.feed(encoder.encode('{"type":"ping"}\n'.repeat(300)));
+
+    expect(closures).toHaveLength(1);
+    expect(closures[0]).toMatchObject({ kind: 'closed', code: CLOSE_CODES.PROTOCOL_ERROR });
+    expect(sink.lines).toHaveLength(1);
+    expect(sink.ended).toBe(true);
   });
 });
 

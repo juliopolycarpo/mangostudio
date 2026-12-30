@@ -31,7 +31,7 @@ import {
   RUNTIME_CACHE_DIR_NAME,
   RuntimeAssetLoadError,
 } from './runtime-release-fetch';
-import { resolveRuntimeRelease } from './runtime-release-resolution';
+import { runtimeAssetName } from './runtime-release-resolution';
 import { localRuntimeBuildCommand, localRuntimeBuildPath } from './wsl-runtime-release';
 
 export class ContainerRuntimeSourceError extends Error {
@@ -159,12 +159,11 @@ export async function resolveContainerRuntimeBinary(
     );
   }
 
-  const release = resolveRuntimeRelease(deps.version, platformId);
   const cached = join(
     deps.mangoHome,
     RUNTIME_CACHE_DIR_NAME,
     deps.version,
-    release.runtimeAssetName
+    runtimeAssetName(deps.version, platformId)
   );
 
   let asset: Awaited<ReturnType<typeof loadRuntimeReleaseBytes>>;

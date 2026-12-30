@@ -69,11 +69,13 @@ export function McpMenuCatalog({
   const labels = t.chat.input;
   const serversQuery = useQuery(mcpServerListQueryOptions());
   const servers = (serversQuery.data?.servers ?? []).filter((server) => server.enabled);
-  const promptQueries = useQueries({
-    queries: servers.map((server) => mcpServerPromptsQueryOptions(server.id)),
-  });
-  const resourceQueries = useQueries({
-    queries: servers.map((server) => mcpServerResourcesQueryOptions(server.id)),
+  // One list for both kinds, a server's two next to each other: they are sent in this
+  // order, and only reads that wait at the same time share one start of the server.
+  const queries = useQueries({
+    queries: servers.flatMap(({ id }) => [
+      mcpServerPromptsQueryOptions(id),
+      mcpServerResourcesQueryOptions(id),
+    ]),
   });
 
   // A refetch that fails keeps the list it had, so only a menu with nothing to
@@ -90,12 +92,11 @@ export function McpMenuCatalog({
   }
 
   const catalogs: McpServerCatalog[] = servers.map((server, index) => {
-    const prompts = promptQueries[index];
-    const resources = resourceQueries[index];
+    const [prompts, resources] = queries.slice(index * 2);
     return {
       server,
-      prompts: prompts?.data?.prompts ?? [],
-      resources: resources?.data?.resources ?? [],
+      prompts: prompts?.data && 'prompts' in prompts.data ? prompts.data.prompts : [],
+      resources: resources?.data && 'resources' in resources.data ? resources.data.resources : [],
       loading: Boolean(prompts?.isPending || resources?.isPending),
       failed: Boolean(prompts?.isError || resources?.isError),
     };
@@ -105,7 +106,7 @@ export function McpMenuCatalog({
   const hasContent = catalogs.some(
     (catalog) => catalog.prompts.length > 0 || catalog.resources.length > 0
   );
-  const failedQueries = [...promptQueries, ...resourceQueries].filter((query) => query.isError);
+  const failedQueries = queries.filter((query) => query.isError);
   const retry = () => {
     for (const query of failedQueries) void query.refetch();
   };
@@ -210,7 +211,7 @@ function McpServerMenuSection({
               icon={<SquareSlash size={ICON_MD} />}
               title={prompt.name}
               detail={prompt.description}
-              disabled={busy}
+              busy={busy}
               onClick={() => onPromptClick(server.id, prompt)}
             />
           ))}
@@ -227,7 +228,8 @@ function McpServerMenuSection({
               icon={<FileText size={ICON_MD} />}
               title={resource.name}
               detail={resource.uri}
-              disabled={busy || !chatId}
+              busy={busy}
+              disabled={!chatId}
               onClick={() => onResourceClick(server.id, resource.uri)}
             />
           ))}
@@ -252,21 +254,25 @@ function McpEntryButton({
   icon,
   title,
   detail,
-  disabled,
+  busy,
+  disabled = false,
   onClick,
 }: {
   icon: ReactNode;
   title: string;
   detail?: string | null;
-  disabled: boolean;
+  /** An entry is being read. Not `disabled`, which would drop the focus and Escape with it. */
+  busy: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       disabled={disabled}
-      onClick={onClick}
-      className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-50"
+      aria-disabled={busy || undefined}
+      onClick={busy ? undefined : onClick}
+      className="flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-fill-hover disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
     >
       <span className="mt-0.5 shrink-0 text-fg-muted">{icon}</span>
       <span className="min-w-0">

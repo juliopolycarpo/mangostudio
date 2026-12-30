@@ -239,11 +239,3 @@ export function baselineVerdict(archive, baseSha) {
     `qa-metrics artifact is partial: ${missing.length} metric(s) not fully measured (${listed})`
   );
 }
-
-/**
- * Why a main baseline artifact must not be used, or null when it is complete.
- * // Usage: baselineIncompleteReason(archive, baseSha) // => null | 'qa-metrics artifact is partial: …'
- */
-export function baselineIncompleteReason(archive, baseSha) {
-  return baselineVerdict(archive, baseSha).reason;
-}

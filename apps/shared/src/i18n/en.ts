@@ -1,11 +1,11 @@
 import type { CoreMessages } from './types';
 
 /**
- * The eager English dictionary: every namespace except the deferred ones
- * (`en-settings.ts`, `en-onboarding.ts`; see `DeferredNamespace` in `types.ts`),
- * and for `environments`, `git`, `github` and `library` only the keys listed in
- * `EagerFeatureKeys`; the rest are in `en-<namespace>.ts`, which the feature's lazy
- * chunk imports. A key that something outside that chunk reads belongs here.
+ * The eager English dictionary: every namespace, except that a feature namespace
+ * has only the keys listed in `EagerFeatureKeys` (`types.ts`), which is none for
+ * `settings` and `onboarding`. The rest are in `en-<namespace>.ts`, which the
+ * feature's lazy chunk imports. A key that something outside that chunk reads
+ * belongs here.
  */
 export const messages: CoreMessages = {
   auth: {
@@ -27,6 +27,14 @@ export const messages: CoreMessages = {
     hasAccount: 'Already have an account?',
     loginError: 'Could not sign in. Check your email and password, then try again.',
     signupError: 'Could not create the account. Check the details and try again.',
+    signupClosed: 'This hub is not accepting new accounts.',
+    signupClosedHint:
+      'If you need one, ask whoever runs this hub to set ALLOW_SIGN_UP=true and restart it.',
+    forgotPassword: 'Forgot your password? Run this in a terminal on the hub’s computer:',
+    addressNotAllowed: 'This hub does not accept sign-in at {origin}.',
+    addressNotAllowedHint:
+      'Open it by IP address or on its own computer, or have {origin} added to allowedOrigins under [server] in config.toml.',
+    hubUnreachable: 'Could not reach MangoStudio. Check that it is running, then try again.',
     logoutButton: 'Sign out',
     logoutLoading: 'Signing out…',
     logoutError: 'Logout failed. Please try again.',
@@ -36,21 +44,32 @@ export const messages: CoreMessages = {
     newChat: 'New chat',
     /** What a chat is called until its first prompt names it. */
     untitled: 'New chat',
-    empty: 'Start a chat',
     deleted: 'Chat deleted',
+    stopFailed: 'Could not stop the reply. Try again.',
+    newChatFailed: 'Could not start the chat. Your message is back in the composer.',
+    createFailed: 'Could not start a new chat. Try again.',
     newChatRunnerFailed: 'Could not start the chat on that runner. Try again.',
     newChatWorkdirFailed: 'Could not start the chat in that folder. Try again.',
     editTitle: 'Edit title',
     deleteTitle: 'Delete chat',
     deleteConfirmTitle: 'Delete this chat?',
     deleteConfirmDescription: 'This permanently deletes the chat and all its messages.',
+    deleteImagesOne: '{count} image made in it is deleted too, also from the gallery.',
+    deleteImagesOther: '{count} images made in it are deleted too, also from the gallery.',
+    deleteImagesAny: 'Images made in it are deleted too, also from the gallery.',
     deleteCancel: 'Cancel',
     deleteFailed: 'Could not delete the chat. Try again.',
+    renameFailed: 'Could not rename the chat. Try again.',
+    modelChangeFailed: 'Could not change the model. Try again.',
+    runnerChangeFailed: 'Could not change the runner. Try again.',
+    runnerModelChangeFailed: 'Could not save the model and effort. Try again.',
+    permissionsChangeFailed: 'Could not change the permissions. Try again.',
+    toolRestrictionChangeFailed: 'Could not change the tool restriction. Try again.',
+    sendStoppedUnsavedChoice:
+      'Nothing was sent, because the new runner or permissions were not saved. Check them and send again.',
     sectionLabel: 'Chats',
-    streaming: 'Generating…',
     input: {
       send: 'Send',
-      generate: 'Generate',
       stop: 'Stop',
       placeholder: 'Ask the AI model anything…',
       /** Used instead of `placeholder` when a vendor CLI runs the chat. */
@@ -98,15 +117,20 @@ export const messages: CoreMessages = {
       selectEnvironment: 'Select execution environment',
       environmentsLoading: 'Loading environments…',
       environmentUpdateFailed: 'The execution environment could not be changed.',
+      attachFiles: 'Attach',
+      attachFilesHint:
+        'Attach images, PDFs or text files, up to {size} MB each. You can also paste or drop them.',
       dropHint: 'Drop to attach',
       attachUploading: 'Uploading {name}…',
+      sendWaitsForUpload: 'You can send once the upload finishes.',
       attachFailed: 'Could not attach {name}.',
+      attachTooLarge: 'Could not attach {name}: the limit is {size} MB per file.',
+      attachEmpty: 'Could not attach {name}: empty files are not accepted.',
       attachNeedsChat: 'Open a chat before attaching files.',
       showControls: 'Show chat controls',
       hideControls: 'Hide chat controls',
       agentLabel: 'agent',
-      agentLocked:
-        'Locked after the first turn — pick a runner in the header to continue in a new chat.',
+      agentLocked: 'Locked after the first turn — pick a runner in the header to start a new chat.',
       modelLabel: 'model',
       environmentLabel: 'env',
       environmentLocked:
@@ -128,7 +152,8 @@ export const messages: CoreMessages = {
       mcpSection: 'MCP servers',
       skillsSection: 'Skills',
       enabledCount: '{enabled}/{total} enabled',
-      toolCount: '{count} tools',
+      toolCountOne: '{count} tool',
+      toolCountOther: '{count} tools',
       stateEnabled: 'Enabled',
       stateDisabled: 'Disabled',
       stateUnavailable: 'Unavailable',
@@ -144,7 +169,6 @@ export const messages: CoreMessages = {
         'agent-tools-disabled': 'the agent profile disables tools',
         'agent-allowlist': 'not in the agent tool allowlist',
         'tool-setting-disabled': 'disabled in tool settings',
-        'name-over-provider-limit': 'name exceeds the provider limit',
         'environment-unsupported': 'not supported by the selected environment',
         'runtime-denied': 'refused by {environmentName}',
         'server-disabled': 'server is disabled',
@@ -203,7 +227,8 @@ export const messages: CoreMessages = {
       subagentStatusFailed: 'Failed',
       subagentStatusAborted: 'Aborted',
       subagentStatusTimeout: 'Timed out',
-      subagentTools: '{count} tools',
+      subagentToolsOne: '{count} tool',
+      subagentToolsOther: '{count} tools',
       subagentNoTools: 'No tools',
       subagentLastMessage: 'Last message',
       subagentMessages: 'Messages',
@@ -236,9 +261,11 @@ export const messages: CoreMessages = {
       cancelled: 'Cancelled',
       requiredHint: 'Required',
       multiSelectHint: 'Select one or more options',
+      multiSelectCountHint: 'Number of options to select: {count}',
       booleanTrue: 'Yes',
       booleanFalse: 'No',
       submitError: 'Could not send your response. Try again.',
+      answersNotKept: 'Answers are not kept after they are sent.',
     },
     todo: {
       title: 'Task list',
@@ -263,7 +290,7 @@ export const messages: CoreMessages = {
       modeDegraded: 'Degraded',
       warning: 'This chat is approaching the model context limit.',
       danger: 'MangoStudio may need to compact or leave stateful mode.',
-      critical: 'This chat can no longer remain stateful on the current provider.',
+      critical: 'The next message may not fit in the model context.',
       keepHistory: 'Original messages stay in chat history by default.',
       compactAction: 'Compact and continue',
       newChatAction: 'Start summarized chat',
@@ -271,8 +298,10 @@ export const messages: CoreMessages = {
       compactPending: 'Compacting…',
       compactedSuccess: 'Chat compacted',
       summarizedChatSuccess: 'Summarized chat started',
+      summarizedChatReady: 'Summarized chat started from “{title}”',
       compactFailed: 'Failed to compact chat',
       summarizedChatFailed: 'Failed to start summarized chat',
+      namedNotice: '“{title}”: {message}',
     },
     recovery: {
       title: 'Agent turn interrupted',
@@ -304,7 +333,7 @@ export const messages: CoreMessages = {
     deprecatedModel: {
       title: 'MangoStudio no longer runs {provider} models',
       body: 'This chat is set to {model}. {provider} now runs as its own CLI agent that owns its tools and approvals, so continuing there means a new chat — this one keeps its history. Pick another model below to stay in this chat.',
-      continueInNewChat: 'Continue in a new chat with {target} CLI',
+      continueInNewChat: 'Start a new chat with {target} CLI',
       runnerUnavailable:
         'The {target} CLI is not available in this environment. Install and sign in, or pick another model below.',
       dismiss: 'Dismiss',
@@ -346,16 +375,25 @@ export const messages: CoreMessages = {
       confirmTitle: 'Revert this message’s file changes?',
       confirmBody:
         'This restores or removes files touched during this assistant turn. Changes you made afterward may block the revert.',
+      confirmBodyNothingRecorded:
+        'No copy was saved of what this turn may have changed, so there are no files to restore.',
       confirmAction: 'Revert files',
       shellCaptureNote:
         'Shell command changes are found by comparing files before and after, so this revert can also undo edits another program made while a command ran.',
+      changedByOthersNote:
+        'You or another program also changed these files during this turn. Reverting removes those changes too. Copy anything you want to keep first.',
       cancel: 'Cancel',
+      close: 'Close',
       uncheckpointedShell:
         'This turn also ran shell commands. Any changes made by shell commands are not checkpointed and will not be reverted.',
       uncheckpointedMcp:
         'This turn also ran MCP tools. Any files they changed are not checkpointed and will not be reverted.',
       uncheckpointedBoth:
         'This turn also ran shell commands and MCP tools. Any changes made by shell commands or MCP tools are not checkpointed and will not be reverted.',
+      unrecordedFileNote:
+        'A file tool in this turn stopped before the old contents were saved. Check these files: reverting may not restore them.',
+      revertedWithUnrecorded:
+        'A file tool stopped before the old contents were saved, so some of its changes may remain.',
       // One/Other pairs: the revert result is restated per combination of
       // uncovered sources (see `uncheckpointed-copy.ts`), and each sentence
       // agrees with its count.
@@ -372,7 +410,25 @@ export const messages: CoreMessages = {
         'Reverted {count} file. Any changes made by shell commands or MCP tools were not reverted.',
       revertedWithBothOther:
         'Reverted {count} files. Any changes made by shell commands or MCP tools were not reverted.',
-      conflict: 'Could not revert: one or more files changed on disk since this message completed.',
+      /** By the reason in the 409; the dialog shows the path between the two. */
+      conflicts: {
+        changed: {
+          title: 'Could not revert: this file changed after the message',
+          hint: 'Undo that change, then revert again.',
+        },
+        'in-the-way': {
+          title: 'Could not revert: this is in the way',
+          hint: 'Move it somewhere else, then revert again.',
+        },
+        'no-copy': {
+          title: 'Could not revert: there is no copy of this file from before the message',
+          hint: 'No files were changed. If the folder uses Git, you can restore the file there.',
+        },
+        'runtime-too-old': {
+          title: 'Could not revert: this file is too large for the runtime on this machine',
+          hint: 'No files were changed. Update the runtime under Environments, then revert again.',
+        },
+      },
       outsideWorkdir:
         'Could not revert: this message touched files outside the working directory, and tools are restricted to it.',
       failed: 'Could not revert file changes.',
@@ -401,7 +457,7 @@ export const messages: CoreMessages = {
       morningAnonymous: 'Good morning.',
       afternoonAnonymous: 'Good afternoon.',
       eveningAnonymous: 'Good evening.',
-      subtitle: 'Your workspace is ready. Here is where it stands.',
+      subtitle: 'Here is where your workspace stands.',
       dashboardSubtitle: 'Every workspace, machine and agent on this account.',
     },
     workspaces: {
@@ -456,6 +512,7 @@ export const messages: CoreMessages = {
     agents: {
       label: 'Agents',
       empty: 'No agent CLI detected in this environment.',
+      discoveryFailed: 'Could not check this environment for agent CLIs.',
       manage: 'Manage agents',
       quotaRefresh: 'Refresh quota',
       sessionsThisWeek: '{count} this week',
@@ -506,8 +563,6 @@ export const messages: CoreMessages = {
       label: 'Uncommitted work',
       unpushedOne: '{count} unpushed',
       unpushedOther: '{count} unpushed',
-      moreOne: 'And {count} more chat.',
-      moreOther: 'And {count} more chats.',
       open: 'Open {title}',
     },
     environments: {
@@ -575,6 +630,7 @@ export const messages: CoreMessages = {
   gallery: {
     title: 'Gallery',
     empty: 'Your creations will appear here.',
+    loadError: 'Could not load your images.',
     download: 'Download full image',
     downloadImage: 'Download image',
     viewImage: 'View image: {prompt}',
@@ -666,6 +722,10 @@ export const messages: CoreMessages = {
     loadingMore: 'Loading more chats…',
     loadMore: 'Load more chats',
     currentChatGroup: 'Open chat',
+    activity: {
+      answering: 'Answering',
+      waiting: 'Waiting for you',
+    },
     // Terminal-style harness labels — brand names, identical in both locales.
     runner: {
       mango: 'mango',
@@ -719,12 +779,11 @@ export const messages: CoreMessages = {
     refresh: 'Refresh repository state',
     remote: {
       fetch: 'Fetch',
-      fetching: 'Fetching…',
-      pull: 'Pull {count} commits',
-      pulling: 'Pulling…',
-      push: 'Push {count} commits',
+      pullOne: 'Pull {count} commit',
+      pullOther: 'Pull {count} commits',
+      pushOne: 'Push {count} commit',
+      pushOther: 'Push {count} commits',
       publish: 'Publish branch',
-      pushing: 'Pushing…',
       fetched: 'Remote refs updated.',
       pulled: 'Branch fast-forwarded.',
       pushed: 'Branch pushed.',
@@ -736,10 +795,12 @@ export const messages: CoreMessages = {
         'This branch cannot fast-forward. Resolve the divergence in a terminal, then refresh.',
       historyDiverged:
         'Remote history diverged. Fetch and resolve it in a terminal before pushing again.',
+      remoteChanged:
+        'Nothing was pushed: the remote branch is not at the commit you agreed to replace. Fetch and look at it before pushing again.',
       forcePush: 'Force push (with lease)',
       forcePushConfirmTitle: 'Force pushing rewrites the remote',
       forcePushConfirmHint:
-        'The push uses --force-with-lease: it is refused if someone published commits you have not fetched. Only continue when this branch is yours.',
+        'The remote commit below is replaced by your branch. The push is refused if the remote has moved since. Only continue when this branch is yours.',
       forcePushConfirm: 'Force push',
       forcePushCancel: 'Cancel',
       forcePushed: 'Branch pushed with force-with-lease.',
@@ -812,6 +873,8 @@ export const messages: CoreMessages = {
     refused: 'This terminal session cannot be opened from here.',
     openFailed: 'Could not open a terminal. Try again.',
     closeFailed: 'Could not close the terminal. Try again.',
+    renameFailed: 'Could not rename the terminal. Try again.',
+    listFailed: 'Could not load the terminals.',
     exited: 'Process exited with code {code}.',
     exitedBySignal: 'Process ended by {signal}.',
     exitedConsentRevoked: 'Terminal closed because shell access was revoked.',
@@ -886,86 +949,8 @@ export const messages: CoreMessages = {
       setting: 'Setting',
       hook: 'Hook',
     },
-    // The same nouns inside a sentence ("Propagate skill gh"), where the label
-    // above would put a capital in the middle of it.
-    kindsInline: {
-      skill: 'skill',
-      subagent: 'subagent',
-      command: 'command',
-      instruction: 'instruction',
-      setting: 'setting',
-      hook: 'hook',
-    },
-    // What a matrix cell prints beside its glyph, and what the legend prints for
-    // the glyphs where a cell is a glyph alone. The column is a fraction of the
-    // table, so the sentence-length `cellState` would not fit; that one stays on
-    // the accessible name, and `cellHint` is the sentence behind the tooltips.
     cellStateShort: {
       'scan-incomplete': 'Scan incomplete',
-      present: 'Present',
-      absent: 'Absent',
-      shadowed: 'Shadowed',
-      divergent: 'Differs',
-      'only-here': 'Only here',
-      incomparable: 'Cannot compare',
-    },
-    locationSettings: {
-      description:
-        'Only the directories switched on here are scanned. This applies to every machine; the state beside each one is what the selected machine reports.',
-      /**
-       * Shown instead of the switches until the hub has detected which agent
-       * CLIs are installed: the enablement it would show is a placeholder.
-       */
-      detecting: 'Detecting installed agents…',
-      scan: 'Scan',
-      /** Accessible name: every row's switch reads "Scan" on screen. */
-      scanLocation: 'Scan {location}',
-      alwaysOn: 'Always scanned',
-      alwaysOnHint: 'MangoStudio owns this directory and cannot be blind to it.',
-      entries: '{count} entries',
-      missing: 'does not exist yet',
-      readOnly: 'read-only',
-      unsupported: 'unavailable on this platform',
-    },
-    matrix: {
-      resourceColumn: 'Resource',
-      selectAll: 'Select every visible resource',
-      selectRow: 'Select {resource}',
-      // Every cell is announced in words: the glyph alone is not accessible.
-      cellLabel: '{resource} on {target}: {state}',
-      openDetail: 'Open {resource}',
-      legend: 'Legend',
-      empty: 'No resources of this kind were found.',
-      emptyHint: 'The locations MangoStudio reads may be empty or disabled.',
-      emptyFiltered: 'No resource matches these filters.',
-      clearFilters: 'Clear filters',
-      selectedCount: '{count} selected',
-      clearSelection: 'Clear selection',
-      propagate: 'Propagate',
-      loadError: 'The library could not be loaded.',
-      retry: 'Try again',
-      locationGroup: 'In {location}',
-      locationGroupOther: 'In other locations',
-    },
-    wizard: {
-      title: 'Propagate {count} resources',
-      titleOne: 'Propagate {kind} {resource}',
-      cancel: 'Cancel',
-      back: 'Back',
-      continue: 'Continue',
-      stepConflict: 'Resolve conflicts',
-      stepDestinations: 'Choose destinations',
-      stepReview: 'Review',
-      stepResult: 'Result',
-      previewError: 'The preview could not be built.',
-      // Distinct from `previewError`: nothing failed, there was nothing to ask
-      // about. Retrying would only reproduce the same empty answer.
-      noDestinations: 'No enabled location can hold this resource.',
-      noDestinationsHint:
-        'Every location for this kind is either disabled in settings or unavailable on this platform.',
-      // 009 rejects an apply bound to a stale read; re-previewing is the way out.
-      stale: 'The library changed since this read. Preview again before applying.',
-      restale: 'Preview again',
     },
   },
 
@@ -980,184 +965,6 @@ export const messages: CoreMessages = {
       health: 'Health',
       library: 'Library',
       machine: 'This machine',
-    },
-    // A binary that answered but whose version output did not parse. Applies to
-    // runtimes and agent CLIs alike, which is why it lives here rather than
-    // inside either section.
-    versionUnknown: 'unknown version',
-    machine: {
-      service: {
-        title: 'Service',
-        description:
-          'A per-user service starts MangoStudio at login and brings it back after a reboot, so it is there before you open the browser.',
-        installed: 'Installed',
-        notInstalled: 'Not installed',
-        // The supervisor could not be asked, so neither of the two above is known.
-        unknown: 'Could not check',
-        supervisor: {
-          linux: 'systemd user unit',
-          darwin: 'launchd agent',
-          win32: 'Scheduled task',
-          unsupported: 'No supervisor on this platform',
-        },
-        enabledLabel: 'At login',
-        enabled: 'Enabled',
-        disabled: 'Disabled',
-        runningLabel: 'State',
-        running: 'Running',
-        stopped: 'Stopped',
-        // The card's state in one word opposite its title, so it never lacks a badge.
-        stateOn: 'On',
-        stateOff: 'Off',
-        stateUnknown: 'Unknown',
-        lingerLabel: 'After logout',
-        lingerOn: 'Keeps running',
-        lingerOff: 'Stops at logout',
-        runs: 'Runs',
-        errors: {
-          'no-systemd': 'This machine has no systemd, so there is no per-user service to manage.',
-          'no-session-bus':
-            'The user session bus is not reachable from here, so systemd could not be asked. Open a desktop session on this machine, or enable linger for this user.',
-        },
-      },
-      actions: {
-        restart: 'Restart',
-        installService: 'Install service',
-        uninstallService: 'Remove service',
-        confirm: 'Continue',
-        cancel: 'Cancel',
-        confirmRestartTitle: 'Restart MangoStudio?',
-        confirmRestartDescription:
-          'Every chat and connection drops for a few seconds while the server comes back. This is the same as running:',
-        confirmInstallTitle: 'Install the service?',
-        confirmInstallDescription:
-          'MangoStudio will start at login from now on. The running server hands over to the service, which drops connections for a few seconds. This is the same as running:',
-        confirmUninstallTitle: 'Remove the service?',
-        confirmUninstallDescription:
-          'MangoStudio will no longer start at login. If the service is what is running now, it stops with it. This is the same as running:',
-        runInstead: 'Run this in a terminal instead',
-        refused: 'The server refused this action.',
-        failed: 'The action could not be sent.',
-        accepted: {
-          'restarting-service':
-            'Restart requested through {unit}. The page reconnects when the server is back.',
-          'restarting-detached':
-            'Restarting in the background. The page reconnects when the server is back.',
-          'service-installed-handover':
-            'Installed {unit}. Handing over to it now; the page reconnects when it is up.',
-          'service-installed': 'Installed {unit}.',
-          'service-removing':
-            'Removing {unit}. This server stops with it; start it again with "mangostudio serve -d".',
-          'service-removed': 'The service was removed. This server keeps running.',
-          /** Stands in for `{unit}` when the response names no unit. */
-          unnamedUnit: 'the service',
-        },
-        guard: {
-          container:
-            'This hub runs inside a container; restart it and manage its service from the container host.',
-          'server-not-loopback':
-            'MangoStudio is reachable from other machines, so it will not restart itself or change its service from a browser.',
-          'client-not-loopback': 'This page was not opened from the machine the hub runs on.',
-        },
-        reasons: {
-          guard: 'This action is only available from a browser on the machine the hub runs on.',
-          foreground:
-            'The server was started in a terminal, which owns it. Press Ctrl-C there and start it again.',
-          'windows-service':
-            'A scheduled task cannot stop or restart itself from inside its own process. Use the command below.',
-          'already-installed': 'The service is already installed.',
-          'not-installed': 'There is no service to remove.',
-          'unsupported-platform': 'No per-user service manager is supported on this platform.',
-          'service-unreadable': 'The service manager could not be asked; see the error above.',
-          'secret-not-persisted':
-            'The auth secret lives only in this process\u2019s environment, so a service could not start with it. Run the command below once in a terminal; it stores the secret first.',
-          'install-failed':
-            'The service manager could not install the unit here. Run the command below in a terminal instead.',
-          'uninstall-failed':
-            'The service manager could not remove the unit here. Run the command below in a terminal instead.',
-        },
-      },
-      update: {
-        title: 'Update',
-        available: 'MangoStudio {latest} is available (you run {current})',
-        upgrade: 'Upgrade',
-        dismiss: 'Dismiss',
-        dismissAria: 'Dismiss the update notice',
-        details: 'Details',
-        installedVia: 'Installed via',
-        channel: 'Channel',
-        channelName: {
-          stable: 'Stable',
-          canary: 'Canary',
-        },
-        latest: 'Latest',
-        upToDate: 'Up to date ({version})',
-        checksDisabled: 'Checks disabled',
-        notCheckedYet: 'Not checked yet',
-        checkFailed: 'Check failed',
-        updateAvailable: '{version} available',
-        manager: {
-          'self-managed': 'Install script',
-          npm: 'npm',
-          bun: 'npm (bun global)',
-          pnpm: 'npm (pnpm global)',
-          homebrew: 'Homebrew',
-          scoop: 'Scoop',
-          cargo: 'Cargo',
-          docker: 'Docker image',
-          source: 'Source checkout',
-          unknown: 'Unknown',
-        },
-        refusalReasons: {
-          'source-checkout':
-            'This build runs from a source checkout. Rebuild it instead of upgrading it here.',
-          container: 'This hub runs inside a container. Pull the new image tag instead.',
-          'package-manager':
-            'A package manager owns this install. Run the command below to update it.',
-          'channel-unsupported':
-            'The package manager that owns this install has no build on this channel.',
-          'unknown-origin':
-            'MangoStudio could not tell how this build was installed, so it will not try to replace it.',
-          'unsupported-target':
-            'There is no published build for this platform on this channel yet.',
-          'windows-service':
-            'A scheduled task cannot replace its own binary from inside its own process. Use the command below.',
-          'in-progress': 'Another upgrade is already running from this hub.',
-        },
-        dialog: {
-          title: 'Upgrade to {latest}?',
-          description:
-            'The server restarts when the new version is in place; open terminals end with it.',
-          latestUnknown: 'the latest version',
-        },
-        stage: {
-          resolve: 'Resolving the release…',
-          download: 'Downloading…',
-          verify: 'Verifying…',
-          install: 'Installing…',
-          restart: 'Restarting…',
-        },
-        outcome: {
-          upgraded: 'Upgraded to {version}.',
-          alreadyCurrent: 'Already running the latest version.',
-          failedGeneric: 'The upgrade failed for an unknown reason.',
-          /**
-           * What the report's `restart` says happened after the pointer moved.
-           * Installing is not activating: without this line an upgrade that
-           * needs a hand-run restart reads as finished while the old process
-           * keeps serving.
-           */
-          restart: {
-            scheduled: 'The server is restarting with the new version.',
-            'not-running': 'It starts the next time you run the server.',
-            skipped: 'The server is still running the old version; restart it to use the new one.',
-            manual:
-              'The server is still running the old version and cannot restart itself — restart it to finish.',
-          },
-        },
-        streamEnded: 'The connection ended before the upgrade finished.',
-        streamFrameTooLong: 'The upgrade output has a line too long to show, so it was stopped.',
-      },
     },
     // Product names — identical in every locale, but centralized here so the UI
     // never renders a raw id such as `nvm` or `mangostudio`.
@@ -1183,14 +990,6 @@ export const messages: CoreMessages = {
       missing: 'Not found',
       error: 'Probe failed',
     },
-    actions: {
-      refresh: 'Re-check',
-      refreshFailed: 'Re-check failed. The details below may be out of date.',
-      retry: 'Try again',
-      copy: 'Copy command',
-      copied: 'Command copied',
-      copyFailed: 'The command could not be copied.',
-    },
     entities: {
       disabled: 'Disabled',
       status: {
@@ -1211,119 +1010,6 @@ export const messages: CoreMessages = {
         ssh: 'SSH',
         container: 'Container',
       },
-      // The toolchain summary line: what this machine's shell resolves for
-      // Node and Bun, at a glance.
-      toolchainSummaryNode: 'Node {version} ({source})',
-      toolchainSummaryBun: 'Bun {version}',
-      toolchainSummaryMissing: '{runtime} not installed',
-    },
-    runtimes: {
-      description: 'Once two binaries share a name, only one runs. Here is which one.',
-      effectiveLabel: 'Effective',
-      pathIndexLabel: 'PATH #{position}',
-      managedByLabel: 'managed by {manager}',
-      versionCount: '{count} versions',
-      singleVersion: '1 version',
-      aliasReachable: 'reachable via {count} paths',
-      otherInstallations: 'Other installations',
-      noEffective: 'No usable binary was found.',
-      notInstalled: '{runtime} is not installed yet.',
-      install: 'Install {runtime}',
-      update: 'Update {runtime}',
-      uninstall: 'Uninstall {runtime}',
-      empty: 'No runtimes were detected on this machine.',
-      emptyHint: 'MangoStudio can set up whatever is missing for you.',
-      // For a manager MangoStudio can name: Volta, Bun, itself.
-      managedElsewhere: 'Managed by {manager}, not by MangoStudio.',
-      // For a plain system install, which has no name to plug into the
-      // template above ("Managed by the system" reads fine in English, but
-      // the equivalent does not hold in every locale — this is its own
-      // sentence rather than a {manager} value).
-      managedBySystem: 'A system install, not managed by MangoStudio.',
-      nodeVersionManager: 'Node version manager',
-      prerequisiteHint:
-        'A Windows package manager MangoStudio uses to run other install recipes, not something it installs itself.',
-      useThisVersion: 'Use this version',
-      selected: 'Selected',
-      backToAutomatic: 'Back to automatic',
-      toolchainAuto: 'Processes run the automatic choice: {version} from {source}.',
-      // For a plain system install, which has no name to plug into the
-      // template above — same reasoning as `managedBySystem`.
-      toolchainAutoSystem: 'Processes run the automatic choice: {version}, a system install.',
-      toolchainPinned: 'Processes run {version} from {path}.',
-      // The pin names a path the latest probe no longer found, so it cannot be
-      // in force: spawned processes fall back to whatever PATH resolves.
-      toolchainPinMissing:
-        'The pinned installation at {path} is no longer installed. Processes fall back to PATH until you pick another version or return to automatic.',
-      toolchainUpdateFailed: 'The toolchain selection could not be updated.',
-    },
-    // Where an installation's binary was found to come from, appended to the
-    // effective-installation line. Every `PathSource` literal has an entry.
-    pathSources: {
-      system: 'system install',
-      nvm: 'from nvm',
-      fnm: 'from fnm',
-      volta: 'from Volta',
-      winget: 'from winget',
-      bun: "from Bun's installer",
-      'mangostudio-managed': 'managed by MangoStudio',
-      scoop: 'from Scoop',
-      mise: 'from mise',
-    },
-    lts: {
-      'current-lts': 'current LTS',
-      'lts-outdated-patch': 'outdated LTS patch',
-      'lts-superseded': 'superseded LTS',
-      'end-of-life': 'end of life',
-      'current-release': 'current release',
-      unknown: 'LTS status unavailable',
-    },
-    // One key per finding code: the translation is where the consequence
-    // sentence lives, so it cannot be skipped.
-    findings: {
-      'not-found': '{runtime} was not found on PATH or in any well-known location.',
-      'installed-but-not-on-path':
-        '{runtime} is installed at {path} but not on PATH, so your shell cannot run it.',
-      'shadowed-by-earlier-path':
-        'Typing the command runs {shadowedPath} (PATH #{shadowedPathIndex}), not {effectivePath} (PATH #{effectivePathIndex}).',
-      'multiple-versions':
-        'More than one {runtime} is installed ({versions}); only the first one on PATH runs.',
-      'version-below-minimum':
-        '{path} reports {version}, so features that need {minimumVersion} or newer will fail.',
-      'version-below-minimum-for': '{version} is below the {minimumVersion} that {consumer} needs.',
-      'not-executable': '{path} exists but did not answer a version query.',
-      'outdated-lts': 'Version {version} is {ltsStatus} and will stop receiving fixes.',
-      'managed-but-not-on-path':
-        'The {manager} alias {defaultAlias} is not on PATH, so its Node does not run in new shells.',
-      'probe-timeout': 'Probing {path} timed out, so its result is unknown.',
-      'cli-not-installed': 'The {targetId} CLI is not installed, so MangoStudio cannot invoke it.',
-      'config-home-missing':
-        '{configHome} does not exist, so there is no configuration to read or write yet.',
-      'not-authenticated': '{targetId} is not signed in, so its calls will be rejected.',
-      'version-probe-failed':
-        '{path} reported a version that was not recognized, so compatibility checks are skipped.',
-      'location-unwritable':
-        '{path} is not writable, so MangoStudio cannot publish resources to {locationId}.',
-      'prerequisite-missing':
-        '{recipe} needs {requirement}, which is not installed on this machine. {remedy}',
-    },
-    agents: {
-      description: 'Each agent CLI, the configuration it reads, and where the Library can write.',
-      versionLabel: 'Version',
-      configHomeLabel: 'Configuration',
-      authSignedIn: 'Signed in',
-      authSignedOut: 'Not signed in',
-      authUnknown: 'Sign-in state unknown',
-      authUnknownHint: 'A file-presence probe cannot see a system keychain.',
-      locations: 'Library locations',
-      locationWritable: 'writable',
-      locationReadOnly: 'read-only',
-      locationMissing: 'does not exist yet',
-      locationUnsupported: 'unavailable on this platform',
-      locationEntries: '{count} entries',
-      notInstalled: 'Not installed',
-      empty: 'No agent CLIs were detected.',
-      emptyHint: 'MangoStudio can install an agent CLI for you on this machine.',
     },
     // Split out with the lazily loaded environments strings (en-environments.ts).
     install: {},
@@ -1350,7 +1036,8 @@ export const messages: CoreMessages = {
       notInstalledIn: 'Not installed in {environment}',
       /** Stands in for a required version a runtime reported without naming. */
       unknownVersion: 'a newer version',
-      continueInNewChat: 'Continue in a new chat',
+      continueInNewChat: 'Start a new chat',
+      historyStays: 'Another agent starts a new chat. It does not see the history of this one.',
       copyLoginCommand: 'Copy login command',
       signInHint: 'Run this in a terminal, then retry.',
       ownership: '{vendor} controls its own tools and permissions.',
@@ -1373,6 +1060,12 @@ export const messages: CoreMessages = {
       loading: 'Looking for sessions…',
       empty: 'No sessions found on this machine.',
       emptyInWorkspace: 'No sessions for this folder. Turn off the filter to see the rest.',
+      /** For an agent that lists one folder at a time, in a chat that has none. */
+      needsFolder:
+        'This agent lists sessions one folder at a time. Choose a folder for this chat to see them.',
+      /** The same agent, in a chat whose folder filter was turned off. */
+      needsFolderFilter:
+        'This agent lists sessions one folder at a time. Turn on "Only this folder" to see them.',
       thisWorkspaceOnly: 'Only this folder',
       loadMore: 'Show more',
       noTitle: 'Untitled session',
@@ -1418,7 +1111,6 @@ export const messages: CoreMessages = {
     limits: {
       remaining: '{percent}% left',
       resetsIn: 'resets in {duration}',
-      resetsAt: 'resets {time}',
       // Compact units for the `{duration}` above. They live in the catalogue
       // because a suffix is user-visible text like any other: 'm' is not the
       // minute abbreviation everywhere, and neither is the hours-minutes order.
@@ -1430,7 +1122,8 @@ export const messages: CoreMessages = {
       stale: 'Quota outdated',
       exhausted: 'Quota exhausted',
       refresh: 'Refresh quota',
-      refreshFailed: 'Could not refresh quota.',
+      refreshEmpty:
+        'No new quota reading. {runner} reports it while a chat with it is open: send a message there to update it.',
     },
     model: {
       label: 'Agent model',
@@ -1453,7 +1146,6 @@ export const messages: CoreMessages = {
       acceptFailed: 'Your acknowledgement could not be saved, so the agent was not enabled.',
       cancel: 'Cancel',
       close: 'Close',
-      review: 'Review the notice',
       // Claude-specific, and rendered only for Claude. Codex and Cursor read
       // project files too, but nobody has written down what each of them loads,
       // and a disclosure that names the wrong sources for a vendor is worse than
@@ -1463,10 +1155,10 @@ export const messages: CoreMessages = {
       permissionNow: 'Right now this chat is set to: {level}.',
       terms: "{vendor}'s terms of service",
       privacy: "{vendor}'s privacy policy",
-      required: 'This agent needs its notice acknowledged before it can run.',
       manageDescription:
         'A third-party agent CLI shows a notice before it first receives a conversation. The ones you accepted are listed here.',
       manageEmpty: 'No external agents acknowledged yet',
+      manageLoadFailed: 'Your acknowledgements could not be loaded.',
       manageEmptyHint:
         'A notice is recorded the first time you run Claude Code, Codex, Cursor or the Antigravity CLI from MangoStudio.',
       acknowledgedAt: 'Acknowledged {date}',
@@ -1607,6 +1299,7 @@ export const messages: CoreMessages = {
       manageDescription:
         'Folders where you let an agent load the repository’s own rules and MCP servers.',
       manageEmpty: 'No trusted folders yet',
+      manageLoadFailed: 'The trusted folders could not be loaded.',
       manageEmptyHint:
         'A folder is recorded when you choose to trust it before an agent first runs there.',
       manageHint:
@@ -1651,9 +1344,13 @@ export const messages: CoreMessages = {
       answered: 'Permission answered',
       expired: 'Permission expired',
       cancelled: 'Permission cancelled',
+      questionTitle: 'The agent is asking a question',
+      questionAnswered: 'Question answered',
+      questionExpired: 'Question expired',
+      questionCancelled: 'Question cancelled',
       expiredHint: 'The turn ended before anyone answered, so this request is dead.',
       cancelledHint: 'The turn was cancelled before anyone answered.',
-      autoReviewedHint: "Answered by the agent's own auto-reviewer, without you.",
+      autoReviewedHint: "Answered automatically, without you, under this chat's mode.",
       truncatedHint: 'The agent sent more text than fits here; it was cut.',
       submitError: 'Your answer could not be sent.',
       option: {
@@ -1682,10 +1379,11 @@ export const messages: CoreMessages = {
       usageCacheWrite: 'cache write',
       usageTotal: 'total',
       incomplete: 'Cut off.',
-      // Shown when the chat had an earlier conversation and the agent did not continue it.
+      // Shown when the chat had an earlier conversation that this reply does not continue. The first
+      // text names no cause: the agent refused it, or another chat has taken it over.
       conversationReset: {
         nonresumable:
-          'The agent would not continue the earlier conversation, so this reply started a new one without the earlier messages.',
+          'The earlier conversation could not be continued, so this reply started a new one without the earlier messages.',
         unavailable:
           'The agent could not find the earlier conversation, so this reply started a new one without the earlier messages.',
       },
@@ -1708,6 +1406,7 @@ export const messages: CoreMessages = {
         'sequence-gap': "Part of the agent's stream was lost, so this record is incomplete.",
         'limit-exceeded': 'This turn passed its size budget and was stopped.',
         'consent-revoked': "The machine's owner withdrew permission for external agents.",
+        'disclosure-withdrawn': 'You withdrew your acknowledgement of this agent\u2019s notice.',
         'session-lost': "That machine no longer has this turn's session.",
       },
     },
@@ -1781,6 +1480,10 @@ export const messages: CoreMessages = {
     enable: 'Reasoning',
     enabled: 'Reasoning enabled',
     disabled: 'Reasoning disabled',
+    on: 'on',
+    off: 'off',
+    setByAgent: "Set by the selected agent. Change it on the agent's settings page.",
+    saveError: 'The reasoning setting could not be saved.',
     effort: 'Effort',
     effortLow: 'Low',
     effortMedium: 'Medium',
@@ -1791,10 +1494,6 @@ export const messages: CoreMessages = {
   },
 
   tools: {
-    calling: 'Calling…',
-    running: 'Running tool',
-    done: 'Done',
-    error: 'Tool error',
     moreCount: '+{count} more',
     argsLabel: 'args',
     errorLabel: 'error',
@@ -1861,7 +1560,8 @@ export const messages: CoreMessages = {
       opMove: 'Moved',
       appliedCount: 'Applied to {count} occurrences',
       previousContentHidden: 'Previous content not shown',
-      truncated: '+{count} hidden lines — open the raw result',
+      truncatedOne: '+{count} hidden line — open the raw result',
+      truncatedOther: '+{count} hidden lines — open the raw result',
       showRaw: 'View raw',
       hideRaw: 'View diff',
     },
@@ -1883,10 +1583,6 @@ export const messages: CoreMessages = {
       zsh: 'Zsh',
       powershell: 'PowerShell',
     },
-    errors: {
-      lineNumbersUnobserved:
-        'Line numbers for "{path}" were never observed: the last read was a byte view (hex or base64), which does not assign line numbers. Re-read the file as text with read_file first, then retry replacing this range.',
-    },
     retry: {
       action: 'Retry',
       retrying: 'Retrying…',
@@ -1906,9 +1602,8 @@ export const messages: CoreMessages = {
 
   errors: {
     unknown: 'An unknown error occurred',
-    referenceImageUploadFailed: 'Failed to upload reference image. Please try again.',
     textGenerationFailed: 'Failed to get a response. Please try again.',
-    imageGenerationFailed: 'Failed to generate image. Please try again.',
+    connectionLost: 'Lost the connection to the hub.',
     imageGenerationInterrupted: 'The turn was interrupted before this image was generated.',
     // Autosave can fail from any page that toggles a setting, so these stay out of the
     // deferred `settings` namespace.
@@ -1948,13 +1643,5 @@ export const messages: CoreMessages = {
     noModelsAvailable: 'No models available',
     preview: 'Preview',
     providerLocked: 'This chat started with {provider}. Start a new chat to use another provider.',
-  },
-
-  api: {
-    unauthorized: 'Unauthorized',
-  },
-
-  generation: {
-    toolLoopExhausted: 'The model exceeded the maximum number of tool interactions.',
   },
 };

@@ -1,29 +1,7 @@
 import * as ts from '@typescript/typescript6';
 
-import type { CoveredSource } from './lcov-sources';
+import { addTotals, type CoverageTotals, type CoveredSource, maxHitsInNode } from './lcov-sources';
 import { type CoverageBucket, coverageBucket } from './parse-lcov';
-
-interface StatementTotals {
-  readonly total: number;
-  readonly covered: number;
-}
-
-const lineOf = (sourceFile: ts.SourceFile, position: number): number =>
-  sourceFile.getLineAndCharacterOfPosition(position).line + 1;
-
-const maxHitsInNode = (
-  sourceFile: ts.SourceFile,
-  lineHits: ReadonlyMap<number, number>,
-  node: ts.Node
-): number => {
-  const start = lineOf(sourceFile, node.getStart(sourceFile));
-  const end = lineOf(sourceFile, node.getEnd());
-  let max = 0;
-  for (let line = start; line <= end; line++) {
-    max = Math.max(max, lineHits.get(line) ?? 0);
-  }
-  return max;
-};
 
 /**
  * Returns `true` for AST nodes that are purely declarative / type-level and
@@ -54,7 +32,7 @@ const isNonExecutable = (node: ts.Statement): boolean => {
 const countStatements = (
   sourceFile: ts.SourceFile,
   lineHits: ReadonlyMap<number, number>
-): StatementTotals => {
+): CoverageTotals => {
   let total = 0;
   let covered = 0;
 
@@ -70,20 +48,15 @@ const countStatements = (
   return { total, covered };
 };
 
-const add = (left: StatementTotals, right: StatementTotals): StatementTotals => ({
-  total: left.total + right.total,
-  covered: left.covered + right.covered,
-});
-
 /** Statement bucket from already-parsed sources, so one `readCoveredSources`
  * pass can feed both this and the branch counter. */
 export const sourceStatementCoverageFromSources = (
   sources: readonly CoveredSource[]
 ): CoverageBucket => {
-  let totals: StatementTotals = { total: 0, covered: 0 };
+  let totals: CoverageTotals = { total: 0, covered: 0 };
 
   for (const { sourceFile, lineHits } of sources) {
-    totals = add(totals, countStatements(sourceFile, lineHits));
+    totals = addTotals(totals, countStatements(sourceFile, lineHits));
   }
 
   return coverageBucket(totals.total, totals.covered);

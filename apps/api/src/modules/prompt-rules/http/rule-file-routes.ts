@@ -1,5 +1,5 @@
 import { RuleFilePreviewBodySchema } from '@mangostudio/shared/prompt-rules';
-import { Elysia, status } from 'elysia';
+import { Elysia } from 'elysia';
 
 import { apiErrorStatus } from '../../../lib/api-error-status';
 import { requireAuth } from '../../../plugins/auth-middleware';
@@ -14,8 +14,7 @@ function handleRuleFileError(error: unknown) {
     return apiErrorStatus(error.status, { error: error.message, code: error.code });
   }
 
-  console.error('[prompt-rules] Unexpected error:', error);
-  return status(500, { error: 'Unexpected error while processing rule file.', code: 'INTERNAL' });
+  throw error;
 }
 
 export const ruleFileRoutes = new Elysia().use(requireAuth).group('/rule-files', (app) =>

@@ -3,7 +3,6 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../../db/types';
 import { publishGitTurnCompletionInvalidation } from '../../git/application/git-realtime-service';
 import {
-  clearStaleProviderState,
   finalizeInterruptedTurn,
   finalizeSuccessfulTurn,
   finalizeToolLoopExhausted,
@@ -11,8 +10,6 @@ import {
   prepareStreamTextTurn,
   resolveTurnAttachments,
   runAgentToolLoop,
-  runLegacyTextStream,
-  runSingleShotTextGeneration,
 } from './stream-text-turn-stages';
 import type { StreamEvent, StreamTextTurnInput } from './stream-text-turn-types';
 import { getAbortInterruptionReason } from './turn-failure';
@@ -30,25 +27,16 @@ export async function* streamTextTurn(
   try {
     await resolveTurnAttachments(session);
 
-    if (session.provider.generateAgentTurnStream) {
-      const loopResult = yield* runAgentToolLoop(session);
-
-      if (loopResult.exhausted) {
-        yield* finalizeToolLoopExhausted(session, loopResult.pendingCallCount);
-        return;
-      }
-
-      await clearStaleProviderState(session);
-    } else if (session.provider.generateTextStream) {
-      yield* runLegacyTextStream(session);
-    } else {
-      yield* runSingleShotTextGeneration(session);
+    const loopResult = yield* runAgentToolLoop(session);
+    if (loopResult.exhausted) {
+      yield* finalizeToolLoopExhausted(session, loopResult.pendingCallCount);
+      return;
     }
 
     if (session.signal?.aborted) {
       await finalizeInterruptedTurn(session, getAbortInterruptionReason(session.signal));
     } else {
-      yield* finalizeSuccessfulTurn(session);
+      yield* finalizeSuccessfulTurn(session, loopResult.providerCursor);
     }
   } catch (error) {
     yield* finalizeTurnError(session, error);

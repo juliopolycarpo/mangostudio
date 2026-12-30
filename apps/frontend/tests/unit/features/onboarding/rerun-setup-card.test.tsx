@@ -6,14 +6,14 @@
  * account still has recorded as finished.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { render } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const navigate = jest.fn();
 
@@ -23,21 +23,16 @@ void mock.module('@tanstack/react-router', () => ({
 
 const { RerunSetupCard } = await import('@/features/onboarding/RerunSetupCard');
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 beforeEach(() => {
   navigate.mockClear();
   scenario.respondWithJson('GET', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
 });
 
-afterEach(() => {
-  scenario.restore();
-});
-
 describe('RerunSetupCard', () => {
   it('opens setup once the record is cleared', async () => {
     scenario.respondWithJson('PUT', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
-    scenario.install();
     const user = userEvent.setup();
 
     render(<RerunSetupCard />);
@@ -51,7 +46,6 @@ describe('RerunSetupCard', () => {
       status: 500,
       body: { error: 'nope', code: 'INTERNAL' },
     });
-    scenario.install();
     const user = userEvent.setup();
 
     render(<RerunSetupCard />);

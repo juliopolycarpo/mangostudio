@@ -8,8 +8,7 @@
 import { describe, expect, it, jest } from 'bun:test';
 import { join } from 'node:path';
 
-import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
+import { en } from '@mangostudio/shared/i18n';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -17,26 +16,14 @@ import {
   ComposerChipRow,
   type ComposerChipRowProps,
 } from '../../../../src/features/chat/components/ComposerChipRow';
+import { EMPTY_MODEL_CATALOG } from '../../../../src/utils/model-utils';
+import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import { render } from '../../../support/harness/render';
+import { renderWithRouter } from '../../../support/harness/render-with-router';
 
-function descriptor(overrides: Partial<ExternalAgentDescriptor> = {}): ExternalAgentDescriptor {
+function rowProps(overrides: Partial<ComposerChipRowProps> = {}): ComposerChipRowProps {
   return {
-    targetId: 'codex',
-    environmentId: 'local',
-    installed: true,
-    authState: 'signed-in',
-    capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-    supportedConfigurations: [],
-    ...overrides,
-  };
-}
-
-function renderRow(overrides: Partial<ComposerChipRowProps> = {}) {
-  const props: ComposerChipRowProps = {
     isExternalRunner: true,
-    thinkingEnabled: false,
-    reasoningEffort: 'medium',
-    reasoningVisible: false,
     activeModel: null,
     selectedAgentId: 'default',
     isAgentListLoading: false,
@@ -53,13 +40,16 @@ function renderRow(overrides: Partial<ComposerChipRowProps> = {}) {
     onExternalPermissionsChange: jest.fn(),
     ...overrides,
   };
-  return render(<ComposerChipRow {...props} />);
+}
+
+function renderRow(overrides: Partial<ComposerChipRowProps> = {}) {
+  return render(<ComposerChipRow {...rowProps(overrides)} />);
 }
 
 describe('ComposerChipRow — external runner', () => {
   it('draws no strip for a runner that is not installed', () => {
     const { container } = renderRow({
-      externalDescriptor: descriptor({ installed: false }),
+      externalDescriptor: externalAgentDescriptor({ installed: false }),
     });
 
     expect(container.querySelector('.composer-statusline')).toBeNull();
@@ -74,7 +64,7 @@ describe('ComposerChipRow — external runner', () => {
 
   it('draws the strip once the runner has a catalog to pick from', () => {
     const { container } = renderRow({
-      externalDescriptor: descriptor({
+      externalDescriptor: externalAgentDescriptor({
         models: [{ id: 'gpt-5-codex', displayName: 'GPT-5 Codex', isDefault: true }],
       }),
     });
@@ -90,6 +80,23 @@ describe('ComposerChipRow — external runner', () => {
  * carries the one figure that changes during a session.
  */
 describe('ComposerChipRow — phone summary', () => {
+  it.each([
+    ['loading', en.models.loading],
+    ['ready', en.models.noModelsAvailable],
+  ] as const)('says what a %s catalog without models means', async (status, text) => {
+    await renderWithRouter(
+      <ComposerChipRow
+        {...rowProps({
+          isExternalRunner: false,
+          onModelChange: jest.fn(),
+          modelCatalog: { ...EMPTY_MODEL_CATALOG, status },
+        })}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /Show chat controls/ })).toHaveTextContent(text);
+  });
+
   const openModel = {
     models: [{ id: 'gpt-5-codex', displayName: 'GPT-5 Codex', isDefault: true }],
   };
@@ -97,7 +104,7 @@ describe('ComposerChipRow — phone summary', () => {
   it('names the model and the folder while collapsed, and only the folder once open', async () => {
     const user = userEvent.setup();
     renderRow({
-      externalDescriptor: descriptor(openModel),
+      externalDescriptor: externalAgentDescriptor(openModel),
       externalModel: 'GPT-5 Codex',
     });
 
@@ -114,7 +121,7 @@ describe('ComposerChipRow — phone summary', () => {
   it('carries the context ring and its percentage while collapsed', async () => {
     const user = userEvent.setup();
     renderRow({
-      externalDescriptor: descriptor(openModel),
+      externalDescriptor: externalAgentDescriptor(openModel),
       contextInfo: {
         estimatedInputTokens: 6200,
         contextLimit: 10000,
@@ -154,15 +161,20 @@ describe('ComposerChipRow — phone summary', () => {
     // `reasoning` chip's wash), and never a strip of its own (its gap doubled
     // the lead of the dot after it). Both runners' chips are checked.
     it.each([
-      ['external', { externalDescriptor: descriptor(openModel) }],
+      ['external', { externalDescriptor: externalAgentDescriptor(openModel) }],
       [
         'MangoStudio',
         {
           isExternalRunner: false,
-          reasoningVisible: true,
-          thinkingEnabled: true,
-          onThinkingToggle: jest.fn(),
-          onReasoningEffortChange: jest.fn(),
+          thinking: {
+            enabled: true,
+            effort: 'medium',
+            efforts: ['low', 'medium', 'high'],
+            enabledSetByAgent: false,
+            effortSetByAgent: false,
+            onToggle: jest.fn(),
+            onEffortChange: jest.fn(),
+          },
         },
       ],
     ] as const)('sit between slots, never inside a chip, for the %s runner', (_, overrides) => {
@@ -178,7 +190,7 @@ describe('ComposerChipRow — phone summary', () => {
     });
 
     it('are not left to a utility on the strip', () => {
-      const { container } = renderRow({ externalDescriptor: descriptor(openModel) });
+      const { container } = renderRow({ externalDescriptor: externalAgentDescriptor(openModel) });
 
       for (const strip of container.querySelectorAll('.composer-chip-row')) {
         expect(strip.className).not.toContain('content-none');

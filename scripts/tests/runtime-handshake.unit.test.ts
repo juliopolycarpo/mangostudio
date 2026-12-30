@@ -365,21 +365,10 @@ describe('scripts/lib/runtime-handshake', () => {
     // must not overwrite it with nothing.
     test('keeps the exit status of a child that died holding stdout open', async () => {
       const child = new FakeHandshakeProcess('held', 'dying\n', 7);
-      // This stand-in must leave its child alive to exercise the inherited
-      // pipe. The worker retains --no-orphans; the named fixture disables the
-      // inherited policy that would otherwise kill its holder at parent exit.
       const probe = await probeRuntimeHandshake({
-        command: standIn(
-          // Confirm the grandchild has inherited stdout before this parent
-          // dies; without readiness, EOF is a valid result of the fixture.
-          `const holder = Bun.spawn({ cmd: [process.execPath, '-e',` +
-            ` "await Bun.write(Bun.stderr, 'ready'); setTimeout(() => process.exit(0), 3000);"],` +
-            ` stdout: 'inherit', stderr: 'pipe', stdin: 'ignore' });` +
-            `await holder.stderr.getReader().read();` +
-            `await Bun.write(Bun.stderr, 'dying\\n');` +
-            `process.exit(7);`
-        ),
-        env: fixtureChildEnvironment(),
+        // A shell, because its child holds stdout from the fork on. Two Bun start-ups in a row
+        // could outlast the handshake budget on a loaded machine, before the parent had exited.
+        command: ['sh', '-c', 'sleep 3 2>/dev/null & echo dying >&2; exit 7'],
         timeoutMs: HANGING_TIMEOUT_MS,
         exitGraceMs: 200,
         spawn: process.platform === 'win32' ? child.spawn : undefined,

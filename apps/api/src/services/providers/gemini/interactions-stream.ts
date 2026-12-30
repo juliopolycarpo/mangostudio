@@ -7,44 +7,35 @@
 
 import { logDiagnostic } from '../../../lib/logger';
 import {
+  type AttachmentRoute,
   attachmentToBase64,
-  getAttachmentSupportKind,
-  isAttachmentSupportedByProvider,
-  unsupportedAttachmentNotes,
+  selectAttachments,
 } from '../core/attachment-content';
 import { getModelContextLimit } from '../core/context-policy';
 import {
-  computeSystemPromptHash,
-  computeToolsetHash,
   createContinuationEnvelope,
   parseContinuationEnvelope,
   serializeContinuationEnvelope,
 } from '../core/continuation-envelope';
 import { logProviderDegrade } from '../core/continuation-logger';
+import { describeProviderFailure } from '../core/model-not-offered';
 import { asCredentialRejection } from '../core/provider-credential-rejected';
 import { buildGeminiInteractionsReplay } from '../core/replay-builder';
 import { toolDefsToGeminiInteractions } from '../core/tool-mapper';
 import type { AgentEvent, AgentTurnRequest } from '../types';
+import { GEMINI_ATTACHMENT_LIMITS } from './attachments';
 import { createGeminiClient } from './client';
 import { createGeminiInteractionAccumulator } from './interaction-accumulator';
 import { type InteractionSSEEvent, toInteractionParams } from './normalizers';
 import { buildInteractionsThinkingConfig } from './reasoning-config';
 import { getResolvedGeminiApiKey } from './secret';
 
-const GEMINI_INTERACTIONS_ATTACHMENT_KINDS = ['image', 'pdf', 'text'] as const;
-
-/**
- * Opaque state persisted across turns for Gemini.
- * Only populated when the canonical continuation envelope is present and valid.
- */
-interface GeminiInteractionState {
-  provider: 'gemini';
-  mode: 'interactions';
-  interactionId: string;
-  modelName: string;
-  toolsetHash: string;
-  systemPromptHash: string;
-}
+/** The image types are those of the SDK's `ImageContentMimeType` that an upload can have. */
+const GEMINI_INTERACTIONS_ATTACHMENTS: AttachmentRoute = {
+  kinds: ['image', 'pdf', 'text'],
+  imageTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif', 'image/gif'],
+  limits: GEMINI_ATTACHMENT_LIMITS,
+};
 
 type GeminiInteractionInput = string | Array<Record<string, unknown>>;
 
@@ -52,8 +43,9 @@ type GeminiInteractionInput = string | Array<Record<string, unknown>>;
  * The current turn's input, before it is placed in an Interactions request.
  *
  * `user` carries what the user sent (plain text, or content blocks when there
- * are attachments); `steps` carries tool results, which are already
- * Interactions steps and must not be wrapped in a `user_input` step.
+ * are attachments); `steps` carries tool results and a prompt that follows
+ * them, which are already Interactions steps and must not be wrapped in a
+ * `user_input` step.
  */
 type GeminiTurnInput =
   | { kind: 'user'; content: GeminiInteractionInput }
@@ -65,24 +57,18 @@ interface BuildGeminiInteractionParamsOptions {
 }
 
 /**
- * Parses provider state strictly through the canonical continuation envelope.
- * Legacy state formats are not accepted — they bypass current safety validation
- * (cursor requirement, mode validation, system prompt hash checks) and are
- * treated as absent so the turn degrades to full replay instead.
+ * Reads the cursor strictly through the canonical continuation envelope.
+ * Legacy state formats and other providers' envelopes are treated as absent, so
+ * the turn degrades to full replay instead.
+ *
+ * Model, prompt and toolset are not compared here. The turn's owner validates a
+ * stored envelope before the first request, and inside a tool loop the previous
+ * iteration minted it. A second comparison against `systemPrompt` would drop the
+ * cursor whenever that prompt carries sections the envelope hash leaves out.
  */
-function parseGeminiState(providerState: string | null | undefined): GeminiInteractionState | null {
+function readInteractionCursor(providerState: string | null | undefined): string | undefined {
   const envelope = parseContinuationEnvelope(providerState);
-  if (envelope?.provider === 'gemini' && envelope.cursor) {
-    return {
-      provider: 'gemini',
-      mode: 'interactions',
-      interactionId: envelope.cursor,
-      modelName: envelope.modelName,
-      toolsetHash: envelope.toolsetHash,
-      systemPromptHash: envelope.systemPromptHash,
-    };
-  }
-  return null;
+  return envelope?.provider === 'gemini' ? envelope.cursor : undefined;
 }
 
 /** Renders the current turn on its own, without replayed history. */
@@ -147,18 +133,13 @@ function buildGeminiInteractionParams(
         req.generationConfig.reasoningEffort
       )
     : undefined;
-  if (thinkingConfig) {
-    params.generation_config = thinkingConfig;
-  }
-
-  // `@google/genai` 2.x made `response_format` a tagged object that carries its
-  // own mime type, and deprecated the sibling `response_mime_type`.
-  const structured = req.generationConfig?.structuredOutput;
-  if (structured) {
-    params.response_format = {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: structured.schema,
+  const maxOutputTokens = req.generationConfig?.maxOutputTokens;
+  const toolChoice = toolDefs.length > 0 ? req.toolChoice : undefined;
+  if (thinkingConfig || maxOutputTokens || toolChoice) {
+    params.generation_config = {
+      ...thinkingConfig,
+      ...(toolChoice ? { tool_choice: toolChoice } : {}),
+      ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
     };
   }
 
@@ -198,28 +179,24 @@ export async function* streamGeminiAgentTurn(
 ): AsyncIterable<AgentEvent> {
   const ai = client ?? createGeminiClient(await getResolvedGeminiApiKey(req.userId, req.modelName));
 
-  const prevState = parseGeminiState(req.providerState);
-  const toolDefs = req.toolDefinitions ?? [];
-  const currentToolsetHash = computeToolsetHash(toolDefs);
-  const currentSystemPromptHash = computeSystemPromptHash(req.systemPrompt);
-
-  const canContinue =
-    prevState !== null &&
-    prevState.modelName === req.modelName &&
-    prevState.toolsetHash === currentToolsetHash &&
-    prevState.systemPromptHash === currentSystemPromptHash;
+  const previousInteractionId = readInteractionCursor(req.providerState);
 
   let input: GeminiTurnInput;
   if (req.toolResults && req.toolResults.length > 0) {
     input = {
       kind: 'steps',
-      steps: req.toolResults.map((tr) => ({
-        type: 'function_result' as const,
-        call_id: tr.callId,
-        name: tr.name,
-        result: tr.result,
-        is_error: tr.isError ?? false,
-      })),
+      steps: [
+        ...req.toolResults.map((tr) => ({
+          type: 'function_result' as const,
+          call_id: tr.callId,
+          name: tr.name,
+          result: tr.result,
+          is_error: tr.isError ?? false,
+        })),
+        ...(req.prompt === undefined
+          ? []
+          : [{ type: 'user_input' as const, content: [{ type: 'text', text: req.prompt }] }]),
+      ],
     };
   } else if (req.prompt !== undefined || (req.attachments?.length ?? 0) > 0) {
     input = { kind: 'user', content: buildGeminiInteractionInput(req) };
@@ -228,10 +205,7 @@ export async function* streamGeminiAgentTurn(
     return;
   }
 
-  const interactionParams = buildGeminiInteractionParams(req, {
-    input,
-    previousInteractionId: canContinue ? prevState.interactionId : undefined,
-  });
+  const interactionParams = buildGeminiInteractionParams(req, { input, previousInteractionId });
 
   try {
     const stream = await createGeminiInteractionStream(ai, interactionParams, req.signal);
@@ -246,7 +220,7 @@ export async function* streamGeminiAgentTurn(
     const errMsg = err instanceof Error ? err.message : String(err);
 
     const isCursorError =
-      canContinue &&
+      previousInteractionId !== undefined &&
       (/not found/i.test(errMsg) ||
         /expired/i.test(errMsg) ||
         /invalid.*interaction/i.test(errMsg) ||
@@ -299,12 +273,15 @@ export async function* streamGeminiAgentTurn(
       } catch (retryErr) {
         yield {
           type: 'turn_error',
-          error:
-            retryErr instanceof Error ? retryErr.message : 'Gemini retry after cursor loss failed',
+          error: describeProviderFailure(
+            req.modelName,
+            retryErr,
+            'Gemini retry after cursor loss failed'
+          ),
         };
       }
     } else {
-      yield { type: 'turn_error', error: errMsg };
+      yield { type: 'turn_error', error: describeProviderFailure(req.modelName, err, errMsg) };
     }
   }
 }
@@ -316,25 +293,19 @@ function buildGeminiInteractionInput(req: AgentTurnRequest): GeminiInteractionIn
   const input: Record<string, unknown>[] = [];
   if (req.prompt?.trim()) input.push({ type: 'text', text: req.prompt });
 
-  for (const attachment of attachments) {
-    if (
-      !isAttachmentSupportedByProvider(
-        attachment,
-        req.modelCapabilities,
-        GEMINI_INTERACTIONS_ATTACHMENT_KINDS
-      )
-    ) {
-      continue;
-    }
-
-    const supportKind = getAttachmentSupportKind(attachment);
-    if (supportKind === 'image') {
+  const { sent, notes } = selectAttachments(
+    attachments,
+    req.modelCapabilities,
+    GEMINI_INTERACTIONS_ATTACHMENTS
+  );
+  for (const { attachment, kind } of sent) {
+    if (kind === 'image') {
       input.push({
         type: 'image',
         data: attachmentToBase64(attachment),
         mime_type: attachment.mimeType,
       });
-    } else if (supportKind === 'pdf' || supportKind === 'text') {
+    } else {
       input.push({
         type: 'document',
         data: attachmentToBase64(attachment),
@@ -344,11 +315,7 @@ function buildGeminiInteractionInput(req: AgentTurnRequest): GeminiInteractionIn
     }
   }
 
-  for (const note of unsupportedAttachmentNotes(
-    attachments,
-    req.modelCapabilities,
-    GEMINI_INTERACTIONS_ATTACHMENT_KINDS
-  )) {
+  for (const note of notes) {
     input.push({ type: 'text', text: note });
   }
 

@@ -14,7 +14,17 @@ clients. External callers authenticate with scoped API keys instead of cookies.
    cache and cannot be retrieved later.
 
 Key management (create, list, revoke) requires a cookie session. API keys cannot
-manage other API keys.
+manage other API keys. `/api/api-keys` is the only way to change keys: the endpoints
+of Better Auth that write one, `POST /api/auth/api-key/*`, answer 404.
+
+An expired key stays in the list, marked as expired, until you revoke it. Requests that present
+it get the same 401 as an unknown key. Expired keys do not count towards the limit of keys.
+
+Revoking a key, its expiry and turning external API access off also end what the key
+has running. Its event streams close with an `UNAUTHORIZED` error event, and the
+replies it started stop, including one started with an `operationId` that runs without
+a connection. A reply that stops this way is stored as cancelled, with the text it had.
+Installs run to their end. What the owner started in the browser is not affected.
 
 ## Authentication
 
@@ -36,6 +46,12 @@ never work on `/api/auth/**`.
 | `full`      | All methods on allowed paths |
 
 Write or delete with a read-only key returns `API_KEY_SCOPE_FORBIDDEN` (403).
+
+`GET /api/mcp/servers` hides credentials from a read-only key: a command or argument
+that holds one, also inside a script such as `bash -c "API_KEY=… run"`, and all
+values of `env` read `[hidden]`, and the URL has no password and no
+value for a credential parameter such as `api_key`. A full key gets the stored
+values, so it can read a server, change it and write it back.
 
 ## Discovering endpoints
 
@@ -83,8 +99,8 @@ means to, while `general` has to absorb a browser's per-page fan-out.
   config.toml). CLI host overrides environment, which overrides TOML. Both Docker
   images set `MANGOSTUDIO_DEFAULT_API_HOST=0.0.0.0` as a fallback for published
   ports, below explicit CLI, `API_HOST` (process or adjacent `.env`), and TOML hosts. For remote use, terminate TLS at a
-  reverse proxy and set `TRUST_PROXY=true` only when the proxy overwrites
-  client IP headers (see `docs/operations/deployment.md`).
+  reverse proxy and set `TRUST_PROXY=true` only when the proxy writes
+  `X-Forwarded-For` (see `docs/operations/deployment.md`).
 - API keys are stored hashed server-side; only the prefix hint is kept for list
   views. Treat plaintext keys like passwords.
 - Do not commit keys to git or paste them into public logs.

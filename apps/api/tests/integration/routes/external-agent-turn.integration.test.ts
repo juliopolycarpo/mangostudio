@@ -17,8 +17,12 @@ import type {
 } from '../../../src/modules/external-agents/application/external-turn-stream';
 import { requiresWorkspaceTrust } from '../../../src/modules/external-agents/application/external-workspace-trust';
 import { createExternalAgentTurnRoutes } from '../../../src/modules/external-agents/http/external-agent-turn-routes';
-import { insertTestUser } from '../../support/factories';
+import { insertTestExternalChat, insertTestMessage, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../../support/mocks/recording-realtime-bus';
 
 let restoreAuth: (() => void) | null = null;
 let user = { id: '', name: '', email: '' };
@@ -80,23 +84,13 @@ async function insertExternalChat(
   targetId: 'codex' | 'cursor' = 'codex'
 ): Promise<string> {
   const id = `chat-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId: user.id,
-      runnerKind: 'external',
-      runnerTargetId: targetId,
-      runnerPermissionLevel: 'full-access',
-      runnerApprovalRouting: 'user',
-      workdir,
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(user.id, {
+    id,
+    runnerTargetId: targetId,
+    runnerPermissionLevel: 'full-access',
+    runnerApprovalRouting: 'user',
+    workdir,
+  });
   return id;
 }
 
@@ -257,7 +251,8 @@ describe('external agent steer route', () => {
       'session-lost',
       'turn-not-steerable',
     ] as const) {
-      const app = mount(stubSteerController({ accepted: false, reasonCode }).controller);
+      const refused = { accepted: false, reasonCode, recorded: true } as const;
+      const app = mount(stubSteerController(refused).controller);
       const response = await app.handle(
         post(`/chats/${chatId}/external-agent/steer`, {
           clientMessageId: `steer-${reasonCode}`,
@@ -265,7 +260,7 @@ describe('external agent steer route', () => {
         })
       );
       expect(response.status).toBe(409);
-      expect(await response.json()).toEqual({ accepted: false, reasonCode });
+      expect(await response.json()).toEqual(refused);
       restoreAuth?.();
     }
   });
@@ -293,26 +288,30 @@ describe('external agent steer route', () => {
 });
 
 describe('fork with runner', () => {
-  it('carries environment and workdir but no transcript, and leaves the source alone', async () => {
-    await getDb()
-      .insertInto('messages')
-      .values({
-        id: `message-${crypto.randomUUID()}`,
-        chatId,
-        role: 'user',
-        text: 'the original conversation',
-        timestamp: Date.now(),
-        imageUrl: null,
-        referenceImage: null,
-        isGenerating: 0,
-        generationTime: null,
-        modelName: null,
-        styleParams: null,
-        interactionMode: 'agent',
-        parts: null,
-        providerState: null,
+  afterEach(restoreRealtimeBus);
+
+  it('tells every tab the chat list changed', async () => {
+    const bus = installRecordingRealtimeBus();
+    const app = mount(
+      stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
+    );
+
+    const response = await app.handle(
+      post(`/chats/${chatId}/fork-with-runner`, {
+        runner: { kind: 'mangostudio', agentId: 'default' },
       })
-      .execute();
+    );
+
+    expect(response.status).toBe(201);
+    expect(bus.chatListFramesFor(user.id)).toHaveLength(1);
+  });
+
+  it('carries environment and workdir but no transcript, and leaves the source alone', async () => {
+    await insertTestMessage(chatId, {
+      id: `message-${crypto.randomUUID()}`,
+      text: 'the original conversation',
+      interactionMode: 'agent',
+    });
 
     const app = mount(
       stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
@@ -352,15 +351,14 @@ describe('fork with runner', () => {
     });
   });
 
-  it('leaves no half-made chat behind when the fork cannot be completed', async () => {
+  it('creates no chat when the fork is refused', async () => {
     const app = mount(
       stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
     );
     const before = await getDb().selectFrom('chats').select('id').execute();
 
     const response = await app.handle(
-      // `AgentIdSchema` rejects this, so the write fails after `createChat` has
-      // already inserted a row — exactly the window the transaction closes.
+      // `AgentIdSchema` rejects this, so the request never reaches the insert.
       post(`/chats/${chatId}/fork-with-runner`, {
         runner: { kind: 'mangostudio', agentId: 'not a valid agent id' },
       })
@@ -374,21 +372,11 @@ describe('fork with runner', () => {
   it('refuses to fork a chat the caller does not own', async () => {
     const other = await insertTestUser();
     const foreignChatId = `chat-${crypto.randomUUID()}`;
-    await getDb()
-      .insertInto('chats')
-      .values({
-        id: foreignChatId,
-        title: 'someone else',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: other.id,
-        runnerKind: 'external',
-        runnerTargetId: 'codex',
-        workdir: '/elsewhere',
-        environmentId: 'local',
-      })
-      .execute();
+    await insertTestExternalChat(other.id, {
+      id: foreignChatId,
+      title: 'someone else',
+      workdir: '/elsewhere',
+    });
 
     const app = mount(
       stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
@@ -548,21 +536,12 @@ describe('trusting a workspace for an external agent', () => {
   it('refuses a chat the caller does not own', async () => {
     const other = await insertTestUser();
     const foreignChatId = `chat-${crypto.randomUUID()}`;
-    await getDb()
-      .insertInto('chats')
-      .values({
-        id: foreignChatId,
-        title: 'someone else',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: other.id,
-        runnerKind: 'external',
-        runnerTargetId: 'cursor',
-        workdir: '/elsewhere',
-        environmentId: 'local',
-      })
-      .execute();
+    await insertTestExternalChat(other.id, {
+      id: foreignChatId,
+      title: 'someone else',
+      runnerTargetId: 'cursor',
+      workdir: '/elsewhere',
+    });
 
     const app = mount(anyController());
     const response = await app.handle(

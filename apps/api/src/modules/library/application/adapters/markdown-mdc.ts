@@ -1,6 +1,7 @@
 import type { AdaptNote } from '@mangostudio/shared/library';
 import { parseMarkdownFrontmatter } from '@mangostudio/shared/markdown';
 
+import { compareText } from '../../../../lib/compare-text';
 import { extractFrontmatterBody, removeFrontmatterSeparator } from './frontmatter-framing';
 import type { FormatAdapter } from './types';
 
@@ -13,17 +14,9 @@ export const markdownToMdcAdapter: FormatAdapter = {
   strategy: 'mechanical',
   lossy: false,
   adapt: ({ content }) => {
-    const description = deriveDescription(content);
     return {
       ok: true,
-      content: [
-        '---',
-        `description: ${JSON.stringify(description)}`,
-        'alwaysApply: true',
-        '---',
-        '',
-        content,
-      ].join('\n'),
+      content: markdownToMdc(content),
       notes: [
         {
           code: 'metadata-added',
@@ -41,6 +34,31 @@ export const markdownToMdcAdapter: FormatAdapter = {
     };
   },
 };
+
+function markdownToMdc(content: string): string {
+  return [
+    '---',
+    `description: ${JSON.stringify(deriveDescription(content))}`,
+    'alwaysApply: true',
+    '---',
+    '',
+    content,
+  ].join('\n');
+}
+
+/**
+ * The text of a rule that is exactly what `markdownToMdc` writes for it. Any
+ * other header, an edited description included, is part of the rule.
+ *
+ * @example
+ * textUnderGeneratedMdcHeader(markdownToMdc('# Rules')); // '# Rules'
+ */
+export function textUnderGeneratedMdcHeader(rule: string): string | undefined {
+  const body = extractFrontmatterBody(rule);
+  if (body === undefined) return undefined;
+  const text = removeFrontmatterSeparator(body);
+  return markdownToMdc(text) === rule ? text : undefined;
+}
 
 export const mdcToMarkdownAdapter: FormatAdapter = {
   kind: 'instruction',
@@ -96,10 +114,4 @@ function deriveDescription(markdown: string): string {
 function truncate(value: string, maxLength: number): string {
   if (value.length <= maxLength) return value;
   return `${value.slice(0, maxLength - 1).trimEnd()}…`;
-}
-
-function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }

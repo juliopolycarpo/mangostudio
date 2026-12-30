@@ -15,6 +15,7 @@ import { ChevronRight, Columns2 } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { Button, buttonClassName } from '@/components/ui/Button';
+import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
 import { useI18n } from '@/hooks/use-i18n';
@@ -32,20 +33,18 @@ import { environmentScopeSearch, useEnvironmentScope } from '../use-environment-
 import { CapabilityDiff } from './CapabilityDiff';
 import { EnvironmentPageState } from './EnvironmentPageState';
 import { EnvironmentScopeHeader } from './EnvironmentScopeHeader';
-import { EnvironmentScopeNotice } from './EnvironmentScopeNotice';
 import { FindingIcon } from './FindingList';
+import { ScopedEnvironmentPage } from './ScopedEnvironmentPage';
 import { TOOL_CARD_SURFACE } from './ToolCard';
 
 export function HealthPage() {
   const { t } = useI18n(environmentsMessages);
   const e = t.environments;
   const scope = useEnvironmentScope();
-  const { entries, isPending, error, refetch } = useEnvironmentHealth(
-    scope.environmentId,
-    // Unknown (still loading) stays enabled so Local is not blocked on the
-    // entities fetch; a known disconnected machine must not be woken up.
-    scope.permitsProbing && (scope.environment === undefined || scope.isConnected)
-  );
+  // Unknown (still loading) counts as reachable so Local is not blocked on the
+  // entities fetch; a known disconnected machine must not be woken up.
+  const probes = scope.permitsProbing && (scope.environment === undefined || scope.isConnected);
+  const { entries, isPending, error, refetch } = useEnvironmentHealth(scope.environmentId, probes);
   const [comparison, setComparison] = useState<{ left: string; right: string } | null>(null);
 
   const openComparison = () => {
@@ -82,47 +81,37 @@ export function HealthPage() {
     );
   }
 
-  if (scope.environment && !scope.permitsProbing) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <EnvironmentScopeNotice environment={scope.environment} reason="not-permitted" />
-      </div>
-    );
-  }
-
-  if (isPending && entries.length === 0) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <EnvironmentPageState variant="loading" />
-      </div>
-    );
-  }
-
-  if (error && entries.length === 0) {
-    return (
-      <div className="space-y-4">
-        {header}
-        {scope.environment && !scope.isConnected ? (
-          <EnvironmentScopeNotice environment={scope.environment} reason="disconnected" />
-        ) : (
-          <EnvironmentPageState variant="error" onRetry={refetch} />
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
-      {header}
-
+    <ScopedEnvironmentPage
+      scope={scope}
+      header={header}
+      // A query that may not run stays pending for good, so a machine nobody asks
+      // is one with no answer, not one still loading.
+      loading={probes && isPending && entries.length === 0}
+      failed={(!probes || Boolean(error)) && entries.length === 0}
+      onRetry={refetch}
+    >
       {entries.length === 0 ? (
         <EnvironmentPageState variant="empty" title={e.health.empty} hint={e.health.emptyHint} />
       ) : (
-        <HealthGroups entries={entries} environmentId={scope.environmentId} />
+        <>
+          {error ? (
+            <Callout
+              tone="warning"
+              data-testid="health-incomplete"
+              action={
+                <Button variant="secondary" size="sm" onClick={refetch}>
+                  {e.actions.retry}
+                </Button>
+              }
+            >
+              {e.health.incomplete}
+            </Callout>
+          ) : null}
+          <HealthGroups entries={entries} environmentId={scope.environmentId} complete={!error} />
+        </>
       )}
-    </div>
+    </ScopedEnvironmentPage>
   );
 }
 
@@ -132,14 +121,16 @@ export function HealthPage() {
  * tool that is simply not there) asks for nothing at all, so it sits last
  * under its own heading with the neutral glyph. When nothing asks for action
  * the page says so in one muted line rather than an empty state, because the
- * list below it is not empty.
+ * list below it is not empty. It does not say so while a source is missing.
  */
 function HealthGroups({
   entries,
   environmentId,
+  complete,
 }: {
   readonly entries: readonly HealthEntry[];
   readonly environmentId: string;
+  readonly complete: boolean;
 }) {
   const { t } = useI18n(environmentsMessages);
   const e = t.environments;
@@ -149,7 +140,7 @@ function HealthGroups({
 
   return (
     <div className="space-y-6">
-      {needsAction.length === 0 && canWait.length === 0 && (
+      {complete && needsAction.length === 0 && canWait.length === 0 && (
         <p className="text-sm text-fg-muted" data-testid="health-nothing-needs-action">
           {e.health.nothingNeedsAction}
         </p>

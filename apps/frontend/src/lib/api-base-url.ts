@@ -52,6 +52,19 @@ export function getApiBaseUrl(): string {
   return 'http://localhost:3001';
 }
 
+/**
+ * The address of a file the hub serves. The hub names its files by path (`/images/…`,
+ * `/uploads/…`), and the page can come from another host than the hub. An address with its own
+ * host, or a `data:` URL, is returned as it is.
+ *
+ * Usage: `<img src={hubFileUrl(item.imageUrl)} />`
+ */
+export function hubFileUrl(url: string): string {
+  if (!url.startsWith('/') || url.startsWith('//')) return url;
+  const base = getApiBaseUrl();
+  return base === globalThis.window?.location?.origin ? url : `${base}${url}`;
+}
+
 const HTTPS_PREFIX = 'https:';
 const HTTP_PREFIX = 'http:';
 

@@ -1,14 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { decodeChangedPaths } from '../lib/changed-paths';
@@ -64,12 +55,13 @@ let base = '';
 let head = '';
 let pathsFile = '';
 
-const makeDir = useScratchDirs('all');
+const makeSuiteDir = useScratchDirs('all');
+const makeDir = useScratchDirs();
 // Built in beforeAll, not at collection: a run that selects none of this file's
 // tests (`--test-name-pattern`) must not create the repository, because its
 // afterAll would not run either.
 beforeAll(() => {
-  root = makeDir('ci-paths-');
+  root = makeSuiteDir('ci-paths-');
   git('init', '--quiet');
   git('config', 'user.email', 'ci-path-test@example.invalid');
   git('config', 'user.name', 'CI path test');
@@ -233,7 +225,7 @@ describe('relevance policy parity', () => {
   });
 
   test('a sparse distribution checkout omits exactly the supported standalone test files', () => {
-    const fixture = mkdtempSync(join(tmpdir(), 'distribution-source-'));
+    const fixture = makeDir('distribution-source-');
     const paths = [
       'scripts/tests/root.unit.test.ts',
       'scripts/tests/root_2.unit.test.ts',
@@ -248,48 +240,42 @@ describe('relevance policy parity', () => {
       'scripts/tests/source-fixture.json',
       'apps/api/src/index.ts',
     ];
-    try {
-      git('-C', fixture, 'init', '--quiet');
-      for (const path of paths) {
-        const target = join(fixture, path);
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, 'fixture\n');
+    git('-C', fixture, 'init', '--quiet');
+    for (const path of paths) {
+      const target = join(fixture, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, 'fixture\n');
+    }
+    git('-C', fixture, 'add', '--all');
+    git(
+      '-C',
+      fixture,
+      '-c',
+      'user.email=ci-path-test@example.invalid',
+      '-c',
+      'user.name=CI path test',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--quiet',
+      '-m',
+      'distribution fixture'
+    );
+    const action = readText('.github/actions/distribution-source/action.yml');
+    expect(action).toContain('git -c core.ignoreCase=false sparse-checkout set --no-cone --stdin');
+    const scope = Bun.spawnSync(
+      ['git', '-c', 'core.ignoreCase=false', 'sparse-checkout', 'set', '--no-cone', '--stdin'],
+      {
+        cwd: fixture,
+        stdin: readFileSync(join(ROOT_DIR, '.github/actions/distribution-source/patterns')),
+        stdout: 'pipe',
+        stderr: 'pipe',
       }
-      git('-C', fixture, 'add', '--all');
-      git(
-        '-C',
-        fixture,
-        '-c',
-        'user.email=ci-path-test@example.invalid',
-        '-c',
-        'user.name=CI path test',
-        '-c',
-        'commit.gpgsign=false',
-        'commit',
-        '--quiet',
-        '-m',
-        'distribution fixture'
-      );
-      const action = readText('.github/actions/distribution-source/action.yml');
-      expect(action).toContain(
-        'git -c core.ignoreCase=false sparse-checkout set --no-cone --stdin'
-      );
-      const scope = Bun.spawnSync(
-        ['git', '-c', 'core.ignoreCase=false', 'sparse-checkout', 'set', '--no-cone', '--stdin'],
-        {
-          cwd: fixture,
-          stdin: readFileSync(join(ROOT_DIR, '.github/actions/distribution-source/patterns')),
-          stdout: 'pipe',
-          stderr: 'pipe',
-        }
-      );
-      expect(scope.exitCode, scope.stderr.toString()).toBe(0);
-      expect(git('-C', fixture, 'status', '--porcelain')).toBe('');
-      for (const path of paths) {
-        expect(existsSync(join(fixture, path)), path).toBe(distributionRelevant([path]));
-      }
-    } finally {
-      rmSync(fixture, { recursive: true, force: true });
+    );
+    expect(scope.exitCode, scope.stderr.toString()).toBe(0);
+    expect(git('-C', fixture, 'status', '--porcelain')).toBe('');
+    for (const path of paths) {
+      expect(existsSync(join(fixture, path)), path).toBe(distributionRelevant([path]));
     }
   });
 

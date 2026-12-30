@@ -1,11 +1,7 @@
-import type {
-  ProviderObservabilityLogsResponse,
-  ProviderObservabilityMetricsResponse,
-} from '@mangostudio/shared/observability';
 import { queryOptions } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 const observabilityKeys = {
   all: ['observability'] as const,
@@ -18,11 +14,7 @@ export function observabilityMetricsQueryOptions() {
     queryKey: observabilityKeys.metrics(),
     staleTime: 5_000,
     refetchInterval: 5_000,
-    queryFn: async () => {
-      const { data, error } = await client.api.settings.metrics.get();
-      if (error) throw new ApiError(error.value);
-      return data as ProviderObservabilityMetricsResponse;
-    },
+    queryFn: () => unwrapApi(client.api.settings.metrics.get()),
   });
 }
 
@@ -31,10 +23,6 @@ export function observabilityLogsQueryOptions() {
     queryKey: observabilityKeys.logs(),
     staleTime: 5_000,
     refetchInterval: 5_000,
-    queryFn: async () => {
-      const { data, error } = await client.api.settings.logs.get();
-      if (error) throw new ApiError(error.value);
-      return data as ProviderObservabilityLogsResponse;
-    },
+    queryFn: () => unwrapApi(client.api.settings.logs.get()),
   });
 }

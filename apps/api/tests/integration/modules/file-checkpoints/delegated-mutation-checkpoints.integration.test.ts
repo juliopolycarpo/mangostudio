@@ -26,8 +26,6 @@ import { join } from 'node:path';
 
 import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
-import { isShellAvailable } from '@mangostudio/shared/process/host';
-import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
 import {
@@ -36,23 +34,26 @@ import {
 } from '../../../../src/modules/agents/application/agent-settings-service';
 import { revertMessageFileCheckpoints } from '../../../../src/modules/file-checkpoints/application/revert-message-checkpoints';
 import { runSubagentTurn } from '../../../../src/modules/generation/application/subagent-runner';
-import { insertMessage } from '../../../../src/modules/messages/infrastructure/message-repository';
 import { upsertToolSettings } from '../../../../src/modules/tool-settings/infrastructure/tool-settings-repository';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AgentEvent, AIProvider } from '../../../../src/services/providers/types';
+import type { AgentEvent } from '../../../../src/services/providers/types';
 import { registerTools } from '../../../../src/services/tools/register-tools';
 import { bashPath } from '../../../support/bash-path';
 import {
   type ChatFixture,
   insertTestChat,
   insertTestConnector,
+  insertTestMessage,
   type UserFixture,
 } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
+import {
+  FakeAgentProvider,
+  reply,
+  toolCall,
+  useProviderOverride,
+} from '../../../support/providers/fake-agent-provider';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { isShellAvailable } from '../../../support/shell-availability';
 
 const hasBash = isShellAvailable('bash');
 const MODEL_ID = 'delegated-checkpoints-model';
@@ -64,56 +65,27 @@ type ScriptedCall = { name: string; args: Record<string, unknown> };
 let tempDir: string;
 let chat: ChatFixture;
 let parentMessageId: string;
-let scriptedCall: ScriptedCall = { name: 'write_file', args: {} };
-let previousProvider: AIProvider | null = null;
 
 registerTools();
+
+const installProvider = useProviderOverride();
 
 /**
  * Emits one tool call, then a summary once its result comes back — the minimum
  * shape `runSubagentStreamLoop` needs to reach `executeSubagentTools` and then
  * terminate.
  */
-class ScriptedProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  validateApiKey(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  resolveApiKey(): Promise<string> {
-    return Promise.resolve('test-key');
-  }
-
-  async *generateAgentTurnStream(request: { toolResults?: unknown }): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    if (request.toolResults) {
-      yield { type: 'assistant_text_delta', text: 'Done.' };
-      yield { type: 'turn_completed' };
-      return;
-    }
-    yield { type: 'tool_call_started', callId: 'sub-call-1', name: scriptedCall.name };
-    yield {
-      type: 'tool_call_completed',
-      callId: 'sub-call-1',
-      name: scriptedCall.name,
-      arguments: JSON.stringify(scriptedCall.args),
-    };
+function singleCallProvider(call: ScriptedCall): FakeAgentProvider {
+  return new FakeAgentProvider(function* (request) {
+    if (request.toolResults) return yield* reply('Done.');
+    yield* toolCall('sub-call-1', call.name, call.args);
     yield { type: 'turn_completed' };
-  }
+  });
 }
 
 const multiAgentSettings: MultiAgentSettings = {
   enabled: true,
-  traceVisibility: 'full',
+  traceVisibility: 'on',
   maxDepth: 2,
   maxSubagentCalls: 5,
   timeoutMs: 30_000,
@@ -167,41 +139,24 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   tempDir = mkdtempSync(join(tmpdir(), 'delegated-checkpoints-test-'));
-  try {
-    previousProvider = getProvider('openai-compatible');
-  } catch {
-    previousProvider = null;
-  }
-  registerProvider(new ScriptedProvider());
-
   chat = await insertTestChat(user.id);
   // `resolveModel` needs a connector row enabling MODEL_ID, or the turn rejects
   // the model as unavailable before any tool runs.
   await insertTestConnector(user.id, { enabledModels: [MODEL_ID] });
-  parentMessageId = fixtures.uuid();
-  await insertMessage(
-    {
-      id: parentMessageId,
-      chatId: chat.id,
-      role: 'ai',
-      text: '',
-      timestamp: Date.now(),
-      isGenerating: false,
-      interactionMode: 'chat',
-    },
-    getDb()
-  );
+  parentMessageId = await insertTestMessage(chat.id, { role: 'ai' });
 });
 
 afterEach(() => {
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
   removeFixtureDirSync({ role: 'delegated-mutation-checkpoints', path: tempDir });
 });
 
-async function delegate(call: ScriptedCall, subagentToolNames: string[]) {
+async function delegate(
+  call: ScriptedCall,
+  subagentToolNames: string[],
+  { provider = singleCallProvider(call), timeoutMs = multiAgentSettings.timeoutMs } = {}
+) {
   await configureAgents(chat.userId, subagentToolNames);
-  scriptedCall = call;
+  installProvider(provider);
   return await runSubagentTurn({
     db: getDb(),
     userId: chat.userId,
@@ -211,7 +166,7 @@ async function delegate(call: ScriptedCall, subagentToolNames: string[]) {
     workdir: tempDir,
     parentAgentProfile: await getAgentProfile(getDb(), chat.userId, PARENT_AGENT_ID),
     parentModelName: MODEL_ID,
-    settings: multiAgentSettings,
+    settings: { ...multiAgentSettings, timeoutMs },
     request: { agentId: SUBAGENT_ID, task: 'Do the thing.' },
     depth: 0,
   });
@@ -272,4 +227,72 @@ describe('delegated file mutations', () => {
       expect(existsSync(path)).toBe(true);
     }
   );
+});
+
+describe('a subagent that fails after it changed a file', () => {
+  const endings: Array<{
+    how: string;
+    status: string;
+    error: string;
+    timeoutMs?: number;
+    end: () => AsyncGenerator<AgentEvent>;
+  }> = [
+    {
+      how: 'a provider error event',
+      status: 'failed',
+      error: 'Model overloaded.',
+      end: async function* () {
+        await Promise.resolve();
+        yield { type: 'turn_error', error: 'Model overloaded.' };
+      },
+    },
+    {
+      how: 'a thrown provider error',
+      status: 'failed',
+      error: 'Connection reset.',
+      // eslint-disable-next-line require-yield -- The stream breaks before its next event.
+      end: async function* () {
+        await Promise.resolve();
+        throw new Error('Connection reset.');
+      },
+    },
+    {
+      how: 'the time limit',
+      status: 'timeout',
+      error: 'Subagent timed out after 1500ms.',
+      timeoutMs: 1500,
+      // eslint-disable-next-line require-yield -- The provider never answers.
+      end: async function* () {
+        await new Promise(() => undefined);
+      },
+    },
+  ];
+
+  it.each(endings)('reports the tool and the text before $how', async (ending) => {
+    const path = join(tempDir, 'a.txt');
+    const call = { name: 'write_file', args: { path, content: 'kept\n' } };
+    const provider = new FakeAgentProvider(async function* (request) {
+      if (request.toolResults) return yield* ending.end();
+      yield { type: 'assistant_text_delta', text: 'Writing a.txt first.' };
+      yield* toolCall('sub-call-1', call.name, call.args);
+      yield { type: 'turn_completed' };
+    });
+
+    const result = await delegate(call, ['write_file'], {
+      provider,
+      timeoutMs: ending.timeoutMs,
+    });
+
+    expect(await Bun.file(path).text()).toBe('kept\n');
+    const summary = `${ending.error}\nTools executed: write_file.\nText before the failure:\nWriting a.txt first.`;
+    const tools = [{ callId: 'sub-call-1', name: 'write_file' }];
+    expect(result).toMatchObject({
+      status: ending.status,
+      error: { message: ending.error },
+      summary,
+      toolCallCount: 1,
+      tools,
+      trace: { summary, toolCallCount: 1, tools, error: ending.error },
+    });
+  });
 });

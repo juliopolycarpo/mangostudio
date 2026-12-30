@@ -7,6 +7,7 @@ import { useCallback, useRef } from 'react';
 import { Button, buttonClassName } from '@/components/ui/Button';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
+import { hubFileUrl } from '@/lib/api-base-url';
 import { buildGeneratedImageFilename } from '@/lib/download-filenames';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { useMotionPresets } from '@/lib/motion/use-motion-presets';
@@ -87,13 +88,22 @@ export function GalleryLightbox({ item, onClose }: GalleryLightboxProps) {
             onClick={(event) => event.stopPropagation()}
           >
             <img
-              src={item.imageUrl}
+              src={hubFileUrl(item.imageUrl)}
               alt={item.prompt}
-              className="max-h-[75vh] max-w-full rounded-lg object-contain"
+              // Gives up height first, so the caption and its buttons stay on screen.
+              className="max-h-[75vh] min-h-0 max-w-full rounded-lg object-contain"
               referrerPolicy="no-referrer"
             />
-            <div className="mt-4 flex w-full max-w-2xl flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <p className="min-w-0 text-sm text-on-scrim-media">{item.prompt}</p>
+            <div className="mt-4 flex w-full max-w-2xl shrink-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              {/* A long prompt scrolls in place. Tabbable so the keyboard can scroll it: the
+                  trap wraps Shift+Tab from the first tab stop, which would skip it otherwise. */}
+              <p
+                // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- A scroll container needs keyboard focus.
+                tabIndex={0}
+                className="max-h-32 min-w-0 overflow-y-auto break-words text-sm text-on-scrim-media focus-visible:outline-on-scrim-media"
+              >
+                {item.prompt}
+              </p>
               {/* Close first, the primary last, at natural width: the same footer
                   every dialog in the app ends in. It used to be pinned to the
                   window's corner, on top of the header's account button. */}
@@ -110,8 +120,12 @@ export function GalleryLightbox({ item, onClose }: GalleryLightboxProps) {
                   <X size={ICON_MD} />
                 </Button>
                 <a
-                  href={item.imageUrl}
-                  download={buildGeneratedImageFilename(t.common.downloadFilenamePrefix, item.id)}
+                  href={hubFileUrl(item.imageUrl)}
+                  download={buildGeneratedImageFilename(
+                    t.common.downloadFilenamePrefix,
+                    item.id,
+                    item.imageUrl
+                  )}
                   target="_blank"
                   rel="noreferrer"
                   className={cn(buttonClassName('primary'), 'focus-visible:outline-on-scrim-media')}

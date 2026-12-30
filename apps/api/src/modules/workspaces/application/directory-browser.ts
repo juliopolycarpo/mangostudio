@@ -10,6 +10,7 @@ import type {
 } from '@mangostudio/shared/workspaces';
 
 import { getRuntimeClient } from '../../../services/runtime-client';
+import { detailString } from '../../../services/runtime-client/remote-error-details';
 import type { RuntimeSelection } from './workdir-validation';
 
 const REASON_MESSAGES: Record<WorkdirValidationReason | 'invalid-path', string> = {
@@ -60,9 +61,4 @@ function isBrowserReason(value: unknown): value is WorkdirValidationReason | 'in
     value === 'not-a-directory' ||
     value === 'permission-denied'
   );
-}
-
-function detailString(error: RemoteError, key: string): string | undefined {
-  const value = error.details?.[key];
-  return typeof value === 'string' ? value : undefined;
 }

@@ -65,6 +65,7 @@ const EXTERNAL_OUTCOME: Record<ExternalTurnTerminalReason, TurnOutcome> = {
   'sequence-gap': 'stopped',
   'limit-exceeded': 'stopped',
   'consent-revoked': 'stopped',
+  'disclosure-withdrawn': 'stopped',
   'session-lost': 'stopped',
   'acceptance-unknown': 'stopped',
 };
@@ -91,7 +92,14 @@ function turnOutcome(
   isImageTurn: boolean
 ): TurnOutcome {
   if (parts.some((part) => part.type === 'error')) return 'failed';
-  if (parts.some((part) => part.type === 'turn_checkpoint' && part.status === 'interrupted')) {
+  // Resuming or dismissing an interrupted turn settles the notice, not how it ended.
+  if (
+    parts.some(
+      (part) =>
+        part.type === 'turn_checkpoint' &&
+        (part.status === 'interrupted' || part.status === 'resumed' || part.status === 'dismissed')
+    )
+  ) {
     return 'stopped';
   }
   const external = externalTerminalReason(parts);
@@ -197,6 +205,23 @@ function AssistantTurnSection({
 }
 
 /**
+ * Whether a row records something that happened to the conversation rather than
+ * a turn somebody answered, such as the marker an adopted session opens with.
+ *
+ * The missing model is part of the test: a model turn that stopped on an event
+ * (a tool loop with no error part) also holds only events, and still needs the
+ * header that says who was answering.
+ */
+function isEventOnlyRow(msg: Message, parts: readonly MessagePart[]): boolean {
+  return (
+    !msg.isGenerating &&
+    !msg.modelName &&
+    parts.length > 0 &&
+    parts.every((part) => part.type === 'system_event')
+  );
+}
+
+/**
  * Renders a full assistant turn: the status header and the matching body
  * (live timeline, legacy image result, or settled text).
  *
@@ -221,16 +246,18 @@ export function AssistantMessageBlock({
 
   return (
     <div className="group flex w-full flex-col gap-2">
-      <TurnSeparator
-        msg={msg}
-        parts={parts}
-        status={status}
-        isImageTurn={isImageTurn}
-        chatId={chatId}
-        fileCheckpoint={fileCheckpoint}
-        toolIdentities={toolIdentities}
-        modelNames={modelNames}
-      />
+      {isEventOnlyRow(msg, parts) ? null : (
+        <TurnSeparator
+          msg={msg}
+          parts={parts}
+          status={status}
+          isImageTurn={isImageTurn}
+          chatId={chatId}
+          fileCheckpoint={fileCheckpoint}
+          toolIdentities={toolIdentities}
+          modelNames={modelNames}
+        />
+      )}
       <AssistantTurnSection
         msg={msg}
         parts={parts}

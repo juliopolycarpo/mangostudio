@@ -1,10 +1,9 @@
-//! One resource write into a registry location, with its pre-write backup —
-//! a port of `writeDirectoryResource` and `writeFileResource` in
-//! `apps/shared/src/library/machine/resource-writer.ts`.
+//! One resource write into a registry location, with its pre-write backup.
 //!
 //! A directory is staged in full beside the destination and swapped in by
 //! rename, so a failure while staging leaves the original and a failed swap
-//! renames the original back. A file goes through the symlink-following
+//! renames the original back. When that rename fails too, the original stays
+//! in its `.previous` sibling, which the error names. A file goes through the symlink-following
 //! atomic writer. Either way, whatever was at the destination is copied into
 //! the backup set before anything replaces it.
 
@@ -12,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::backup_store::{BackupStore, StoreError};
-use super::disk::{CopyPurpose, MutationFs};
+use super::disk::{CopyPurpose, MutationFs, SwapFailure, swap_into_place};
 use super::paths::{
     ResourceKind, WriteError, WriteFailure, assert_expected_resource_entry, fs_path, node_basename,
     node_dirname, node_join, require_writable_location, resolve_resource_destination,
@@ -34,6 +33,8 @@ pub(crate) struct TransferredFile {
     pub relative_path: String,
     /// Shared with every other operation carrying the same payload.
     pub contents: Arc<Vec<u8>>,
+    /// Whether the source said its owner may execute it.
+    pub executable: bool,
 }
 
 /// `ResourceWriteResult`.
@@ -46,10 +47,16 @@ pub(crate) struct WriteResult {
 
 /// Why one resource write failed: a policy refusal (`LibraryWriteError`,
 /// a `guard-rejected` row) or anything else (a `write-failed` row).
+/// `Stranded` is a `write-failed` row whose previous content is no longer at
+/// its place and was not put back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WriterError {
     Policy(WriteError),
     Failed(String),
+    Stranded {
+        message: String,
+        write: Box<WriteResult>,
+    },
 }
 
 impl From<WriteError> for WriterError {
@@ -103,25 +110,26 @@ pub(crate) fn write_directory(
         .map_err(failed)?;
     let existing = fs.exists(&fs_path(resolved)).map_err(failed)?;
     let backup_path = existing
-        .then(|| backup_resource(resolved, target, store))
+        .then(|| store.backup_existing(resolved, target.location_id, target.slug, target.backup_id))
         .transpose()?;
 
+    let written = WriteResult {
+        destination_path: destination.logical_path.clone(),
+        resolved_destination_path: destination.resolved_path.clone(),
+        backup_path,
+    };
     let suffix = (store.random_suffix)();
     let stage = sibling(platform, resolved, &suffix, "staging");
     let previous = sibling(platform, resolved, &suffix, "previous");
     let staged = stage_source(fs, source, &stage).and_then(|()| {
         assert_expected_resource_entry(resolved, ResourceKind::Directory)?;
-        swap_staged_directory(fs, &stage, resolved, &previous, existing)
+        swap_staged_directory(fs, &stage, &previous, existing, &written)
     });
     if let Err(error) = staged {
         let _ = fs.remove_all(&fs_path(&stage));
         return Err(error);
     }
-    Ok(WriteResult {
-        destination_path: destination.logical_path,
-        resolved_destination_path: destination.resolved_path,
-        backup_path,
-    })
+    Ok(written)
 }
 
 /// `writeFileResource`: the commit goes through the symlink-resolving
@@ -143,7 +151,7 @@ pub(crate) fn write_file(
         .map_err(failed)?;
     let existing = fs.exists(&fs_path(resolved)).map_err(failed)?;
     let backup_path = existing
-        .then(|| backup_resource(resolved, target, store))
+        .then(|| store.backup_existing(resolved, target.location_id, target.slug, target.backup_id))
         .transpose()?;
     fs.write_file_atomic(&destination.logical_path, contents)
         .map_err(failed)?;
@@ -152,18 +160,6 @@ pub(crate) fn write_file(
         resolved_destination_path: destination.resolved_path,
         backup_path,
     })
-}
-
-/// `backupResource`: copy aside, then trim the store, keeping this set.
-fn backup_resource(
-    resolved: &str,
-    target: &WriteTarget<'_>,
-    store: &BackupStore,
-) -> Result<String, WriterError> {
-    let backup_path =
-        store.backup_existing(resolved, target.location_id, target.slug, target.backup_id)?;
-    store.prune(Some(target.backup_id))?;
-    Ok(backup_path)
 }
 
 fn sibling(platform: &str, path: &str, suffix: &str, kind: &str) -> String {
@@ -238,40 +234,35 @@ fn stage_files(
         }
         fs.write_file_atomic(&target.to_string_lossy(), &file.contents)
             .map_err(failed)?;
+        if file.executable {
+            fs.make_executable(&target).map_err(failed)?;
+        }
     }
     Ok(())
 }
 
-/// `swapStagedDirectory`: a failed swap renames the original back; a
-/// failed cleanup of the previous tree leaves a recoverable stale sibling,
-/// never partial content.
+/// `swapStagedDirectory`: a failed swap renames the original back.
 fn swap_staged_directory(
     fs: &dyn MutationFs,
     stage: &str,
-    destination: &str,
     previous: &str,
     existing: bool,
+    write: &WriteResult,
 ) -> Result<(), WriterError> {
-    let (stage, destination, previous) = (
+    let (stage, destination) = (
         Path::new(stage),
-        Path::new(destination),
-        Path::new(previous),
+        Path::new(&write.resolved_destination_path),
     );
     if !existing {
         return fs.rename(stage, destination).map_err(failed);
     }
-    fs.rename(destination, previous).map_err(failed)?;
-    if let Err(write_error) = fs.rename(stage, destination) {
-        if let Err(rollback_error) = fs.rename(previous, destination) {
-            return Err(WriterError::Failed(format!(
-                "Library write failed and \"{}\" could not be restored: {write_error}; {rollback_error}",
-                destination.display()
-            )));
-        }
-        return Err(failed(write_error));
-    }
-    let _ = fs.remove_all(previous);
-    Ok(())
+    swap_into_place(fs, stage, destination, Path::new(previous)).map_err(|failure| match failure {
+        SwapFailure::Kept(error) => failed(error),
+        SwapFailure::Stranded(message) => WriterError::Stranded {
+            message,
+            write: Box::new(write.clone()),
+        },
+    })
 }
 
 /// Whether `segment` is exactly one plain path component on this platform.

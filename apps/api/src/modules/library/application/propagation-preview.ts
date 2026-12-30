@@ -17,19 +17,14 @@
  * have it.
  */
 
-import { libraryLocationsFor } from '@mangostudio/shared/app-settings';
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
   type AdapterStrategy,
   DEFAULT_DIRECTORY_HASH_DOMAIN_VERSION,
-  enabledLibraryLocations,
   type LibraryInstance,
   type LibraryLocationId,
   type LibraryLocationStatus,
   type LibraryResource,
   type LibraryResourceRef,
-  type LibraryScanResult,
-  parseResourceKey,
   type PropagationBlockedReason,
   type PropagationDestination,
   type PropagationOutcome,
@@ -39,32 +34,45 @@ import {
   type PropagationSourceGroup,
   type ResourceFormat,
   type ResourceKind,
-  type ValidLibraryInstance,
 } from '@mangostudio/shared/library';
 import {
   DIRECTORY_HASHED_RESOURCE_KINDS,
   getLibraryLocation,
   type LocationDefinition,
 } from '@mangostudio/shared/library/host';
+import type { RuntimeLibrarySharing } from '@mangostudio/shared/runtime-contract';
 
 import { getDb } from '../../../db/database';
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
+import { compareText } from '../../../lib/compare-text';
 import { getRuntimeClient } from '../../../services/runtime-client';
-import { getAppSettings } from '../../app-settings/application/app-settings-service';
-import {
-  type AdapterCatalog,
-  defaultAdapterCatalog,
-  rankAdapterStrategies,
-} from '../domain/format-adapters';
+import { hashJson } from '../../../utils/hash';
 import { LibraryRequestError } from '../domain/library-request-error';
 import { isAgentStrategyAvailable } from './adapters/agent-strategy';
+import {
+  type AdapterCatalog,
+  defaultAdapterRegistry,
+  rankAdapterStrategies,
+} from './adapters/registry';
 import {
   type AcknowledgedKeysOptions,
   acknowledgedResourceKeys,
   findUnverifiedLibraryCopy,
 } from './conflict-resolution';
-import { environmentLibraryService } from './environment-library-service';
-import { compareText, hashJson, hashLibraryState, type LibraryStateSlice } from './preview-state';
+import { comparableHashAt, groupByVersion } from './divergence';
+import {
+  type EnvironmentLibraryScan,
+  environmentLibraryService,
+} from './environment-library-service';
+import {
+  enabledHomeLocationIds,
+  parseRequestedEnvironments,
+  parseRequestedLocations,
+  parseRequestedResources,
+  requireActiveProfileId,
+  stateSlicesFor,
+} from './preview-request';
+import { hashLibraryState } from './preview-state';
+import { copiesReachedBy } from './shared-copies';
 
 /**
  * Everything one machine contributes: what it holds, and what its locations look
@@ -87,6 +95,8 @@ export interface EnvironmentSnapshot {
    * File-backed resources ignore it — only the directory domain moved.
    */
   readonly directoryHashDomain: number;
+  /** What the runtime says about copies that share a file. Absent from an older runtime. */
+  readonly sharing?: RuntimeLibrarySharing;
 }
 
 export interface PropagationPreviewDeps {
@@ -147,15 +157,15 @@ export async function readEnvironmentSnapshot(
 
   const scope = { userId, environmentId };
   const db = getDb();
-  let scan: LibraryScanResult;
+  let scan: EnvironmentLibraryScan;
   let locations: LibraryLocationStatus[];
   try {
     [scan, locations] = await Promise.all([
       // Same connection that supplied `directoryHashDomain` below. Discovering
       // through a second resolve can hash on a reconnected peer while this
       // snapshot still records the previous domain.
-      environmentLibraryService.discover(db, scope, { force: true, kinds, client }),
-      environmentLibraryService.listLocations(db, scope),
+      environmentLibraryService.discover(db, scope, { force: true, kinds, client, sharing: true }),
+      environmentLibraryService.listLocations(scope),
     ]);
   } catch {
     return {
@@ -182,20 +192,17 @@ export async function readEnvironmentSnapshot(
     }),
     statuses: new Map(locations.map((status) => [status.id, status])),
     directoryHashDomain: client.directoryHashDomain,
+    ...(scan.sharing !== undefined && { sharing: scan.sharing }),
   };
 }
 
 const defaultPropagationPreviewDeps: PropagationPreviewDeps = {
   snapshot: readEnvironmentSnapshot,
-  adapters: defaultAdapterCatalog,
+  adapters: defaultAdapterRegistry,
   agentAvailable: isAgentStrategyAvailable,
   acknowledgedKeys: (userId, resources, options) =>
     acknowledgedResourceKeys(userId, resources, {}, options),
-  enabledLocationIds: async (userId) =>
-    // Every propagation destination is home-scoped: v1 defines no workspace
-    // location, and writing into a repository is a consent question this seam
-    // deliberately does not answer.
-    enabledLibraryLocations(libraryLocationsFor(await getAppSettings(getDb(), userId)), 'home'),
+  enabledLocationIds: enabledHomeLocationIds,
 };
 
 export async function previewLibraryPropagation(
@@ -204,15 +211,7 @@ export async function previewLibraryPropagation(
   overrides: Partial<PropagationPreviewDeps> = {}
 ): Promise<PropagationPreview> {
   const deps = { ...defaultPropagationPreviewDeps, ...overrides };
-  let profileId: string;
-  try {
-    profileId = assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
+  const profileId = requireActiveProfileId(userId, request.profileId);
   const refs = parseRequestedResources(request.resourceKeys);
   const locations = parseRequestedLocations(request.targetLocationIds);
   const environmentIds = parseRequestedEnvironments(request.environmentIds);
@@ -259,21 +258,7 @@ export async function previewLibraryPropagation(
       agentAvailable
     )
   );
-  const stateHash = hashLibraryState(
-    snapshots.map((snapshot): LibraryStateSlice => ({
-      environmentId: snapshot.environmentId,
-      resources: snapshot.resources,
-      // Only the locations this preview looked at: hashing every location a
-      // machine reports would make an unrelated directory appearing elsewhere
-      // invalidate a preview that never mentioned it.
-      statuses: new Map(
-        locations.flatMap((location) => {
-          const status = snapshot.statuses.get(location.id);
-          return status ? [[location.id, status] as const] : [];
-        })
-      ),
-    }))
-  );
+  const stateHash = hashLibraryState(stateSlicesFor(snapshots, locations));
 
   return {
     previewToken: hashJson({
@@ -330,37 +315,6 @@ export function assertResourcesObserved(
   }
 }
 
-/** Deduplicates while preserving request order, so the response is predictable. */
-function parseRequestedResources(keys: readonly string[]): Map<string, LibraryResourceRef> {
-  const refs = new Map<string, LibraryResourceRef>();
-  for (const key of keys) {
-    const ref = parseResourceKey(key);
-    if (!ref) throw new LibraryRequestError(422, `Invalid library resource key: "${key}".`);
-    refs.set(key, ref);
-  }
-  return refs;
-}
-
-function parseRequestedLocations(ids: readonly LibraryLocationId[]): LocationDefinition[] {
-  const locations = new Map<LibraryLocationId, LocationDefinition>();
-  for (const id of ids) {
-    const location = getLibraryLocation(id);
-    if (!location) throw new LibraryRequestError(422, `Unknown library location: "${id}".`);
-    locations.set(id, location);
-  }
-  return [...locations.values()];
-}
-
-/**
- * Machines in scope, deduplicated, order preserved. Omitting the field means
- * Local alone — the only thing a client written before machines were selectable
- * could have meant.
- */
-function parseRequestedEnvironments(ids: readonly string[] | undefined): string[] {
-  if (!ids || ids.length === 0) return [LOCAL_ENVIRONMENT_ID];
-  return [...new Set(ids)];
-}
-
 function buildPreviewEntry(
   resourceKey: string,
   ref: LibraryResourceRef,
@@ -380,6 +334,7 @@ function buildPreviewEntry(
       (resource?.instances ?? []).map((instance) => ({
         environmentId: snapshot.environmentId,
         instance,
+        comparableHash: resource && comparableHashAt(resource, instance),
       }))
     )
   );
@@ -388,6 +343,7 @@ function buildPreviewEntry(
   const mixedDirectoryHashDomains = usesDirectoryHash && sourceDomains.size > 1;
   const sourceScanIncomplete = perEnvironment.some(
     ({ snapshot, resource }) =>
+      snapshot.blockedReason === 'environment-offline' ||
       hasFailedLocationForKind(snapshot, ref.kind) ||
       (resource !== undefined && findUnverifiedLibraryCopy(resource))
   );
@@ -415,21 +371,23 @@ function buildPreviewEntry(
           // A location stores exactly one kind, so propagating a skill never even
           // offers the subagent directories as destinations.
           .filter((location) => location.kind === ref.kind)
-          .map((location) =>
-            buildDestination(
+          .map((location) => {
+            const current = instanceByLocation.get(location.id);
+            return buildDestination(
               ref,
               snapshot,
               sourceGroups,
               location,
               enabledLocationIds.has(location.id),
               snapshot.statuses.get(location.id),
-              instanceByLocation.get(location.id),
+              current,
+              resource && current && comparableHashAt(resource, current),
               adapters,
               agentAvailable,
               sourceDomains,
               usesDirectoryHash
-            )
-          )
+            );
+          })
       );
     }),
   };
@@ -481,38 +439,50 @@ interface PlacedInstance {
  * copy has no content to propagate, and it must never present itself as a
  * candidate winner.
  */
-function buildSourceGroups(placed: readonly PlacedInstance[]): PropagationSourceGroup[] {
-  const byHash = new Map<string, { environmentId: string; instance: ValidLibraryInstance }[]>();
-  for (const { environmentId, instance } of placed) {
-    if (!instance.valid) continue;
-    const members = byHash.get(instance.contentHash) ?? [];
-    members.push({ environmentId, instance });
-    byHash.set(instance.contentHash, members);
-  }
+function buildSourceGroups(
+  placed: readonly (PlacedInstance & { readonly comparableHash?: string })[]
+): PropagationSourceGroup[] {
+  // Deterministic winner-source: sorting by machine then location means two
+  // previews of the same disks name the same copy to read the bytes from.
+  const ordered = placed
+    .flatMap(({ environmentId, instance, comparableHash }) =>
+      instance.valid
+        ? [{ environmentId, instance, comparableHash, contentHash: instance.contentHash }]
+        : []
+    )
+    .sort(
+      (left, right) =>
+        compareText(left.environmentId, right.environmentId) ||
+        compareText(left.instance.locationId, right.instance.locationId)
+    );
 
-  return [...byHash]
-    .map(([contentHash, members]) => {
-      // Deterministic winner-source: sorting by machine then location means two
-      // previews of the same disks name the same copy to read the bytes from.
-      const ordered = [...members].sort(
-        (left, right) =>
-          compareText(left.environmentId, right.environmentId) ||
-          compareText(left.instance.locationId, right.instance.locationId)
-      );
-      const source = ordered[0];
+  return groupByVersion(ordered)
+    .map(({ version, contentHash, members }) => {
+      const [source] = members;
       return {
         contentHash,
-        locationIds: [...new Set(ordered.map((member) => member.instance.locationId))].sort(
-          compareText
-        ),
-        environmentIds: [...new Set(ordered.map((member) => member.environmentId))].sort(
-          compareText
-        ),
-        instanceCount: ordered.length,
-        formats: [...new Set(ordered.map((member) => member.instance.format))].sort(compareText),
-        newestModifiedAtMs: Math.max(...ordered.map((member) => member.instance.modifiedAtMs)),
-        // Every member holds the same bytes, so any member's size describes them all.
-        sizeBytes: ordered[0].instance.sizeBytes,
+        ...(version !== contentHash && { comparableHash: version }),
+        placements: members
+          .map((member) => ({
+            environmentId: member.environmentId,
+            locationId: member.instance.locationId,
+          }))
+          .sort(
+            (left, right) =>
+              compareText(left.environmentId, right.environmentId) ||
+              compareText(left.locationId, right.locationId)
+          ),
+        instanceCount: members.length,
+        // Only the formats of the file that is read, which is what gets converted.
+        formats: [
+          ...new Set(
+            members
+              .filter((member) => member.contentHash === contentHash)
+              .map((member) => member.instance.format)
+          ),
+        ].sort(compareText),
+        newestModifiedAtMs: Math.max(...members.map((member) => member.instance.modifiedAtMs)),
+        sizeBytes: source.instance.sizeBytes,
         contentLocationId: source.instance.locationId,
         contentPath: source.instance.path,
         contentEnvironmentId: source.environmentId,
@@ -532,12 +502,14 @@ function buildDestination(
   locationEnabled: boolean,
   status: LibraryLocationStatus | undefined,
   current: LibraryInstance | undefined,
+  currentComparableHash: string | undefined,
   adapters: AdapterCatalog,
   agentAvailable: boolean,
   sourceDomains: ReadonlySet<number>,
   usesDirectoryHash: boolean
 ): PropagationDestination {
   const currentContentHash = current?.valid ? current.contentHash : undefined;
+  const currentVersion = current && (currentComparableHash ?? currentContentHash);
   const base = {
     environmentId: snapshot.environmentId,
     locationId: location.id,
@@ -565,10 +537,20 @@ function buildDestination(
     );
   if (blockedReason) return { ...base, blockedReason, outcomes: [] };
 
+  const alsoChanges = copiesReachedBy('changes', snapshot, location.id, ref.slug, current);
   return {
     ...base,
+    ...(alsoChanges.length > 0 && { alsoChanges }),
     outcomes: sourceGroups.map((group) =>
-      classifyOutcome(ref.kind, group, location, currentContentHash, adapters, agentAvailable)
+      classifyOutcome(
+        ref.kind,
+        group,
+        location,
+        currentContentHash,
+        currentVersion,
+        adapters,
+        agentAvailable
+      )
     ),
   };
 }
@@ -606,6 +588,7 @@ function destinationBlockedReason(
   if (snapshot.failedLocationIds?.has(location.id)) return 'location-scan-failed';
   if (!status.writable) return 'location-unwritable';
   if (current && !current.valid) return 'invalid-destination';
+  if (current && !snapshot.sharing) return 'runtime-outdated';
   if (sourceGroups.length === 0) return 'no-source-content';
   if (
     usesDirectoryHash &&
@@ -622,12 +605,13 @@ function classifyOutcome(
   group: PropagationSourceGroup,
   destination: LocationDefinition,
   currentContentHash: string | undefined,
+  currentVersion: string | undefined,
   adapters: AdapterCatalog,
   agentAvailable: boolean
 ): PropagationOutcome {
   const toFormat = destination.format;
-  // Destination already holds the group's winning bytes — skip format work.
-  if (currentContentHash === group.contentHash) {
+  // Destination already holds the group's text — skip format work.
+  if (currentVersion === (group.comparableHash ?? group.contentHash)) {
     return {
       winnerContentHash: group.contentHash,
       operation: 'noop',

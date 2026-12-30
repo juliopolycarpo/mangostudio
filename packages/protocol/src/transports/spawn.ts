@@ -20,7 +20,7 @@ import { resolveFrameLimit } from '../codec/ndjson';
 import type { Port, PortClosure } from '../port';
 import type { Frame } from '../schemas/frames';
 import { type ByteSink, createNdjsonPort, type NdjsonPortHandle } from './ndjson-port';
-import { asError, createStreamPort, type StreamPortHandle, toBytes } from './node-stream';
+import { asError, createStreamPort, toBytes } from './node-stream';
 import { lastNonEmptyLine } from './text';
 
 /** How the child ended: an exit code, or the signal that killed it. */
@@ -109,10 +109,8 @@ export interface SpawnedPeer {
    * Unlike `terminate()`, this is unbounded on purpose: it is the one promise
    * that always tells the truth about whether the child actually exited.
    *
-   * `spawnPort` resolves it behind the stdout frames it had already received
-   * when the exit landed, so closing the port in response does not drop them.
-   * Bytes still in the pipe at that moment are not waited for; the port's
-   * closure is what says the stream ended.
+   * Bytes still in the stdout pipe when the exit lands are not waited for; the
+   * port's closure is what says the stream ended.
    */
   readonly exited: Promise<ExitStatus>;
   /**
@@ -267,33 +265,46 @@ export function spawnPort(options: SpawnOptions, spawnChild: SpawnChild = spawn)
 
   const child = start(spawnChild, command, options.argv.slice(1), options, tail, exit, launch);
   const limit = { maxFrameBytes };
-  const handle: StreamPortHandle =
+  const handle =
     child?.stdin && child.stdout
-      ? // Every answer is written from a read callback otherwise; see `deferReads`.
-        createStreamPort(child.stdout, child.stdin, { ...limit, deferReads: true })
-      : {
-          ...createNdjsonPort({ sink: unspawnedSink(), ...limit }),
-          drained: () => Promise.resolve(),
-        };
+      ? createStreamPort(child.stdout, child.stdin, limit)
+      : createNdjsonPort({ sink: unspawnedSink(), ...limit });
   wire(child, handle, options, tail, exit, launch);
 
   let termination: Promise<ExitStatus | undefined> | undefined;
   let terminateGraceMs = graces.terminateMs;
+  let portEnded = false;
   const terminate = async (): Promise<ExitStatus | undefined> => {
     // The escalation runs once, but its answer is not cached: a child that
     // outlived the graces and exited afterwards has an exit status now, and
     // a caller who asks again deserves it rather than the `undefined` the
     // first call was right about at the time.
-    termination ??= escalate(child, handle, exit.promise, {
-      ...graces,
-      terminateMs: terminateGraceMs,
-    });
+    if (termination === undefined) {
+      // A `close` frame first, so a conforming child knows why it is leaving;
+      // the port ends stdin behind it, which is step 1 of the sequence. A port
+      // that already ended may hold frames its owner has yet to read, and
+      // closing it would drop them.
+      if (!portEnded) handle.port.close(CLOSE_CODES.RELEASED, 'launcher terminating');
+      termination = escalate(child, exit.promise, {
+        ...graces,
+        terminateMs: terminateGraceMs,
+      });
+    }
     return (await termination) ?? (await settledStatus(exit.promise));
   };
   // The launcher owns the child's lifetime whichever side ended the port: a
   // refused line or a stdout the child closed ends the session, and a child
   // that then ignores the end of its stdin must still be escalated.
-  handle.port.onClosed(() => void terminate());
+  handle.observeClosure(() => {
+    portEnded = true;
+    void terminate();
+  });
+  // A `close` frame ends the session, which then lets go of the port, so a child
+  // that hangs after it would never be escalated. Treat it as the end of the
+  // child's stdout, once the owner has seen the frame.
+  handle.observeFrames((frame) => {
+    if (frame.type === 'close') queueMicrotask(() => handle.eof());
+  });
 
   return {
     port: launcherPort(handle, terminate),
@@ -365,7 +376,7 @@ function start(
 /** Connects the child's three pipes to the port, the tail and the exit promise. */
 function wire(
   child: ChildProcess | undefined,
-  handle: StreamPortHandle,
+  handle: NdjsonPortHandle,
   options: SpawnOptions,
   tail: BoundedTail,
   exit: DeferredExit,
@@ -382,15 +393,7 @@ function wire(
   // Node documents that `exit` may precede the stdio close, but Bun and Node
   // both delivered the child's whole stderr first in every probe up to 1 MiB,
   // so the tail a caller reads at `exited` was complete each time.
-  //
-  // `exited` is settled behind the stdout reads already queued (`drained`), so
-  // a caller that closes the port when it resolves does not discard frames the
-  // child wrote first. Bytes the pipe has not yet handed over are not waited
-  // for: that would be waiting on `close` again.
-  child.on(
-    'exit',
-    (code, signal) => void handle.drained().then(() => exit.settle({ code, signal }))
-  );
+  child.on('exit', (code, signal) => exit.settle({ code, signal }));
   child.on('error', (cause) => {
     const error = withErrorCode(asError(cause));
     // `pid` is undefined exactly when no process was created, which is what
@@ -398,9 +401,8 @@ function wire(
     // a signal that could not be delivered — on a child that did start.
     if (child.pid === undefined) launch.refused(error);
     tail.appendText(`\n${error.message}\n`);
-    // Behind any stdout frames still waiting for their turn; see `deferReads`.
     handle.failed(error);
-    void handle.drained().then(() => exit.settle({ code: null, signal: null }));
+    exit.settle({ code: null, signal: null });
   });
   if (child.stderr) {
     child.stderr.on('data', (chunk: unknown) => {
@@ -442,13 +444,9 @@ function launcherPort(
  */
 async function escalate(
   child: ChildProcess | undefined,
-  handle: NdjsonPortHandle,
   exited: Promise<ExitStatus>,
   graces: Graces
 ): Promise<ExitStatus | undefined> {
-  // A `close` frame first, so a conforming child knows why it is leaving; the
-  // port ends stdin behind it, which is step 1 of the sequence.
-  handle.port.close(CLOSE_CODES.RELEASED, 'launcher terminating');
   if (child?.stdin?.writable) child.stdin.end();
   // The spawn-error path already settles `exited` synchronously-ish, so a
   // child that never started never reaches the bounded wait below.

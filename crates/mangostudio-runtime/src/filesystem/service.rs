@@ -13,6 +13,7 @@ use mango_protocol::{
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use super::access::Access;
 use super::capability;
 use super::freshness::{
     ALL_LINES_VALID, ContentDigest, Ledger, ObservedLineRange, PathLocks, ReadObservation,
@@ -27,7 +28,6 @@ use crate::blocking::run_blocking;
 use crate::consent::source::ConsentSource;
 use crate::json_size::serialized_len;
 use crate::ports::audit::lock;
-use crate::ports::authorization::consent_denial;
 use crate::registry::Registry;
 use crate::result_value::object;
 use crate::tool_argument::tool_argument;
@@ -67,37 +67,50 @@ pub(super) struct Service {
     pub(super) write_io: Arc<dyn WriteIo>,
 }
 
+/// Words a refused [`io::delete_holding`] as the stale read it is: the file has
+/// other content by now, or is gone.
+pub(super) fn stale_deletion(path: &Path, error: RemoteError) -> RemoteError {
+    if io::is_not_found(&error) || io::is_destination_conflict(&error) {
+        return super::freshness::stale_file_error(path);
+    }
+    error
+}
+
 pub(super) trait MoveIo: Send + Sync {
-    /// Moves without replacing and returns the destination's verified hash.
-    fn move_no_overwrite(
+    /// Moves without replacing, unless `from` has other content than `sha256`.
+    fn move_current(
         &self,
         policy: &CompiledPolicy,
         from: &Path,
         to: &Path,
-    ) -> Result<String, RemoteError>;
+        sha256: &str,
+    ) -> Result<(), RemoteError>;
 }
 
 pub(super) struct NativeMoveIo;
 
 impl MoveIo for NativeMoveIo {
-    fn move_no_overwrite(
+    fn move_current(
         &self,
         policy: &CompiledPolicy,
         from: &Path,
         to: &Path,
-    ) -> Result<String, RemoteError> {
-        io::move_no_overwrite(policy, from, to)
+        sha256: &str,
+    ) -> Result<(), RemoteError> {
+        io::move_current(policy, from, to, sha256)
     }
 }
 
 pub(super) trait WriteIo: Send + Sync {
-    fn write_atomic(
+    fn restore(
         &self,
         policy: &CompiledPolicy,
         path: &Path,
-        bytes: &[u8],
+        content: io::Payload<'_>,
+        access: Option<Access>,
+        current: io::CurrentContent<'_>,
     ) -> Result<f64, RemoteError> {
-        io::write_atomic(policy, path, bytes, false)
+        io::restore(policy, path, content, access, current)
     }
 
     fn write_atomic_if_unchanged(
@@ -161,9 +174,22 @@ impl ResponseBudget {
         preflight_response(result, &self.id, self.limit_bytes, "read")
     }
 
+    pub(super) fn preflight_patch(&self, result: Value) -> Result<Value, RemoteError> {
+        preflight_response(result, &self.id, self.limit_bytes, "patch")
+    }
+
     pub(super) fn preflight_snapshot(&self, result: Value) -> Result<Value, RemoteError> {
         preflight_response(result, &self.id, self.limit_bytes, "snapshot")
     }
+}
+
+/// What [`Service::rewrite_file`] writes and reports for one edit.
+struct FileRewrite {
+    updated: Vec<u8>,
+    /// The method's result fields; `sha256` is added from `updated`.
+    result: Value,
+    /// The last line number the chat observed that still names the same line.
+    lines_valid_through: u64,
 }
 
 impl Service {
@@ -172,7 +198,6 @@ impl Service {
         method: &str,
         capture_snapshot: bool,
     ) -> Result<(), RemoteError> {
-        let allow = self.consent.refresh();
         let capabilities = mangostudio_runtime_contract::catalog::capabilities_of(method)
             .expect("filesystem handler belongs to the catalog");
         let mut required: Vec<&str> = capabilities.iter().map(String::as_str).collect();
@@ -183,19 +208,7 @@ impl Service {
                 }
             }
         }
-        let missing: Vec<String> = required
-            .into_iter()
-            .filter(|capability| !allow.is_granted(capability))
-            .map(str::to_owned)
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        Err(consent_denial(
-            method,
-            &missing,
-            self.consent.slot().as_str(),
-        ))
+        self.consent.require(method, required)
     }
 
     /// Re-authorizes and binds a mutation's paths to one policy compilation.
@@ -204,7 +217,7 @@ impl Service {
     ///
     /// ```ignore
     /// let policy = service.compile_mutation_policy("fs.apply-patch", mutation, paths, cancel)?;
-    /// io::write_atomic(&policy, path, bytes, false)?;
+    /// io::create_new(&policy, path, bytes)?;
     /// ```
     pub(super) fn compile_mutation_policy(
         &self,
@@ -419,9 +432,8 @@ impl Service {
                 &params.mutation,
                 &params.resolved_path,
                 if exists { "edit" } else { "create" },
-                observed.as_ref().map(|observed| observed.bytes.as_slice()),
+                observed.as_ref().map(Before::of),
                 expected_hash,
-                None,
             );
             let result = response.preflight_mutation(result)?;
             let policy = self.compile_mutation_policy(
@@ -433,9 +445,7 @@ impl Service {
             let mtime = if exclusive || !exists {
                 io::create_new(&policy, &params.resolved_path, params.content.as_bytes()).map_err(
                     |error| {
-                        if error.details.as_ref().is_some_and(|details| {
-                            details.get("alreadyExists").and_then(Value::as_bool) == Some(true)
-                        }) {
+                        if io::detail_flag(&error, "alreadyExists") == Some(true) {
                             return occupied_path(&policy, &params, exclusive);
                         }
                         if exclusive {
@@ -486,22 +496,6 @@ impl Service {
         Ok(observed)
     }
 
-    fn assert_current(
-        &self,
-        policy: &CompiledPolicy,
-        chat: &str,
-        path: &Path,
-        cancel: &CancellationToken,
-    ) -> Result<(), RemoteError> {
-        lock(&self.state.ledger).complete_entry(chat, path)?;
-        if let Ok((size, mtime)) = io::current_metadata(policy, path)
-            && lock(&self.state.ledger).matches_metadata(chat, path, size, mtime)?
-        {
-            return Ok(());
-        }
-        self.read_fresh(policy, chat, path, cancel).map(|_| ())
-    }
-
     async fn edit(
         self: Arc<Self>,
         params: EditParams,
@@ -516,67 +510,44 @@ impl Service {
         if params.old_string == params.new_string {
             return Err(tool_argument("oldString and newString must be different."));
         }
-        let paths = vec![params.resolved_path.clone()];
-        let locks = self.state.locks.clone();
-        run_locked(locks, paths, cancel.clone(), move || {
-            let policy = self.compile_mutation_policy(
-                "fs.edit-file",
-                &params.mutation,
-                &[&params.resolved_path],
-                &cancel,
-            )?;
-            let observed = self
-                .read_fresh(&policy, &params.mutation.chat_id, &params.resolved_path, &cancel)
-                .map_err(|error| io::explain_unread(&policy, &params.resolved_path, "edit", error))?;
-            if params.mutation.capture_snapshot {
-                snapshot_limit(
-                    &params.resolved_path,
-                    observed.bytes.len() as u64,
-                    snapshot_limit_bytes(params.mutation.snapshot_max_bytes),
-                )?;
-            }
+        let (mutation, path) = (params.mutation.clone(), params.resolved_path.clone());
+        self.rewrite_file("fs.edit-file", mutation, path, response, cancel, move |observed| {
             let replace_all = params.replace_all.unwrap_or(false);
-            let count = edit_match_count(&observed.bytes, params.old_string.as_bytes(), replace_all);
+            // Converted before matching, not after a miss: a one-line oldString
+            // matches as it is while a longer newString still needs the endings.
+            let (old_string, new_string) = if text::follows_crlf(observed, [params.old_string.as_str(), params.new_string.as_str()]) {
+                (params.old_string.replace('\n', "\r\n"), params.new_string.replace('\n', "\r\n"))
+            } else {
+                (params.old_string, params.new_string)
+            };
+            let count = edit_match_count(observed, old_string.as_bytes(), replace_all);
             if count == 0 { return Err(tool_argument(format!("The text to replace was not found in \"{}\". Re-read the file — it may have changed, or adjust oldString to match exactly (including whitespace).", params.input_path))); }
             if count > 1 && !replace_all { return Err(ambiguous_edit_error(count)); }
             let replacement_count = if replace_all { count } else { 1 };
-            let projected_bytes = if params.new_string.len() >= params.old_string.len() {
-                params.new_string.len().checked_sub(params.old_string.len())
+            let projected_bytes = if new_string.len() >= old_string.len() {
+                new_string.len().checked_sub(old_string.len())
                     .and_then(|growth| growth.checked_mul(replacement_count))
-                    .and_then(|growth| observed.bytes.len().checked_add(growth))
+                    .and_then(|growth| observed.len().checked_add(growth))
             } else {
-                params.old_string.len().checked_sub(params.new_string.len())
+                old_string.len().checked_sub(new_string.len())
                     .and_then(|shrinkage| shrinkage.checked_mul(replacement_count))
-                    .and_then(|shrinkage| observed.bytes.len().checked_sub(shrinkage))
+                    .and_then(|shrinkage| observed.len().checked_sub(shrinkage))
             };
             let Some(projected_bytes) = projected_bytes.filter(|size| *size <= READ_MAX_BYTES) else {
                 let received = projected_bytes.map_or_else(|| "an overflowing byte length".to_owned(), |size| format!("{size} bytes"));
                 return Err(tool_argument(format!("Cannot edit \"{}\": the replacement would produce {received}; expected at most {READ_MAX_BYTES} bytes so the result remains readable by fs.read-file.", params.input_path)));
             };
-            let (updated, replaced, first) = text::replace_matches(&observed.bytes, params.old_string.as_bytes(), params.new_string.as_bytes(), replace_all);
+            let (updated, replaced, first) = text::replace_matches(observed, old_string.as_bytes(), new_string.as_bytes(), replace_all);
             debug_assert_eq!(updated.len(), projected_bytes);
             debug_assert_eq!(replaced, replacement_count);
             if text::looks_binary(&updated) { return Err(tool_argument(format!("Refusing to edit \"{}\": newString contains a NUL byte, which would make the file unreadable by read_file and leave it unrecoverable by the file tools.",params.input_path))); }
-            let written = ContentDigest::of(&updated);
-            let expected_hash = &written.sha256;
-            let result = mutation_result(json!({"path":params.input_path,"replacements":replaced,"firstChangedLine":first,"sha256":expected_hash}), &params.mutation, &params.resolved_path,"edit",Some(&observed.bytes),expected_hash,None);
-            let result = response.preflight_mutation(result)?;
-            let policy = self.compile_mutation_policy(
-                "fs.edit-file",
-                &params.mutation,
-                &[&params.resolved_path],
-                &cancel,
-            )?;
-            let mtime = self.write_io.write_atomic_if_unchanged(
-                &policy,
-                &params.resolved_path,
-                &observed.bytes,
-                &updated,
-            )?;
-            let changed_lines = params.old_string.bytes().filter(|byte| *byte == b'\n').count() != params.new_string.bytes().filter(|byte| *byte == b'\n').count();
-            let through = if changed_lines { (first - 1) as u64 } else { ALL_LINES_VALID };
-            lock(&self.state.ledger).record_edit_digest(&params.mutation.chat_id, &params.resolved_path, &written, mtime, through);
-            Ok(result)
+            let line_breaks = |text: &str| text.bytes().filter(|byte| *byte == b'\n').count();
+            let changed_lines = line_breaks(&old_string) != line_breaks(&new_string);
+            Ok(FileRewrite {
+                updated,
+                result: json!({"path":params.input_path,"replacements":replaced,"firstChangedLine":first}),
+                lines_valid_through: if changed_lines { (first - 1) as u64 } else { ALL_LINES_VALID },
+            })
         }).await
     }
 
@@ -586,51 +557,88 @@ impl Service {
         response: ResponseBudget,
         cancel: CancellationToken,
     ) -> Result<Value, RemoteError> {
-        let paths = vec![params.resolved_path.clone()];
+        let (mutation, path) = (params.mutation.clone(), params.resolved_path.clone());
+        let state = Arc::clone(&self.state);
+        self.rewrite_file("fs.replace-range", mutation, path, response, cancel, move |observed| {
+            // Before the range check: a range the chat never saw is refused as
+            // unobserved, not as invalid.
+            lock(&state.ledger).assert_line_numbers(&params.mutation.chat_id, &params.resolved_path, params.start_line as u64, params.end_line as u64)?;
+            let total = text::total_lines(observed);
+            let (start, end) = validated_range(&params, total)?;
+            let updated = text::replace_range(observed,start,end,&params.content);
+            if text::looks_binary(&updated) { return Err(tool_argument(format!("Refusing to edit \"{}\": content contains a NUL byte, which would make the file unreadable by read_file and leave it unrecoverable by the file tools.",params.input_path))); }
+            let replaced = end-start+1;
+            Ok(FileRewrite {
+                result: json!({"path":params.input_path,"replacedLines":replaced,"newTotalLines":text::total_lines(&updated)}),
+                updated,
+                lines_valid_through: if text::total_lines(params.content.as_bytes()) == replaced {ALL_LINES_VALID} else {(start-1) as u64},
+            })
+        }).await
+    }
+
+    /// Replaces the content of one file the chat has read, under its path lock.
+    ///
+    /// `transform` receives the observed bytes and returns the new ones, or
+    /// refuses. The policy is compiled again right before the write, and the
+    /// write is refused if the file no longer holds the observed bytes.
+    async fn rewrite_file(
+        self: Arc<Self>,
+        method: &'static str,
+        mutation: Mutation,
+        resolved_path: PathBuf,
+        response: ResponseBudget,
+        cancel: CancellationToken,
+        transform: impl FnOnce(&[u8]) -> Result<FileRewrite, RemoteError> + Send + 'static,
+    ) -> Result<Value, RemoteError> {
+        let paths = vec![resolved_path.clone()];
         let locks = self.state.locks.clone();
         run_locked(locks, paths, cancel.clone(), move || {
-            let policy = self.compile_mutation_policy(
-                "fs.replace-range",
-                &params.mutation,
-                &[&params.resolved_path],
-                &cancel,
-            )?;
+            let policy =
+                self.compile_mutation_policy(method, &mutation, &[&resolved_path], &cancel)?;
             let observed = self
-                .read_fresh(&policy, &params.mutation.chat_id, &params.resolved_path, &cancel)
-                .map_err(|error| io::explain_unread(&policy, &params.resolved_path, "edit", error))?;
-            if params.mutation.capture_snapshot {
+                .read_fresh(&policy, &mutation.chat_id, &resolved_path, &cancel)
+                .map_err(|error| io::explain_unread(&policy, &resolved_path, "edit", error))?;
+            if mutation.capture_snapshot {
                 snapshot_limit(
-                    &params.resolved_path,
+                    &resolved_path,
                     observed.bytes.len() as u64,
-                    snapshot_limit_bytes(params.mutation.snapshot_max_bytes),
+                    snapshot_limit_bytes(mutation.snapshot_max_bytes),
                 )?;
             }
-            lock(&self.state.ledger).assert_line_numbers(&params.mutation.chat_id, &params.resolved_path, params.end_line as u64)?;
-            let total = text::total_lines(&observed.bytes);
-            let (start, end) = validated_range(&params, total)?;
-            let updated = text::replace_range(&observed.bytes,start,end,params.content.as_bytes());
-            if text::looks_binary(&updated) { return Err(tool_argument(format!("Refusing to edit \"{}\": content contains a NUL byte, which would make the file unreadable by read_file and leave it unrecoverable by the file tools.",params.input_path))); }
+            let FileRewrite {
+                updated,
+                mut result,
+                lines_valid_through,
+            } = transform(&observed.bytes)?;
             let written = ContentDigest::of(&updated);
-            let expected_hash = &written.sha256;
-            let replaced = end-start+1;
-            let result = mutation_result(json!({"path":params.input_path,"replacedLines":replaced,"newTotalLines":text::total_lines(&updated),"sha256":expected_hash}),&params.mutation,&params.resolved_path,"edit",Some(&observed.bytes),expected_hash,None);
+            result["sha256"] = json!(written.sha256);
+            let result = mutation_result(
+                result,
+                &mutation,
+                &resolved_path,
+                "edit",
+                Some(Before::of(&observed)),
+                &written.sha256,
+            );
             let result = response.preflight_mutation(result)?;
-            let policy = self.compile_mutation_policy(
-                "fs.replace-range",
-                &params.mutation,
-                &[&params.resolved_path],
-                &cancel,
-            )?;
+            let policy =
+                self.compile_mutation_policy(method, &mutation, &[&resolved_path], &cancel)?;
             let mtime = self.write_io.write_atomic_if_unchanged(
                 &policy,
-                &params.resolved_path,
+                &resolved_path,
                 &observed.bytes,
                 &updated,
             )?;
-            let through = if text::total_lines(params.content.as_bytes()) == replaced {ALL_LINES_VALID} else {(start-1) as u64};
-            lock(&self.state.ledger).record_edit_digest(&params.mutation.chat_id, &params.resolved_path, &written, mtime, through);
+            lock(&self.state.ledger).record_edit_digest(
+                &mutation.chat_id,
+                &resolved_path,
+                &written,
+                mtime,
+                lines_valid_through,
+            );
             Ok(result)
-        }).await
+        })
+        .await
     }
 
     async fn delete(
@@ -649,30 +657,18 @@ impl Service {
                 &cancel,
             )?;
             io::assert_regular(&policy, &params.resolved_path, "delete")?;
-            let before = if params.mutation.capture_snapshot {
-                Some(
-                    self.read_fresh(
-                        &policy,
-                        &params.mutation.chat_id,
-                        &params.resolved_path,
-                        &cancel,
-                    )
-                    .map_err(|error| {
-                        io::explain_unread(&policy, &params.resolved_path, "delete", error)
-                    })?,
-                )
-            } else {
-                self.assert_current(
-                    &policy,
-                    &params.mutation.chat_id,
-                    &params.resolved_path,
-                    &cancel,
-                )
-                .map_err(|error| {
-                    io::explain_unread(&policy, &params.resolved_path, "delete", error)
-                })?;
-                None
-            };
+            let explain =
+                |error| io::explain_unread(&policy, &params.resolved_path, "delete", error);
+            let chat_id = &params.mutation.chat_id;
+            let read = lock(&self.state.ledger)
+                .complete_entry(chat_id, &params.resolved_path)
+                .map_err(explain)?;
+            let before = params
+                .mutation
+                .capture_snapshot
+                .then(|| self.read_fresh(&policy, chat_id, &params.resolved_path, &cancel))
+                .transpose()
+                .map_err(explain)?;
             if let Some(observed) = &before {
                 snapshot_limit(
                     &params.resolved_path,
@@ -685,9 +681,8 @@ impl Service {
                 &params.mutation,
                 &params.resolved_path,
                 "delete",
-                before.as_ref().map(|observed| observed.bytes.as_slice()),
+                before.as_ref().map(Before::of),
                 "absent",
-                None,
             );
             let result = response.preflight_mutation(result)?;
             let policy = self.compile_mutation_policy(
@@ -696,14 +691,8 @@ impl Service {
                 &[&params.resolved_path],
                 &cancel,
             )?;
-            io::delete_file(&policy, &params.resolved_path).map_err(|error| {
-                if error.details.as_ref().is_some_and(|details| {
-                    details.get("notFound").and_then(Value::as_bool) == Some(true)
-                }) {
-                    return super::freshness::stale_file_error(&params.resolved_path);
-                }
-                error
-            })?;
+            io::delete_holding(&policy, &params.resolved_path, &read.sha256)
+                .map_err(|error| stale_deletion(&params.resolved_path, error))?;
             lock(&self.state.ledger).forget(&params.mutation.chat_id, &params.resolved_path);
             Ok(result)
         })
@@ -761,45 +750,30 @@ impl Service {
                 &expected_hash,
                 Some(&params.resolved_to),
             );
-            response.preflight_mutation(result)?;
+            let result = response.preflight_mutation(result)?;
             let policy = self.compile_mutation_policy(
                 "fs.move-file",
                 &params.mutation,
                 &[&params.resolved_from, &params.resolved_to],
                 &cancel,
             )?;
-            let committed_hash = self.move_io.move_no_overwrite(
+            // An undo writes the captured content back, so a file saved since the
+            // capture must not be moved: the undo would replace the save.
+            self.move_io.move_current(
                 &policy,
                 &params.resolved_from,
                 &params.resolved_to,
+                &expected_hash,
             )?;
-            let mut ledger = lock(&self.state.ledger);
-            if committed_hash == expected_hash {
-                ledger.rekey(
-                    &params.mutation.chat_id,
-                    &params.resolved_from,
-                    &params.resolved_to,
-                );
-            } else {
-                ledger.forget(&params.mutation.chat_id, &params.resolved_from);
-                ledger.forget(&params.mutation.chat_id, &params.resolved_to);
-            }
-            drop(ledger);
-            let committed = mutation_result_with(
-                json!({"from":params.input_from,"to":params.input_to,"moved":true}),
-                &params.mutation,
+            lock(&self.state.ledger).rekey(
+                &params.mutation.chat_id,
                 &params.resolved_from,
-                "move",
-                before
-                    .as_ref()
-                    .map_or_else(|| before_json(None), CapturedFile::json),
-                &committed_hash,
-                Some(&params.resolved_to),
+                &params.resolved_to,
             );
             if let Some(captured) = before {
                 captured.keep_staged();
             }
-            Ok(committed)
+            Ok(result)
         })
         .await
     }
@@ -942,12 +916,7 @@ fn ambiguous_edit_error(count: usize) -> RemoteError {
 /// Words a create blocked by a non-directory parent as the TypeScript
 /// runtime's `fs.create-file` did; any other error passes through.
 fn blocked_create_parent(params: &WriteParams, error: RemoteError) -> RemoteError {
-    let Some(blocker) = error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("notDirectoryParent"))
-        .and_then(Value::as_str)
-    else {
+    let Some(blocker) = io::detail_str(&error, "notDirectoryParent") else {
         return error;
     };
     path_error(format!(
@@ -1082,7 +1051,7 @@ fn positive_integer(value: f64, name: &str) -> Result<usize, RemoteError> {
 /// ```ignore
 /// let result = preflight_response(result, "request-id", limit_bytes, "read")?;
 /// ```
-pub(super) fn preflight_response(
+fn preflight_response(
     result: Value,
     response_id: &str,
     response_limit_bytes: usize,
@@ -1120,22 +1089,13 @@ pub(super) fn mutation_result(
     params: &Mutation,
     path: &Path,
     op: &str,
-    before: Option<&[u8]>,
+    before: Option<Before<'_>>,
     hash: &str,
-    moved_to: Option<&Path>,
 ) -> Value {
     if !params.capture_snapshot {
         return object([("result", result), ("mutations", Value::Array(Vec::new()))]);
     }
-    mutation_result_with(
-        result,
-        params,
-        path,
-        op,
-        before_json(before),
-        hash,
-        moved_to,
-    )
+    mutation_result_with(result, params, path, op, before_json(before), hash, None)
 }
 
 /// [`mutation_result`] for a caller that already holds the record's `before`
@@ -1164,12 +1124,12 @@ pub(super) fn mutation_result_with(
 /// # Example
 ///
 /// ```ignore
-/// let record = snapshot_record(path, "delete", Some(&before), "absent", None);
+/// let record = snapshot_record(path, "delete", Some(Before::of(&observed)), "absent", None);
 /// ```
 pub(super) fn snapshot_record(
     path: &Path,
     op: &str,
-    before: Option<&[u8]>,
+    before: Option<Before<'_>>,
     after_hash: &str,
     moved_to: Option<&Path>,
 ) -> Value {
@@ -1195,25 +1155,48 @@ fn snapshot_record_with(
     object(fields)
 }
 
-/// Describes a checkpoint's prior state: absent, or its full bytes and hash.
+/// What a file held before a mutation, as a checkpoint records it.
+#[derive(Clone, Copy)]
+pub(super) struct Before<'a> {
+    pub(super) bytes: &'a [u8],
+    pub(super) access: &'a Access,
+}
+
+impl<'a> Before<'a> {
+    pub(super) fn of(observed: &'a io::Observed) -> Self {
+        Self {
+            bytes: &observed.bytes,
+            access: &observed.access,
+        }
+    }
+}
+
+/// Describes a checkpoint's prior state: absent, or its full bytes, hash, mode and owner.
 ///
 /// # Example
 ///
 /// ```ignore
 /// assert_eq!(before_json(None), json!({"exists": false}));
 /// ```
-pub(super) fn before_json(before: Option<&[u8]>) -> Value {
+pub(super) fn before_json(before: Option<Before<'_>>) -> Value {
     before.map_or_else(
         || json!({"exists":false}),
-        |bytes| {
-            object([
+        |Before { bytes, access }| {
+            let mut fields = vec![
                 ("exists", Value::Bool(true)),
                 (
                     "contentBase64",
                     Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
                 ),
                 ("hash", Value::String(io::sha256_hex(bytes))),
-            ])
+            ];
+            fields.extend(access.mode().map(|mode| ("mode", Value::from(mode))));
+            fields.extend(
+                access
+                    .ownership()
+                    .map(|owner| ("owner", Value::from(owner))),
+            );
+            object(fields)
         },
     )
 }
@@ -1296,16 +1279,27 @@ pub(crate) fn register(registry: Registry, consent: ConsentSource) -> Registry {
             },
         )
         .implement("fs.apply-patch", move |params, ctx: CallContext| {
-            let response_id = ctx.id().to_string();
-            let response_limit_bytes = ctx.session().send_limit_bytes();
-            super::patch_apply::apply(
-                Arc::clone(&service),
-                params,
-                ctx.cancel().clone(),
-                response_id,
-                response_limit_bytes,
-            )
+            let response = ResponseBudget::from_context(&ctx);
+            super::patch_apply::apply(Arc::clone(&service), params, ctx.cancel().clone(), response)
         })
+}
+
+/// A service over a fresh scratch home, for the tests of every module that
+/// implements a method on [`Service`]. Keep the returned directory alive.
+#[cfg(test)]
+pub(super) fn test_service(
+    name: &str,
+    move_io: Arc<dyn MoveIo>,
+    write_io: Arc<dyn WriteIo>,
+) -> (crate::test_support::ScratchDir, Arc<Service>) {
+    let home = crate::test_support::scratch_dir(name);
+    let service = Arc::new(Service {
+        state: Arc::new(State::default()),
+        consent: ConsentSource::new(crate::runtime_home::RuntimeSlot::Host, home.to_path_buf()),
+        move_io,
+        write_io,
+    });
+    (home, service)
 }
 
 #[cfg(test)]
@@ -1331,14 +1325,7 @@ mod tests {
         move_io: Arc<dyn MoveIo>,
         write_io: Arc<dyn WriteIo>,
     ) -> (ScratchDir, Arc<Service>) {
-        let home = scratch_dir("filesystem-service");
-        let service = Arc::new(Service {
-            state: Arc::new(State::default()),
-            consent: ConsentSource::new(RuntimeSlot::Host, home.to_path_buf()),
-            move_io,
-            write_io,
-        });
-        (home, service)
+        test_service("filesystem-service", move_io, write_io)
     }
 
     struct ReplacingMoveIo {
@@ -1346,14 +1333,15 @@ mod tests {
     }
 
     impl MoveIo for ReplacingMoveIo {
-        fn move_no_overwrite(
+        fn move_current(
             &self,
             policy: &CompiledPolicy,
             from: &Path,
             to: &Path,
-        ) -> Result<String, RemoteError> {
+            sha256: &str,
+        ) -> Result<(), RemoteError> {
             std::fs::write(from, &self.replacement).map_err(io::io_error)?;
-            io::move_no_overwrite(policy, from, to)
+            io::move_current(policy, from, to, sha256)
         }
     }
 
@@ -1393,6 +1381,25 @@ mod tests {
             id: "response".to_owned(),
             limit_bytes: 4096,
         }
+    }
+
+    async fn replace_lines(
+        service: &Arc<Service>,
+        path: &Path,
+        (start, end): (u64, u64),
+        content: &str,
+    ) -> Result<Value, RemoteError> {
+        let params = decode(json!({
+            "chatId":"chat", "captureSnapshot":false, "inputPath":"file", "resolvedPath":path,
+            "startLine":start, "endLine":end, "content":content
+        }));
+        Arc::clone(service)
+            .replace_range(
+                params,
+                ResponseBudget::unbounded(),
+                CancellationToken::new(),
+            )
+            .await
     }
 
     async fn seed_and_read(service: &Arc<Service>, path: &Path, content: &[u8]) {
@@ -1463,15 +1470,27 @@ mod tests {
         assert_eq!(error.code, codes::FRAME_TOO_LARGE);
     }
 
+    #[cfg(unix)]
+    fn recorded_access() -> Access {
+        let owner = "1000:33".to_owned().try_into().unwrap();
+        Access::recorded(Some(0o640), Some(owner)).unwrap()
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn before_json_records_absence_or_prior_bytes() {
+    fn before_json_records_absence_or_prior_bytes_and_access() {
         assert_eq!(before_json(None), json!({"exists":false}));
         assert_eq!(
-            before_json(Some(b"abc")),
+            before_json(Some(Before {
+                bytes: b"abc",
+                access: &recorded_access()
+            })),
             json!({
                 "exists": true,
                 "contentBase64": "YWJj",
-                "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "mode": 0o640,
+                "owner": "1000:33"
             })
         );
     }
@@ -1534,13 +1553,17 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn snapshot_record_pins_every_field_of_an_edit_and_a_move() {
         assert_wire_eq!(
             snapshot_record(
                 Path::new("/a"),
                 "move",
-                Some(b"abc"),
+                Some(Before {
+                    bytes: b"abc",
+                    access: &recorded_access()
+                }),
                 "after",
                 Some(Path::new("/b"))
             ),
@@ -1549,6 +1572,7 @@ mod tests {
                 "before": {
                     "exists": true, "contentBase64": "YWJj",
                     "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                    "mode": 0o640, "owner": "1000:33",
                 },
                 "afterHash": "after", "movedTo": "/b",
             }),
@@ -1567,14 +1591,18 @@ mod tests {
         let files_at = files.as_ptr();
         let result = object([("files", Value::Array(files))]);
 
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let access = Access::of(&file).unwrap();
         let answer = mutation_result(
             result,
             &mutation,
             Path::new("/a"),
             "edit",
-            Some(b"abc"),
+            Some(Before {
+                bytes: b"abc",
+                access: &access,
+            }),
             "after",
-            None,
         );
 
         let carried_at = answer["result"]["files"]
@@ -1678,6 +1706,76 @@ mod tests {
         assert!(!to.exists());
         assert_eq!(deleted["mutations"][0]["afterHash"], "absent");
         assert_eq!(service.state.locks.active_paths(), 0);
+    }
+
+    #[tokio::test]
+    async fn edit_follows_a_crlf_file_unless_the_call_has_a_carriage_return() {
+        let (home, service) = fixture();
+        let path = home.join("file");
+        let source = "a() {\r\n  one;\r\n}\r\n";
+        for (source, old, new, expected) in [
+            // The edited lines match although the call has plain line feeds.
+            (
+                source,
+                "a() {\n  one;",
+                "b() {\n  two;",
+                Some("b() {\r\n  two;\r\n}\r\n"),
+            ),
+            // A one-line match whose replacement has more lines.
+            (
+                source,
+                "one;",
+                "one;\n  two;",
+                Some("a() {\r\n  one;\r\n  two;\r\n}\r\n"),
+            ),
+            // No carriage return is left behind when the match starts at a break.
+            (source, "\n  one;", "", Some("a() {\r\n}\r\n")),
+            // Endings the call spells out, in either text.
+            (
+                source,
+                "{\r\n  one;",
+                "{\n  two;",
+                Some("a() {\n  two;\r\n}\r\n"),
+            ),
+            (source, "{\n  one;", "{\r\n  two;", None),
+            // A file without one style.
+            ("a\r\nb\nc\n", "a\nb", "A\nB", None),
+            ("a\r\nb\nc\n", "b\nc", "B\nC", Some("a\r\nB\nC\n")),
+        ] {
+            std::fs::write(&path, source).unwrap();
+            let cancel = CancellationToken::new();
+            Arc::clone(&service)
+                .read(
+                    read_params(&path),
+                    ResponseBudget::unbounded(),
+                    cancel.clone(),
+                )
+                .await
+                .unwrap();
+            let outcome = Arc::clone(&service)
+                .edit(
+                    decode(json!({"chatId":"chat","inputPath":"file","resolvedPath":path,"oldString":old,"newString":new,"captureSnapshot":false})),
+                    ResponseBudget::unbounded(),
+                    cancel,
+                )
+                .await;
+            let case = format!("source {source:?}, oldString {old:?}, newString {new:?}");
+            match expected {
+                Some(_) => assert!(outcome.is_ok(), "{case}: {outcome:?}"),
+                None => {
+                    let error = outcome.expect_err(&case);
+                    assert!(
+                        error.message.contains("was not found"),
+                        "{case}: expected a not-found refusal, received {error:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                expected.unwrap_or(source),
+                "{case}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -2052,32 +2150,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn move_snapshot_uses_the_committed_destination_hash() {
-        let replacement = b"external\n".to_vec();
-        let (home, service) = fixture_with_move_io(Arc::new(ReplacingMoveIo {
-            replacement: replacement.clone(),
-        }));
-        let source = home.join("source");
-        let destination = home.join("destination");
-        seed_and_read(&service, &source, b"original\n").await;
+    async fn a_file_saved_after_the_capture_is_not_moved() {
+        for capture in [true, false] {
+            let (home, service) = fixture_with_move_io(Arc::new(ReplacingMoveIo {
+                replacement: b"saved\n".to_vec(),
+            }));
+            let source = home.join("source");
+            let destination = home.join("destination");
+            seed_and_read(&service, &source, b"original\n").await;
 
-        let result = Arc::clone(&service)
-            .move_file(
-                decode(json!({
-                    "chatId":"chat", "captureSnapshot":true,
-                    "inputFrom":"source", "inputTo":"destination",
-                    "resolvedFrom":source, "resolvedTo":destination
-                })),
-                ResponseBudget::unbounded(),
-                CancellationToken::new(),
-            )
-            .await
-            .unwrap();
+            let error = Arc::clone(&service)
+                .move_file(
+                    decode(json!({
+                        "chatId":"chat", "captureSnapshot":capture,
+                        "inputFrom":"source", "inputTo":"destination",
+                        "resolvedFrom":source, "resolvedTo":destination
+                    })),
+                    ResponseBudget::unbounded(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect_err("a changed file is not moved");
 
-        let committed_hash = io::sha256_hex(&replacement);
-        assert_eq!(std::fs::read(&destination).unwrap(), replacement);
-        assert_eq!(result["mutations"][0]["afterHash"], committed_hash);
-        assert!(lock(&service.state.ledger).is_empty());
+            assert_eq!(error.details.unwrap()["kind"], "file_changed");
+            assert_eq!(std::fs::read(&source).unwrap(), b"saved\n");
+            assert!(!destination.exists(), "capture: {capture}");
+        }
     }
 
     #[tokio::test]
@@ -2687,13 +2785,10 @@ mod tests {
         );
     }
 
-    /// An unchanged size and mtime is taken as current without re-reading
-    /// the bytes. The file's content is swapped for same-length bytes and its
-    /// mtime put back: a snapshot delete, which must read, refuses it as
-    /// stale, while a snapshot-free delete trusts the metadata and proceeds —
-    /// proof the fast path skipped the read.
+    /// The size and the time of a file say nothing about a save that keeps
+    /// both, as some tools do, so a delete compares the content.
     #[tokio::test]
-    async fn the_size_and_mtime_fast_path_skips_the_content_read() {
+    async fn delete_keeps_a_file_that_changed_since_it_was_read() {
         let (home, service) = fixture();
         let path = home.join("file");
         seed_and_read(&service, &path, b"original").await;
@@ -2705,33 +2800,28 @@ mod tests {
             .unwrap()
             .set_modified(recorded)
             .unwrap();
-        let delete = |capture: bool| {
-            Arc::clone(&service).delete(
-                decode(json!({
-                    "chatId":"chat", "captureSnapshot":capture,
-                    "inputPath":"file", "resolvedPath":path
-                })),
-                ResponseBudget::unbounded(),
-                CancellationToken::new(),
-            )
-        };
-
-        let reading = delete(true).await.map_err(|error| error.details);
-        assert_eq!(
-            reading
-                .as_ref()
-                .err()
-                .and_then(|details| details.as_ref().map(|d| d["kind"].clone())),
-            Some(json!("stale_file")),
-            "expected the reading delete to see the swapped bytes as stale_file | received: {reading:?}"
-        );
-        let fast = delete(false).await;
-        assert!(
-            fast.is_ok() && !path.exists(),
-            "expected the metadata fast path to delete without reading | received: {:?}, exists {}",
-            fast.map_err(|error| error.message),
-            path.exists()
-        );
+        for capture in [true, false] {
+            let result = Arc::clone(&service)
+                .delete(
+                    decode(json!({
+                        "chatId":"chat", "captureSnapshot":capture,
+                        "inputPath":"file", "resolvedPath":path
+                    })),
+                    ResponseBudget::unbounded(),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(
+                error_kind(&result),
+                Some(json!("stale_file")),
+                "expected the changed file refused (snapshot: {capture}) | received: {result:?}"
+            );
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                b"replaced",
+                "snapshot: {capture}"
+            );
+        }
     }
 
     /// Every path-taking method refuses a symlink that leaves the policy's
@@ -3050,6 +3140,41 @@ mod tests {
             "expected replaceAll to count every match it replaces"
         );
         assert_eq!(edit_match_count(b"x\nx\nx\n", b"x", false), 3);
+    }
+
+    /// The tool's refusal says to read the lines again, so doing that has to be enough.
+    #[tokio::test]
+    async fn lines_read_again_after_an_edit_can_be_replaced() {
+        let (home, service) = fixture();
+        let path = home.join("file");
+        seed_and_read(&service, &path, "line\n".repeat(100).as_bytes()).await;
+        replace_lines(&service, &path, (10, 10), "ten\neleven")
+            .await
+            .expect("an edit that adds a line");
+        let refused = replace_lines(&service, &path, (51, 51), "x").await;
+        assert_eq!(
+            refused.unwrap_err().details.unwrap()["kind"],
+            "stale_line_numbers"
+        );
+
+        let window = decode(json!({
+            "chatId":"chat", "inputPath":"file", "resolvedPath":path,
+            "startLine":50, "maxLines":5
+        }));
+        Arc::clone(&service)
+            .read(
+                window,
+                ResponseBudget::unbounded(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        replace_lines(&service, &path, (51, 51), "replaced")
+            .await
+            .expect("the lines that were read again");
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().nth(50), Some("replaced"));
     }
 
     /// The TypeScript runtime rejected every out-of-range pair, including a

@@ -17,6 +17,7 @@ import {
   loadOlderPage,
   type MessagesCache,
   transcriptPageSizes,
+  withMissingRows,
 } from '../../../../src/features/chat/transcript-pages';
 import { FakeTranscriptApi } from '../../../support/mocks/fake-transcript-api';
 
@@ -317,5 +318,19 @@ describe('loadOlderPage', () => {
     expect(`failures reported: ${failures}`).toBe('failures reported: 0');
 
     expect(next).toBe(current);
+  });
+});
+
+describe('withMissingRows', () => {
+  it('adds only the rows no page holds, at the newest end', () => {
+    const next = withMissingRows(cache(page(51, 60), page(1, 50)), [row(3), row(61), row(62)]);
+
+    expect(flattenTranscript(next)).toEqual(rows(1, 62));
+  });
+
+  it('returns the same transcript when nothing is missing', () => {
+    const current = cache(page(1, 2));
+
+    expect(withMissingRows(current, rows(1, 2))).toBe(current);
   });
 });

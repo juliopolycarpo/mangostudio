@@ -29,7 +29,7 @@ screen's one `text-headline`.
 - **Page-level actions sit on the title's line.** Add, Refresh, Import or a caption such
   as "Last updated" go right of the heading in an `h-7` box centred on its 28px line, so a
   44px touch button and a 16px caption share the title's centre. `SettingsPage` does this
-  through `actions`; the Terminal page's title row does it by hand and raises its chips to
+  through `actions`, and lets the box grow when the buttons need a second line on a phone; the Terminal page's title row does it by hand and raises its chips to
   `h-7` to match.
 - **A page offers a destination once.** Studio has no card that says "Gallery" beside the
   recent strip's "View all" and the sidebar's Gallery item.
@@ -91,6 +91,11 @@ card per row, and never a card inside a card.
   only navigates has no row actions.
 - **The current row** is `fill-selected` with `SELECTION_BAR` and its name at 500, as in
   the sidebar and the Terminal page's session list.
+- **Work going on in a row's item** takes the row's leading glyph slot, so nothing in the
+  row moves. A sidebar chat that is answering shows a pulsing `accent` `StatusDot`; one
+  that waits for the person shows `Hand` in `warning`. The shapes differ, the slot has the
+  state as its `title`, and the row's button ends its name with it in `sr-only` text. The
+  current row shows neither: the open chat has its reply and its cards on screen.
 
 ## Menus and row actions
 
@@ -135,6 +140,8 @@ card per row, and never a card inside a card.
   `loading` and its label turns into the progressive form ("Creating…"), Cancel is
   disabled and `closeDisabled` stops Escape and the backdrop. A page form's single submit
   is a full-width `lg` primary button.
+- **Unsaved work.** An editor that keeps text until Save renders `UnsavedChangesGuard`
+  while it has any, so leaving the page asks first.
 - **A submit failure** goes in the dialog's `notice` slot as a `danger` `Callout`, so it
   stays in view above the footer. A field-level problem goes on the field.
 - **Optional fields.** There is no single convention yet. A form with several optional

@@ -71,16 +71,25 @@ type DialogProps = DialogName & {
   /**
    * Wraps the header, body and footer in a `<form>`, so the footer's submit
    * button submits it. The dialog calls `preventDefault` before the handler, so
-   * a submit (Enter in a field included) never navigates the document.
+   * a submit (Enter in a field included) never navigates the document, and keeps
+   * the event to itself, so a form that the dialog is written in is not submitted.
    */
   readonly onSubmit?: FormEventHandler<HTMLFormElement>;
   /** Escape and a click on the backdrop. Not called while `closeDisabled`. */
   readonly onClose: () => void;
   /**
    * Escape and the backdrop do nothing, as the disabled Cancel button does:
-   * a write is in flight, or a progress view has no way back yet.
+   * a write is in flight, or a progress view has no way back yet. A dialog that
+   * writes sets this until the write answers, and disables every control that
+   * closes it: closing hides the result of a write that still happens, and its
+   * late answer then acts on whatever was opened next.
    */
   readonly closeDisabled?: boolean;
+  /**
+   * Names the step that the body shows, in a dialog that walks through several.
+   * Each step then starts at its top, not where the one before was scrolled to.
+   */
+  readonly step?: string | number;
   /** On the backdrop, which is what the overlay tests query. */
   readonly testId?: string;
   /** The body. It scrolls when the dialog outgrows the viewport. */
@@ -127,6 +136,7 @@ export function Dialog({
   onSubmit,
   onClose,
   closeDisabled = false,
+  step,
   testId,
   children,
 }: DialogProps) {
@@ -191,6 +201,7 @@ export function Dialog({
           <div className="flex min-h-0 flex-1 flex-col">{children}</div>
         ) : (
           <div
+            key={step}
             className={cn(
               'app-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-6',
               hasTitle || toolbar ? 'pt-4' : 'pt-6',
@@ -252,6 +263,8 @@ export function Dialog({
           <form
             onSubmit={(event) => {
               event.preventDefault();
+              // React bubbles through a portal to where the dialog is written.
+              event.stopPropagation();
               onSubmit(event);
             }}
             className="flex min-h-0 flex-1 flex-col"

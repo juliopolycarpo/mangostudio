@@ -1,22 +1,18 @@
 //! The five write-lane handlers — `library.apply`, `library.remove`,
 //! `library.undo`, `library.backups` and `library.gc` — and the owner that
-//! serializes them, the write half of
-//! `apps/runtime/src/services/library/service.ts`.
+//! serializes them.
 //!
 //! # Ownership and cancellation
 //!
-//! Every mutation of one backup root runs alone (`write-queue.ts`): the
-//! hub's own queue releases when its deadline fires, while the work here
-//! carries on until its compensation finishes, so a retry must wait for it
+//! Every mutation of one backup root runs alone: the hub's own queue
+//! releases when its deadline fires, while the work here carries on until its compensation finishes, so a retry must wait for it
 //! where the files are. The owner is a process-wide path lock on the
 //! resolved backup root, acquired by the handler and then *moved into* the
 //! blocking worker that performs the mutation, so it is held until the work
 //! actually ends — never merely until the RPC stops waiting.
 //!
 //! - Cancelled before the owner is held, or once held but before the first
-//!   effect: the call is refused with `CANCELLED` and nothing is written
-//!   (the TypeScript host answers a failure row here instead; nothing on
-//!   disk differs).
+//!   effect: the call is refused with `CANCELLED` and nothing is written.
 //! - Consent is re-read under the owner, immediately before the first
 //!   effect, and refused with `DENIED` if it no longer grants the method.
 //! - Cancelled, or consent withdrawn, while effects are running: the
@@ -53,7 +49,7 @@ use super::writer::{DirectorySource, TransferredFile};
 use crate::consent::source::ConsentSource;
 use crate::filesystem::freshness::{PathLockError, PathLocks};
 use crate::library::cache::{cancelled, check_cancelled};
-use crate::library::service::{PathEnvFactory, PathEnvParams, authorize};
+use crate::library::service::{PathEnvFactory, PathEnvParams};
 use crate::library::workers::run_library_blocking;
 use crate::probing::detection::path_env::{PathEnv, is_absolute};
 use crate::registry::Registry;
@@ -89,6 +85,8 @@ pub(crate) struct ApplyOperationParams {
 pub(crate) struct FileRefParams {
     pub relative_path: String,
     pub content_ref: String,
+    #[serde(default)]
+    pub executable: Option<bool>,
 }
 
 /// `RuntimeLibraryApplyParams`.
@@ -251,12 +249,13 @@ impl MutationService {
         run_library_blocking(move || {
             let _owner = owner;
             check_cancelled(&cancel)?;
-            authorize(&consent, method)?;
+            consent.require_declared(method)?;
             let interrupted = || {
                 if cancel.is_cancelled() {
                     return Some(Interrupt::Cancelled);
                 }
-                authorize(&consent, method)
+                consent
+                    .require_declared(method)
                     .err()
                     .map(|_| Interrupt::ConsentWithdrawn)
             };
@@ -373,14 +372,11 @@ impl MutationService {
                 Ok(report) => encode(&report),
                 Err(UndoError::Missing(message)) => Err(RemoteError::new(codes::INTERNAL, message)
                     .with_detail("kind", LIBRARY_BACKUP_MISSING_KIND)),
-                Err(UndoError::Refused(error)) => {
-                    Err(RemoteError::new(codes::INTERNAL, error.message)
-                        .with_detail("kind", "path_access"))
-                }
                 Err(UndoError::Interrupted(interrupt, partial)) => {
                     let error = match interrupt {
                         Interrupt::Cancelled => cancelled(),
-                        Interrupt::ConsentWithdrawn => authorize(&consent, "library.undo")
+                        Interrupt::ConsentWithdrawn => consent
+                            .require_declared("library.undo")
                             .err()
                             .unwrap_or_else(|| {
                                 consent_withdrawn_denial(
@@ -415,7 +411,7 @@ impl MutationService {
         );
         let consent = Arc::clone(&self.consent);
         run_library_blocking(move || {
-            authorize(&consent, "library.backups")?;
+            consent.require_declared("library.backups")?;
             let sets = store.list().map_err(store_error)?;
             Ok(serde_json::json!({ "sets": sets }))
         })
@@ -527,6 +523,7 @@ fn decode_apply_operations(params: &ApplyParams) -> Result<Vec<ApplyOperation>, 
                     .map(|file| {
                         Ok(TransferredFile {
                             relative_path: file.relative_path.clone(),
+                            executable: file.executable == Some(true),
                             contents: payload(
                                 &file.content_ref,
                                 &format!(

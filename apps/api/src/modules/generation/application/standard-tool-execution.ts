@@ -2,6 +2,7 @@ import type { AgentProfile } from '@mangostudio/shared/agents';
 import { isAgentId } from '@mangostudio/shared/agents';
 import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
 import type { McpElicitationPart } from '@mangostudio/shared/mcp';
+import { isMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import type { ToolExecutionSnapshot } from '@mangostudio/shared/tool-executions';
 import type { McpMediaPart, MessagePart, QuestionPart, TodoPart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
@@ -22,8 +23,8 @@ import {
   resolveMcpCallTimeoutMs,
   resolveMcpToolExecution,
 } from '../../../services/mcp/tool-bridge';
-import { isMcpToolName } from '../../../services/mcp/tool-naming';
-import { executeTool, getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
+import { isAbortError } from '../../../services/runtime-client/remote-error-details';
+import { getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
 import { getRequiredString } from '../../../services/tools/arg-parsing';
 import {
   ASK_USER_QUESTION_TOOL_NAME,
@@ -34,24 +35,17 @@ import {
   parseDelegateArgs,
 } from '../../../services/tools/builtin/delegate-to-agent';
 import { TODO_WRITE_TOOL_NAME, type TodoToolResult } from '../../../services/tools/builtin/todo';
-import {
-  resolveEffectiveToolTimeoutMs,
-  ToolExecutionTimedOutError,
-} from '../../../services/tools/execution-timeout';
+import { resolveEffectiveToolTimeoutMs } from '../../../services/tools/execution-timeout';
 import type {
   EffectiveToolSettings,
+  GeneratedToolImage,
   RegisteredTool,
   WorkdirPolicy,
 } from '../../../services/tools/types';
 import { noteUncheckpointedSource } from '../../file-checkpoints/application/note-uncheckpointed-source';
+import { setTurnWait } from './active-turn-registry';
 import { shouldExposeDelegateTool } from './delegate-tool-availability';
-import { ensureDelegationResult, isSubagentRunResult, logDelegationWarn } from './delegation-retry';
-import {
-  getSubagentCachedEntry,
-  recordSubagentResult,
-  recordSubagentStatus,
-  recordSubagentText,
-} from './subagent-response-cache';
+import { executeBuiltinTool } from './execute-builtin-tool';
 import {
   type DelegateToSubagentRequest,
   runSubagentTurn,
@@ -59,14 +53,19 @@ import {
   type SubagentProgressEvent,
   type SubagentRunResult,
 } from './subagent-runner';
+import { isSubagentRunResult } from './subagent-turn-types';
 import {
-  isAbortError,
   subagentStatusToTerminal,
   ToolExecutionLifecycle,
   type ToolExecutionTransitionEvent,
   ToolPolicyError,
 } from './tool-execution-lifecycle';
-import { errorToToolMessage, parseToolArgs, stringifyToolResult } from './tool-result-utils';
+import {
+  errorToToolMessage,
+  parseToolArgs,
+  stringifyToolResult,
+  toolFailureResult,
+} from './tool-result-utils';
 import { classifyToolRetrySafety } from './tool-retry-safety';
 
 interface StandardToolExecution {
@@ -116,7 +115,8 @@ export interface DelegationRuntime {
 /**
  * The subset of stream events emitted by the tool-execution layer: generic
  * system notices plus subagent delegation progress. The full streamTextTurn
- * union is a superset, so these flow through unchanged.
+ * union is a superset, so these flow through unchanged, except
+ * `subagent_image`, which becomes an image of the delegating message.
  */
 export type ToolStreamEvent =
   | { type: 'system_event'; event: string; detail: string }
@@ -124,6 +124,7 @@ export type ToolStreamEvent =
   | { type: 'mcp_elicitation'; part: McpElicitationPart }
   | ({ type: 'mcp_elicitation_status' } & McpElicitationStatusEvent)
   | { type: 'subagent_started'; callId: string; agentId: string; agentName: string; task: string }
+  | { type: 'subagent_image'; callId: string; image: GeneratedToolImage }
   | { type: 'subagent_text'; callId: string; agentId: string; text: string }
   | {
       type: 'subagent_tool_call_started';
@@ -254,8 +255,6 @@ async function executeStandardToolCall(
   let subagentTrace: Extract<MessagePart, { type: 'subagent_trace' }> | undefined;
   let mcpMedia: McpMediaPart[] | undefined;
   let mcpElicitations: McpElicitationPart[] | undefined;
-  const isDelegationTool =
-    name === DELEGATE_TO_AGENT_TOOL_NAME && Boolean(context.delegationRuntime);
 
   try {
     const prepared = await prepareStandardToolCall(name, context);
@@ -274,54 +273,23 @@ async function executeStandardToolCall(
       mcpMedia = mcpResult.mediaParts;
       mcpElicitations = mcpResult.elicitationParts;
     } else if (prepared.kind === 'delegation') {
-      const request = parseDelegationRequest(args);
-      // Retry/cache-recovery wraps each single-attempt delegation; the per-call
-      // runtime carries the abort signal, timeout, and the onEvent sink that
-      // streams subagent progress back to the caller.
-      result = await ensureDelegationResult(callId, request, {
-        signal: prepared.runtime.signal,
-        timeoutMs: prepared.runtime.settings.timeoutMs,
-        onEvent: prepared.runtime.onEvent,
-        executeDelegation: (delegationCallId, delegationRequest) =>
-          executeDelegationToolCall(delegationCallId, delegationRequest, prepared.runtime),
-      });
+      result = await executeDelegationToolCall(
+        callId,
+        parseDelegationRequest(args),
+        prepared.runtime
+      );
     } else {
-      const timeoutController = new AbortController();
-      const parentSignal = context.signal;
-      const onParentAbort = () => timeoutController.abort(parentSignal?.reason);
-      if (parentSignal) {
-        if (parentSignal.aborted) timeoutController.abort(parentSignal.reason);
-        else parentSignal.addEventListener('abort', onParentAbort, { once: true });
-      }
-
-      try {
-        const toolPromise = executeTool(
-          name,
-          args,
-          {
-            userId: context.userId,
-            chatId: context.chatId,
-            environmentId: context.environmentId,
-            assistantMessageId: context.assistantMessageId,
-            db: context.db,
-            workdir: context.workdir,
-            workdirPolicy: context.workdirPolicy,
-            parameters: {},
-            signal: timeoutController.signal,
-          },
-          prepared.effectiveSettings,
-          prepared
-        );
-
-        // Tools that enforce their own timeout (e.g. shells) are not wrapped,
-        // because a second, equally-long timer can win the race and reject
-        // before the tool has finished killing and reaping its child process.
-        result = prepared.tool.settings.managesOwnTimeout
-          ? await toolPromise
-          : await withToolTimeout(toolPromise, name, timeoutMs, timeoutController);
-      } finally {
-        parentSignal?.removeEventListener('abort', onParentAbort);
-      }
+      result = await executeBuiltinTool(prepared, args, {
+        userId: context.userId,
+        chatId: context.chatId,
+        environmentId: context.environmentId,
+        assistantMessageId: context.assistantMessageId,
+        db: context.db,
+        workdir: context.workdir,
+        workdirPolicy: context.workdirPolicy,
+        parameters: {},
+        signal: context.signal,
+      });
     }
     if (isSubagentRunResult(result)) {
       subagentTrace = createSubagentTraceForTool(callId, result);
@@ -332,7 +300,7 @@ async function executeStandardToolCall(
     // chosen, otherwise persisted lifecycle state can disagree with isError.
     shapedResult = shapeToolExecutionResult(callId, name, args, result, isError);
   } catch (error) {
-    result = { error: errorToToolMessage(error) };
+    result = toolFailureResult(error);
     shapedResult = {
       providerResult: result,
       resultStr: stringifyToolResult(result),
@@ -353,18 +321,6 @@ async function executeStandardToolCall(
     lifecycle.transition(isError ? 'failed' : 'succeeded', isError ? 'execution_error' : undefined);
   }
 
-  if (isDelegationTool) {
-    const entry = getSubagentCachedEntry(callId);
-    const summaryLength =
-      (isSubagentRunResult(result) ? result.summary.length : entry?.result?.summary.length) ?? 0;
-    logDelegationWarn('tool_result_ready', {
-      callId,
-      agentId: isSubagentRunResult(result) ? result.agentId : (entry?.agentId ?? ''),
-      isError,
-      summaryLength,
-      cachedPartialChars: entry?.partialText?.length ?? 0,
-    });
-  }
   return {
     callId,
     name,
@@ -505,19 +461,25 @@ async function executeMcpToolCall(
   elicitationParts?: McpElicitationPart[];
 }> {
   const elicitationParts: McpElicitationPart[] = [];
+  let openForms = 0;
   bindElicitationSink(
     context.userId,
     prepared.target.server.id,
     callId,
     (part) => {
       elicitationParts.push(part);
+      openForms += 1;
+      setTurnWait(context.chatId, part.elicitationId, true);
       // The call is now blocked on user input; it resumes when the
       // elicitation reaches a terminal status.
       lifecycle.transition('awaiting_user');
       context.onEvent?.({ type: 'mcp_elicitation', part });
     },
     (statusEvent) => {
-      lifecycle.transition('running');
+      openForms -= 1;
+      // Another of the call's forms may still be waiting.
+      if (openForms === 0) lifecycle.transition('running');
+      setTurnWait(context.chatId, statusEvent.elicitationId, false);
       context.onEvent?.({ type: 'mcp_elicitation_status', ...statusEvent });
     }
   );
@@ -607,36 +569,30 @@ async function executeDelegationToolCall(
     detail: `call=${callId} target=${request.agentId}`,
   });
 
-  const result = await runSubagentTurn({
-    db: runtime.db,
-    userId: runtime.userId,
-    chatId: runtime.chatId,
-    environmentId: runtime.environmentId,
-    assistantMessageId: runtime.assistantMessageId,
-    workdir: runtime.workdir,
-    workdirPolicy: runtime.workdirPolicy,
-    parentAgentProfile: runtime.parentAgentProfile,
-    parentModelName: runtime.parentModelName,
-    settings: runtime.settings,
-    request,
-    depth: 0,
-    signal: runtime.signal,
-    onEvent: (event) => {
-      if (event.type === 'text') {
-        recordSubagentText(callId, event.agentId, event.text);
-      }
-      if (event.type === 'completed') {
-        recordSubagentStatus(callId, event.agentId, event.agentName, 'completed');
-      }
-      if (event.type === 'failed') {
-        if (event.agentName && isAgentId(event.agentId)) {
-          recordSubagentStatus(callId, event.agentId, event.agentName, 'failed');
-        }
-      }
-      runtime.onEvent?.(toSubagentStreamEvent(callId, event));
-    },
-  });
-  recordSubagentResult(callId, result);
+  let result: SubagentRunResult;
+  try {
+    result = await runSubagentTurn({
+      db: runtime.db,
+      userId: runtime.userId,
+      chatId: runtime.chatId,
+      environmentId: runtime.environmentId,
+      assistantMessageId: runtime.assistantMessageId,
+      workdir: runtime.workdir,
+      workdirPolicy: runtime.workdirPolicy,
+      parentAgentProfile: runtime.parentAgentProfile,
+      parentModelName: runtime.parentModelName,
+      settings: runtime.settings,
+      request,
+      depth: 0,
+      signal: runtime.signal,
+      onEvent: (event) => runtime.onEvent?.(toSubagentStreamEvent(callId, event)),
+    });
+  } catch (error) {
+    // A refusal before the run starts has announced the delegation but no run
+    // that could report its own end, so the card is closed here.
+    reportDelegationFailure(callId, request.agentId, error, runtime);
+    throw error;
+  }
 
   runtime.onEvent?.({
     type: 'system_event',
@@ -648,6 +604,25 @@ async function executeDelegationToolCall(
   });
 
   return result;
+}
+
+function reportDelegationFailure(
+  callId: string,
+  agentId: string,
+  error: unknown,
+  runtime: DelegationRuntime
+): void {
+  runtime.onEvent?.({
+    type: 'system_event',
+    event: 'subagent_delegation_failed',
+    detail: `call=${callId} target=${agentId} status=failed`,
+  });
+  runtime.onEvent?.({
+    type: 'subagent_failed',
+    callId,
+    agentId,
+    error: error instanceof Error ? error.message : String(error),
+  });
 }
 
 function toSubagentStreamEvent(callId: string, event: SubagentProgressEvent): ToolStreamEvent {
@@ -662,6 +637,8 @@ function toSubagentStreamEvent(callId: string, event: SubagentProgressEvent): To
       };
     case 'text':
       return { type: 'subagent_text', callId, agentId: event.agentId, text: event.text };
+    case 'image_generated':
+      return { type: 'subagent_image', callId, image: event.image };
     case 'tool_call_started':
       return {
         type: 'subagent_tool_call_started',
@@ -808,23 +785,4 @@ function createAsyncQueue<T>(): AsyncIterable<T> & {
       };
     },
   };
-}
-
-function withToolTimeout<T>(
-  promise: Promise<T>,
-  name: string,
-  timeoutMs: number,
-  abortController?: AbortController
-): Promise<T> {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => {
-      abortController?.abort();
-      reject(new ToolExecutionTimedOutError(`Tool "${name}" timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
-  });
-
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timeoutId) clearTimeout(timeoutId);
-  });
 }

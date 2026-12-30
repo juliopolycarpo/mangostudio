@@ -30,7 +30,7 @@ describe('DeprecatedModelNotice', () => {
       />
     );
 
-    await user.click(screen.getByRole('button', { name: /continue in a new chat/i }));
+    await user.click(screen.getByRole('button', { name: /start a new chat/i }));
     expect(onContinueWithRunner).toHaveBeenCalledWith('cursor');
   });
 
@@ -45,9 +45,7 @@ describe('DeprecatedModelNotice', () => {
       />
     );
 
-    expect(
-      screen.queryByRole('button', { name: /continue in a new chat/i })
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /start a new chat/i })).not.toBeInTheDocument();
     expect(screen.getByText(/not available in this environment/i)).toBeInTheDocument();
   });
 });

@@ -9,10 +9,8 @@ use std::path::{Path, PathBuf};
 
 use mangostudio_runtime_contract::manifest::RuntimeShellKind;
 
-/// PATH candidates for a shell kind on a host, mirroring
-/// `apps/shared/src/process/host.ts`'s `resolveShellExecutable`: `bash`/`zsh`
-/// resolve their own name; `powershell` is Windows-only and tries `pwsh`
-/// first, then `powershell`. An empty slice means the kind is never offered.
+/// PATH candidates for a shell kind on a host: `bash`/`zsh` resolve their
+/// own name; `powershell` is Windows-only and tries `pwsh` first, then `powershell`. An empty slice means the kind is never offered.
 ///
 /// The one rule shared by shell detection (which feeds
 /// `hello.capabilities.shells` and `runtime.health.shells`) and `shell.run`

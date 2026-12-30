@@ -1,33 +1,36 @@
 import {
   type AddWorktreeBody,
-  type CommitResponse,
+  type CheckoutRemoteBranchBody,
+  type CreateBranchBody,
   type DiscardPathsBody,
   type GenerateCommitMessageResponse,
-  type GitBatchStateResponse,
   type GitBranchesResponse,
   type GitCommitDetailsResponse,
   type GitDiffResponse,
   type GitHeadMessageResponse,
   type GitHistoryResponse,
   type GitPushBody,
+  type GitPushResponse,
   type GitRepoState,
-  type GitStatus,
   type GitSummary,
   type GitWorktreeListResponse,
-  type InitRepoResponse,
   type RemoveWorktreeBody,
   type StashListResponse,
+  type SwitchBranchBody,
 } from '@mangostudio/shared/git';
 import {
   GIT_SCOPES,
   type GitScope,
   gitTopic,
+  gitWriteScopes,
   isRepoKey,
   MAX_REALTIME_ACTIVE_TOPICS,
   parseRepoTopic,
   repoTopic,
 } from '@mangostudio/shared/realtime';
 import {
+  type InvalidateOptions,
+  notifyManager,
   type QueryClient,
   queryOptions,
   useInfiniteQuery,
@@ -42,11 +45,12 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { githubKeys } from '@/features/github/queries';
 import { client } from '@/lib/api-client';
 import { isReadAfterSubscribe } from '@/lib/realtime/read-after-subscribe';
+import type { RealtimeSignal } from '@/lib/realtime/realtime-client';
 import {
   useRealtimeInvalidation,
   useRealtimeInvalidations,
 } from '@/lib/realtime/use-realtime-invalidation';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 import {
   createGitInvalidationCoalescer,
@@ -100,49 +104,24 @@ const gitWorktreeKeys = {
 const gitDiffKeys = {
   all: ['git-diff'] as const,
   detail: (chatId: string, input: GitDiffInput) =>
-    [...gitDiffKeys.all, chatId, input.path, input.staged ?? false, input.commit ?? null] as const,
+    [
+      ...gitDiffKeys.all,
+      chatId,
+      input.path,
+      input.oldPath ?? null,
+      input.staged ?? false,
+      input.commit ?? null,
+    ] as const,
 };
 
-/**
- * Declarative invalidation map: each write states what it can change so a
- * single-file stage click does not refetch history or every cached commit.
- *
- * Scope names come from the shared realtime contract, which is also what the
- * server sends on a `git:<chatId>` invalidation.
- */
-export const gitWriteScopes = {
-  init: GIT_SCOPES,
-  stage: ['state', 'diffs'],
-  unstage: ['state', 'diffs'],
-  discard: ['state', 'diffs'],
-  commit: ['state', 'history', 'commits', 'branches', 'diffs', 'github'],
-  stashSave: ['state', 'stashes', 'diffs'],
-  stashPop: ['state', 'stashes', 'diffs'],
-  stashApply: ['state', 'stashes', 'diffs'],
-  // Dropping only removes a stack entry; the worktree and its diffs are untouched.
-  stashDrop: ['stashes'],
-  // createBranch runs `git switch -c` at the current HEAD — log is unchanged.
-  createBranch: ['state', 'branches'],
-  deleteBranch: ['branches'],
-  renameBranch: ['state', 'branches', 'github'],
-  switchBranch: ['state', 'branches', 'history', 'diffs', 'github'],
-  checkoutRemote: ['state', 'branches', 'history', 'diffs', 'github'],
-  fetch: ['state', 'branches', 'github'],
-  pull: ['state', 'branches', 'history', 'commits', 'diffs', 'github'],
-  push: ['state', 'branches', 'github'],
-  // Adding or removing a worktree leaves this chat's own tree alone, so neither
-  // publishes `state`. Both ride `branches`, which is the scope the worktree
-  // cache hangs off — see `invalidateGitScopes`.
-  worktreeAdd: ['branches'],
-  worktreeRemove: ['branches'],
-} as const satisfies Record<string, readonly GitScope[]>;
-
 type GitPathSelection = { paths: string[] } | { all: true };
+type GitStageInput = GitPathSelection & { withConflictMarkers?: true };
 export type GitDiscardSelection = Pick<DiscardPathsBody, 'paths' | 'mode'>;
 interface CommitInput {
   title: string;
   body?: string;
-  amend?: boolean;
+  /** The commit to replace. */
+  amend?: string;
 }
 interface GenerateCommitMessageInput {
   model?: string;
@@ -151,8 +130,8 @@ interface StashSaveInput {
   message?: string;
   includeUntracked?: boolean;
 }
-interface StashPopInput {
-  index?: number;
+interface StashRefInput {
+  hash: string;
 }
 interface RenameBranchInput {
   name: string;
@@ -160,12 +139,15 @@ interface RenameBranchInput {
 }
 interface DeleteBranchInput {
   name: string;
-  force?: boolean;
+  /** The unmerged tip to delete. */
+  force?: string;
 }
 export type AddWorktreeInput = Omit<AddWorktreeBody, 'chatId'>;
 export type RemoveWorktreeInput = Omit<RemoveWorktreeBody, 'chatId'>;
 export interface GitDiffInput {
   path: string;
+  /** Where a renamed or copied file came from. */
+  oldPath?: string;
   staged?: boolean;
   commit?: string;
 }
@@ -173,12 +155,10 @@ export interface GitDiffInput {
 function gitStateQueryOptions(chatId: string) {
   return queryOptions({
     queryKey: gitStateKeys.detail(chatId),
-    queryFn: async () => {
-      const { data, error } = await client.api.git.state.get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
-    refetchOnWindowFocus: true,
+    queryFn: () => unwrapApi(client.api.git.state.get({ query: { chatId } })),
+    // An edit made in an editor is announced by no realtime event, and coming back
+    // from one often takes less than the stale time.
+    refetchOnWindowFocus: 'always',
   });
 }
 
@@ -198,6 +178,28 @@ export function invalidateGitState(queryClient: QueryClient, chatId: string): Pr
  */
 export function invalidateAllGitScopes(queryClient: QueryClient, chatId: string): Promise<void> {
   return invalidateGitScopes(queryClient, chatId, GIT_SCOPES);
+}
+
+/**
+ * Reads the repository again every time the Repository panel opens. Git work in
+ * the app's terminal or an editor announces nothing, so what is cached may
+ * describe the repository as it was before. Slices with no reader yet (history,
+ * a diff, stashes) are only marked, and read when they are next shown.
+ *
+ * GitHub is left out: a terminal does not move it often enough to ask it on
+ * every open. A read already under way is joined, not restarted, since each
+ * request counts against the hub's limit.
+ */
+export function useReadGitAgainOnOpen(chatId: string): void {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    void invalidateChatGitScopes(
+      queryClient,
+      chatId,
+      GIT_SCOPES.filter((scope) => scope !== 'github'),
+      { cancelRefetch: false }
+    );
+  }, [queryClient, chatId]);
 }
 
 /**
@@ -251,40 +253,62 @@ function invalidateGithubPanelForScopes(
 async function invalidateChatGitScopes(
   queryClient: QueryClient,
   chatId: string,
-  scopes: readonly GitScope[]
+  scopes: readonly GitScope[],
+  options?: InvalidateOptions
 ): Promise<void> {
-  const keys: Record<GitScope, readonly unknown[]> = {
-    state: gitStateKeys.detail(chatId),
-    stashes: gitStashKeys.detail(chatId),
-    branches: gitBranchKeys.detail(chatId),
-    history: gitHistoryKeys.detail(chatId),
-    commits: [...gitCommitKeys.all, chatId],
-    diffs: [...gitDiffKeys.all, chatId],
-    github: [...githubContextKeys.all, chatId],
-  };
-  await Promise.all([
-    ...scopes.map((scope) => queryClient.invalidateQueries({ queryKey: keys[scope] })),
+  const keys = chatGitScopeKeys(chatId);
+  await Promise.all(
+    scopes
+      .flatMap((scope) => keys[scope])
+      .map((queryKey) => queryClient.invalidateQueries({ queryKey }, options))
+  );
+}
+
+/** The query keys each scope covers for one chat. */
+function chatGitScopeKeys(chatId: string): Record<GitScope, ReadonlyArray<readonly unknown[]>> {
+  return {
     // The list badges are a slimmer read of the same state; invalidating a chat
     // that is on screen refetches its badge, and one scrolled away only goes
     // stale, to refresh when its row returns.
-    ...(scopes.includes('state')
-      ? [queryClient.invalidateQueries({ queryKey: gitSummaryKeys.detail(chatId) })]
-      : []),
+    state: [gitStateKeys.detail(chatId), gitSummaryKeys.detail(chatId)],
+    stashes: [gitStashKeys.detail(chatId)],
     // Worktrees share the `branches` scope rather than owning one: which branch
     // is checked out where is exactly what a worktree write changes, and the
     // server publishes the same scope for both.
-    ...(scopes.includes('branches')
-      ? [queryClient.invalidateQueries({ queryKey: gitWorktreeKeys.detail(chatId) })]
-      : []),
-  ]);
+    branches: [gitBranchKeys.detail(chatId), gitWorktreeKeys.detail(chatId)],
+    history: [gitHistoryKeys.detail(chatId)],
+    commits: [[...gitCommitKeys.all, chatId]],
+    diffs: [[...gitDiffKeys.all, chatId]],
+    github: [[...githubContextKeys.all, chatId]],
+  };
+}
+
+/**
+ * The scopes a subscription ack has to refresh: those with a cached read that
+ * may predate the subscribe frame. See `isReadAfterSubscribe`.
+ */
+function scopesToCatchUp(
+  queryClient: QueryClient,
+  chatId: string,
+  requestedAt: number | undefined
+): GitScope[] {
+  const keys = chatGitScopeKeys(chatId);
+  const mayPredate = (queryKey: readonly unknown[]) =>
+    queryClient
+      .getQueryCache()
+      .findAll({ queryKey })
+      .some((query) => !isReadAfterSubscribe(query.state.dataUpdatedAt, requestedAt));
+  return GIT_SCOPES.filter(
+    // The GitHub panel's reads go with the `github` scope but not with a chat.
+    (scope) => keys[scope].some(mayPredate) || (scope === 'github' && mayPredate(githubKeys.all))
+  );
 }
 
 async function fetchGitSummaryChunk(
   chatIds: readonly string[]
 ): Promise<Record<string, GitSummary>> {
-  const { data, error } = await client.api.git.state.batch.post({ chatIds: [...chatIds] });
-  if (error) throw new ApiError(error.value);
-  return (data as GitBatchStateResponse).states;
+  const { states } = await unwrapApi(client.api.git.state.batch.post({ chatIds: [...chatIds] }));
+  return states;
 }
 
 const gitSummaryBatchers = new WeakMap<QueryClient, GitSummaryBatcher>();
@@ -400,24 +424,24 @@ export function useGitState(chatId: string) {
 
 /**
  * Keeps every mounted Git panel fresh across tabs and server-side workspace
- * changes. A subscription acknowledgement invalidates every slice because
- * events may have been missed while the socket was disconnected.
+ * changes. A subscription acknowledgement invalidates every slice read before
+ * the subscribe frame, because events may have been missed until then.
  */
 export function useGitRealtimeInvalidation(chatId: string): void {
   const queryClient = useQueryClient();
 
-  useRealtimeInvalidation(gitTopic(chatId), 'git-state', (signal) => {
-    if (signal.type === 'subscribed') {
-      return scheduleGitScopeInvalidation(queryClient, chatId, GIT_SCOPES);
-    }
-    // The realtime client dispatches only exact-topic matches to this listener,
+  const refresh = (signal: RealtimeSignal) => {
+    // The realtime client dispatches only exact-topic matches to a listener,
     // so a git subscription has already narrowed the validated event's scopes.
-    return scheduleGitScopeInvalidation(
-      queryClient,
-      chatId,
-      (signal.message.scopes as readonly GitScope[] | undefined) ?? GIT_SCOPES
-    );
-  });
+    const scopes =
+      signal.type === 'subscribed'
+        ? scopesToCatchUp(queryClient, chatId, signal.requestedAt)
+        : ((signal.message.scopes as readonly GitScope[] | undefined) ?? GIT_SCOPES);
+    if (scopes.length === 0) return;
+    return scheduleGitScopeInvalidation(queryClient, chatId, scopes);
+  };
+
+  useRealtimeInvalidation(gitTopic(chatId), 'git-state', refresh);
 
   // The same writes, announced for the whole repository: a commit or a pull
   // request made from a sibling chat, a linked worktree or a subdirectory never
@@ -428,20 +452,7 @@ export function useGitRealtimeInvalidation(chatId: string): void {
   useRealtimeInvalidation(
     repoKey === undefined ? null : repoTopic(repoKey),
     `git-repo-panel:${chatId}`,
-    (signal) => {
-      if (signal.type === 'invalidate') {
-        return scheduleGitScopeInvalidation(
-          queryClient,
-          chatId,
-          (signal.message.scopes as readonly GitScope[] | undefined) ?? GIT_SCOPES
-        );
-      }
-      // The ack is the barrier for whatever the topic missed before it took
-      // hold; only a read taken after the frame was sent is already covered.
-      const stateUpdatedAt = queryClient.getQueryState(gitStateKeys.detail(chatId))?.dataUpdatedAt;
-      if (isReadAfterSubscribe(stateUpdatedAt, signal.requestedAt)) return;
-      return scheduleGitScopeInvalidation(queryClient, chatId, GIT_SCOPES);
-    }
+    refresh
   );
 }
 
@@ -454,7 +465,9 @@ export function useGitRealtimeInvalidation(chatId: string): void {
 function useCachedRepoKey(chatId: string): string | undefined {
   const queryClient = useQueryClient();
   return useSyncExternalStore(
-    (notify) => queryClient.getQueryCache().subscribe(notify),
+    // Deferred as `useQuery` defers its own: the cache reports a change while
+    // whichever component caused it is still rendering.
+    (notify) => queryClient.getQueryCache().subscribe(notifyManager.batchCalls(notify)),
     () => {
       const state = queryClient.getQueryData<GitRepoState>(gitStateKeys.detail(chatId));
       const repoKey = state?.state === 'repo' ? state.repoKey : undefined;
@@ -576,209 +589,132 @@ function scheduleGitScopeInvalidation(
   return coalescer.schedule(chatId, scopes);
 }
 
-export function useInitRepo(chatId: string) {
+/**
+ * A git write that refreshes the slices `gitWriteScopes[write]` says it can change, also when it
+ * failed: a refused pull has already fetched, a commit hook may have edited files before it
+ * refused, a stash can stop on a conflict, and a refusal can mean the list on screen is out of
+ * date. The failure does not wait for that refresh, which may ask GitHub over a dead network.
+ */
+function useGitWrite<Result, Input = void>(
+  chatId: string,
+  write: keyof typeof gitWriteScopes,
+  request: (input: Input) => Promise<Result>
+) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (): Promise<InitRepoResponse> => {
-      const { data, error } = await client.api.git.init.post({ chatId });
-      if (error) throw new ApiError(error.value);
-      return data as InitRepoResponse;
+    mutationFn: (input: Input) => request(input),
+    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes[write]),
+    onError: () => {
+      void invalidateGitScopes(queryClient, chatId, gitWriteScopes[write]);
     },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.init),
   });
+}
+
+export function useInitRepo(chatId: string) {
+  return useGitWrite(chatId, 'init', () => unwrapApi(client.api.git.init.post({ chatId })));
 }
 
 export function useStagePaths(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (selection: GitPathSelection): Promise<GitStatus> => {
-      const { data, error } = await client.api.git.stage.post({ chatId, ...selection });
-      if (error) throw new ApiError(error.value);
-      return data as GitStatus;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stage),
-  });
+  return useGitWrite(chatId, 'stage', (selection: GitStageInput) =>
+    unwrapApi(client.api.git.stage.post({ chatId, ...selection }))
+  );
 }
 
 export function useUnstagePaths(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (selection: GitPathSelection): Promise<GitStatus> => {
-      const { data, error } = await client.api.git.unstage.post({ chatId, ...selection });
-      if (error) throw new ApiError(error.value);
-      return data as GitStatus;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.unstage),
-  });
+  return useGitWrite(chatId, 'unstage', (selection: GitPathSelection) =>
+    unwrapApi(client.api.git.unstage.post({ chatId, ...selection }))
+  );
 }
 
 export function useDiscardPaths(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: GitDiscardSelection): Promise<GitStatus> => {
-      const { data, error } = await client.api.git.discard.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitStatus;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.discard),
-  });
+  return useGitWrite(chatId, 'discard', (input: GitDiscardSelection) =>
+    unwrapApi(client.api.git.discard.post({ chatId, ...input }))
+  );
 }
 
 export function useCommit(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: CommitInput): Promise<CommitResponse> => {
-      const { data, error } = await client.api.git.commit.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as CommitResponse;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.commit),
-  });
+  return useGitWrite(chatId, 'commit', (input: CommitInput) =>
+    unwrapApi(client.api.git.commit.post({ chatId, ...input }))
+  );
 }
 
 export function useGenerateCommitMessage(chatId: string) {
   return useMutation({
-    mutationFn: async (
-      input: GenerateCommitMessageInput = {}
-    ): Promise<GenerateCommitMessageResponse> => {
-      const { data, error } = await client.api.git['commit-message'].post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GenerateCommitMessageResponse;
-    },
+    mutationFn: (input: GenerateCommitMessageInput = {}): Promise<GenerateCommitMessageResponse> =>
+      unwrapApi(client.api.git['commit-message'].post({ chatId, ...input })),
   });
 }
 
 export function useGitStashes(chatId: string) {
   return useQuery({
     queryKey: gitStashKeys.detail(chatId),
-    queryFn: async (): Promise<StashListResponse> => {
-      const { data, error } = await client.api.git.stashes.get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as StashListResponse;
-    },
+    queryFn: (): Promise<StashListResponse> =>
+      unwrapApi(client.api.git.stashes.get({ query: { chatId } })),
+    // A push from a terminal is announced by no realtime event.
+    refetchOnWindowFocus: true,
   });
 }
 
 export function useStashSave(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: StashSaveInput): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.stash.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashSave),
-  });
+  return useGitWrite(chatId, 'stashSave', (input: StashSaveInput) =>
+    unwrapApi(client.api.git.stash.post({ chatId, ...input }))
+  );
 }
 
 export function useStashPop(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: StashPopInput): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.stash.pop.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashPop),
-  });
+  return useGitWrite(chatId, 'stashPop', (input: StashRefInput) =>
+    unwrapApi(client.api.git.stash.pop.post({ chatId, ...input }))
+  );
 }
 
 export function useStashApply(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: StashPopInput): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.stash.apply.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashApply),
-  });
+  return useGitWrite(chatId, 'stashApply', (input: StashRefInput) =>
+    unwrapApi(client.api.git.stash.apply.post({ chatId, ...input }))
+  );
 }
 
 export function useStashDrop(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: StashPopInput): Promise<StashListResponse> => {
-      const { data, error } = await client.api.git.stash.drop.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as StashListResponse;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashDrop),
-  });
+  return useGitWrite(chatId, 'stashDrop', (input: StashRefInput) =>
+    unwrapApi(client.api.git.stash.drop.post({ chatId, ...input }))
+  );
 }
 
 export function useGitBranches(chatId: string) {
   return useQuery({
     queryKey: gitBranchKeys.detail(chatId),
-    queryFn: async (): Promise<GitBranchesResponse> => {
-      const { data, error } = await client.api.git.branches.get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as GitBranchesResponse;
-    },
+    queryFn: (): Promise<GitBranchesResponse> =>
+      unwrapApi(client.api.git.branches.get({ query: { chatId } })),
   });
 }
 
 export function useSwitchBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (name: string): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.branches.switch.post({ chatId, name });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.switchBranch),
-  });
+  return useGitWrite(chatId, 'switchBranch', (input: Omit<SwitchBranchBody, 'chatId'>) =>
+    unwrapApi(client.api.git.branches.switch.post({ chatId, ...input }))
+  );
 }
 
 export function useCreateBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (name: string): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.branches.post({ chatId, name });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.createBranch),
-  });
+  return useGitWrite(chatId, 'createBranch', (input: Omit<CreateBranchBody, 'chatId'>) =>
+    unwrapApi(client.api.git.branches.post({ chatId, ...input }))
+  );
 }
 
 export function useDeleteBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: DeleteBranchInput): Promise<GitBranchesResponse> => {
-      const { data, error } = await client.api.git.branches.delete({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitBranchesResponse;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.deleteBranch),
-  });
+  return useGitWrite(chatId, 'deleteBranch', (input: DeleteBranchInput) =>
+    unwrapApi(client.api.git.branches.delete({ chatId, ...input }))
+  );
 }
 
 export function useRenameBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: RenameBranchInput): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.branches.rename.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.renameBranch),
-  });
+  return useGitWrite(chatId, 'renameBranch', (input: RenameBranchInput) =>
+    unwrapApi(client.api.git.branches.rename.post({ chatId, ...input }))
+  );
 }
 
 export function useCheckoutRemoteBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (remoteRef: string): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.branches['checkout-remote'].post({
-        chatId,
-        remoteRef,
-      });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.checkoutRemote),
-  });
+  return useGitWrite(chatId, 'checkoutRemote', (input: Omit<CheckoutRemoteBranchBody, 'chatId'>) =>
+    unwrapApi(client.api.git.branches['checkout-remote'].post({ chatId, ...input }))
+  );
 }
 
 export function useGitHistory(chatId: string) {
@@ -787,9 +723,7 @@ export function useGitHistory(chatId: string) {
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }): Promise<GitHistoryResponse> => {
       const query = pageParam ? { chatId, cursor: pageParam } : { chatId };
-      const { data, error } = await client.api.git.history.get({ query });
-      if (error) throw new ApiError(error.value);
-      return data as GitHistoryResponse;
+      return unwrapApi(client.api.git.history.get({ query }));
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor,
   });
@@ -801,9 +735,7 @@ export function useGitCommit(chatId: string, hash: string | null) {
     enabled: hash !== null,
     queryFn: async (): Promise<GitCommitDetailsResponse> => {
       if (!hash) throw new Error('A commit hash is required.');
-      const { data, error } = await client.api.git.commit.get({ query: { chatId, hash } });
-      if (error) throw new ApiError(error.value);
-      return data as GitCommitDetailsResponse;
+      return unwrapApi(client.api.git.commit.get({ query: { chatId, hash } }));
     },
   });
 }
@@ -814,36 +746,24 @@ export function useGitDiff(chatId: string, input: GitDiffInput | null) {
     enabled: input !== null,
     queryFn: async (): Promise<GitDiffResponse> => {
       if (!input) throw new Error('A diff selection is required.');
-      const { data, error } = await client.api.git.diff.get({
-        query: { chatId, ...input },
-      });
-      if (error) throw new ApiError(error.value);
-      return data as GitDiffResponse;
+      return unwrapApi(
+        client.api.git.diff.get({
+          query: { chatId, ...input },
+        })
+      );
     },
   });
 }
 
 interface RemoteMutationInput {
   prune?: boolean;
-  force?: GitPushBody['force'];
 }
 
-function useRemoteMutation(chatId: string, operation: 'fetch' | 'pull' | 'push') {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: RemoteMutationInput = {}): Promise<GitRepoState> => {
-      const endpoint = client.api.git[operation];
-      const body =
-        operation === 'fetch'
-          ? { chatId, prune: input.prune }
-          : operation === 'push'
-            ? { chatId, ...(input.force ? { force: input.force } : {}) }
-            : { chatId };
-      const { data, error } = await endpoint.post(body);
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes[operation]),
+function useRemoteMutation(chatId: string, operation: 'fetch' | 'pull') {
+  return useGitWrite(chatId, operation, async (input: RemoteMutationInput = {}) => {
+    const endpoint = client.api.git[operation];
+    const body = operation === 'fetch' ? { chatId, prune: input.prune } : { chatId };
+    return unwrapApi(endpoint.post(body));
   });
 }
 
@@ -856,7 +776,12 @@ export function useGitPull(chatId: string) {
 }
 
 export function useGitPush(chatId: string) {
-  return useRemoteMutation(chatId, 'push');
+  return useGitWrite(
+    chatId,
+    'push',
+    ({ force }: Pick<GitPushBody, 'force'> = {}): Promise<GitPushResponse> =>
+      unwrapApi(client.api.git.push.post({ chatId, ...(force && { force }) }))
+  );
 }
 
 /**
@@ -879,11 +804,8 @@ export function useGitHeadMessage(chatId: string, enabled: boolean) {
   return useQuery({
     queryKey: gitHeadMessageKeys.detail(chatId),
     enabled,
-    queryFn: async (): Promise<GitHeadMessageResponse> => {
-      const { data, error } = await client.api.git['head-message'].get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as GitHeadMessageResponse;
-    },
+    queryFn: (): Promise<GitHeadMessageResponse> =>
+      unwrapApi(client.api.git['head-message'].get({ query: { chatId } })),
   });
 }
 
@@ -891,24 +813,17 @@ export function useGitHeadMessage(chatId: string, enabled: boolean) {
  * Every worktree of the chat's repository.
  *
  * No polling: worktrees change through this panel or through a terminal, and
- * the panel's manual refresh plus the `branches` invalidation cover both. The
- * stale window matches the rest of the panel's reads.
- *
- * `enabled` is for a caller that holds the query before it knows there is a
- * repository to ask about (the panel header, which refreshes it).
+ * the panel's reread on open, its Refresh and the `branches` invalidation cover
+ * both. The stale window matches the rest of the panel's reads.
  *
  * @example
  * const { data } = useGitWorktrees(chatId); // data?.worktrees
  */
-export function useGitWorktrees(chatId: string, enabled = true) {
+export function useGitWorktrees(chatId: string) {
   return useQuery({
     queryKey: gitWorktreeKeys.detail(chatId),
-    enabled,
-    queryFn: async (): Promise<GitWorktreeListResponse> => {
-      const { data, error } = await client.api.git.worktrees.get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as GitWorktreeListResponse;
-    },
+    queryFn: (): Promise<GitWorktreeListResponse> =>
+      unwrapApi(client.api.git.worktrees.get({ query: { chatId } })),
     staleTime: 30_000,
   });
 }
@@ -935,13 +850,12 @@ function settleWorktreeWrite(
 export function useAddWorktree(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: AddWorktreeInput): Promise<GitWorktreeListResponse> => {
-      const { data, error } = await client.api.git.worktrees.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitWorktreeListResponse;
-    },
+    mutationFn: (input: AddWorktreeInput): Promise<GitWorktreeListResponse> =>
+      unwrapApi(client.api.git.worktrees.post({ chatId, ...input })),
     onSuccess: (worktrees) =>
       settleWorktreeWrite(queryClient, chatId, worktrees, gitWriteScopes.worktreeAdd),
+    // A failed add can still have created the branch or the worktree.
+    onError: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.worktreeAdd),
   });
 }
 
@@ -949,12 +863,11 @@ export function useAddWorktree(chatId: string) {
 export function useRemoveWorktree(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: RemoveWorktreeInput): Promise<GitWorktreeListResponse> => {
-      const { data, error } = await client.api.git.worktrees.delete({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitWorktreeListResponse;
-    },
+    mutationFn: (input: RemoveWorktreeInput): Promise<GitWorktreeListResponse> =>
+      unwrapApi(client.api.git.worktrees.delete({ chatId, ...input })),
     onSuccess: (worktrees) =>
       settleWorktreeWrite(queryClient, chatId, worktrees, gitWriteScopes.worktreeRemove),
+    // A refusal can mean the listed worktree has moved.
+    onError: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.worktreeRemove),
   });
 }

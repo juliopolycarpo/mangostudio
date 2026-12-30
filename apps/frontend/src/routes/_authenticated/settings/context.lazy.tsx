@@ -19,7 +19,6 @@ function ContextSettingsRoute() {
       setDangerThreshold={app.settings.setContextDangerThreshold}
       setHardStopThreshold={app.settings.setContextHardStopThreshold}
       setPreferredSummaryModel={app.settings.setPreferredSummaryModel}
-      setProviderCompactionEnabled={app.settings.setProviderCompactionEnabled}
     />
   );
 }

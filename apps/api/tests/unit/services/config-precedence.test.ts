@@ -42,6 +42,7 @@ const WATCHED_ENV_KEYS = [
   'IMAGES_DIR',
   'TRUST_PROXY',
   'ALLOW_DIRECT_LOOPBACK',
+  'ALLOW_SIGN_UP',
   'MANGO_UPDATES_CHECK',
   'MANGO_UPDATES_CHANNEL',
   'MANGO_SECRET_STORE_UNSAFE_FILE_FALLBACK_DIR',
@@ -344,6 +345,16 @@ describe('config precedence', () => {
     expect(cfg.security.allowDirectLoopback).toBe(true);
   });
 
+  test('security.allowSignUp is off unless the configuration opens it', () => {
+    expect(loadConfig(join(TMP_DIR, 'nonexistent.toml')).security.allowSignUp).toBe(false);
+
+    writeFileSync(TMP_TOML, '[security]\nallowSignUp = true\n');
+    expect(loadConfig(TMP_TOML).security.allowSignUp).toBe(true);
+
+    process.env.ALLOW_SIGN_UP = 'false';
+    expect(loadConfig(TMP_TOML).security.allowSignUp).toBe(false);
+  });
+
   test('updates.check defaults to true', () => {
     const cfg = loadConfig(join(TMP_DIR, 'nonexistent.toml'));
 
@@ -558,18 +569,41 @@ describe('config precedence', () => {
     expect(loadConfig(TMP_TOML).checkpoints.maxFileBytes).toBe(128 * 1024 * 1024);
   });
 
-  test('keeps test library backups inside the managed test sandbox', () => {
-    const cfg = loadConfigForTest();
+  test.each([
+    ['loadConfigForTest', () => loadConfigForTest()],
+    ['the test-runtime fallback of loadConfig', () => loadConfig()],
+  ])('keeps every writable directory of %s inside the managed test sandbox', (_name, load) => {
+    const cfg = load();
 
-    expect(cfg.library.backupDir).toBe(join(TEST_MANAGED_CONFIG_DIR, 'library-backups'));
+    expect({
+      uploads: cfg.uploads.dir,
+      images: cfg.images.dir,
+      toolImages: cfg.toolImages.dir,
+      agents: cfg.agents.dir,
+      skills: cfg.skills.dir,
+      libraryBackups: cfg.library.backupDir,
+      checkpoints: cfg.checkpoints.dir,
+    }).toEqual({
+      uploads: join(TEST_MANAGED_CONFIG_DIR, 'uploads'),
+      images: join(TEST_MANAGED_CONFIG_DIR, 'images'),
+      toolImages: join(TEST_MANAGED_CONFIG_DIR, 'tool-images'),
+      agents: join(TEST_MANAGED_CONFIG_DIR, 'agents'),
+      skills: join(TEST_MANAGED_CONFIG_DIR, 'skills'),
+      libraryBackups: join(TEST_MANAGED_CONFIG_DIR, 'library-backups'),
+      checkpoints: join(TEST_MANAGED_CONFIG_DIR, 'checkpoints'),
+    });
   });
 
-  test('test-runtime config fallback isolates writable directories from ~/.mango', () => {
-    const cfg = loadConfig();
+  test('keeps a directory a test names itself', () => {
+    const cfg = loadConfigForTest({ uploads: { dir: '/tmp/own-uploads' } });
 
-    expect(cfg.uploads.dir).toBe(join(TEST_MANAGED_CONFIG_DIR, 'uploads'));
-    expect(cfg.images.dir).toBe(join(TEST_MANAGED_CONFIG_DIR, 'images'));
-    expect(cfg.toolImages.dir).toBe(join(TEST_MANAGED_CONFIG_DIR, 'tool-images'));
+    expect(cfg.uploads.dir).toBe('/tmp/own-uploads');
+  });
+
+  test('gives each loaded config its own copy of the defaults', () => {
+    loadConfigForTest().server.allowedOrigins.push('https://leaked.example');
+
+    expect(loadConfigForTest().server.allowedOrigins).toEqual([]);
   });
 
   test('defaults [terminal] to enabled with the documented limits', () => {
@@ -872,14 +906,43 @@ describe('auth.url validation', () => {
     expect(() => loadConfig(join(TMP_DIR, 'nonexistent.toml'))).toThrow(CliError);
   });
 
-  // Unlike an allowed origin, this one is not required to be bare: Better Auth
-  // appends its basePath to it, so a subpath deployment is legitimate.
-  test('accepts a base URL carrying a path', () => {
-    process.env.BETTER_AUTH_URL = 'https://example.com/mango';
+  test.each([
+    ['::', '::', 'http://localhost:3001'],
+    ['[::]', '::', 'http://localhost:3001'],
+    ['::1', '::1', 'http://[::1]:3001'],
+    ['[::1]', '::1', 'http://[::1]:3001'],
+    ['fd00::5', 'fd00::5', 'http://[fd00::5]:3001'],
+  ])('derives a usable auth.url for API_HOST=%s', (apiHost, host, url) => {
+    process.env.API_HOST = apiHost;
 
-    expect(loadConfig(join(TMP_DIR, 'nonexistent.toml')).auth.url).toBe(
-      'https://example.com/mango'
+    const cfg = loadConfig(join(TMP_DIR, 'nonexistent.toml'));
+
+    expect([cfg.server.host, cfg.auth.url]).toEqual([host, url]);
+    if (url.includes('[')) expect(cfg.corsOrigins).toContain(url);
+  });
+
+  // Better Auth takes a path here as its base path, while the hub serves sign-in
+  // at /api/auth only: below any other path every sign-in answered 404.
+  test.each([
+    'https://example.com/mango',
+    'https://example.com/mango/',
+    'https://example.com/mango/api/auth',
+  ])('refuses %p, a hub below a path', (url) => {
+    process.env.BETTER_AUTH_URL = url;
+
+    expect(() => loadConfig(join(TMP_DIR, 'nonexistent.toml'))).toThrow(
+      'the hub cannot be served below one. Give it a host name of its own'
     );
+  });
+
+  test.each([
+    'https://example.com/',
+    'https://example.com/api/auth',
+    'https://example.com/api/auth/',
+  ])('accepts %p', (url) => {
+    process.env.BETTER_AUTH_URL = url;
+
+    expect(loadConfig(join(TMP_DIR, 'nonexistent.toml')).auth.url).toBe(url);
   });
 
   test('the derived default passes its own validation', () => {

@@ -15,6 +15,8 @@ const TABLES_WITHOUT_IMAGE_URLS: Readonly<Record<string, string>> = {
   activity_events: 'activity log entries (kind, ids, workdir)',
   apikey: 'API key records',
   chat_attachments: 'user uploads, served from /uploads/, not /images/',
+  account_deletions: 'when an account was deleted, without naming it',
+  pending_removals: 'file names of deleted rows, removed right after',
   chat_todos: 'agent todo items',
   connector_usage_samples: 'usage counters',
   environment_install_runs: 'toolchain install records',
@@ -31,6 +33,7 @@ const TABLES_WITHOUT_IMAGE_URLS: Readonly<Record<string, string>> = {
   library_backups: 'library backup records',
   library_divergence_acks: 'library divergence acknowledgements',
   mcp_servers: 'MCP server definitions',
+  message_pending_writes: 'paths of file writes without an outcome',
   message_uncheckpointed_sources: 'file checkpoint source markers',
   observability_snapshot: 'observability counters',
   product_operations: 'idempotency records',
@@ -133,7 +136,7 @@ describe('generated image reference sources', () => {
       unclassified,
       `(image references): columns neither registered in IMAGE_REFERENCE_SOURCES nor listed as ` +
         `holding no image URL | received: ${unclassified.join(', ')} | expected: none. A column ` +
-        `a writer can fill with /images/<name> must be registered, or the sweep deletes its file.`
+        `a writer can fill with /images/<name> must be registered, or deleting another chat deletes its file.`
     ).toEqual([]);
   });
 

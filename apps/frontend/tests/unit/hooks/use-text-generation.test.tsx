@@ -3,8 +3,9 @@
  * Verifies that multiple thinking blocks are built correctly during SSE streaming.
  */
 
-import { beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 
+import type { ChatAttachment } from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
 import type { MessagePart } from '@mangostudio/shared/types';
 import { useQueryClient } from '@tanstack/react-query';
@@ -20,7 +21,7 @@ import {
 import { ExternalRefusalError } from '../../../src/lib/external-refusal-error';
 import { ApiError } from '../../../src/lib/utils';
 import type { respondTextStream } from '../../../src/services/generation-service';
-import { act, renderHook, waitFor } from '../../support/harness/render';
+import { act, renderHook, screen, waitFor } from '../../support/harness/render';
 
 // No Bun equivalent for `vi.mocked` — the `jest.fn()` handles created here are
 // what the factories below hand back, so keep them instead.
@@ -42,13 +43,19 @@ void mock.module('../../../src/features/chat/services/chat-title', () => ({
   generateChatTitleSuggestion: mockGenerateChatTitle,
 }));
 
+const mockCompactChat = jest.fn();
+const mockSummarizeToNewChat = jest.fn();
+
 void mock.module('../../../src/features/chat/services/context-compaction', () => ({
-  compactChat: jest.fn(),
-  summarizeToNewChat: jest.fn(),
+  compactChat: mockCompactChat,
+  summarizeToNewChat: mockSummarizeToNewChat,
 }));
 
 void mock.module('../../../src/features/chat/queries', () => ({
-  messageKeys: { list: (id: string) => ['messages', id] },
+  messageKeys: { lists: () => ['messages'], list: (id: string) => ['messages', id] },
+  // Following a reply another page started has its own suite, on the real queries.
+  useRunningReplyId: () => null,
+  deletedChatIds: () => [],
   chatKeys: { lists: () => ['chats', 'list'] },
 }));
 
@@ -160,23 +167,23 @@ type TextGenerationProps = Parameters<typeof useTextGeneration>[0];
 function makeProps(overrides: Partial<TextGenerationProps> = {}) {
   const updateOptimisticMessage = jest.fn();
   const appendOptimisticMessages = jest.fn();
+  const removeOptimisticMessages = jest.fn();
   return {
     chats: {
       currentChatId: 'chat-1',
       currentChat: { id: 'chat-1', title: 'Existing chat', createdAt: 1, updatedAt: 1 },
       createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-      updateChatTitle: jest.fn().mockResolvedValue(undefined),
+      updateChat: jest.fn().mockResolvedValue(undefined),
       loadChats: jest.fn().mockResolvedValue(undefined),
     } as unknown as TextGenerationProps['chats'],
     getActiveModel: () => 'test-model',
-    systemPrompt: '',
     optimistic: {
       appendOptimisticMessages,
       updateOptimisticMessage,
+      removeOptimisticMessages,
     } as unknown as TextGenerationProps['optimistic'],
     thinkingEnabled: true,
     reasoningEffort: 'medium' as const,
-    maxToolIterations: 10,
     contextSettings: DEFAULT_CONTEXT_SETTINGS,
     chatTitleSettings: DEFAULT_CHAT_TITLE_SETTINGS,
     currentChatId: 'chat-1',
@@ -186,6 +193,8 @@ function makeProps(overrides: Partial<TextGenerationProps> = {}) {
     // read `.mock.calls` — `jest.mocked` has no Bun equivalent to regain that
     // typing.
     updateOptimisticMessage,
+    appendOptimisticMessages,
+    removeOptimisticMessages,
   };
 }
 
@@ -396,7 +405,7 @@ describe('useTextGeneration — text deltas reach the cache once per frame', () 
     );
 
     const { result } = renderHook(() => useTextGeneration(props));
-    let turn: Promise<void> = Promise.resolve();
+    let turn: Promise<boolean> = Promise.resolve(true);
     await act(async () => {
       turn = result.current.handleRespond('test prompt');
       await Promise.resolve();
@@ -415,13 +424,13 @@ describe('useTextGeneration — text deltas reach the cache once per frame', () 
   });
 });
 
-describe('useTextGeneration — maxToolIterations forwarding', () => {
+describe('useTextGeneration — turn settings forwarding', () => {
   beforeEach(() => {
     mockStream.mockReset();
   });
 
-  it('forwards maxToolIterations from props into the stream request body', async () => {
-    const props = makeProps({ maxToolIterations: 7 });
+  it('sends the shown thinking values, and leaves the iteration limit to the hub', async () => {
+    const props = makeProps({ thinkingEnabled: false, reasoningEffort: 'high' });
     mockStream.mockImplementation(
       makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
     );
@@ -436,8 +445,8 @@ describe('useTextGeneration — maxToolIterations forwarding', () => {
 
     expect(mockStream).toHaveBeenCalled();
     const firstCall = mockStream.mock.calls[0];
-    const request = firstCall[0] as { maxToolIterations?: number };
-    expect(request.maxToolIterations).toBe(7);
+    expect(firstCall[0]).toMatchObject({ thinkingEnabled: false, reasoningEffort: 'high' });
+    expect(firstCall[0]).not.toHaveProperty('maxToolIterations');
   });
 
   it('forwards contextSettings into the stream request body', async () => {
@@ -445,7 +454,6 @@ describe('useTextGeneration — maxToolIterations forwarding', () => {
       contextSettings: {
         ...DEFAULT_CONTEXT_SETTINGS,
         warningThreshold: 0.88,
-        providerCompactionEnabled: false,
       },
     });
     mockStream.mockImplementation(
@@ -595,11 +603,11 @@ describe('useTextGeneration — a runner switch still being written', () => {
    * immediate, and the label it writes is the runner the user chose.
    */
   it('opens the stream only after an in-flight runner switch settles', async () => {
-    let settleRunnerWrite: (() => void) | undefined;
+    let settleRunnerWrite: ((stored: boolean) => void) | undefined;
     const props = makeProps({
       getExternalRunnerTargetId: () => 'codex',
       whenRunnerPersisted: () =>
-        new Promise<void>((resolve) => {
+        new Promise<boolean>((resolve) => {
           settleRunnerWrite = resolve;
         }),
     });
@@ -608,7 +616,7 @@ describe('useTextGeneration — a runner switch still being written', () => {
     );
 
     const { result } = renderHook(() => useTextGeneration(props));
-    let responded: Promise<void> | undefined;
+    let responded: Promise<boolean> | undefined;
     await act(async () => {
       responded = result.current.handleRespond('ping');
       await Promise.resolve();
@@ -618,41 +626,39 @@ describe('useTextGeneration — a runner switch still being written', () => {
     expect(props.optimistic.appendOptimisticMessages).toHaveBeenCalled();
 
     await act(async () => {
-      settleRunnerWrite?.();
+      settleRunnerWrite?.(true);
       await responded;
     });
 
     expect(mockStream).toHaveBeenCalled();
   });
 
-  // A stop pressed while the switch is still open must still cancel the turn:
-  // the abort controller is registered before the wait, not after it.
-  it('still honours a stop pressed during the wait', async () => {
-    let settleRunnerWrite: (() => void) | undefined;
+  // A stop pressed while the switch is still open must still cancel the turn: the
+  // abort controller is registered before the wait, not after it. Nothing was sent
+  // by then, so the message goes back instead of vanishing.
+  it('sends nothing after a stop pressed during the wait, and gives the text back', async () => {
+    setComposerDraft('chat-1', '');
+    let settleRunnerWrite: ((stored: boolean) => void) | undefined;
     const props = makeProps({
       whenRunnerPersisted: () =>
-        new Promise<void>((resolve) => {
+        new Promise<boolean>((resolve) => {
           settleRunnerWrite = resolve;
         }),
     });
-    mockStream.mockImplementation(
-      makeAbortableStreamFn([{ type: 'text', text: 'partial answer', done: false }])
-    );
 
     const { result } = renderHook(() => useTextGeneration(props));
+    let sent: boolean | undefined;
     await act(async () => {
       const responded = result.current.handleRespond('stop me');
       result.current.handleStop();
-      settleRunnerWrite?.();
-      await responded;
+      settleRunnerWrite?.(true);
+      sent = await responded;
     });
 
-    await waitFor(() => expect(result.current.isGenerating).toBe(false));
-    expect(props.optimistic.updateOptimisticMessage).toHaveBeenCalledWith(
-      'chat-1',
-      expect.stringContaining('optimistic-ai'),
-      { isGenerating: false }
-    );
+    expect(result.current.isGenerating).toBe(false);
+    expect(mockStream).not.toHaveBeenCalled();
+    expect({ sent, draft: getComposerDraft('chat-1') }).toEqual({ sent: false, draft: 'stop me' });
+    expect(props.optimistic.removeOptimisticMessages).toHaveBeenCalled();
   });
 });
 
@@ -661,7 +667,7 @@ describe('useTextGeneration — subagent lifecycle events', () => {
     mockStream.mockReset();
   });
 
-  it('routes subagent retry system events into the trace part', async () => {
+  it('routes subagent delegation system events into the trace part', async () => {
     const props = makeProps({
       getAgentSelection: () => ({ agentId: 'default', agentName: 'Default' }),
     });
@@ -669,8 +675,8 @@ describe('useTextGeneration — subagent lifecycle events', () => {
       makeStreamFn([
         {
           type: 'system_event',
-          event: 'subagent_response_attempt',
-          detail: 'call=delegate-1 attempt=1',
+          event: 'subagent_delegation_started',
+          detail: 'call=delegate-1 target=explore',
           done: false,
         },
         {
@@ -683,8 +689,8 @@ describe('useTextGeneration — subagent lifecycle events', () => {
         },
         {
           type: 'system_event',
-          event: 'subagent_response_attempt',
-          detail: 'call=delegate-1 attempt=2',
+          event: 'subagent_delegation_completed',
+          detail: 'call=delegate-1 target=explore status=completed durationMs=12',
           done: false,
         },
         {
@@ -720,15 +726,43 @@ describe('useTextGeneration — subagent lifecycle events', () => {
       agentId: 'explore',
       agentName: 'Explore',
       events: [
-        { event: 'response_attempt', attempt: 1 },
-        { event: 'response_attempt', attempt: 2 },
+        { event: 'delegation_started', detail: 'call=delegate-1 target=explore' },
+        {
+          event: 'delegation_completed',
+          detail: 'call=delegate-1 target=explore status=completed durationMs=12',
+        },
       ],
     });
-    expect(
-      finalParts?.some(
-        (part) => part.type === 'system_event' && part.event === 'subagent_response_attempt'
-      )
-    ).toBe(false);
+    expect(finalParts?.some((part) => part.type === 'system_event')).toBe(false);
+  });
+});
+
+describe('useTextGeneration — attachments', () => {
+  it('shows the files with the message at once, and sends their ids', async () => {
+    const attachment: ChatAttachment = {
+      id: 'att-1',
+      chatId: 'chat-1',
+      originalName: 'mango.png',
+      mimeType: 'image/png',
+      sizeBytes: 4,
+      kind: 'image',
+      url: '/uploads/mango.png',
+      createdAt: 1,
+    };
+    mockStream.mockReset();
+    mockStream.mockImplementation(
+      makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
+    );
+    const props = makeProps();
+
+    const { result } = renderHook(() => useTextGeneration(props));
+    await act(async () => {
+      await result.current.handleRespond('What is this?', undefined, [attachment]);
+    });
+
+    const [, [userMessage]] = props.appendOptimisticMessages.mock.calls[0];
+    expect(userMessage).toMatchObject({ role: 'user', attachments: [attachment] });
+    expect(mockStream.mock.calls[0][0]).toMatchObject({ attachmentIds: ['att-1'] });
   });
 });
 
@@ -750,7 +784,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           createdAt: 1,
           updatedAt: 1,
         }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -767,10 +801,31 @@ describe('useTextGeneration — prompt title auto rename', () => {
     await waitFor(() => expect(result.current.isGenerating).toBe(false));
     expect(props.chats.createChat).toHaveBeenCalledWith();
     await waitFor(() =>
-      expect(props.chats.updateChatTitle).toHaveBeenCalledWith(
-        'chat-new',
-        'Explain deterministic testing...'
-      )
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-new', {
+        title: 'Explain deterministic testing...',
+      })
+    );
+  });
+
+  it('names a chat the hub created without a title from its first prompt', async () => {
+    const props = makeProps();
+    props.chats = {
+      ...props.chats,
+      currentChat: { id: 'chat-1', title: '', createdAt: 1, updatedAt: 1 },
+    } as unknown as TextGenerationProps['chats'];
+    mockStream.mockImplementation(
+      makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
+    );
+
+    const { result } = renderHook(() => useTextGeneration(props));
+    await act(async () => {
+      await result.current.handleRespond('Continue the migration');
+    });
+
+    await waitFor(() =>
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', {
+        title: 'Continue the migration',
+      })
     );
   });
 
@@ -791,7 +846,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -811,7 +866,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
       expect.any(Function),
       expect.any(AbortSignal)
     );
-    expect(props.chats.updateChatTitle).not.toHaveBeenCalled();
+    expect(props.chats.updateChat).not.toHaveBeenCalled();
 
     await act(async () => {
       title.resolve({ title: 'Generated title' });
@@ -819,7 +874,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
     });
 
     await waitFor(() =>
-      expect(props.chats.updateChatTitle).toHaveBeenCalledWith('chat-1', 'Generated title')
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', { title: 'Generated title' })
     );
   });
 
@@ -835,7 +890,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockReturnValue(titleUpdate.promise),
+        updateChat: jest.fn().mockReturnValue(titleUpdate.promise),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -850,10 +905,9 @@ describe('useTextGeneration — prompt title auto rename', () => {
     });
 
     expect(mockStream).toHaveBeenCalled();
-    expect(props.chats.updateChatTitle).toHaveBeenCalledWith(
-      'chat-1',
-      'Explain deterministic testing...'
-    );
+    expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', {
+      title: 'Explain deterministic testing...',
+    });
 
     await act(async () => {
       titleUpdate.resolve(undefined);
@@ -873,7 +927,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -888,7 +942,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
     });
 
     await waitFor(() => expect(result.current.isGenerating).toBe(false));
-    expect(props.chats.updateChatTitle).not.toHaveBeenCalled();
+    expect(props.chats.updateChat).not.toHaveBeenCalled();
   });
 
   it('uses the configured model to generate a chat title when selected', async () => {
@@ -907,7 +961,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -928,7 +982,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
       model: 'title-model',
     });
     await waitFor(() =>
-      expect(props.chats.updateChatTitle).toHaveBeenCalledWith('chat-1', 'Generated title')
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', { title: 'Generated title' })
     );
   });
 
@@ -944,7 +998,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -965,10 +1019,9 @@ describe('useTextGeneration — prompt title auto rename', () => {
       model: 'test-model',
     });
     await waitFor(() =>
-      expect(props.chats.updateChatTitle).toHaveBeenCalledWith(
-        'chat-1',
-        'Explain deterministic testing...'
-      )
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', {
+        title: 'Explain deterministic testing...',
+      })
     );
   });
 });
@@ -1262,6 +1315,161 @@ describe('useTextGeneration — toolIntent forwarding', () => {
   });
 });
 
+describe('useTextGeneration — a first message whose chat cannot be started', () => {
+  beforeEach(() => {
+    mockStream.mockReset();
+    mockStream.mockImplementation(
+      makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
+    );
+    setComposerDraft(null, '');
+    setComposerDraft('chat-new', '');
+    spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function propsWithoutChat(
+    createChat: jest.Mock,
+    overrides: Partial<TextGenerationProps> = {}
+  ): ReturnType<typeof makeProps> {
+    return makeProps({
+      chats: {
+        currentChatId: null,
+        currentChat: null,
+        createChat,
+        updateChat: jest.fn().mockResolvedValue(undefined),
+        loadChats: jest.fn().mockResolvedValue(undefined),
+      } as unknown as TextGenerationProps['chats'],
+      currentChatId: null,
+      ...overrides,
+    });
+  }
+
+  it('gives the message back, says so once, and accepts the next send', async () => {
+    const createChat = jest
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ id: 'chat-new' });
+    const props = propsWithoutChat(createChat);
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    let rejection: unknown;
+    await act(async () => {
+      await result.current.handleRespond('hello').catch((error: unknown) => {
+        rejection = error;
+      });
+    });
+
+    expect(result.current.isGenerating).toBe(false);
+    expect(rejection).toBeUndefined();
+    expect(getComposerDraft(null)).toBe('hello');
+    expect(screen.getAllByText(en.chat.newChatFailed)).toHaveLength(1);
+    expect(mockStream).not.toHaveBeenCalled();
+
+    await act(() => result.current.handleRespond('hello'));
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    expect(result.current.isGenerating).toBe(false);
+  });
+
+  it('puts the message in the new chat when only its setup failed', async () => {
+    const props = propsWithoutChat(jest.fn().mockResolvedValue({ id: 'chat-new' }), {
+      onChatCreated: () => Promise.reject(new ApiError({ error: 'Unknown runner' })),
+    });
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    await act(() => result.current.handleRespond('hello').catch(() => undefined));
+
+    expect(result.current.isGenerating).toBe(false);
+    expect(getComposerDraft('chat-new')).toBe('hello');
+    expect(getComposerDraft(null)).toBe('');
+    expect(screen.getAllByText('Unknown runner')).toHaveLength(1);
+    expect(mockStream).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when the hub refused the runner or permissions chosen before the chat existed', async () => {
+    const props = propsWithoutChat(jest.fn().mockResolvedValue({ id: 'chat-new' }), {
+      onChatCreated: () => Promise.resolve(null),
+    });
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    let sent: boolean | undefined;
+    await act(async () => {
+      sent = await result.current.handleRespond('hello');
+    });
+
+    expect(mockStream).not.toHaveBeenCalled();
+    expect(sent).toBe(false);
+    expect(result.current.isGenerating).toBe(false);
+    expect(getComposerDraft('chat-new')).toBe('hello');
+    expect(screen.getAllByText(en.chat.sendStoppedUnsavedChoice)).toHaveLength(1);
+  });
+
+  it('starts one chat when a second send arrives while it is being created', async () => {
+    const creation = createDeferred<{ id: string }>();
+    const createChat = jest.fn(() => creation.promise);
+    const props = propsWithoutChat(createChat);
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    await act(async () => {
+      const first = result.current.handleRespond('hello');
+      const second = result.current.handleRespond('hello again');
+      creation.resolve({ id: 'chat-new' });
+      await Promise.all([first, second]);
+    });
+
+    expect(createChat).toHaveBeenCalledTimes(1);
+    expect(mockStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes what was typed while the chat was being created into that chat', async () => {
+    const creation = createDeferred<{ id: string }>();
+    const props = propsWithoutChat(jest.fn(() => creation.promise));
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    await act(async () => {
+      const send = result.current.handleRespond('hello');
+      setComposerDraft(null, 'and one more thing');
+      creation.resolve({ id: 'chat-new' });
+      await send;
+    });
+
+    expect({ open: getComposerDraft('chat-new'), none: getComposerDraft(null) }).toEqual({
+      open: 'and one more thing',
+      none: '',
+    });
+  });
+
+  it('sends nothing when stopped while the chat is being created, and gives the message back', async () => {
+    const creation = createDeferred<{ id: string }>();
+    const onChatCreated = jest.fn().mockResolvedValue({ agentId: 'default' });
+    const props = propsWithoutChat(
+      jest.fn(() => creation.promise),
+      { onChatCreated }
+    );
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    await act(async () => {
+      const send = result.current.handleRespond('hello');
+      result.current.handleStop();
+      creation.resolve({ id: 'chat-new' });
+      await send;
+    });
+
+    expect(mockStream).not.toHaveBeenCalled();
+    expect(props.optimistic.appendOptimisticMessages).not.toHaveBeenCalled();
+    expect(result.current.isGenerating).toBe(false);
+    expect(getComposerDraft('chat-new')).toBe('hello');
+    // The chat exists whether or not the message was sent, so it is still set up.
+    expect(onChatCreated).toHaveBeenCalledWith('chat-new');
+
+    // The stop was for that send only.
+    await act(() => result.current.handleRespond('hello'));
+    expect(mockStream).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('useTextGeneration — stream metadata and abort lifecycle', () => {
   beforeEach(() => {
     mockStream.mockReset();
@@ -1346,6 +1554,106 @@ describe('useTextGeneration — stream metadata and abort lifecycle', () => {
     );
   });
 
+  describe('a turn that keeps streaming after the user opens another chat', () => {
+    /** Sends in chat-1, opens chat-2, and hands back the running turn's chunk callback. */
+    async function startTurnThenOpenAnotherChat() {
+      const held: { emit?: Parameters<typeof respondTextStream>[1]; finish?: () => void } = {};
+      mockStream.mockImplementation(
+        (_req: unknown, onChunk: Parameters<typeof respondTextStream>[1]) =>
+          new Promise<void>((resolve) => {
+            held.emit = onChunk;
+            held.finish = resolve;
+          })
+      );
+      const props = makeProps();
+      const view = renderHook(
+        ({ openChatId }: { openChatId: string }) =>
+          useTextGeneration({
+            ...props,
+            chats: { ...props.chats, currentChatId: openChatId },
+            currentChatId: openChatId,
+          }),
+        { initialProps: { openChatId: 'chat-1' } }
+      );
+      let turn: Promise<boolean> | undefined;
+      act(() => {
+        turn = view.result.current.handleRespond('ping');
+      });
+      await waitFor(() => expect(held.emit).toBeDefined());
+      view.rerender({ openChatId: 'chat-2' });
+      return {
+        ...view,
+        emit: (chunk: Parameters<NonNullable<typeof held.emit>>[0]) =>
+          act(() => held.emit?.(chunk)),
+        finish: () =>
+          act(async () => {
+            held.finish?.();
+            await turn;
+          }),
+      };
+    }
+
+    it('keeps its context usage out of the open chat', async () => {
+      const { result, rerender, emit, finish } = await startTurnThenOpenAnotherChat();
+      const usage = {
+        estimatedInputTokens: 7800,
+        contextLimit: 8192,
+        estimatedUsageRatio: 0.95,
+        mode: 'stateful' as const,
+        severity: 'critical' as const,
+      };
+
+      emit({ type: 'context_info', ...usage, done: false });
+      expect(result.current.contextInfo).toBeNull();
+
+      rerender({ openChatId: 'chat-1' });
+      expect(result.current.contextInfo).toEqual(usage);
+      await finish();
+    });
+
+    it('keeps its fallback notice out of the open chat', async () => {
+      const { result, rerender, emit, finish } = await startTurnThenOpenAnotherChat();
+      const notice = { from: 'gpt-5', to: 'gpt-4.1', reason: 'provider overload' };
+
+      emit({ type: 'fallback_notice', ...notice, done: false });
+      expect(result.current.fallbackNotice).toBeNull();
+
+      rerender({ openChatId: 'chat-1' });
+      expect(result.current.fallbackNotice).toEqual(notice);
+      await finish();
+    });
+
+    it('keeps its vendor thread usage out of the open chat', async () => {
+      const { result, rerender, emit, finish } = await startTurnThenOpenAnotherChat();
+
+      emit({ type: 'external_thread_usage', usage: { contextWindowTokens: 200_000 }, done: false });
+      expect(result.current.threadUsage).toBeNull();
+
+      rerender({ openChatId: 'chat-1' });
+      expect(result.current.threadUsage?.contextWindowTokens).toBe(200_000);
+      await finish();
+    });
+  });
+
+  it('drops a fallback notice when the next turn starts', async () => {
+    mockStream.mockImplementationOnce(
+      makeStreamFn([
+        { type: 'fallback_notice', from: 'gpt-5', to: 'gpt-4.1', reason: 'overload', done: false },
+        { type: 'done', done: true, generationTime: '0.5s' },
+      ])
+    );
+    const props = makeProps();
+    const { result } = renderHook(() => useTextGeneration(props));
+    await act(() => result.current.handleRespond('ping'));
+    expect(result.current.fallbackNotice?.to).toBe('gpt-4.1');
+
+    mockStream.mockImplementationOnce(
+      makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
+    );
+    await act(() => result.current.handleRespond('ping again'));
+    expect(result.current.fallbackNotice).toBeNull();
+  });
+
   it('marks the optimistic assistant message as stopped after an abort', async () => {
     const props = makeProps();
     mockStream.mockImplementation(
@@ -1356,6 +1664,7 @@ describe('useTextGeneration — stream metadata and abort lifecycle', () => {
 
     await act(async () => {
       const responsePromise = result.current.handleRespond('stop me');
+      await waitFor(() => expect(mockStream).toHaveBeenCalled());
       result.current.handleStop();
       await responsePromise;
     });
@@ -1389,6 +1698,7 @@ describe('useTextGeneration — stream metadata and abort lifecycle', () => {
 
     await act(async () => {
       const responsePromise = result.current.handleRespond('draw');
+      await waitFor(() => expect(mockStream).toHaveBeenCalled());
       result.current.handleStop();
       await responsePromise;
     });
@@ -1415,6 +1725,7 @@ describe('useTextGeneration — stream metadata and abort lifecycle', () => {
 describe('useTextGeneration — interrupted turn actions', () => {
   beforeEach(() => {
     mockStream.mockReset();
+    mockReviewStream.mockReset();
     mockCancelInterruptedTurn.mockReset();
     mockDismissInterruptedTurn.mockReset();
   });
@@ -1517,7 +1828,7 @@ describe('useTextGeneration — interrupted turn actions', () => {
     );
 
     const { result } = renderHook(() => useTextGeneration(props));
-    let responded!: Promise<void>;
+    let responded!: Promise<boolean>;
 
     await act(async () => {
       responded = result.current.handleRespond('draw');
@@ -1587,7 +1898,7 @@ describe('useTextGeneration — interrupted turn actions', () => {
     );
 
     const { result } = renderHook(() => useTextGeneration(props));
-    let responded!: Promise<void>;
+    let responded!: Promise<boolean>;
 
     await act(async () => {
       responded = result.current.handleRespond('draw');
@@ -1646,7 +1957,7 @@ describe('useTextGeneration — interrupted turn actions', () => {
 
     const { result } = renderHook(() => useTextGeneration(props));
 
-    let firstTurn!: Promise<void>;
+    let firstTurn!: Promise<boolean>;
     await act(async () => {
       firstTurn = result.current.handleRespond('draw');
       await Promise.resolve();
@@ -1663,7 +1974,7 @@ describe('useTextGeneration — interrupted turn actions', () => {
       await firstTurn;
     });
 
-    let secondTurn!: Promise<void>;
+    let secondTurn!: Promise<boolean>;
     await act(async () => {
       secondTurn = result.current.handleRespond('again');
       await Promise.resolve();
@@ -1704,6 +2015,7 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
 
   beforeEach(() => {
     mockStream.mockReset();
+    mockReviewStream.mockReset();
     mockCancelInterruptedTurn.mockReset();
     fakeRealtime.reset();
   });
@@ -1803,6 +2115,62 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     ).toHaveLength(0);
   });
 
+  // The hub still holds the choice the user replaced. It may allow more than the new one, so a
+  // turn sent now would run with permissions the user has just taken away.
+  describe('a send that waited for a runner or permission change the hub refused', () => {
+    const refusedChoice = () =>
+      makeProps({
+        whenRunnerPersisted: jest.fn(() => Promise.resolve(false)),
+        chats: {
+          currentChatId: 'chat-1',
+          currentChat: { id: 'chat-1', title: '2026-12-24 10:00', createdAt: 1, updatedAt: 1 },
+          updateChat: jest.fn().mockResolvedValue(undefined),
+        } as unknown as TextGenerationProps['chats'],
+      });
+
+    beforeEach(() => {
+      setComposerDraft('chat-1', '');
+    });
+
+    it('is not sent, and leaves the text in the composer and nothing in the transcript', async () => {
+      const props = refusedChoice();
+      const { result } = renderWithQueryClient(props);
+
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await result.current.generation.handleRespond('delete the old builds');
+      });
+
+      const requests = mockStream.mock.calls.length;
+      expect(
+        requests,
+        `(turn after a refused permission change): expected requests: 0 | received: ${requests}`
+      ).toBe(0);
+      expect(props.whenRunnerPersisted).toHaveBeenCalledWith('chat-1');
+      expect(sent).toBe(false);
+      expect(getComposerDraft('chat-1')).toBe('delete the old builds');
+      expect(screen.getByText(en.chat.sendStoppedUnsavedChoice)).toBeInTheDocument();
+      expect(result.current.generation.isGenerating).toBe(false);
+      const [, shown] = props.appendOptimisticMessages.mock.calls[0] as [string, { id: string }[]];
+      expect(props.removeOptimisticMessages).toHaveBeenCalledWith(
+        'chat-1',
+        shown.map((row) => row.id)
+      );
+      // Naming the chat after a message it does not hold would be wrong too.
+      expect(props.chats.updateChat).not.toHaveBeenCalled();
+    });
+
+    it('stops a review the same way, without putting its label in the composer', async () => {
+      const { result } = renderWithQueryClient(refusedChoice());
+
+      await act(() => result.current.generation.handleReviewChanges());
+
+      expect(mockReviewStream).not.toHaveBeenCalled();
+      expect(getComposerDraft('chat-1')).toBe('');
+      expect(screen.getByText(en.chat.sendStoppedUnsavedChoice)).toBeInTheDocument();
+    });
+  });
+
   // The composer clears on submit, and a refusal stores nothing, so a reload loses the rows too:
   // the typed text would be gone for good. The composer's own draft is where it goes back.
   describe('the text of a send refused before anything was stored', () => {
@@ -1832,6 +2200,27 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       ).toBe('write the migration');
     });
 
+    it.each<[string, ConstructorParameters<typeof ApiError>[0]]>([
+      ['no usable model', { error: 'No text model available.', code: 'NO_MODEL' }],
+      ['a refused attachment', { error: 'Attachment not found.', code: 'VALIDATION' }],
+      ['an answer that is not JSON', null],
+    ])('goes back after %s, and the refusal stays in the transcript', async (_reason, body) => {
+      mockStream.mockImplementation(() => Promise.reject(new ApiError(body)));
+      const { result } = renderWithQueryClient(makeProps());
+      const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
+
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await result.current.generation.handleRespond('write the migration');
+      });
+
+      expect({ sent, draft: getComposerDraft('chat-1') }).toEqual({
+        sent: false,
+        draft: 'write the migration',
+      });
+      expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
+    });
+
     it('goes back when the refusal arrives as a stream chunk', async () => {
       const props = makeProps();
       mockStream.mockImplementation(
@@ -1857,7 +2246,45 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       ).toBe('write the migration');
     });
 
-    it('does not replace what the user has typed since', async () => {
+    // An unreachable machine and a stopping hub are both noticed after the stream opened.
+    it.each([
+      { error: 'The environment is not reachable.', code: 'ENVIRONMENT_UNAVAILABLE' },
+      { error: 'MangoStudio is stopping, so no new reply can start.' },
+    ])('goes back when the stream starts with an error (%j)', async (refused) => {
+      mockStream.mockImplementation(makeStreamFn([{ type: 'error', ...refused, done: true }]));
+      const { result } = renderWithQueryClient(makeProps());
+      const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
+
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await result.current.generation.handleRespond('write the migration');
+      });
+
+      expect({ sent, draft: getComposerDraft('chat-1') }).toEqual({
+        sent: false,
+        draft: 'write the migration',
+      });
+      expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
+    });
+
+    it('stays sent when the error comes after the message was stored', async () => {
+      mockStream.mockImplementation(
+        makeStreamFn([
+          { type: 'user_message_id', messageId: 'server-user', done: false },
+          { type: 'error', error: 'upstream error', done: true },
+        ])
+      );
+      const { result } = renderWithQueryClient(makeProps());
+
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await result.current.generation.handleRespond('write the migration');
+      });
+
+      expect({ sent, draft: getComposerDraft('chat-1') }).toEqual({ sent: true, draft: '' });
+    });
+
+    it('goes in front of what the user has typed since', async () => {
       const props = makeProps();
       mockStream.mockImplementation(() => {
         setComposerDraft('chat-1', 'something newer');
@@ -1869,9 +2296,7 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
         await result.current.generation.handleRespond('write the migration');
       });
 
-      expect(getComposerDraft('chat-1'), 'expected the newer draft to stay').toBe(
-        'something newer'
-      );
+      expect(getComposerDraft('chat-1')).toBe('write the migration\n\nsomething newer');
     });
 
     it('is not restored for a send that failed for another reason', async () => {
@@ -1910,9 +2335,9 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
   });
 
-  // A review reports its refusal by throwing after the chunk, which would arm the reconcile that
-  // re-reads on the next chats signal and replace the refusal card with rows that hold nothing.
-  it('does not arm a transcript re-read for a review the agent could not start', async () => {
+  // A review reports its refusal by throwing after the chunk. That is not a dropped stream: the hub
+  // stored nothing, so there is nothing to read.
+  it('does not re-read after a review the agent could not start', async () => {
     const props = makeProps();
     const refusal = new ExternalRefusalError({
       error: 'The external agent turn could not be started.',
@@ -1949,9 +2374,6 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     expect(rejection, 'expected the refusal the stream threw | received a different error').toBe(
       refusal
     );
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
 
     expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
   });
@@ -1977,102 +2399,6 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     });
 
     expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-  });
-
-  // The refusal is stored nowhere, so the re-read an earlier dropped stream armed would replace the
-  // optimistic rows that hold it with the server's rows, which hold none of it.
-  it('keeps a refusal card through the re-read an earlier dropped stream armed', async () => {
-    const props = makeProps();
-    let call = 0;
-    mockStream.mockImplementation(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        call += 1;
-        if (call === 1) {
-          onChunk({ type: 'user_message_id', messageId: 'server-user', done: false });
-          onChunk({ type: 'assistant_message_id', messageId: 'server-ai', done: false });
-          return Promise.reject(new Error('network error'));
-        }
-        onChunk({
-          type: 'error',
-          error: 'The external agent turn could not be started.',
-          unavailableReason: 'not-installed',
-          remedy: { kind: 'install' },
-          done: true,
-        });
-        return Promise.resolve();
-      }
-    );
-
-    const { result } = renderWithQueryClient(props);
-    const queryClient = result.current.queryClient;
-    // The optimistic writes land in the real cache, as the app's do.
-    type Rows = {
-      pages: Array<{ messages: Array<Record<string, unknown>>; nextCursor: null }>;
-      pageParams: unknown[];
-    };
-    const cacheRows = (chatId: string) => ['messages', chatId] as const;
-    (props.optimistic.appendOptimisticMessages as ReturnType<typeof jest.fn>).mockImplementation(
-      (chatId: string, added: Array<Record<string, unknown>>) => {
-        queryClient.setQueryData<Rows>(cacheRows(chatId), (old) => ({
-          pages: [{ messages: [...(old?.pages[0]?.messages ?? []), ...added], nextCursor: null }],
-          pageParams: [null],
-        }));
-      }
-    );
-    (props.optimistic.updateOptimisticMessage as ReturnType<typeof jest.fn>).mockImplementation(
-      (chatId: string, id: string, updates: Record<string, unknown>) => {
-        queryClient.setQueryData<Rows>(cacheRows(chatId), (old) =>
-          old
-            ? {
-                ...old,
-                pages: old.pages.map((page) => ({
-                  ...page,
-                  messages: page.messages.map((row) =>
-                    row.id === id ? { ...row, ...updates } : row
-                  ),
-                })),
-              }
-            : old
-        );
-      }
-    );
-    // A re-read replaces the cache with what the server stores: the first turn's rows only.
-    const serverRows = [
-      { id: 'server-user', chatId: 'chat-1', role: 'user', text: 'first', timestamp: 1 },
-      { id: 'server-ai', chatId: 'chat-1', role: 'ai', text: 'done', timestamp: 2 },
-    ];
-    spyOn(queryClient, 'invalidateQueries').mockImplementation((filters) => {
-      const key = filters?.queryKey;
-      if (Array.isArray(key) && key[0] === 'messages') {
-        queryClient.setQueryData<Rows>(key, {
-          pages: [{ messages: serverRows, nextCursor: null }],
-          pageParams: [null],
-        });
-      }
-      return Promise.resolve();
-    });
-
-    await act(async () => {
-      await result.current.generation.handleRespond('first');
-    });
-    await act(async () => {
-      await result.current.generation.handleRespond('second');
-    });
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-
-    const cached = queryClient.getQueryData<{
-      pages: Array<{ messages: Array<{ id: string; parts?: Array<{ type: string }> }> }>;
-    }>(['messages', 'chat-1']);
-    const messages = cached?.pages.flatMap((page) => page.messages) ?? [];
-    expect({
-      persistedKept: messages.some((message) => message.id === 'server-ai'),
-      refusalKept: messages.some((message) => message.parts?.some((part) => part.type === 'error')),
-    }).toEqual({ persistedKept: true, refusalKept: true });
   });
 
   // A send that reopened its session stores its rows before it submits, so the re-read an earlier
@@ -2142,7 +2468,7 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       spyOn(queryClient, 'invalidateQueries').mockImplementation((filters) => {
         const key = filters?.queryKey;
         if (Array.isArray(key) && key[0] === 'messages') {
-          queryClient.setQueryData<Rows>(key, {
+          queryClient.setQueryData<Rows>(cacheRows('chat-1'), {
             pages: [{ messages: serverRows, nextCursor: null }],
             pageParams: [null],
           });
@@ -2239,7 +2565,10 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
   it('still re-reads after a terminal error chunk that names no reason', async () => {
     const props = makeProps();
     mockStream.mockImplementation(
-      makeStreamFn([{ type: 'error', error: 'provider exploded', done: true }])
+      makeStreamFn([
+        { type: 'user_message_id', messageId: 'server-user', done: false },
+        { type: 'error', error: 'provider exploded', done: true },
+      ])
     );
 
     const { result } = renderWithQueryClient(props);
@@ -2274,12 +2603,9 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
   });
 
-  // A dropped socket leaves the server mid-unwind: it learns the reader is gone
-  // at its next write, which can be a whole tool call away. An immediate
-  // re-read would replace the terminal error row with a persisted row still at
-  // `isGenerating`. The chats publish every finalizer sends is what says the
-  // persisted row is now the truth.
-  it('reconciles a thrown stream on the chats signal, not immediately', async () => {
+  // The turn may still run on the hub after a dropped stream, or may have ended without
+  // this tab hearing it. Either way the stored row is the answer, now and not later.
+  it('re-reads the transcript as soon as the stream throws', async () => {
     const props = makeProps();
     mockStream.mockImplementation(
       (
@@ -2297,178 +2623,11 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
 
     await act(async () => {
       await result.current.generation.handleRespond('draw');
-    });
-
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
     });
 
     expect(messagesInvalidations(invalidateSpy)).toContainEqual([
       { queryKey: ['messages', 'chat-1'] },
     ]);
-  });
-
-  // The server can persist and publish before the client notices its own read
-  // has died — the gate discards that signal because the controller ref is
-  // still installed. If nothing remembers it, the read's own `finally` arms a
-  // reconcile that waits for a second signal which, absent an unrelated turn
-  // or a reconnect, never comes.
-  it('redeems a signal that arrived mid-read once the stream throws', async () => {
-    const props = makeProps();
-    let rejectStream!: (error: Error) => void;
-    const streamGate = new Promise<void>((_resolve, reject) => {
-      rejectStream = reject;
-    });
-    mockStream.mockImplementation(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai', done: false });
-        return streamGate;
-      }
-    );
-
-    const { result } = renderWithQueryClient(props);
-    const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
-
-    let turn!: Promise<void>;
-    await act(async () => {
-      turn = result.current.generation.handleRespond('draw');
-      await Promise.resolve();
-    });
-
-    // Mid-read: the finalize signal arrives while the controller ref is still
-    // installed, so the gate defers it instead of reconciling right away.
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-
-    // The read dies without ever hearing a completion event. No further
-    // signal fires — the deferred one from mid-read must be redeemed here.
-    await act(async () => {
-      rejectStream(new Error('network error'));
-      await turn;
-    });
-
-    expect(messagesInvalidations(invalidateSpy)).toContainEqual([
-      { queryKey: ['messages', 'chat-1'] },
-    ]);
-  });
-
-  // The chats topic is user-scoped: a reconnect ack or a turn finishing in
-  // another chat lands on the same handler. If any signal consumed the pending
-  // reconcile, one that fires while the server is still unwinding would clear
-  // it, refetch a row still at `isGenerating`, and pin the transcript on
-  // "working" with no later signal left to heal it.
-  it('keeps the reconcile armed while the re-read still shows the row generating', async () => {
-    const props = makeProps();
-    mockStream.mockImplementation(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai', done: false });
-        return Promise.reject(new Error('network error'));
-      }
-    );
-
-    const { result } = renderWithQueryClient(props);
-    const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
-
-    await act(async () => {
-      await result.current.generation.handleRespond('draw');
-    });
-
-    // The server is still mid-unwind: its persisted row still says generating.
-    result.current.queryClient.setQueryData(['messages', 'chat-1'], {
-      pages: [{ messages: [{ id: 'server-ai', isGenerating: true }], nextCursor: null }],
-      pageParams: [null],
-    });
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(1);
-
-    // The finalize lands; the next signal must still find the reconcile armed.
-    result.current.queryClient.setQueryData(['messages', 'chat-1'], {
-      pages: [{ messages: [{ id: 'server-ai', isGenerating: false }], nextCursor: null }],
-      pageParams: [null],
-    });
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(2);
-
-    // Settled: a later signal has nothing left to reconcile.
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(2);
-  });
-
-  // `invalidateQueries` writes whatever the server currently has before the
-  // settled check runs. If the server is mid-unwind that write is a row still
-  // at `isGenerating: true`, landing straight over a terminal optimistic row
-  // the client already painted (the error state a dropped socket produces).
-  // The reconcile must restore that terminal snapshot rather than leave the
-  // mid-unwind write on screen.
-  it('restores the terminal optimistic row when a mid-unwind refetch is not settled', async () => {
-    const props = makeProps();
-    mockStream.mockImplementation(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai', done: false });
-        return Promise.reject(new Error('network error'));
-      }
-    );
-
-    type MessagesQueryData = {
-      pages: Array<{ messages: Array<{ id: string; isGenerating?: boolean; error?: string }> }>;
-      pageParams: Array<string | null>;
-    };
-
-    const { result } = renderWithQueryClient(props);
-    const queryKey = ['messages', 'chat-1'];
-    const terminalSnapshot: MessagesQueryData = {
-      pages: [{ messages: [{ id: 'server-ai', isGenerating: false, error: 'network error' }] }],
-      pageParams: [null],
-    };
-
-    await act(async () => {
-      await result.current.generation.handleRespond('draw');
-    });
-
-    // The client already settled the row locally; the server is still
-    // mid-unwind and would answer the refetch with `isGenerating: true`.
-    result.current.queryClient.setQueryData<MessagesQueryData>(queryKey, terminalSnapshot);
-    spyOn(result.current.queryClient, 'invalidateQueries').mockImplementation(
-      (filters?: { queryKey?: unknown }) => {
-        if (Array.isArray(filters?.queryKey) && filters.queryKey[0] === 'messages') {
-          result.current.queryClient.setQueryData<MessagesQueryData>(queryKey, {
-            pages: [{ messages: [{ id: 'server-ai', isGenerating: true }] }],
-            pageParams: [null],
-          });
-        }
-        return Promise.resolve();
-      }
-    );
-
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-
-    expect(result.current.queryClient.getQueryData<MessagesQueryData>(queryKey)).toEqual(
-      terminalSnapshot
-    );
   });
 
   // A vendor turn record outlives `isGenerating` — it is the second piece of
@@ -2511,65 +2670,6 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       terminalReason: 'runtime-disconnected',
     });
   });
-
-  // The gate must defer, not drop: a signal that lands while the next turn is
-  // still streaming would otherwise be the last one, and the reconcile the
-  // thrown turn armed would wait forever.
-  it('holds a pending reconcile through a live stream and settles it at turn end', async () => {
-    const props = makeProps();
-    mockStream.mockImplementationOnce(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user-1', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai-1', done: false });
-        return Promise.reject(new Error('network error'));
-      }
-    );
-
-    const { result } = renderWithQueryClient(props);
-    const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
-
-    await act(async () => {
-      await result.current.generation.handleRespond('draw');
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-
-    const secondTurnGate = createDeferred<void>();
-    mockStream.mockImplementationOnce(
-      async (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user-2', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai-2', done: false });
-        await secondTurnGate.promise;
-        onChunk({ type: 'done', done: true, messageId: 'server-ai-2', generationTime: '0.5s' });
-      }
-    );
-
-    let secondTurn!: Promise<void>;
-    await act(async () => {
-      secondTurn = result.current.generation.handleRespond('again');
-      await Promise.resolve();
-    });
-
-    // Mid-stream: the signal must not clobber the optimistic state being built.
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-
-    await act(async () => {
-      secondTurnGate.resolve();
-      await secondTurn;
-    });
-
-    expect(messagesInvalidations(invalidateSpy)).toContainEqual([
-      { queryKey: ['messages', 'chat-1'] },
-    ]);
-  });
 });
 
 describe('useTextGeneration — a catalog that has not answered yet', () => {
@@ -2610,5 +2710,241 @@ describe('useTextGeneration — a catalog that has not answered yet', () => {
 
     await waitFor(() => expect(result.current.isGenerating).toBe(false));
     expect(mockStream.mock.calls.length, 'expected the external turn to open its stream').toBe(1);
+  });
+});
+
+describe('useTextGeneration — turns of two chats', () => {
+  beforeEach(() => {
+    mockStream.mockReset();
+    mockReviewStream.mockReset();
+    mockCancelInterruptedTurn.mockReset();
+    mockCancelInterruptedTurn.mockResolvedValue(undefined);
+  });
+
+  interface HeldTurn {
+    readonly chatId: string;
+    readonly signal: AbortSignal;
+    readonly emit: Parameters<typeof respondTextStream>[1];
+    readonly finish: () => void;
+  }
+
+  /** A hub that holds every stream open until the test ends it. */
+  function openTwoChatPage() {
+    const held: HeldTurn[] = [];
+    mockStream.mockImplementation(
+      (
+        req: { chatId: string },
+        emit: Parameters<typeof respondTextStream>[1],
+        signal: AbortSignal
+      ) =>
+        new Promise<void>((resolve, reject) => {
+          held.push({ chatId: req.chatId, signal, emit, finish: resolve });
+          signal.addEventListener('abort', () => reject(createAbortError()), { once: true });
+        })
+    );
+    const createChat = jest.fn().mockResolvedValue({ id: 'chat-new' });
+    const props = makeProps();
+    const view = renderHook(
+      ({ openChatId }: { openChatId: string | null }) =>
+        useTextGeneration({
+          ...props,
+          chats: { ...props.chats, currentChatId: openChatId, createChat },
+          currentChatId: openChatId,
+        }),
+      { initialProps: { openChatId: 'chat-1' as string | null } }
+    );
+    const sent: Promise<boolean>[] = [];
+    return {
+      ...view,
+      held,
+      createChat,
+      async send(prompt: string) {
+        const before = held.length;
+        act(() => {
+          sent.push(view.result.current.handleRespond(prompt));
+        });
+        await waitFor(() =>
+          expect(held.length, `streams opened after sending "${prompt}"`).toBe(before + 1)
+        );
+      },
+      finish: (index: number) =>
+        act(async () => {
+          held[index]?.finish();
+          await sent[index];
+        }),
+    };
+  }
+
+  const started = (messageId: string) => ({
+    type: 'assistant_message_id' as const,
+    messageId,
+    done: false as const,
+  });
+
+  it('leaves an idle chat ready to send, with no stop that reaches the other chat', async () => {
+    const page = openTwoChatPage();
+    await page.send('long task');
+    act(() => page.held[0]?.emit(started('reply-1')));
+    page.rerender({ openChatId: 'chat-2' });
+
+    expect(page.result.current.isGenerating, 'idle chat-2 reports a running turn').toBe(false);
+    act(() => page.result.current.handleStop());
+    expect(mockCancelInterruptedTurn).not.toHaveBeenCalled();
+    expect(page.held[0]?.signal.aborted, 'chat-1 stream aborted from chat-2').toBe(false);
+    await page.finish(0);
+  });
+
+  it('answers two chats at once, and stops only the open one', async () => {
+    const page = openTwoChatPage();
+    await page.send('long task');
+    act(() => page.held[0]?.emit(started('reply-1')));
+    page.rerender({ openChatId: 'chat-2' });
+    await page.send('quick question');
+    act(() => page.held[1]?.emit(started('reply-2')));
+
+    expect(page.held.map((turn) => turn.chatId)).toEqual(['chat-1', 'chat-2']);
+    act(() => page.result.current.handleStop());
+    expect(mockCancelInterruptedTurn.mock.calls).toEqual([['chat-2', 'reply-2']]);
+
+    await page.finish(1);
+    expect(page.result.current.isGenerating).toBe(false);
+    page.rerender({ openChatId: 'chat-1' });
+    expect(page.result.current.isGenerating, 'chat-1 ended with chat-2').toBe(true);
+    act(() => page.result.current.handleStop());
+    expect(mockCancelInterruptedTurn.mock.calls.at(-1)).toEqual(['chat-1', 'reply-1']);
+    await page.finish(0);
+    expect(page.result.current.isGenerating).toBe(false);
+  });
+
+  it('starts a new chat while another chat is answering', async () => {
+    const page = openTwoChatPage();
+    await page.send('long task');
+    page.rerender({ openChatId: null });
+
+    expect(page.result.current.isGenerating, 'the new chat reports a running turn').toBe(false);
+    await page.send('first message');
+
+    expect(page.createChat).toHaveBeenCalledTimes(1);
+    expect(page.held.map((turn) => turn.chatId)).toEqual(['chat-1', 'chat-new']);
+    await page.finish(1);
+    await page.finish(0);
+  });
+
+  it('keeps one chat’s fallback notice when another chat sends', async () => {
+    const page = openTwoChatPage();
+    await page.send('long task');
+    const notice = { from: 'gpt-5', to: 'gpt-4.1', reason: 'overload' };
+    act(() => page.held[0]?.emit({ type: 'fallback_notice', ...notice, done: false }));
+    page.rerender({ openChatId: 'chat-2' });
+    await page.send('quick question');
+    page.rerender({ openChatId: 'chat-1' });
+
+    expect(page.result.current.fallbackNotice).toEqual(notice);
+    await page.finish(1);
+    await page.finish(0);
+  });
+});
+
+describe('useTextGeneration — compaction and summaries stay with their chat', () => {
+  beforeEach(() => {
+    mockCompactChat.mockReset();
+    mockSummarizeToNewChat.mockReset();
+  });
+
+  /** A page whose compactions and summaries stay open until the test ends them. */
+  function openSummaryPage() {
+    const compaction = createDeferred<{ chatId: string }>();
+    const summaries = new Map<string, ReturnType<typeof createDeferred<{ chatId: string }>>>();
+    mockCompactChat.mockImplementation(() => compaction.promise);
+    mockSummarizeToNewChat.mockImplementation((chatId: string) => {
+      const summary = createDeferred<{ chatId: string }>();
+      summaries.set(chatId, summary);
+      return summary.promise;
+    });
+    const setCurrentChatId = jest.fn();
+    const props = makeProps();
+    const view = renderHook(
+      ({ openChatId }: { openChatId: string }) =>
+        useTextGeneration({
+          ...props,
+          chats: {
+            ...props.chats,
+            currentChatId: openChatId,
+            currentChat: {
+              id: openChatId,
+              title: `${openChatId} title`,
+            } as TextGenerationProps['chats']['currentChat'],
+            setCurrentChatId,
+          },
+          currentChatId: openChatId,
+        }),
+      { initialProps: { openChatId: 'chat-1' } }
+    );
+    return { ...view, compaction, summaries, setCurrentChatId };
+  }
+
+  it('holds sends in the compacted chat only', async () => {
+    const page = openSummaryPage();
+    let done: Promise<void> | undefined;
+    act(() => {
+      done = page.result.current.handleCompactCurrentChat();
+    });
+    expect(page.result.current.isContextActionPending, 'compacting chat-1').toBe(true);
+
+    page.rerender({ openChatId: 'chat-2' });
+    expect(page.result.current.isContextActionPending, 'chat-2 held by chat-1').toBe(false);
+
+    page.rerender({ openChatId: 'chat-1' });
+    expect(page.result.current.isContextActionPending, 'chat-1 let go early').toBe(true);
+    await act(async () => {
+      page.compaction.resolve({ chatId: 'chat-1' });
+      await done;
+    });
+    expect(page.result.current.isContextActionPending).toBe(false);
+  });
+
+  it('opens the summarized chat when the user is still in the summarized one', async () => {
+    const page = openSummaryPage();
+    let done: Promise<string | undefined> | undefined;
+    act(() => {
+      done = page.result.current.handleStartSummarizedChat();
+    });
+
+    let leftTitle: string | undefined = 'unset';
+    await act(async () => {
+      page.summaries.get('chat-1')?.resolve({ chatId: 'summary-1' });
+      leftTitle = await done;
+    });
+
+    expect(page.setCurrentChatId.mock.calls).toEqual([['summary-1']]);
+    expect(leftTitle).toBeUndefined();
+  });
+
+  it('summarizes two chats at once, and leaves the user where they went', async () => {
+    const page = openSummaryPage();
+    let first: Promise<string | undefined> | undefined;
+    let second: Promise<string | undefined> | undefined;
+    act(() => {
+      first = page.result.current.handleStartSummarizedChat();
+    });
+    page.rerender({ openChatId: 'chat-2' });
+    act(() => {
+      second = page.result.current.handleStartSummarizedChat();
+    });
+
+    let leftTitle: string | undefined;
+    await act(async () => {
+      page.summaries.get('chat-1')?.resolve({ chatId: 'summary-1' });
+      leftTitle = await first;
+    });
+
+    expect(page.setCurrentChatId, 'the app left chat-2').not.toHaveBeenCalled();
+    expect(leftTitle).toBe('chat-1 title');
+    expect(page.result.current.isContextActionPending, 'chat-2 let go by chat-1').toBe(true);
+    await act(async () => {
+      page.summaries.get('chat-2')?.resolve({ chatId: 'summary-2' });
+      await second;
+    });
+    expect(page.setCurrentChatId.mock.calls).toEqual([['summary-2']]);
   });
 });

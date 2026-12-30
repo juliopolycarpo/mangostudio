@@ -29,7 +29,7 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, stat } from 'node:fs/promises';
-import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { Session } from '@mangostudio/protocol';
@@ -59,8 +59,10 @@ import {
   recordBenchmarkCleanup,
   settleBenchmarkWork,
 } from './benchmark-child-scope';
+import { assertBenchmarkPlatform } from './benchmark-platform';
 import { buildProfileOf, newestWorkspaceBuild } from './runtime-binary';
-import { runtimeVersion, RuntimeVersionError } from './runtime-version';
+import { hostEnvironment } from './runtime-session';
+import { runtimeVersion } from './runtime-version';
 
 /** Far above any budget the hub uses, so a slow sample is measured, not refused. */
 const HANDSHAKE_CEILING_MS = 120_000;
@@ -265,17 +267,14 @@ async function environmentNotes(
   freshCopy: boolean,
   buildLabel: string | undefined
 ) {
-  const cpu = cpus();
   const size = (await stat(binary)).size;
   return {
-    os: `${platform()} ${release()} ${arch()}`,
-    cpu: `${cpu[0]?.model.trim() ?? 'unknown'} x${cpu.length}`,
-    memoryGiB: Math.round(totalmem() / 2 ** 30),
+    ...hostEnvironment(),
     bun: Bun.version,
     binary,
     binaryMiB: Math.round((size / 2 ** 20) * 10) / 10,
     runtimeVersion: version,
-    binarySha256: await sha256OfFile(binary),
+    binarySha256: sha256OfFile(binary),
     build: buildLabel ?? buildProfileOf(binary),
     cache: freshCopy
       ? 'fresh copy per run; page cache warm after the copy'
@@ -289,6 +288,7 @@ async function main(): Promise<void> {
     valueFlags: ['--runs', '--build', '--warmups', '--output', '--journal'],
   });
   if (flags['--help']) printHelp();
+  assertBenchmarkPlatform(process.platform);
   const supplied = positional.shift();
   assertNoUnexpectedArguments(positional);
   const binary = supplied ? resolve(supplied) : await newestWorkspaceBuild(REPO_ROOT);
@@ -324,9 +324,6 @@ async function main(): Promise<void> {
       binary,
       phase: 'version',
       failure,
-      retainedHome: error instanceof RuntimeVersionError ? error.home : null,
-      settlement: error instanceof RuntimeVersionError ? error.settlement : 'unconfirmed',
-      commandReceipt: error instanceof RuntimeVersionError ? error.commandReceipt : null,
     };
     await appendBenchmarkJournal(journal, { kind: 'version-failure', ...receipt });
     await writeBenchmarkProgress(output, receipt);
@@ -462,8 +459,8 @@ async function main(): Promise<void> {
       samples.length === runs &&
       !cleanupError &&
       !cancellation.signal.aborted &&
-      (await sha256OfFile(binary)) === environment.binarySha256,
-    artifactIdentityUnchanged: (await sha256OfFile(binary)) === environment.binarySha256,
+      sha256OfFile(binary) === environment.binarySha256,
+    artifactIdentityUnchanged: sha256OfFile(binary) === environment.binarySha256,
     phasesMs: {
       spawn: phase((sample) => sample.spawnMs),
       hello: phase((sample) => sample.helloMs),

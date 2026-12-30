@@ -177,14 +177,23 @@ verificado do Better Auth (`rate-limit-client-id.ts`). O limiter e o
 IP, então girar valores inválidos de `x-api-key` não gera contadores novos.
 Requests bloqueados retornam `429` como `ApiErrorResponse`
 (`code: RATE_LIMITED`) com header `Retry-After`. Os contadores expirados são
-limpos sob demanda. Headers de proxy só afetam o id do cliente quando
-`trustProxy` está habilitado explicitamente atrás de um proxy confiável.
+limpos sob demanda. Com `trustProxy` habilitado, o IP do chamador é a última entrada do
+`X-Forwarded-For`, a que o proxy escreveu (`lib/client-ip.ts`).
 
 ### Validação
 
 - Bodies de request são validados via schemas TypeBox nos contratos compartilhados.
 - Shapes de resposta são validados em testes de integração com `Value.Check`.
 - Uploads de attachment são validados por MIME type, magic bytes, tamanho e correção de UTF-8.
+
+### Instalações Em Ambientes
+
+O hub pode instalar runtimes suportados e CLIs de agentes na própria máquina e em outros ambientes. A
+requisição escolhe uma receita definida no código, nunca um comando. Downloads e saída têm limite, as
+execuções de cada usuário ficam registradas e o log é um stream SSE bruto. As instalações vêm
+desligadas. Outro ambiente precisa da própria autorização `allowInstalls`, e as verificações da máquina
+do hub não valem para ele. O modelo de ameaças e as proteções estão em
+[`environment-installs.md`](../../architecture/environment-installs.md) (em inglês).
 
 ## Arquitetura De Provedores
 
@@ -257,7 +266,6 @@ O pacote shared é agnóstico a framework e pode ser importado tanto pela API qu
 
 ```
 shared/src/
-  contracts/           → barrel export de todos os tipos de contrato
   <module>/            → contratos por módulo + schemas TypeBox
   realtime/            → mensagens de invalidação WebSocket, tópicos e códigos de fechamento
   runtime-contract/    → métodos, capabilities, eventos, manifest e erros do hub/runtime

@@ -15,7 +15,7 @@ import { MachineUpdateStatusSchema, MachineUpgradeBodySchema } from '@mangostudi
 import { Elysia, status, t } from 'elysia';
 import Value from 'typebox/value';
 
-import type { GuardIpPolicy } from '../../../lib/client-ip';
+import type { ClientIpPolicy } from '../../../lib/client-ip';
 import { getConfig } from '../../../lib/config';
 import { sseResponse } from '../../../lib/sse-stream';
 import { requireAuth } from '../../../plugins/auth-middleware';
@@ -74,7 +74,7 @@ export function parseDoctorSections(raw: string | undefined): MachineDoctorSecti
 
 export function createMachineRoutes(
   service: MachineService = machineService,
-  policy: () => GuardIpPolicy = () => getConfig().security
+  policy: () => ClientIpPolicy = () => getConfig().security
 ) {
   return new Elysia()
     .use(requireAuth)
@@ -112,7 +112,15 @@ export function createMachineRoutes(
         }),
         response: { 200: MachineLogTailSchema, ...MACHINE_ERRORS },
       },
-      async ({ query, guardClientIp }) => {
+      async ({ query, guardClientIp, authenticationMethod }) => {
+        // The log is raw and about every account, and a key speaks for one. The
+        // loopback check does not cover this: scripts with a key run there.
+        if (authenticationMethod === 'api-key') {
+          return status(403, {
+            error: 'API keys cannot read the hub log',
+            code: ERROR_CODES.API_KEY_SCOPE_FORBIDDEN,
+          });
+        }
         try {
           return await service.logs(query.tail ?? 0, { clientIp: guardClientIp });
         } catch (error) {

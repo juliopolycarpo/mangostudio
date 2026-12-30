@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, stat, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ERROR_CODES } from '@mangostudio/shared/errors';
@@ -20,10 +21,14 @@ import {
 } from '../../../src/services/realtime/realtime-bus';
 import { createTargetPaths } from '../../../src/services/runtime-client/target-paths';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
 import { asGitPath } from '../../support/git-path';
+import {
+  addFixtureSubmodule,
+  initFixtureRepository,
+  runFixtureGit,
+} from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { removeFixtureDir, useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
 // This suite runs real `git` against the actual filesystem rather than a
@@ -36,7 +41,6 @@ const hostPaths = createTargetPaths({
 // A junction needs no privilege on Windows, where a directory symlink does; the
 // type argument is ignored everywhere else.
 const symlinkType = process.platform === 'win32' ? 'junction' : 'dir';
-const tempDirs: string[] = [];
 
 /** True when the temp volume treats `a` and `A` as one name, as APFS does by default. */
 async function detectCaseInsensitiveTmpdir(): Promise<boolean> {
@@ -57,44 +61,17 @@ let restoreAuth: (() => void) | null = null;
 
 type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
 /** A repository with one commit — `worktree add` needs a resolvable HEAD. */
 async function createTempRepo(): Promise<{ root: string; parent: string }> {
-  const parent = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-worktrees-')));
-  tempDirs.push(parent);
+  const parent = await realpath(makeFixtureDir());
   const root = join(parent, 'main');
-  await runFixtureGit(parent, ['init', 'main']);
-  await runFixtureGit(root, ['config', 'user.email', 'worktrees@mangostudio.test']);
-  await runFixtureGit(root, ['config', 'user.name', 'Worktree Test']);
-  await runFixtureGit(root, ['config', 'commit.gpgSign', 'false']);
-  // Developer machines may set core.hooksPath globally; point at this repo's own
-  // hooks directory so a global hook cannot fail the fixture.
-  await runFixtureGit(root, ['config', 'core.hooksPath', join(root, '.git', 'hooks')]);
-  await writeFile(join(root, 'tracked.txt'), 'initial\n');
-  await runFixtureGit(root, ['add', 'tracked.txt']);
-  await runFixtureGit(root, ['commit', '-m', 'initial']);
+  await initFixtureRepository(root, { files: { 'tracked.txt': 'initial\n' } });
   return { root, parent };
 }
 
 async function createChatFixture(workdir: string) {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(user.id, { workdir });
   const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
   restoreAuth = authenticated.restore;
   return { app: authenticated.app, chatId: chat.id, user };
@@ -102,9 +79,17 @@ async function createChatFixture(workdir: string) {
 
 /** A second chat for the same user, pointed at another directory of the same repository. */
 async function addChat(userId: string, workdir: string): Promise<string> {
-  const chat = await insertTestChat(userId);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(userId, { workdir });
   return chat.id;
+}
+
+/** Removes `path` as the panel does: naming the commit its list shows for it. */
+async function sendRemoval(
+  app: TestApp,
+  { chatId, path, force }: { chatId: string; path: string; force?: true }
+) {
+  const head = existsSync(path) ? await runFixtureGit(path, ['rev-parse', 'HEAD']) : null;
+  return sendJson(app, 'DELETE', { chatId, path, head, ...(force && { force }) });
 }
 
 function sendJson(app: TestApp, method: 'POST' | 'DELETE', body: unknown) {
@@ -123,14 +108,13 @@ function listWorktrees(app: TestApp, chatId: string) {
   return app.handle(new Request(url.toString()));
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   setRealtimeBusForTests(undefined);
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-worktrees', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-worktrees');
 
 describe('Git worktree routes', () => {
   it.skipIf(!hasGit)('lists the main worktree first, then the linked ones', async () => {
@@ -261,6 +245,32 @@ describe('Git worktree routes', () => {
     }
   );
 
+  it.skipIf(!hasGit)('reads ~ in the path as the home folder', async () => {
+    const { root } = await createTempRepo();
+    const home = await realpath(homedir());
+    const folder = `worktree-${crypto.randomUUID()}`;
+    const { app, chatId } = await createChatFixture(root);
+
+    try {
+      const response = await sendJson(app, 'POST', {
+        chatId,
+        path: `~/${folder}/x`,
+        mode: 'new-branch',
+        branch: 'feat/x',
+      });
+      const payload = (await response.json()) as GitWorktreeListResponse;
+
+      expect(response.status).toBe(200);
+      expect(payload.worktrees.map((worktree) => worktree.path)).toEqual([
+        asGitPath(root),
+        asGitPath(join(home, folder, 'x')),
+      ]);
+      expect(existsSync(join(root, '~'))).toBe(false);
+    } finally {
+      await removeFixtureDir({ role: 'git-worktrees', path: join(home, folder) });
+    }
+  });
+
   it.skipIf(!hasGit)('refuses a path another worktree already occupies', async () => {
     const { root, parent } = await createTempRepo();
     const target = join(parent, 'feature');
@@ -275,7 +285,95 @@ describe('Git worktree routes', () => {
     });
 
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ code: ERROR_CODES.CONFLICT });
+    expect(await response.json()).toMatchObject({
+      code: ERROR_CODES.CONFLICT,
+      error: 'That path already exists and is not an empty folder. Choose another path.',
+    });
+
+    const retry = await sendJson(app, 'POST', {
+      chatId,
+      path: join(parent, 'other'),
+      mode: 'new-branch',
+      branch: 'feat/other',
+    });
+
+    expect(retry.status, 'a second try with the same new branch and a free path').toBe(200);
+  });
+
+  it.skipIf(!hasGit)('leaves no local copy of a remote branch after a refusal', async () => {
+    const { root, parent } = await createTempRepo();
+    const clone = join(parent, 'clone');
+    await runFixtureGit(root, ['branch', 'only-remote']);
+    await runFixtureGit(parent, ['clone', root, clone]);
+    const { app, chatId } = await createChatFixture(clone);
+
+    const response = await sendJson(app, 'POST', {
+      chatId,
+      path: root,
+      mode: 'existing-branch',
+      branch: 'only-remote',
+    });
+
+    expect(response.status).toBe(409);
+    expect(await runFixtureGit(clone, ['branch', '--list', 'only-remote'])).toBe('');
+  });
+
+  it.skipIf(!hasGit)('keeps a branch that was there before a refused new one', async () => {
+    const { root, parent } = await createTempRepo();
+    await runFixtureGit(root, ['branch', 'feat/panel']);
+    const { app, chatId } = await createChatFixture(root);
+
+    const response = await sendJson(app, 'POST', {
+      chatId,
+      path: join(parent, 'feature'),
+      mode: 'new-branch',
+      branch: 'feat/panel',
+    });
+
+    expect(response.status).toBe(409);
+    await runFixtureGit(root, ['rev-parse', '--verify', 'refs/heads/feat/panel']);
+  });
+
+  it.skipIf(!hasGit)(
+    'names the branch, not another worktree, when only its name exists',
+    async () => {
+      const { root, parent } = await createTempRepo();
+      await runFixtureGit(root, ['branch', 'feat/panel']);
+      const { app, chatId } = await createChatFixture(root);
+
+      const response = await sendJson(app, 'POST', {
+        chatId,
+        path: join(parent, 'feature'),
+        mode: 'new-branch',
+        branch: 'feat/panel',
+      });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        code: ERROR_CODES.CONFLICT,
+        error:
+          'A branch with that name already exists. Use the existing branch or choose another name.',
+      });
+    }
+  );
+
+  it.skipIf(!hasGit)('says so when another worktree has the branch checked out', async () => {
+    const { root, parent } = await createTempRepo();
+    await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', join(parent, 'feature')]);
+    const { app, chatId } = await createChatFixture(root);
+
+    const response = await sendJson(app, 'POST', {
+      chatId,
+      path: join(parent, 'second'),
+      mode: 'existing-branch',
+      branch: 'feat/panel',
+    });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: ERROR_CODES.CONFLICT,
+      error: 'That branch is already checked out in another worktree.',
+    });
   });
 
   it.skipIf(!hasGit)('removes a linked worktree and returns the remaining list', async () => {
@@ -284,7 +382,7 @@ describe('Git worktree routes', () => {
     await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', target]);
     const { app, chatId } = await createChatFixture(root);
 
-    const response = await sendJson(app, 'DELETE', { chatId, path: target });
+    const response = await sendRemoval(app, { chatId, path: target });
     const payload = (await response.json()) as GitWorktreeListResponse;
 
     expect(response.status).toBe(200);
@@ -295,7 +393,7 @@ describe('Git worktree routes', () => {
     const { root } = await createTempRepo();
     const { app, chatId } = await createChatFixture(root);
 
-    const response = await sendJson(app, 'DELETE', { chatId, path: root });
+    const response = await sendRemoval(app, { chatId, path: root });
 
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: ERROR_CODES.CONFLICT });
@@ -309,7 +407,7 @@ describe('Git worktree routes', () => {
     // directory every later request in this panel resolves against.
     const { app, chatId } = await createChatFixture(target);
 
-    const response = await sendJson(app, 'DELETE', { chatId, path: target });
+    const response = await sendRemoval(app, { chatId, path: target });
 
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: ERROR_CODES.CONFLICT });
@@ -328,7 +426,7 @@ describe('Git worktree routes', () => {
     const { app, chatId, user } = await createChatFixture(root);
     await addChat(user.id, target);
 
-    const response = await sendJson(app, 'DELETE', { chatId, path: target });
+    const response = await sendRemoval(app, { chatId, path: target });
 
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({
@@ -351,7 +449,7 @@ describe('Git worktree routes', () => {
       for (const spelling of [join(target, 'packages', 'ui'), `${target}/`, `${target}/./`]) {
         const siblingChatId = await addChat(user.id, spelling);
 
-        const response = await sendJson(app, 'DELETE', { chatId, path: target });
+        const response = await sendRemoval(app, { chatId, path: target });
 
         expect(response.status).toBe(409);
         expect(await response.json()).toMatchObject({ code: ERROR_CODES.CONFLICT });
@@ -381,7 +479,7 @@ describe('Git worktree routes', () => {
       for (const spelling of [join(alias, 'feature'), join(alias, 'feature', 'packages')]) {
         const siblingChatId = await addChat(user.id, spelling);
 
-        const response = await sendJson(app, 'DELETE', { chatId, path: target });
+        const response = await sendRemoval(app, { chatId, path: target });
 
         expect(response.status).toBe(409);
         expect(await response.json()).toMatchObject({
@@ -409,7 +507,7 @@ describe('Git worktree routes', () => {
       const { app, chatId, user } = await createChatFixture(root);
       await addChat(user.id, join(parent, 'FEATURE'));
 
-      const response = await sendJson(app, 'DELETE', { chatId, path: target });
+      const response = await sendRemoval(app, { chatId, path: target });
 
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ code: ERROR_CODES.CONFLICT });
@@ -435,8 +533,8 @@ describe('Git worktree routes', () => {
       await addChat(user.id, join(alias, 'bound'));
 
       const listed = (await (await listWorktrees(app, chatId)).json()) as GitWorktreeListResponse;
-      const refusal = await sendJson(app, 'DELETE', { chatId, path: bound });
-      const removal = await sendJson(app, 'DELETE', { chatId, path: free });
+      const refusal = await sendRemoval(app, { chatId, path: bound });
+      const removal = await sendRemoval(app, { chatId, path: free });
 
       expect(Value.Check(GitWorktreeListResponseSchema, listed)).toBe(true);
       expect(
@@ -467,7 +565,7 @@ describe('Git worktree routes', () => {
       await addChat(user.id, root);
       await addChat(user.id, join(parent, 'feature-2'));
 
-      const response = await sendJson(app, 'DELETE', { chatId, path: target });
+      const response = await sendRemoval(app, { chatId, path: target });
       const payload = (await response.json()) as GitWorktreeListResponse;
 
       expect(response.status).toBe(200);
@@ -482,7 +580,7 @@ describe('Git worktree routes', () => {
     await runFixtureGit(root, ['worktree', 'lock', '--reason', 'held for review', target]);
     const { app, chatId } = await createChatFixture(root);
 
-    const response = await sendJson(app, 'DELETE', { chatId, path: target, force: true });
+    const response = await sendRemoval(app, { chatId, path: target, force: true });
 
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({
@@ -498,21 +596,67 @@ describe('Git worktree routes', () => {
     await writeFile(join(target, 'tracked.txt'), 'local edit\n');
     const { app, chatId } = await createChatFixture(root);
 
-    const refused = await sendJson(app, 'DELETE', { chatId, path: target });
+    const refused = await sendRemoval(app, { chatId, path: target });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toMatchObject({ code: ERROR_CODES.CONFLICT });
 
-    const forced = await sendJson(app, 'DELETE', { chatId, path: target, force: true });
+    const forced = await sendRemoval(app, { chatId, path: target, force: true });
     const payload = (await forced.json()) as GitWorktreeListResponse;
     expect(forced.status).toBe(200);
     expect(payload.worktrees.map((worktree) => worktree.path)).toEqual([asGitPath(root)]);
   });
 
+  it.skipIf(!hasGit)('says that a worktree with submodules needs force', async () => {
+    const { root, parent } = await createTempRepo();
+    const library = join(parent, 'library');
+    await initFixtureRepository(library, { files: { 'lib.txt': 'one\n' } });
+    await addFixtureSubmodule(root, library, 'vendor');
+    const target = join(parent, 'feature');
+    await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', target]);
+    await runFixtureGit(target, [
+      ...['-c', 'protocol.file.allow=always'],
+      ...['submodule', 'update', '--init'],
+    ]);
+    const { app, chatId } = await createChatFixture(root);
+
+    const refused = await sendRemoval(app, { chatId, path: target });
+    expect(await refused.json()).toMatchObject({ code: ERROR_CODES.WORKTREE_HAS_SUBMODULES });
+    expect(refused.status).toBe(409);
+
+    const forced = await sendRemoval(app, { chatId, path: target, force: true });
+    expect(forced.status).toBe(200);
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it.skipIf(!hasGit)(
+    'keeps a detached worktree that gained a commit after it was listed',
+    async () => {
+      const { root, parent } = await createTempRepo();
+      const target = join(parent, 'detached');
+      await runFixtureGit(root, ['worktree', 'add', '--detach', target]);
+      const { app, chatId } = await createChatFixture(root);
+      const listed = await runFixtureGit(target, ['rev-parse', 'HEAD']);
+      // No branch holds this commit: removing the worktree would lose it.
+      await runFixtureGit(target, ['commit', '--allow-empty', '-m', 'only here']);
+
+      const response = await sendJson(app, 'DELETE', {
+        chatId,
+        path: target,
+        head: listed,
+        force: true,
+      });
+
+      expect(existsSync(target)).toBe(true);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: ERROR_CODES.WORKTREE_CHANGED });
+    }
+  );
+
   it.skipIf(!hasGit)('answers 404 for a path no worktree occupies', async () => {
     const { root, parent } = await createTempRepo();
     const { app, chatId } = await createChatFixture(root);
 
-    const response = await sendJson(app, 'DELETE', { chatId, path: join(parent, 'absent') });
+    const response = await sendRemoval(app, { chatId, path: join(parent, 'absent') });
 
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ code: ERROR_CODES.NOT_FOUND });

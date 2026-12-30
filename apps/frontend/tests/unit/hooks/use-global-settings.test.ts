@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { AppSettings, AppSettingsPutBody } from '@mangostudio/shared/app-settings';
-import { DEFAULT_APP_SETTINGS, MAX_TOOL_ITERATIONS_MAX } from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import { en } from '@mangostudio/shared/i18n';
 import type { WorkspacePanelSettings } from '@mangostudio/shared/workspaces';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -17,12 +17,24 @@ import {
 
 // No Bun equivalent for `vi.mocked` — the `jest.fn()` handles created here are
 // what the factory below hands back, so keep them instead.
+const EXPANDED_DIFFS = {
+  ...DEFAULT_APP_SETTINGS.chatDisplaySettings,
+  diffPreviewMode: 'expanded',
+} as const;
+const COLLAPSED_DIFFS = {
+  ...DEFAULT_APP_SETTINGS.chatDisplaySettings,
+  diffPreviewMode: 'collapsed',
+} as const;
+
 const mockGet = jest.fn();
 const mockPut = jest.fn();
 
 /** Every save names this tab as the writer next to its precondition. */
 function putOptions(revision: string) {
-  return { headers: { 'x-mangostudio-writer-id': getTabWriterId(), 'if-match': revision } };
+  return {
+    headers: { 'x-mangostudio-writer-id': getTabWriterId(), 'if-match': revision },
+    fetch: { keepalive: true },
+  };
 }
 
 void mock.module('../../../src/lib/api-client', () => ({
@@ -73,8 +85,7 @@ describe('useGlobalSettings', () => {
   it('returns defaults while loading and then hydrates from the API', async () => {
     const persistedSettings: AppSettings = {
       ...DEFAULT_APP_SETTINGS,
-      globalImageQuality: '4K',
-      maxToolIterations: 12,
+      chatDisplaySettings: EXPANDED_DIFFS,
       promptSettings: {
         ...DEFAULT_APP_SETTINGS.promptSettings,
         textSystemPrompt: 'Persisted prompt',
@@ -84,10 +95,8 @@ describe('useGlobalSettings', () => {
 
     const { result } = renderHook(() => useGlobalSettings());
 
-    expect(result.current.globalImageQuality).toBe(DEFAULT_APP_SETTINGS.globalImageQuality);
-    expect(result.current.maxToolIterations).toBe(DEFAULT_APP_SETTINGS.maxToolIterations);
-    await waitFor(() => expect(result.current.globalImageQuality).toBe('4K'));
-    await waitFor(() => expect(result.current.maxToolIterations).toBe(12));
+    expect(result.current.chatDisplaySettings).toEqual(DEFAULT_APP_SETTINGS.chatDisplaySettings);
+    await waitFor(() => expect(result.current.chatDisplaySettings).toEqual(EXPANDED_DIFFS));
     await waitFor(() =>
       expect(result.current.promptSettings.textSystemPrompt).toBe('Persisted prompt')
     );
@@ -139,23 +148,6 @@ describe('useGlobalSettings', () => {
     expect(mockPut.mock.calls[1]?.[1]).toEqual(putOptions('"r2"'));
   });
 
-  it('clamps maxToolIterations before persisting', async () => {
-    const { result } = renderHook(() => useGlobalSettings());
-
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-    act(() => {
-      result.current.setMaxToolIterations(2_000);
-    });
-
-    await waitFor(() => expect(result.current.maxToolIterations).toBe(MAX_TOOL_ITERATIONS_MAX));
-    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
-
-    expect(mockPut.mock.calls[0]?.[0]).toMatchObject({
-      maxToolIterations: MAX_TOOL_ITERATIONS_MAX,
-    });
-  });
-
   it('persists chat title auto rename settings through the app settings mutation', async () => {
     const { result } = renderHook(() => useGlobalSettings());
 
@@ -203,8 +195,9 @@ describe('useGlobalSettings', () => {
 
     act(() => {
       result.current.setPreferredCommitMessageModel('fast-model');
-      result.current.setCommitMessageSystemPrompt('Write a focused message.');
       result.current.setCommitMessageMaxDiffKb(200);
+      // Last: a text write sends at once, and takes the queued edits with it.
+      void result.current.saveCommitMessageSystemPrompt('Write a focused message.');
     });
 
     await waitFor(() =>
@@ -284,6 +277,7 @@ describe('useGlobalSettings', () => {
           dangerThreshold: 0.85,
           hardStopThreshold: 0.92,
           preferredSummaryModel: 'gpt-4o-mini',
+          // Stored by an older release; nothing reads it any more.
           providerCompactionEnabled: false,
         },
       })
@@ -298,10 +292,44 @@ describe('useGlobalSettings', () => {
         dangerThreshold: 0.92,
         hardStopThreshold: 0.97,
         preferredSummaryModel: 'gpt-4o-mini',
-        providerCompactionEnabled: false,
       })
     );
   });
+
+  it.each([
+    ['Critical below both', [85, 92, 97], 'setContextHardStopThreshold', 80, [80, 80, 80]],
+    ['Critical at the minimum', [85, 92, 97], 'setContextHardStopThreshold', 50, [50, 50, 50]],
+    ['Warning above both', [60, 60, 60], 'setContextWarningThreshold', 70, [70, 70, 70]],
+    ['Danger below Warning', [60, 70, 80], 'setContextDangerThreshold', 55, [55, 55, 80]],
+    ['an edit already in order', [60, 70, 80], 'setContextDangerThreshold', 75, [60, 75, 80]],
+  ] as const)(
+    'keeps the edited context threshold and pushes the others: %s',
+    async (_case, [warning, danger, critical], setter, typed, expected) => {
+      mockGet.mockResolvedValue(
+        mockQueryResult({
+          ...DEFAULT_APP_SETTINGS,
+          contextSettings: {
+            ...DEFAULT_APP_SETTINGS.contextSettings,
+            warningThreshold: warning / 100,
+            dangerThreshold: danger / 100,
+            hardStopThreshold: critical / 100,
+          },
+        })
+      );
+      const { result } = renderHook(() => useGlobalSettings());
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      act(() => result.current[setter](typed / 100));
+
+      await waitFor(() => {
+        const { warningThreshold, dangerThreshold, hardStopThreshold } =
+          result.current.contextSettings;
+        expect([warningThreshold, dangerThreshold, hardStopThreshold]).toEqual(
+          expected.map((percent) => percent / 100)
+        );
+      });
+    }
+  );
 
   it('persists prompt updates through the app settings mutation', async () => {
     const { result } = renderHook(() => useGlobalSettings());
@@ -831,10 +859,10 @@ describe('useGlobalSettings', () => {
           await advanceTimersByTimeAsync(0);
           expect(result.current[owner].promptSettings.textSystemPrompt).toBe('second');
           // A subsequent field edit cannot inherit a discarded optimistic value.
-          act(() => result.current[owner].setGlobalImageQuality('4K'));
+          act(() => result.current[owner].setDiffPreviewMode('expanded'));
           await advanceTimersByTimeAsync(300);
           expect(mockPut.mock.calls[3]?.[0]).toMatchObject({
-            globalImageQuality: '4K',
+            chatDisplaySettings: EXPANDED_DIFFS,
             promptSettings: { textSystemPrompt: 'second' },
           });
         } finally {
@@ -1040,7 +1068,7 @@ describe('useGlobalSettings', () => {
         mockGet.mockResolvedValue(
           mockQueryResult({
             ...DEFAULT_APP_SETTINGS,
-            globalImageQuality: '4K',
+            chatDisplaySettings: EXPANDED_DIFFS,
             promptSettings: {
               ...DEFAULT_APP_SETTINGS.promptSettings,
               textSystemPrompt: 'external winner',
@@ -1057,13 +1085,13 @@ describe('useGlobalSettings', () => {
         await advanceTimersByTimeAsync(300);
         expect(mockPut).toHaveBeenCalledTimes(2);
         expect(mockPut.mock.calls[1]?.[0]).toMatchObject({
-          globalImageQuality: '4K',
+          chatDisplaySettings: EXPANDED_DIFFS,
           promptSettings: { textSystemPrompt: 'fresh edit' },
         });
         await settle(settlePut[1], failedPut());
         await advanceTimersByTimeAsync(0);
         expect(result.current.outlet.promptSettings.textSystemPrompt).toBe('external winner');
-        expect(result.current.outlet.globalImageQuality).toBe('4K');
+        expect(result.current.outlet.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
       } finally {
         for (const complete of settlePut.slice(1)) complete(savedPut('external winner'));
         await restoreRealTimers();
@@ -1163,9 +1191,8 @@ describe('useGlobalSettings', () => {
     mockGet.mockResolvedValue(
       mockQueryResult({
         ...DEFAULT_APP_SETTINGS,
-        globalImageQuality: '2K',
-        thinkingEnabled: true,
-        maxToolIterations: 4,
+        chatDisplaySettings: COLLAPSED_DIFFS,
+        externalApiSettings: { enabled: true },
       })
     );
 
@@ -1180,10 +1207,9 @@ describe('useGlobalSettings', () => {
     // The optimistic write lands through React Query's mutate, same as every
     // other setter in this file — a bare synchronous read here is a race.
     await waitFor(() =>
-      expect(result.current.globalImageQuality).toBe(DEFAULT_APP_SETTINGS.globalImageQuality)
+      expect(result.current.chatDisplaySettings).toEqual(DEFAULT_APP_SETTINGS.chatDisplaySettings)
     );
-    expect(result.current.thinkingEnabled).toBe(DEFAULT_APP_SETTINGS.thinkingEnabled);
-    expect(result.current.maxToolIterations).toBe(DEFAULT_APP_SETTINGS.maxToolIterations);
+    expect(result.current.externalApiSettings).toEqual(DEFAULT_APP_SETTINGS.externalApiSettings);
 
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
 
@@ -1228,19 +1254,21 @@ describe('useGlobalSettings', () => {
   });
 
   it('leaves profile-scoped settings out of every save', async () => {
-    mockGet.mockResolvedValue(mockQueryResult({ ...DEFAULT_APP_SETTINGS, thinkingEnabled: false }));
+    mockGet.mockResolvedValue(mockQueryResult(DEFAULT_APP_SETTINGS));
 
     const { result } = renderHook(() => useGlobalSettings());
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
     act(() => {
-      result.current.setThinkingEnabled(true);
+      result.current.setExternalApiEnabled(true);
     });
 
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
 
     expect(mockPut.mock.calls[0]?.[0]).not.toHaveProperty('profileSettings');
-    expect(mockPut.mock.calls[0]?.[0]).toMatchObject({ thinkingEnabled: true });
+    expect(mockPut.mock.calls[0]?.[0]).toMatchObject({
+      externalApiSettings: { enabled: true },
+    });
   });
 });
 
@@ -1318,7 +1346,7 @@ describe('useGlobalSettings while library defaults are pending', () => {
 // once the debounce settles, so the refetch must not take them with it.
 describe('useGlobalSettings when a refetch lands mid-burst', () => {
   const PROMPT_A = 'typed before the refetch';
-  const TOOL_ITERATIONS_B = 12;
+  const SIDEBAR_WIDTH_B = 320;
   /** Mirrors `SETTINGS_SAVE_DEBOUNCE_MS` in the hook, which is not exported. */
   const SETTINGS_DEBOUNCE_MS = 300;
 
@@ -1381,7 +1409,7 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
       expect(cachedPrompt(result.current.queryClient)).toBe(PROMPT_A);
       expect(result.current.settings.promptSettings.textSystemPrompt).toBe(PROMPT_A);
 
-      act(() => result.current.settings.setMaxToolIterations(TOOL_ITERATIONS_B));
+      act(() => result.current.settings.setChatSidebarWidth(SIDEBAR_WIDTH_B));
       await advanceTimersByTimeAsync(SETTINGS_DEBOUNCE_MS);
       expect(mockPut).toHaveBeenCalledTimes(1);
 
@@ -1390,7 +1418,7 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
         sent.promptSettings?.textSystemPrompt,
         'expected the PUT to carry key A (typed before the refetch) | received: the refetched value'
       ).toBe(PROMPT_A);
-      expect(sent.maxToolIterations).toBe(TOOL_ITERATIONS_B);
+      expect(sent.workspaceSettings?.chatSidebarWidth).toBe(SIDEBAR_WIDTH_B);
       expect(ifMatchOf(0)).toBe('"r1"');
     } finally {
       await restoreRealTimers();
@@ -1407,33 +1435,37 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
       act(() => result.current.settings.setTextSystemPrompt(PROMPT_A));
       // Another tab saved a different field, so the server is now at r2.
       mockGet.mockResolvedValue(
-        mockQueryResult({ ...DEFAULT_APP_SETTINGS, revision: '"r2"', globalImageQuality: '4K' })
+        mockQueryResult({
+          ...DEFAULT_APP_SETTINGS,
+          revision: '"r2"',
+          chatDisplaySettings: EXPANDED_DIFFS,
+        })
       );
       await refetchAppSettings(result.current.queryClient);
       await advanceTimersByTimeAsync(0);
 
       expect(cachedPrompt(result.current.queryClient)).toBe(PROMPT_A);
-      expect(result.current.settings.globalImageQuality).toBe('4K');
+      expect(result.current.settings.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
       expect(result.current.settings.promptSettings.textSystemPrompt).toBe(PROMPT_A);
 
-      act(() => result.current.settings.setMaxToolIterations(TOOL_ITERATIONS_B));
+      act(() => result.current.settings.setChatSidebarWidth(SIDEBAR_WIDTH_B));
       await advanceTimersByTimeAsync(SETTINGS_DEBOUNCE_MS);
       expect(mockPut).toHaveBeenCalledTimes(1);
 
       const sent = mockPut.mock.calls[0]?.[0] as AppSettingsPutBody;
       expect(sent.promptSettings?.textSystemPrompt).toBe(PROMPT_A);
-      expect(sent.maxToolIterations).toBe(TOOL_ITERATIONS_B);
+      expect(sent.workspaceSettings?.chatSidebarWidth).toBe(SIDEBAR_WIDTH_B);
       // The other tab's field rides along unchanged rather than being reset.
-      expect(sent.globalImageQuality).toBe('4K');
+      expect(sent.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
       expect(
         ifMatchOf(0),
         'expected If-Match to name the refetched revision "r2" | received: the revision the burst started on'
       ).toBe('"r2"');
 
       await advanceTimersByTimeAsync(0);
-      expect(result.current.settings.maxToolIterations).toBe(TOOL_ITERATIONS_B);
+      expect(result.current.settings.workspaceSettings.chatSidebarWidth).toBe(SIDEBAR_WIDTH_B);
       expect(result.current.settings.promptSettings.textSystemPrompt).toBe(PROMPT_A);
-      expect(result.current.settings.globalImageQuality).toBe('4K');
+      expect(result.current.settings.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
     } finally {
       await restoreRealTimers();
     }
@@ -1450,16 +1482,24 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
     try {
       act(() => result.current.settings.setTextSystemPrompt(PROMPT_A));
       mockGet.mockResolvedValue(
-        mockQueryResult({ ...DEFAULT_APP_SETTINGS, revision: '"r2"', globalImageQuality: '4K' })
+        mockQueryResult({
+          ...DEFAULT_APP_SETTINGS,
+          revision: '"r2"',
+          chatDisplaySettings: EXPANDED_DIFFS,
+        })
       );
       await refetchAppSettings(result.current.queryClient);
       await advanceTimersByTimeAsync(0);
-      expect(result.current.settings.globalImageQuality).toBe('4K');
-      act(() => result.current.settings.setMaxToolIterations(TOOL_ITERATIONS_B));
+      expect(result.current.settings.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
+      act(() => result.current.settings.setChatSidebarWidth(SIDEBAR_WIDTH_B));
 
       // Yet another write lands before this flush, so r2 is rejected.
       mockGet.mockResolvedValue(
-        mockQueryResult({ ...DEFAULT_APP_SETTINGS, revision: '"r3"', globalImageQuality: '2K' })
+        mockQueryResult({
+          ...DEFAULT_APP_SETTINGS,
+          revision: '"r3"',
+          chatDisplaySettings: COLLAPSED_DIFFS,
+        })
       );
       mockPut.mockResolvedValueOnce(
         mockMutationResult(null, { value: { error: 'Settings changed', code: 'CONFLICT' } })
@@ -1471,7 +1511,7 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
       // The refresh wins: the rejected snapshot is never replayed over it,
       // however long the debounce window runs on afterwards.
       await advanceTimersByTimeAsync(0);
-      expect(result.current.settings.globalImageQuality).toBe('2K');
+      expect(result.current.settings.chatDisplaySettings).toEqual(COLLAPSED_DIFFS);
       expect(result.current.settings.promptSettings.textSystemPrompt).toBe(
         DEFAULT_APP_SETTINGS.promptSettings.textSystemPrompt
       );
@@ -1482,7 +1522,7 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
       ).toBe(1);
 
       // And the next edit builds on the refreshed revision.
-      act(() => result.current.settings.setMaxToolIterations(TOOL_ITERATIONS_B + 1));
+      act(() => result.current.settings.setChatSidebarWidth(SIDEBAR_WIDTH_B + 1));
       await advanceTimersByTimeAsync(SETTINGS_DEBOUNCE_MS);
       expect(mockPut).toHaveBeenCalledTimes(2);
       expect(ifMatchOf(1)).toBe('"r3"');
@@ -1510,7 +1550,11 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
 
       // A refetch landing afterwards must not queue a second PUT of its own.
       mockGet.mockResolvedValue(
-        mockQueryResult({ ...DEFAULT_APP_SETTINGS, revision: '"r2"', globalImageQuality: '4K' })
+        mockQueryResult({
+          ...DEFAULT_APP_SETTINGS,
+          revision: '"r2"',
+          chatDisplaySettings: EXPANDED_DIFFS,
+        })
       );
       await refetchAppSettings(result.current.queryClient);
       await advanceTimersByTimeAsync(SETTINGS_DEBOUNCE_MS * 3);
@@ -1535,7 +1579,11 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
     try {
       act(() => result.current.settings.setTextSystemPrompt(PROMPT_A));
       mockGet.mockResolvedValue(
-        mockQueryResult({ ...DEFAULT_APP_SETTINGS, revision: '"r2"', globalImageQuality: '4K' })
+        mockQueryResult({
+          ...DEFAULT_APP_SETTINGS,
+          revision: '"r2"',
+          chatDisplaySettings: EXPANDED_DIFFS,
+        })
       );
       await refetchAppSettings(result.current.queryClient);
       await advanceTimersByTimeAsync(SETTINGS_DEBOUNCE_MS);
@@ -1544,12 +1592,16 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
       await advanceTimersByTimeAsync(0);
 
       mockGet.mockResolvedValue(
-        mockQueryResult({ ...DEFAULT_APP_SETTINGS, revision: '"r3"', globalImageQuality: '2K' })
+        mockQueryResult({
+          ...DEFAULT_APP_SETTINGS,
+          revision: '"r3"',
+          chatDisplaySettings: COLLAPSED_DIFFS,
+        })
       );
       mockPut.mockResolvedValueOnce(
         mockMutationResult(null, { value: { error: 'Settings changed', code: 'CONFLICT' } })
       );
-      act(() => result.current.settings.setMaxToolIterations(TOOL_ITERATIONS_B));
+      act(() => result.current.settings.setChatSidebarWidth(SIDEBAR_WIDTH_B));
       await advanceTimersByTimeAsync(SETTINGS_DEBOUNCE_MS);
       await advanceTimersByTimeAsync(0);
       expect(mockPut).toHaveBeenCalledTimes(2);
@@ -1559,7 +1611,7 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
         mockPut.mock.calls.length,
         'expected PUT count after the 409 refresh: 2 | received: the rejected burst was replayed'
       ).toBe(2);
-      expect(result.current.settings.globalImageQuality).toBe('2K');
+      expect(result.current.settings.chatDisplaySettings).toEqual(COLLAPSED_DIFFS);
     } finally {
       await restoreRealTimers();
     }
@@ -1637,7 +1689,7 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
     const OTHER_TAB_REFETCH = {
       ...DEFAULT_APP_SETTINGS,
       revision: '"r2"',
-      globalImageQuality: '4K',
+      chatDisplaySettings: EXPANDED_DIFFS,
     };
 
     it('rebases once for an idle second consumer and sends the same save', async () => {
@@ -1653,14 +1705,14 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
       // Read through `result.current` each time: a captured consumer is a
       // snapshot of one render.
       for (const consumerOf of [() => result.current.first, () => result.current.second]) {
-        await waitFor(() => expect(consumerOf().globalImageQuality).toBe('4K'));
+        await waitFor(() => expect(consumerOf().chatDisplaySettings).toEqual(EXPANDED_DIFFS));
         expect(consumerOf().promptSettings.textSystemPrompt).toBe(PROMPT_A);
       }
 
       await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
       const sent = mockPut.mock.calls[0]?.[0] as AppSettingsPutBody;
       expect(sent.promptSettings?.textSystemPrompt).toBe(PROMPT_A);
-      expect(sent.globalImageQuality).toBe('4K');
+      expect(sent.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
       expect(ifMatchOf(0)).toBe('"r2"');
     });
 
@@ -1674,7 +1726,7 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
       // state and re-applies only its own edited fields on top, so neither
       // edit is lost from the shared cache.
       act(() => result.current.first.setTextSystemPrompt(PROMPT_A));
-      act(() => result.current.second.setMaxToolIterations(TOOL_ITERATIONS_B));
+      act(() => result.current.second.setChatSidebarWidth(SIDEBAR_WIDTH_B));
       mockGet.mockResolvedValue(mockQueryResult(OTHER_TAB_REFETCH));
       await refetchAppSettings(result.current.queryClient);
 
@@ -1684,10 +1736,10 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
         "expected the first consumer's unsent prompt in the shared cache | received: the fetched value"
       ).toBe(PROMPT_A);
       expect(
-        rebased?.maxToolIterations,
-        "expected the second consumer's unsent iteration limit in the shared cache | received: the fetched value"
-      ).toBe(TOOL_ITERATIONS_B);
-      expect(rebased?.globalImageQuality).toBe('4K');
+        rebased?.workspaceSettings.chatSidebarWidth,
+        "expected the second consumer's unsent sidebar width in the shared cache | received: the fetched value"
+      ).toBe(SIDEBAR_WIDTH_B);
+      expect(rebased?.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
       expect(rebased?.revision).toBe('"r2"');
     });
   });
@@ -1705,7 +1757,11 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
       // Another tab saved image quality, so the refetch lands on r2 and the
       // cache becomes r2 plus this tab's still-unanswered key A.
       mockGet.mockResolvedValue(
-        mockQueryResult({ ...DEFAULT_APP_SETTINGS, revision: '"r2"', globalImageQuality: '4K' })
+        mockQueryResult({
+          ...DEFAULT_APP_SETTINGS,
+          revision: '"r2"',
+          chatDisplaySettings: EXPANDED_DIFFS,
+        })
       );
       await refetchAppSettings(result.current.queryClient);
       expect(cachedSettings(result.current.queryClient)?.revision).toBe('"r2"');
@@ -1723,12 +1779,12 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
         'expected the rollback to keep the refetched revision "r2" | received: the revision the burst started on'
       ).toBe('"r2"');
       expect(
-        rolledBack?.globalImageQuality,
-        "expected the other tab's image quality '4K' to stay on screen | received: the pre-refetch value"
-      ).toBe('4K');
+        rolledBack?.chatDisplaySettings,
+        "expected the other tab's expanded diffs to stay on screen | received: the pre-refetch value"
+      ).toEqual(EXPANDED_DIFFS);
 
       // The next edit therefore builds on r2 instead of a guaranteed 409.
-      act(() => result.current.settings.setMaxToolIterations(TOOL_ITERATIONS_B));
+      act(() => result.current.settings.setChatSidebarWidth(SIDEBAR_WIDTH_B));
       await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(2));
       expect(ifMatchOf(1)).toBe('"r2"');
     });
@@ -1740,7 +1796,7 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
 
       await typePromptA(() => result.current);
       await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
-      act(() => result.current.settings.setMaxToolIterations(TOOL_ITERATIONS_B));
+      act(() => result.current.settings.setChatSidebarWidth(SIDEBAR_WIDTH_B));
 
       // PUT1 committed as r2 before it answered, and another reader (a second
       // tab's echo, the detection event) refetched in that gap.
@@ -1751,38 +1807,43 @@ describe('useGlobalSettings when a refetch lands mid-burst', () => {
       };
       mockGet.mockResolvedValue(mockQueryResult(committedByPut1));
       await refetchAppSettings(result.current.queryClient);
-      expect(cachedSettings(result.current.queryClient)?.maxToolIterations).toBe(TOOL_ITERATIONS_B);
+      expect(cachedSettings(result.current.queryClient)?.workspaceSettings.chatSidebarWidth).toBe(
+        SIDEBAR_WIDTH_B
+      );
 
       await answer(answerPut[0], mockMutationResult(committedByPut1));
       await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(2));
 
       expect(
-        cachedSettings(result.current.queryClient)?.maxToolIterations,
+        cachedSettings(result.current.queryClient)?.workspaceSettings.chatSidebarWidth,
         'expected the queued edit to stay in the cache while its save is in flight | received: the value PUT1 confirmed'
-      ).toBe(TOOL_ITERATIONS_B);
-      expect((mockPut.mock.calls[1]?.[0] as AppSettingsPutBody).maxToolIterations).toBe(
-        TOOL_ITERATIONS_B
-      );
+      ).toBe(SIDEBAR_WIDTH_B);
+      expect(
+        (mockPut.mock.calls[1]?.[0] as AppSettingsPutBody).workspaceSettings?.chatSidebarWidth
+      ).toBe(SIDEBAR_WIDTH_B);
       expect(ifMatchOf(1)).toBe('"r2"');
 
       // A keystroke now builds on the cache, so losing the edit there would
       // silently overwrite it with the old value.
-      act(() => result.current.settings.setGlobalImageQuality('4K'));
+      act(() => result.current.settings.setDiffPreviewMode('expanded'));
       await answer(
         answerPut[1],
         mockMutationResult({
           ...committedByPut1,
-          maxToolIterations: TOOL_ITERATIONS_B,
+          workspaceSettings: {
+            ...DEFAULT_APP_SETTINGS.workspaceSettings,
+            chatSidebarWidth: SIDEBAR_WIDTH_B,
+          },
           revision: '"r3"',
         })
       );
       await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(3));
       const lastPut = mockPut.mock.calls[2]?.[0] as AppSettingsPutBody;
-      expect(lastPut.globalImageQuality).toBe('4K');
+      expect(lastPut.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
       expect(
-        lastPut.maxToolIterations,
+        lastPut.workspaceSettings?.chatSidebarWidth,
         'expected the third PUT to still carry the queued edit | received: the pre-edit value'
-      ).toBe(TOOL_ITERATIONS_B);
+      ).toBe(SIDEBAR_WIDTH_B);
     });
   });
 });

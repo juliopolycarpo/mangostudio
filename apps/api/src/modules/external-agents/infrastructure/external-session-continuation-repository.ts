@@ -19,13 +19,34 @@ import Value from 'typebox/value';
 
 import type { Database } from '../../../db/types';
 
+/**
+ * Stands in for a vendor account fingerprint when the agent could not say who is signed in.
+ *
+ * Not `null`, which is an answer: a signed-in account with no identity to compare, such as an API
+ * key. A failed account check says nothing about the account, so it is no evidence of a change.
+ * A real fingerprint is 32 hexadecimal digits and never reads as this.
+ */
+export const UNVERIFIED_VENDOR_ACCOUNT = 'unverified';
+
+/**
+ * The account as the page knows it, which has no name for one the agent could not verify.
+ *
+ * // Usage: identifiedVendorAccount(session.vendorAccountFingerprint) === key.vendorAccountFingerprint
+ */
+export function identifiedVendorAccount(fingerprint: string | null | undefined): string | null {
+  return fingerprint === UNVERIFIED_VENDOR_ACCOUNT ? null : (fingerprint ?? null);
+}
+
 /** The tuple a stored continuation is only valid for. */
 export interface ExternalContinuationBinding {
   readonly userId: string;
   readonly environmentId: string;
   readonly targetId: string;
   readonly canonicalWorkspacePath: string;
-  /** Absent when the adapter reported no account identity to compare. */
+  /**
+   * Null when the adapter reported no account identity to compare, and
+   * {@link UNVERIFIED_VENDOR_ACCOUNT} when it could not tell who is signed in.
+   */
   readonly vendorAccountFingerprint: string | null;
   /**
    * The attested credential home this session was opened against.
@@ -164,6 +185,27 @@ export async function setContinuationUnresumable(
   return Number(result.numUpdatedRows) > 0;
 }
 
+/**
+ * Names the account of a conversation that began while the account check failed.
+ *
+ * @example
+ * await setContinuationAccount(chatId, 'session-1', 'account-a', db);
+ */
+export async function setContinuationAccount(
+  chatId: string,
+  runtimeSessionId: string,
+  vendorAccountFingerprint: string | null,
+  db: Kysely<Database>
+): Promise<void> {
+  await db
+    .updateTable('external_session_continuations')
+    .set({ vendorAccountFingerprint })
+    .where('chatId', '=', chatId)
+    .where('runtimeSessionId', '=', runtimeSessionId)
+    .where('vendorAccountFingerprint', '=', UNVERIFIED_VENDOR_ACCOUNT)
+    .execute();
+}
+
 export async function deleteContinuation(chatId: string, db: Kysely<Database>): Promise<void> {
   await db.deleteFrom('external_session_continuations').where('chatId', '=', chatId).execute();
 }
@@ -175,6 +217,10 @@ export async function deleteContinuation(chatId: string, db: Kysely<Database>): 
  * tuple: Codex accepts them per turn and Cursor's session mode applies to a
  * live session, so restarting on a permission change would be a regression
  * rather than a safeguard.
+ *
+ * The vendor account is part of it, but only two known accounts can differ. An account check that
+ * failed on either side leaves the conversation valid: dropping it would lose the chat's context
+ * over one bad answer.
  *
  * The credential home fingerprint *is* part of it. A resumed vendor session that
  * silently moved to a different OS identity is exactly the failure the
@@ -191,8 +237,17 @@ export function continuationMatches(
     continuation.environmentId === binding.environmentId &&
     continuation.targetId === binding.targetId &&
     continuation.canonicalWorkspacePath === binding.canonicalWorkspacePath &&
-    continuation.vendorAccountFingerprint === binding.vendorAccountFingerprint &&
+    vendorAccountsMayBeSame(
+      continuation.vendorAccountFingerprint,
+      binding.vendorAccountFingerprint
+    ) &&
     continuation.credentialHomeFingerprint === binding.credentialHomeFingerprint
+  );
+}
+
+function vendorAccountsMayBeSame(left: string | null, right: string | null): boolean {
+  return (
+    left === right || left === UNVERIFIED_VENDOR_ACCOUNT || right === UNVERIFIED_VENDOR_ACCOUNT
   );
 }
 

@@ -5,6 +5,7 @@
 import type {
   AddMcpServerBody,
   ApplyMcpPortabilityImportBody,
+  DeleteMcpServerResponse,
   ExportMcpServersBody,
   ExportMcpServersResponse,
   GetMcpPromptBody,
@@ -20,69 +21,61 @@ import type {
 } from '@mangostudio/shared/mcp';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { revisionedWriteHeaders, tabWriterHeaders } from '@/lib/realtime/writer-id';
+import { unwrapApi } from '@/lib/utils';
 
-export async function addMcpServer(body: AddMcpServerBody): Promise<McpServer> {
-  const { data, error } = await client.api.mcp.servers.post(body);
-  if (error) throw new ApiError(error.value);
-  return data as McpServer;
+export function addMcpServer(body: AddMcpServerBody): Promise<McpServer> {
+  return unwrapApi(client.api.mcp.servers.post(body, { headers: tabWriterHeaders() }));
 }
 
-export async function updateMcpServer(id: string, body: UpdateMcpServerBody): Promise<McpServer> {
-  const { data, error } = await client.api.mcp.servers({ id }).put(body);
-  if (error) throw new ApiError(error.value);
-  return data as McpServer;
+/** Patches a server. With `revision`, the hub answers 409 when that is no longer the stored one. */
+export function updateMcpServer(
+  id: string,
+  body: UpdateMcpServerBody,
+  revision?: string
+): Promise<McpServer> {
+  return unwrapApi(
+    client.api.mcp.servers({ id }).put(body, { headers: revisionedWriteHeaders(revision) })
+  );
 }
 
-export async function deleteMcpServer(id: string): Promise<void> {
-  const { error } = await client.api.mcp.servers({ id }).delete();
-  if (error) throw new ApiError(error.value);
+export function deleteMcpServer(id: string): Promise<DeleteMcpServerResponse> {
+  return unwrapApi(
+    client.api.mcp.servers({ id }).delete(undefined, { headers: tabWriterHeaders() })
+  );
 }
 
-export async function testMcpServer(id: string): Promise<TestMcpServerResponse> {
-  const { data, error } = await client.api.mcp.servers({ id }).test.post();
-  if (error) throw new ApiError(error.value);
-  return data as TestMcpServerResponse;
+export function testMcpServer(id: string): Promise<TestMcpServerResponse> {
+  return unwrapApi(client.api.mcp.servers({ id }).test.post());
 }
 
-export async function readMcpResource(
+export function readMcpResource(
   id: string,
   body: ReadMcpResourceBody
 ): Promise<ReadMcpResourceResponse> {
-  const { data, error } = await client.api.mcp.servers({ id }).resources.read.post(body);
-  if (error) throw new ApiError(error.value);
-  return data as ReadMcpResourceResponse;
+  return unwrapApi(client.api.mcp.servers({ id }).resources.read.post(body));
 }
 
-export async function getMcpPrompt(
-  id: string,
-  body: GetMcpPromptBody
-): Promise<GetMcpPromptResponse> {
-  const { data, error } = await client.api.mcp.servers({ id }).prompts.resolve.post(body);
-  if (error) throw new ApiError(error.value);
-  return data as GetMcpPromptResponse;
+export function getMcpPrompt(id: string, body: GetMcpPromptBody): Promise<GetMcpPromptResponse> {
+  return unwrapApi(client.api.mcp.servers({ id }).prompts.resolve.post(body));
 }
 
-export async function exportPortableMcpServers(
+export function exportPortableMcpServers(
   body: ExportMcpServersBody
 ): Promise<ExportMcpServersResponse> {
-  const { data, error } = await client.api.mcp.servers.portability.export.post(body);
-  if (error) throw new ApiError(error.value);
-  return data as ExportMcpServersResponse;
+  return unwrapApi(client.api.mcp.servers.portability.export.post(body));
 }
 
-export async function previewPortableMcpImport(
+export function previewPortableMcpImport(
   body: PreviewMcpPortabilityImportBody
 ): Promise<McpPortabilityPreviewResponse> {
-  const { data, error } = await client.api.mcp.servers.portability.import.preview.post(body);
-  if (error) throw new ApiError(error.value);
-  return data as McpPortabilityPreviewResponse;
+  return unwrapApi(client.api.mcp.servers.portability.import.preview.post(body));
 }
 
-export async function applyPortableMcpImport(
+export function applyPortableMcpImport(
   body: ApplyMcpPortabilityImportBody
 ): Promise<McpPortabilityApplyResponse> {
-  const { data, error } = await client.api.mcp.servers.portability.import.apply.post(body);
-  if (error) throw new ApiError(error.value);
-  return data as McpPortabilityApplyResponse;
+  return unwrapApi(
+    client.api.mcp.servers.portability.import.apply.post(body, { headers: tabWriterHeaders() })
+  );
 }

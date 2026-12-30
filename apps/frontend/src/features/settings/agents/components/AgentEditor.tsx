@@ -1,8 +1,10 @@
-import type { AgentProfile, AgentProfileUpsertBody } from '@mangostudio/shared/agents';
+import { type AgentProfileUpsertBody, serializeAgentMarkdown } from '@mangostudio/shared/agents';
 import { useCallback, useEffect, useState } from 'react';
 
+import { EditConflictNotice } from '@/components/settings/EditConflictNotice';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { rebaseDraft } from '@/lib/rebase-draft';
 
 import type { AgentEditorMode, AgentEditorProps, EditableAgentProfile } from './AgentEditor.types';
 import { AgentEditorActionBar, AgentEditorHeader } from './AgentEditorChrome';
@@ -23,6 +25,8 @@ function areAgentsEqual(a: EditableAgentProfile, b: EditableAgentProfile): boole
     a.toolsEnabled === b.toolsEnabled &&
     JSON.stringify(a.toolNames) === JSON.stringify(b.toolNames) &&
     JSON.stringify(a.subagentIds) === JSON.stringify(b.subagentIds) &&
+    JSON.stringify(a.metadata) === JSON.stringify(b.metadata) &&
+    a.frontmatter === b.frontmatter &&
     a.slug === b.slug
   );
 }
@@ -40,13 +44,30 @@ export function AgentEditor({
   onPreviewMarkdown,
   onDelete,
   onCancelNew,
+  onDirtyChange,
 }: AgentEditorProps) {
   const [draft, setDraft] = useState<EditableAgentProfile>(agent);
   const [mode, setMode] = useState<AgentEditorMode>('friendly');
   const [rawMarkdown, setRawMarkdown] = useState(() => serializeAgentMarkdown(agent));
   const [showResetConfirm, setShowResetConfirm] = useState(false);
+  /** The stored agent the draft was made on. `agent` moves on when another tab saves. */
+  const [base, setBase] = useState<EditableAgentProfile>(agent);
+  /**
+   * The draft that was sent to store `base`, when this editor did. The two differ
+   * where the hub trims, and that difference is not unsaved work. The fields keep
+   * the text as typed, so a line break at the caret survives.
+   */
+  const [sentDraft, setSentDraft] = useState<EditableAgentProfile | null>(null);
+  /** Spans the save and the refetch after it, where `agent` is already the result of this save. */
+  const [isSaveInFlight, setSaveInFlight] = useState(false);
 
-  const dirty = !areAgentsEqual(draft, agent);
+  // The fields cannot change while the raw view is open, so any difference between
+  // the two is text typed there that the draft does not hold yet.
+  const hasRawEdits = mode === 'raw' && rawMarkdown !== serializeAgentMarkdown(draft);
+  const isDraftStored =
+    areAgentsEqual(draft, base) || (sentDraft !== null && areAgentsEqual(draft, sentDraft));
+  const dirty = hasRawEdits || !isDraftStored;
+  const isAgentNewer = !isNew && !isSaveInFlight && agent.revision !== base.revision;
   const isUserAgent = draft.kind === 'user';
   const title = isNew ? labels.createTitle : draft.name;
 
@@ -54,15 +75,67 @@ export function AgentEditor({
     setDraft((current) => ({ ...current, ...partial }));
   };
 
-  const handleModeChange = (next: AgentEditorMode) => {
-    // The raw view starts from what the fields say now, not from what was saved.
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
+
+  const loadStored = useCallback(() => {
+    setBase(agent);
+    setDraft(agent);
+    setRawMarkdown(serializeAgentMarkdown(agent));
+    setSentDraft(null);
+  }, [agent]);
+
+  // Nothing typed is at stake, so the editor follows what another tab saved.
+  useEffect(() => {
+    if (isAgentNewer && !dirty) loadStored();
+  }, [dirty, isAgentNewer, loadStored]);
+
+  /** Puts the edited fields over the newer agent. Raw text is one piece, so it stays as typed. */
+  const keepDraft = () => {
+    setBase(agent);
+    setSentDraft(null);
+    if (hasRawEdits) return;
+    const rebased = rebaseDraft(sentDraft ?? base, draft, agent);
+    setDraft(rebased);
+    setRawMarkdown(serializeAgentMarkdown(rebased));
+  };
+
+  /** Reads the raw text into the draft. Null when the server refused the text. */
+  const applyRawMarkdown = useCallback(async (): Promise<EditableAgentProfile | null> => {
+    try {
+      const profile = await onPreviewMarkdown(rawMarkdown, draft.id);
+      const next = { ...profile, slug: draft.slug };
+      setDraft(next);
+      setRawMarkdown(serializeAgentMarkdown(profile));
+      return next;
+    } catch {
+      // The page reports the failure; the text stays as typed so it can be fixed.
+      return null;
+    }
+  }, [draft.id, draft.slug, onPreviewMarkdown, rawMarkdown]);
+
+  const handleModeChange = async (next: AgentEditorMode) => {
+    if (isPreviewing) return;
+    // The raw view starts from what the fields say now, not from what was saved,
+    // and the fields from what the raw text says. Text they cannot show stays open.
     if (next === 'raw') setRawMarkdown(serializeAgentMarkdown(draft));
+    else if (hasRawEdits && !(await applyRawMarkdown())) return;
     setMode(next);
   };
 
-  const handleSave = useCallback(() => {
-    onSave(draft, createUpsertBody(draft));
-  }, [draft, onSave]);
+  const handleSave = useCallback(async () => {
+    const current = hasRawEdits ? await applyRawMarkdown() : draft;
+    if (!current) return;
+    setSaveInFlight(true);
+    const stored = await onSave(current, createUpsertBody(current), base.revision);
+    if (stored) {
+      setBase(stored);
+      setSentDraft(current);
+    }
+    setSaveInFlight(false);
+  }, [applyRawMarkdown, base.revision, draft, hasRawEdits, onSave]);
 
   const handleReset = useCallback(() => {
     if (dirty) {
@@ -73,9 +146,8 @@ export function AgentEditor({
       onCancelNew();
       return;
     }
-    setDraft(agent);
-    setRawMarkdown(serializeAgentMarkdown(agent));
-  }, [dirty, isNew, agent, onCancelNew]);
+    loadStored();
+  }, [dirty, isNew, loadStored, onCancelNew]);
 
   const confirmReset = useCallback(() => {
     setShowResetConfirm(false);
@@ -83,29 +155,21 @@ export function AgentEditor({
       onCancelNew();
       return;
     }
-    setDraft(agent);
-    setRawMarkdown(serializeAgentMarkdown(agent));
-  }, [isNew, agent, onCancelNew]);
-
-  const handlePreviewMarkdown = useCallback(() => {
-    void onPreviewMarkdown(rawMarkdown, draft.id).then((profile) => {
-      setDraft({ ...profile, slug: draft.slug });
-      setRawMarkdown(serializeAgentMarkdown(profile));
-    });
-  }, [draft.id, draft.slug, onPreviewMarkdown, rawMarkdown]);
+    loadStored();
+  }, [isNew, loadStored, onCancelNew]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key === 's') {
         event.preventDefault();
-        if (!isSaving && dirty) {
-          handleSave();
+        if (!isSaving && !isPreviewing && dirty) {
+          void handleSave();
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSave, isSaving, dirty]);
+  }, [handleSave, isSaving, isPreviewing, dirty]);
 
   return (
     <Card padded={false}>
@@ -116,17 +180,22 @@ export function AgentEditor({
         mode={mode}
         dirty={dirty}
         isUserAgent={isUserAgent}
-        onModeChange={handleModeChange}
+        onModeChange={(next) => void handleModeChange(next)}
       />
 
-      <div className="space-y-6 p-4 sm:p-6">
+      {/* Creating ends in the saved agent's own editor, so nothing typed here after
+          Save would be kept. */}
+      <div className="space-y-6 p-4 sm:p-6" inert={isNew && isSaving}>
+        {isAgentNewer && dirty && (
+          <EditConflictNotice onLoadSaved={loadStored} onKeepMine={keepDraft} />
+        )}
         {mode === 'raw' && isUserAgent ? (
           <AgentRawMarkdownSection
             labels={labels}
             rawMarkdown={rawMarkdown}
             isPreviewing={isPreviewing}
             onChange={setRawMarkdown}
-            onPreview={handlePreviewMarkdown}
+            onPreview={() => void applyRawMarkdown()}
           />
         ) : (
           <AgentFriendlyEditor
@@ -137,6 +206,7 @@ export function AgentEditor({
             labels={labels}
             isNew={isNew}
             isUserAgent={isUserAgent}
+            storedAllTools={base.toolNames.includes('*')}
             onDraftChange={updateDraft}
           />
         )}
@@ -148,10 +218,11 @@ export function AgentEditor({
         isUserAgent={isUserAgent}
         isNew={isNew}
         isSaving={isSaving}
+        isPreviewing={isPreviewing}
         dirty={dirty}
         onDelete={onDelete}
         onReset={handleReset}
-        onSave={handleSave}
+        onSave={() => void handleSave()}
       />
 
       {showResetConfirm && (
@@ -183,22 +254,6 @@ function createUpsertBody(agent: EditableAgentProfile): AgentProfileUpsertBody {
     toolsEnabled: agent.toolsEnabled,
     subagentIds: agent.subagentIds,
     metadata: agent.metadata,
+    ...(agent.frontmatter !== undefined ? { frontmatter: agent.frontmatter } : {}),
   };
-}
-
-function serializeAgentMarkdown(agent: AgentProfile): string {
-  const lines = [
-    '---',
-    `name: ${JSON.stringify(agent.name)}`,
-    `description: ${JSON.stringify(agent.description)}`,
-    `role: ${agent.role}`,
-  ];
-  if (agent.model) lines.push(`model: ${JSON.stringify(agent.model)}`);
-  if (agent.toolNames.length > 0)
-    lines.push('tools:', ...agent.toolNames.map((name) => `  - ${JSON.stringify(name)}`));
-  if (agent.subagentIds.length > 0) {
-    lines.push('subagents:', ...agent.subagentIds.map((id) => `  - ${JSON.stringify(id)}`));
-  }
-  lines.push('---', '', agent.systemPrompt, '');
-  return lines.join('\n');
 }

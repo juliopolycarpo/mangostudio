@@ -52,8 +52,7 @@ impl Drop for OwnedHandle {
 /// Unix's `EPERM` from `kill(pid, 0)`: the process exists and this account
 /// simply cannot query it, which is "alive" for lock-reclaim purposes. Any
 /// other failure (`ERROR_INVALID_PARAMETER` chief among them) means no such
-/// process, mirroring `runtime-home.ts`'s pid check on the platform it
-/// actually runs on.
+/// process.
 ///
 /// Liveness itself is `WaitForSingleObject(handle, 0)`, not
 /// `GetExitCodeProcess` compared against `STILL_ACTIVE`: a process handle

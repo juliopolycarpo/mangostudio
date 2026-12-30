@@ -36,11 +36,6 @@ import type {
   PropagationPreviewRequest,
   RemovalPreviewRequest,
 } from '@mangostudio/shared/library';
-import {
-  createBackupStoreDeps,
-  listBackupSets,
-  readBackupManifest,
-} from '@mangostudio/shared/library/machine';
 
 import { getDb } from '../../../src/db/database';
 import { setLibraryLocationDefaultsForTest } from '../../../src/modules/app-settings/application/app-settings-service';
@@ -63,9 +58,8 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { insertTestUser } from '../../support/factories';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
+import { listBackupSets, readBackupManifest } from '../../support/library-backup-reader';
 import {
   cleanupMangoHome,
   resolveRustRuntimeBinary,
@@ -108,7 +102,6 @@ afterEach(async () => {
     child = undefined;
   }
   setRuntimeConnectionManagerForTests(undefined);
-  setRuntimeTokenStoreForTests(undefined);
   setLibraryLocationDefaultsForTest(null);
   for (const path of scratch) await cleanupMangoHome(path);
   scratch = [];
@@ -120,8 +113,6 @@ afterEach(async () => {
 /** A scratch home, a `serve` binary rooted at it, and a Hub connection to it. */
 async function connectBox(prefix: string): Promise<Box> {
   await insertTestUser(TEST_USER);
-  const store = new InMemorySecretStore();
-  setRuntimeTokenStoreForTests(store);
   const home = realpathSync(await scratchMangoHome(`${prefix}-home`));
   const mangoHome = await scratchMangoHome(`${prefix}-slot`);
   scratch.push(home, mangoHome);
@@ -147,7 +138,7 @@ async function connectBox(prefix: string): Promise<Box> {
     connectors: { http: connectHttpRuntime },
   });
   setRuntimeConnectionManagerForTests(manager);
-  const service = createEnvironmentService(repository, manager, () => undefined, store);
+  const service = createEnvironmentService(repository, manager, () => undefined);
   await service.create(TEST_USER.id, {
     id: ENVIRONMENT_ID,
     name: 'Rust library box',
@@ -191,7 +182,9 @@ const PROPAGATION: PropagationPreviewRequest = {
 /** Adopt the claude-skills copy everywhere the preview offers. */
 function adoptClaude(preview: PropagationPreview): PropagationDecision[] {
   return preview.entries.map((entry) => {
-    const winner = entry.sourceGroups.find((group) => group.locationIds.includes('claude-skills'));
+    const winner = entry.sourceGroups.find((group) =>
+      group.placements.some((placed) => placed.locationId === 'claude-skills')
+    );
     if (!winner) throw new Error('expected a source group holding claude-skills | received none');
     return {
       resourceKey: entry.resourceKey,
@@ -267,9 +260,9 @@ describe('Real Rust runtime library qualification through the Hub', () => {
       expect(readSkill(box, '.agents')).toContain('winner');
       expect(readSkill(box, '.cursor')).toContain('winner');
 
-      // Rust-written set, read by the TypeScript engine.
-      const tsStore = createBackupStoreDeps({ backupRoot: box.backupRoot });
-      const manifest = await readBackupManifest(applySet, tsStore);
+      // Rust-written set, read by the tests' own reader.
+      const backupStore = { backupRoot: box.backupRoot };
+      const manifest = await readBackupManifest(applySet, backupStore);
       expect(manifest).toMatchObject({
         version: 3,
         operation: 'propagation',
@@ -281,7 +274,7 @@ describe('Real Rust runtime library qualification through the Hub', () => {
       ]);
 
       // The Hub's inventory lists what the runtime reports, and it is the
-      // same row the TypeScript store reports for the same bytes.
+      // same row the independent reader reports for the same bytes.
       const usage = await describeBackupUsage(TEST_USER.id);
       const row = usage.sets.find(
         (set) => set.environmentId === ENVIRONMENT_ID && set.backupId === applySet
@@ -296,7 +289,7 @@ describe('Real Rust runtime library qualification through the Hub', () => {
       };
       expect(availability).toBe('available');
       expect(listed).toEqual(
-        (await listBackupSets(tsStore)).find((set) => set.backupId === applySet) ?? {}
+        (await listBackupSets(backupStore)).find((set) => set.backupId === applySet) ?? {}
       );
 
       const undone = await undoLibraryPropagation(

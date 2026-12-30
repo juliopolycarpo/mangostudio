@@ -13,7 +13,6 @@ import { executeEditFile } from '../../../../src/services/tools/builtin/edit-fil
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
 import {
   executeReplaceRange,
-  normalizeReplaceRangeToolSettings,
   register as registerReplaceRangeTool,
 } from '../../../../src/services/tools/builtin/replace-range';
 import { executeTool } from '../../../../src/services/tools/registry';
@@ -43,27 +42,6 @@ async function seedAndRead(name: string, content: string): Promise<string> {
   await executeReadFile({ path: filePath }, makeContext());
   return filePath;
 }
-
-describe('normalizeReplaceRangeToolSettings', () => {
-  it('normalizes current and legacy path lists', () => {
-    expect(normalizeReplaceRangeToolSettings({})).toEqual({
-      allowedPaths: [],
-      deniedPaths: [],
-    });
-    expect(
-      normalizeReplaceRangeToolSettings({
-        allowedPaths: [{ path: '/home', enabled: true }],
-        deniedPaths: '/etc\n/root',
-      })
-    ).toEqual({
-      allowedPaths: [{ path: '/home', enabled: true }],
-      deniedPaths: [
-        { path: '/etc', enabled: true },
-        { path: '/root', enabled: true },
-      ],
-    });
-  });
-});
 
 describe('executeReplaceRange', () => {
   it.each([

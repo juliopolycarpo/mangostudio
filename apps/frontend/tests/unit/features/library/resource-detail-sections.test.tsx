@@ -12,6 +12,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type { LibraryResource } from '@mangostudio/shared/library';
+import userEvent from '@testing-library/user-event';
 
 import { ContentGroupList } from '../../../../src/features/library/components/ContentGroupList';
 import { CoverageList } from '../../../../src/features/library/components/CoverageList';
@@ -21,7 +22,7 @@ import {
   resourceKeyLabel,
   resourceTitle,
 } from '../../../../src/features/library/format';
-import { render, screen, within } from '../../../support/harness/render';
+import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { fullCoverage, instance, resource, sourceGroup } from './fixtures';
@@ -85,6 +86,120 @@ describe('ResourceDetail', () => {
       const error = await screen.findByTestId('library-error');
       expect(error).toHaveTextContent(en.library.detail.loadError);
       expect(within(error).getByRole('button')).toBeEnabled();
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  it.each([
+    { kind: 'skill', divergence: 'divergent', offered: true },
+    { kind: 'setting', divergence: 'not-comparable', offered: false },
+  ] as const)('offers to compare two versions of a $kind: $offered', async (row) => {
+    const key = `${row.kind}:gh`;
+    const answer = {
+      body: resource({
+        key,
+        ref: { kind: row.kind, slug: 'gh' },
+        divergence: row.divergence,
+        instances: [
+          instance({ locationId: 'agents-skills', contentHash: 'a3f9c1' }),
+          instance({ locationId: 'claude-skills', contentHash: 'c3d457' }),
+        ],
+      }),
+    };
+    const scenario = createFetchScenario()
+      .respondWithJson('GET', '/api/environments', { body: [] })
+      .respondWithJson('GET', '/api/library/locations', { body: [] })
+      .respondWithJson('GET', '/api/library/targets', { body: [] })
+      .respondWithJson('GET', `/api/library/resources/${key}`, answer)
+      .respondWithJson('GET', `/api/library/resources/${encodeURIComponent(key)}`, answer)
+      .install();
+    try {
+      await renderWithRouter(<ResourceDetail resourceKey={key} />);
+      await screen.findByText(en.library.detail.contentHeading);
+      const compare = screen.queryByRole('button', { name: /a3f9c1/ });
+      expect(compare !== null, `expected the compare button of a ${row.kind}: ${row.offered}`).toBe(
+        row.offered
+      );
+    } finally {
+      scenario.restore();
+    }
+  });
+});
+
+describe('ResourceDetail of a converted copy', () => {
+  it('lists it in one version with its source', async () => {
+    const answer = {
+      body: resource({
+        divergence: 'uniform',
+        instances: [
+          instance({ locationId: 'agents-skills', contentHash: 'a3f9c1' }),
+          instance({ locationId: 'claude-skills', contentHash: 'wrapped' }),
+        ],
+        contentGroups: [
+          {
+            contentHash: 'a3f9c1',
+            locationIds: ['agents-skills', 'claude-skills'],
+            instanceCount: 2,
+          },
+        ],
+      }),
+    };
+    const scenario = createFetchScenario()
+      .respondWithJson('GET', '/api/environments', { body: [] })
+      .respondWithJson('GET', '/api/library/locations', { body: [] })
+      .respondWithJson('GET', '/api/library/targets', { body: [] })
+      .respondWithJson('GET', '/api/library/resources/skill:gh', answer)
+      .respondWithJson('GET', '/api/library/resources/skill%3Agh', answer)
+      .install();
+    try {
+      await renderWithRouter(<ResourceDetail resourceKey="skill:gh" />);
+      await screen.findByText(en.library.detail.contentHeading);
+      const version = document.querySelector('[data-content-hash="a3f9c1"]');
+      expect(version).toHaveTextContent('claude-skills');
+      expect(version).toHaveTextContent('agents-skills');
+    } finally {
+      scenario.restore();
+    }
+  });
+});
+
+describe('ResourceDetail of copies kept different', () => {
+  it('says so and takes the decision back', async () => {
+    const kept = resource({
+      instances: [
+        instance({ locationId: 'agents-skills', contentHash: 'a3f9c1' }),
+        instance({ locationId: 'claude-skills', contentHash: 'c3d457' }),
+      ],
+      divergence: 'divergent',
+      keptDifferent: true,
+    });
+    const answerWith = (body: LibraryResource) =>
+      scenario
+        .respondWithJson('GET', '/api/library/resources/skill:gh', { body })
+        .respondWithJson('GET', '/api/library/resources/skill%3Agh', { body });
+    const scenario = createFetchScenario()
+      .respondWithJson('GET', '/api/environments', { body: [] })
+      .respondWithJson('GET', '/api/library/locations', { body: [] })
+      .respondWithJson('GET', '/api/library/targets', { body: [] })
+      .respondWithJson('DELETE', '/api/library/divergence/acks/skill:gh', { status: 204 })
+      .respondWithJson('DELETE', '/api/library/divergence/acks/skill%3Agh', { status: 204 })
+      .install();
+    answerWith(kept);
+    try {
+      await renderWithRouter(<ResourceDetail resourceKey="skill:gh" />);
+      expect(await screen.findByTestId('kept-different')).toHaveTextContent(
+        en.library.detail.keptDifferent.title
+      );
+
+      const { keptDifferent: _taken, ...flagged } = kept;
+      answerWith(flagged);
+      await userEvent
+        .setup()
+        .click(screen.getByRole('button', { name: en.library.detail.keptDifferent.undo }));
+
+      await waitFor(() => expect(screen.queryByTestId('kept-different')).not.toBeInTheDocument());
+      expect(screen.getByText(en.library.divergence.divergent)).toBeInTheDocument();
     } finally {
       scenario.restore();
     }

@@ -4,14 +4,14 @@
  * projections stale immediately.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { chatCapabilitiesQueryOptions } from '../../../../src/features/chat/hooks/use-chat-capabilities';
@@ -27,7 +27,7 @@ import { useUpdateToolSetting } from '../../../../src/features/settings/tools/ho
 import { toolSettingsKeys } from '../../../../src/features/settings/tools/queries';
 import { useGlobalSettings } from '../../../../src/hooks/use-global-settings';
 import { act, flushAsyncRender, renderHook, waitFor } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const CAPABILITIES_KEY: readonly unknown[] = chatCapabilitiesQueryOptions({
   chatId: 'chat-1',
@@ -63,15 +63,7 @@ async function seedSourceThenProjection(
 }
 
 describe('capability cache invalidation', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('invalidates cached projections after a tool setting update', async () => {
     fetchScenario.respondWithJson('PUT', '/api/settings/tools/read_file', {
@@ -223,7 +215,11 @@ describe('capability cache invalidation', () => {
           reasoningWithToolsSupported: true,
         },
         promptCachingSupported: false,
+        promptCachePreferences: [],
         toolUseSupported: true,
+        reasoningEffortSupported: true,
+        parallelToolCallsSupported: true,
+        providerCompactionSupported: true,
         structuredOutputSupported: false,
         maxOutputTokensLimit: 64_000,
         settings: {
@@ -231,6 +227,7 @@ describe('capability cache invalidation', () => {
           thinkingEnabled: false,
           reasoningEffort: 'high',
           maxToolIterations: 15,
+          providerCompactionEnabled: true,
         },
         runtimeAvailable: true,
       },

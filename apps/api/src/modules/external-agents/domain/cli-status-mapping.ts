@@ -13,8 +13,6 @@
  */
 
 import type { AgentCliStatus } from '@mangostudio/shared/environments';
-// Detection is a separate entrypoint from the `environments` barrel on purpose
-// (it reaches for `node:path`); this module is hub-side, so it may import it.
 import { AGENT_CLI_DEFINITIONS } from '@mangostudio/shared/environments/detection';
 import type { ExternalAgentAuthState } from '@mangostudio/shared/external-agents';
 

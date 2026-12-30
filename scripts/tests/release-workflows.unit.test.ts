@@ -1,10 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { CANARY_SOURCE_WINDOW_DAYS } from '../lib/canary-source';
 import { LAUNCHER_PATTERN, RELEASE_PATTERN } from '../lib/ci-lanes';
-import { ROOT_DIR } from '../lib/config';
 import { ALL_BINARY_TARGETS } from '../lib/release-targets';
 import {
   bundleFileName,
@@ -13,11 +10,6 @@ import {
   TARGET_BUNDLE_COMPRESSION,
   targetBundleMembers,
 } from '../release/bundle-distribution';
-import {
-  RELEASE_SCRIPT_ENV_CONTRACTS,
-  type ReleaseScriptPath,
-  requiredEnvForReleaseScriptInvocation,
-} from '../release/env-contract';
 import { readText } from './support/read-text';
 import {
   extractJobBlock,
@@ -29,12 +21,7 @@ import {
   extractStepBlocksUsing,
   extractTopLevelBlock,
 } from './support/workflow-blocks';
-import {
-  compositeActionFiles,
-  uploadArtifactSteps,
-  uploadPaths,
-  workflowFiles,
-} from './support/workflow-files';
+import { uploadArtifactSteps, uploadPaths, workflowFiles } from './support/workflow-files';
 
 // An archive payload whose compression was already decided when it was built.
 // `.tar` is in the set deliberately: a stored distribution bundle holds an
@@ -53,14 +40,6 @@ const RELEASE_PUBLISHING_JOBS = [
   'scoop',
   'cargo-publish',
 ] as const;
-
-interface WorkflowRunStep {
-  readonly workflowPath: string;
-  readonly job: string;
-  readonly name: string;
-  readonly block: string;
-  readonly env: ReadonlySet<string>;
-}
 
 interface RuntimeCall {
   readonly uses: string;
@@ -162,142 +141,7 @@ function dryRunChangedPathsStep(): string {
   );
 }
 
-function extractWorkflowRunSteps(workflowPath: string): WorkflowRunStep[] {
-  const workflow = readText(workflowPath);
-  const workflowEnv = collectEnvKeys(workflow, 0);
-  const steps: WorkflowRunStep[] = [];
-
-  for (const { job, block: jobBlock } of extractJobBlocks(workflow)) {
-    const jobEnv = collectEnvKeys(jobBlock, 4);
-    for (const stepBlock of extractStepBlocks(jobBlock)) {
-      if (!/^ {8}run:/m.test(stepBlock)) continue;
-      steps.push({
-        workflowPath,
-        job,
-        name: extractStepName(stepBlock, 6),
-        block: stepBlock,
-        env: new Set([...workflowEnv, ...jobEnv, ...collectEnvKeys(stepBlock, 8)]),
-      });
-    }
-  }
-
-  return steps;
-}
-
-/**
- * The same walk for a composite action manifest, whose steps sit one level
- * shallower than a job's. Release scripts moved into `.github/actions/*` would
- * otherwise leave the env-contract assertion below matching nothing and passing
- * vacuously.
- */
-function extractCompositeRunSteps(actionPath: string): WorkflowRunStep[] {
-  return extractStepBlocksAtIndent(readText(actionPath), 4)
-    .filter((stepBlock) => /^ {6}run:/m.test(stepBlock))
-    .map((stepBlock) => ({
-      workflowPath: actionPath,
-      job: 'composite',
-      name: extractStepName(stepBlock, 4),
-      block: stepBlock,
-      env: new Set(collectEnvKeys(stepBlock, 6)),
-    }));
-}
-
-function extractStepName(stepBlock: string, indent: number): string {
-  const marker = ' '.repeat(indent);
-  return (
-    new RegExp(`^${marker}- name: (.+)$`, 'm').exec(stepBlock)?.[1] ??
-    new RegExp(`^${marker}- id: (.+)$`, 'm').exec(stepBlock)?.[1] ??
-    'unnamed step'
-  );
-}
-
-function collectEnvKeys(block: string, envIndent: number): string[] {
-  const lines = block.split('\n');
-  const keys = new Set<string>();
-  const envPrefix = `${' '.repeat(envIndent)}env:`;
-  const keyPattern = new RegExp(`^${' '.repeat(envIndent + 2)}([A-Z0-9_]+):`);
-
-  for (let index = 0; index < lines.length; index += 1) {
-    if (lines[index] !== envPrefix) continue;
-    for (let envIndex = index + 1; envIndex < lines.length; envIndex += 1) {
-      const line = lines[envIndex];
-      if (line.trim() === '') continue;
-      if (!line.startsWith(' '.repeat(envIndent + 2))) break;
-      const key = keyPattern.exec(line)?.[1];
-      if (key) keys.add(key);
-    }
-  }
-
-  return [...keys];
-}
-
-function releaseScriptsInStep(stepBlock: string): ReleaseScriptPath[] {
-  const scripts = new Set<ReleaseScriptPath>();
-  const pattern = /\.\/(scripts\/release\/[\w-]+\.ts)\b/g;
-  for (const match of stepBlock.matchAll(pattern)) {
-    const scriptPath = match[1];
-    if (scriptPath in RELEASE_SCRIPT_ENV_CONTRACTS) {
-      scripts.add(scriptPath as ReleaseScriptPath);
-    }
-  }
-  return [...scripts];
-}
-
 describe('release workflow binary gate', () => {
-  test('release env contract declares every release TypeScript entrypoint', () => {
-    const scripts = readdirSync(join(ROOT_DIR, 'scripts', 'release'))
-      .filter((file) => file.endsWith('.ts'))
-      .map((file) => `scripts/release/${file}`)
-      .filter((path) => readText(path).startsWith('#!/usr/bin/env bun'))
-      .sort();
-
-    expect(Object.keys(RELEASE_SCRIPT_ENV_CONTRACTS).sort()).toEqual(scripts);
-  });
-
-  test('release script invocations provide their required env explicitly', () => {
-    const invocations = [
-      ...extractWorkflowRunSteps('.github/workflows/release.yml'),
-      ...extractWorkflowRunSteps('.github/workflows/canary.yml'),
-      ...compositeActionFiles().flatMap(extractCompositeRunSteps),
-    ].flatMap((step) =>
-      releaseScriptsInStep(step.block).map((scriptPath) => ({ step, scriptPath }))
-    );
-
-    // Guard the guard: the publish is the deepest invocation the walk has to
-    // reach (it lives in a composite action, not a workflow). A walk that stops
-    // reaching it would satisfy every assertion below while enforcing nothing.
-    expect(
-      invocations.map(({ scriptPath }) => scriptPath),
-      'the env-contract walk no longer reaches the npm publish'
-    ).toContain('scripts/release/publish-npm.ts');
-
-    for (const { step, scriptPath } of invocations) {
-      const missing = requiredEnvForReleaseScriptInvocation(scriptPath, step.block).filter(
-        (envName) => !step.env.has(envName)
-      );
-      expect(
-        missing,
-        `${step.workflowPath} job "${step.job}" step "${step.name}" invokes ${scriptPath} without env: ${missing.join(', ')}`
-      ).toEqual([]);
-    }
-  });
-
-  test('only the creating manifest invocation requires RUNTIME_PROFILE, including bash-array validation', () => {
-    const script = 'scripts/release/distribution-manifest.ts';
-
-    expect(requiredEnvForReleaseScriptInvocation(script, `bun ./${script}`)).toContain(
-      'RUNTIME_PROFILE'
-    );
-    for (const command of [
-      `bun ./${script} --validate distribution-manifest.json --expect built`,
-      `args=(--validate distribution-manifest.json --scope "$SCOPE")\nbun ./${script}`,
-    ]) {
-      expect(requiredEnvForReleaseScriptInvocation(script, command), command).not.toContain(
-        'RUNTIME_PROFILE'
-      );
-    }
-  });
-
   test('release and canary share the publisher with explicit channel and auth policy', () => {
     const release = extractJobBlock(readText('.github/workflows/release.yml'), 'npm-publish');
     const canary = extractJobBlock(readText('.github/workflows/canary.yml'), 'npm-canary');
@@ -318,13 +162,16 @@ describe('release workflow binary gate', () => {
     expect(release).toContain('allow_legacy_npm_token');
     expect(release).not.toMatch(/^ {10}node-auth-token: \$\{\{ secrets\.NPM_TOKEN \}\}/m);
     // A stable release must publish as `latest` — the tag every installer reads
-    // — so the release job's dist-tag is allowed exactly one value besides the
-    // empty default, and only for a pre-release. Asserted as the whole
+    // — so the release job's dist-tag is allowed two values besides the empty
+    // default: one for a pre-release, one for a stable release that a newer one
+    // has overtaken. Asserted as the whole
     // expression rather than as "no dist-tag at all": the empty branch is what
     // keeps `latest` on the stable version, and a condition that silently
     // inverted would divert every stable release to `next`.
     const prereleaseOutput = '$' + '{{ needs.prepare.outputs.prerelease';
-    expect(release).toContain(`dist-tag: ${prereleaseOutput} == 'true' && 'next' || '' }}`);
+    expect(release).toContain(
+      `dist-tag: ${prereleaseOutput} == 'true' && 'next' || steps.current.outputs.newer != '' && 'superseded' || '' }}`
+    );
     // The count is what the replaced `not.toMatch(/^ {10}dist-tag:/m)` used to
     // carry: asserting only that the conditional expression is present would let
     // a second, unconditional `dist-tag:` be added elsewhere in the workflow.
@@ -1828,10 +1675,20 @@ describe('release workflow binary gate', () => {
     const workflow = readText('.github/workflows/release.yml');
     const prepare = extractJobBlock(workflow, 'prepare');
     expect(prepare).toContain('git merge-base --is-ancestor');
-    // Resolved through ci.yml's own run, never by the bare check-run name:
-    // cargo-shim.yml and release-dry-run.yml also expose a job named "Gate".
+    // Resolved through ci.yml's own run, never by a bare check-run name, which
+    // another workflow could also report.
     expect(prepare).toContain('actions/workflows/ci.yml/runs?head_sha=');
-    expect(prepare).toContain('select(.name == "Gate")');
+    // The selector must name the job ci.yml has today. A stale name matches no
+    // job, and prepare then refuses every tag.
+    const ciGate = extractJobBlock(readText('.github/workflows/ci.yml'), 'gate-unique');
+    const ciGateName = /^ {4}name: (.+)$/m.exec(ciGate)?.[1];
+    if (ciGateName === undefined) {
+      throw new Error(`expected ci.yml job gate-unique to have a name | received: ${ciGate}`);
+    }
+    const selectedJobs = [...prepare.matchAll(/select\(\.name == "([^"]*)"\)/g)].map(
+      (match) => match[1]
+    );
+    expect(selectedJobs, 'release.yml prepare: ci.yml job selected by name').toEqual([ciGateName]);
     expect(prepare).toContain('"completed:success"');
     expect(prepare).not.toContain('/check-runs');
     expect(prepare).toContain(
@@ -1943,8 +1800,6 @@ describe('release workflow binary gate', () => {
         'github-release': 'assets',
         docker: 'assets',
         'npm-publish': 'npm',
-        homebrew: 'checksums',
-        scoop: 'checksums',
         'verify-build': 'assets',
       },
       'canary.yml': { 'npm-canary': 'npm', 'github-release-canary': 'assets' },

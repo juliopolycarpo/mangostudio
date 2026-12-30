@@ -16,6 +16,8 @@
 
 use std::ffi::{CString, OsStr};
 use std::io;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use std::ops::ControlFlow;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
@@ -39,6 +41,8 @@ const FINALIZE: u8 = b'F';
 /// [`FINALIZE`], plus: kill the session escapees this guardian adopted. Sent only for a bounded
 /// child the supervisor stopped, never for a terminal.
 const FINALIZE_SWEEP: u8 = b'S';
+/// Exit status of a guardian whose target left processes in its group that it then had to kill.
+const LEFTOVERS_ENDED_EXIT: libc::c_int = 3;
 const STATUS_BYTES: usize = std::mem::size_of::<libc::c_int>();
 const READY_BYTES: usize = STATUS_BYTES + 1;
 /// Seconds the guardian may spend sweeping a terminal session. Typed `i32`, not
@@ -47,13 +51,21 @@ const READY_BYTES: usize = STATUS_BYTES + 1;
 /// on each target instead of naming that alias.
 pub(super) const TERMINAL_SESSION_CLEANUP_SECONDS: i32 = 10;
 
+/// What the runtime keeps to steer a terminal besides its byte streams.
+struct PtyControl {
+    master: OwnedFd,
+    /// Path of the side the shell uses. An open descriptor to it would keep the terminal from
+    /// reporting its end, so it is opened only for the moment it is needed.
+    replica: Option<CString>,
+}
+
 pub struct GuardianChild {
     pid: libc::pid_t,
     target_pid: Option<libc::pid_t>,
     stdin: Option<Box<dyn AsyncWrite + Send + Unpin>>,
     stdout: Option<Box<dyn AsyncRead + Send + Unpin>>,
     stderr: Option<Receiver>,
-    pty_control: Option<OwnedFd>,
+    pty_control: Option<PtyControl>,
     ready: Receiver,
     status: Receiver,
     exec_error: Receiver,
@@ -63,6 +75,7 @@ pub struct GuardianChild {
     // kill the whole group, including the guardian, before any detached worker can leak it.
     _liveness: OwnedFd,
     wait: JoinHandle<io::Result<ExitStatus>>,
+    ended_leftovers: bool,
 }
 
 impl GuardianChild {
@@ -77,6 +90,7 @@ impl GuardianChild {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::Unsupported, "process has no pseudo-terminal")
             })?
+            .master
             .try_clone()?;
         Ok(async move {
             run_blocking(move || {
@@ -95,6 +109,16 @@ impl GuardianChild {
             })
             .await
         })
+    }
+
+    /// See [`super::PtyChild::input_discarder`].
+    pub(super) fn input_discarder(&self) -> Option<super::InputDiscarder> {
+        let control = self.pty_control.as_ref()?;
+        let replica = control.replica.clone()?;
+        let master = control.master.try_clone().ok()?;
+        Some(std::sync::Arc::new(move || {
+            discard_interrupted_input(&master, &replica)
+        }))
     }
 
     pub(super) fn id(&self) -> Option<u32> {
@@ -211,7 +235,16 @@ impl GuardianChild {
                 "terminal guardian exited before session cleanup: {status}"
             )));
         }
+        self.ended_leftovers = status.code() == Some(LEFTOVERS_ENDED_EXIT);
         Ok(())
+    }
+
+    /// Whether final cleanup killed processes the target had left running in its own group. Known
+    /// once [`Self::wait_guardian`] has returned; always `false` for a terminal.
+    ///
+    /// Usage: `child.wait_guardian().await?; let ended = child.ended_leftovers();`
+    pub(super) fn ended_leftovers(&self) -> bool {
+        self.ended_leftovers
     }
 
     pub(super) fn interrupt(&mut self) -> io::Result<()> {
@@ -318,6 +351,7 @@ impl GuardianChild {
             finalize: Some(finalize),
             _liveness: liveness,
             wait,
+            ended_leftovers: false,
         })
     }
 }
@@ -389,25 +423,26 @@ impl AsyncWrite for PtyWriter {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         loop {
-            let mut guard = match self.0.poll_write_ready(cx) {
-                Poll::Ready(Ok(guard)) => guard,
+            // Tried before asking whether there is room: macOS does not report the room that
+            // `discard_interrupted_input` makes, and the Ctrl+C written next would wait for good.
+            // SAFETY: `buf` is readable for its full length and the owned fd is nonblocking.
+            let written = unsafe {
+                libc::write(self.0.get_ref().as_raw_fd(), buf.as_ptr().cast(), buf.len())
+            };
+            if written >= 0 {
+                return Poll::Ready(Ok(written as usize));
+            }
+            let error = io::Error::last_os_error();
+            match error.kind() {
+                io::ErrorKind::Interrupted => continue,
+                io::ErrorKind::WouldBlock => {}
+                _ => return Poll::Ready(Err(error)),
+            }
+            // The next round writes again after clearing, so room that appeared meanwhile is used.
+            match self.0.poll_write_ready(cx) {
+                Poll::Ready(Ok(mut guard)) => guard.clear_ready(),
                 Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
                 Poll::Pending => return Poll::Pending,
-            };
-            let result = guard.try_io(|inner| {
-                // SAFETY: `buf` is readable for its full length and the owned fd is nonblocking.
-                let written = unsafe {
-                    libc::write(inner.get_ref().as_raw_fd(), buf.as_ptr().cast(), buf.len())
-                };
-                if written < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(written as usize)
-                }
-            });
-            match result {
-                Ok(result) => return Poll::Ready(result),
-                Err(_) => continue,
             }
         }
     }
@@ -425,7 +460,7 @@ struct RawGuardianChild {
     stdin: Option<OwnedFd>,
     stdout: OwnedFd,
     stderr: OwnedFd,
-    pty_control: Option<OwnedFd>,
+    pty_control: Option<PtyControl>,
     ready: OwnedFd,
     status: OwnedFd,
     exec_error: OwnedFd,
@@ -664,14 +699,17 @@ fn spawn_raw(request: &ProcessRequest, pty: Option<(u16, u16)>) -> io::Result<Ra
         if let Some((cols, rows)) = pty {
             let (master, slave) = open_pty(cols, rows)?;
             let input = master.try_clone()?;
-            let resize = master.try_clone()?;
+            let control = PtyControl {
+                master: master.try_clone()?,
+                replica: replica_path(&slave),
+            };
             (
                 slave.try_clone()?,
                 Some(input),
                 master,
                 slave.try_clone()?,
                 slave,
-                Some(resize),
+                Some(control),
             )
         } else {
             let (stdout_read, stdout_write) = pipe_cloexec()?;
@@ -775,6 +813,58 @@ fn open_pty(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
     set_cloexec(&master)?;
     set_cloexec(&slave)?;
     Ok((master, slave))
+}
+
+/// The byte Ctrl+C sends.
+const INTERRUPT_BYTE: libc::cc_t = 0x03;
+
+/// Path of a terminal's replica side, or `None` when the system cannot name it.
+fn replica_path(replica: &OwnedFd) -> Option<CString> {
+    let mut name = [0_u8; 256];
+    // SAFETY: `name` is writable for the length passed and `replica` is an open terminal.
+    let failed =
+        unsafe { libc::ttyname_r(replica.as_raw_fd(), name.as_mut_ptr().cast(), name.len()) };
+    if failed != 0 {
+        return None;
+    }
+    std::ffi::CStr::from_bytes_until_nul(&name)
+        .ok()
+        .map(CString::from)
+}
+
+/// Throws away input the terminal's program has not read, if Ctrl+C means "interrupt" there.
+///
+/// The kernel does the same when it processes Ctrl+C, but once its input queue is full the
+/// Ctrl+C itself cannot get in. Flushing the master side leaves the line discipline's part of
+/// the queue in place, so this flushes the replica.
+fn discard_interrupted_input(master: &OwnedFd, replica: &CString) -> io::Result<bool> {
+    // SAFETY: `termios` is a plain C structure that `tcgetattr` fills before it is read.
+    let mut attributes: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: `master` is an open terminal and `attributes` is valid storage.
+    if unsafe { libc::tcgetattr(master.as_raw_fd(), &raw mut attributes) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if attributes.c_lflag & libc::ISIG == 0 || attributes.c_cc[libc::VINTR] != INTERRUPT_BYTE {
+        return Ok(false);
+    }
+    // SAFETY: `replica` is NUL-terminated; `O_NOCTTY` keeps it from becoming the runtime's own
+    // controlling terminal.
+    let descriptor = unsafe {
+        libc::open(
+            replica.as_ptr(),
+            libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if descriptor < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `open` returned an owned descriptor exactly once.
+    let replica = unsafe { OwnedFd::from_raw_fd(descriptor) };
+    // SAFETY: `replica` is an open terminal.
+    if unsafe { libc::tcflush(replica.as_raw_fd(), libc::TCIFLUSH) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(true)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -976,6 +1066,10 @@ unsafe fn guardian_main(fds: GuardianFds, spec: &ExecSpec) -> ! {
         kill_target_and_guardian_and_exit(target_pgid, guardian_pgid, fds.terminal);
     }
     unsafe { libc::close(fds.finalize_read) };
+    #[cfg(target_os = "macos")]
+    let mut ended_leftovers = !fds.terminal && unsafe { group_has_running_member(target_pgid) };
+    #[cfg(not(target_os = "macos"))]
+    let mut ended_leftovers = false;
     unsafe { libc::kill(-target_pgid, libc::SIGKILL) };
     if fds.terminal && !unsafe { kill_session_members(target_pgid) } {
         // Take the watchdog down while the target is still unreaped. A bare exit would leave it
@@ -990,7 +1084,7 @@ unsafe fn guardian_main(fds: GuardianFds, spec: &ExecSpec) -> ! {
             target_os = "macos"
         )))
     {
-        wait_group_empty(target_pgid);
+        ended_leftovers |= wait_group_empty(target_pgid);
     }
     // Only a bounded child the supervisor stopped takes its session escapees with it, and only
     // when the parent says so. A natural exit keeps a deliberately detached helper (`git gc
@@ -1004,7 +1098,12 @@ unsafe fn guardian_main(fds: GuardianFds, spec: &ExecSpec) -> ! {
 
     unsafe { libc::kill(watchdog, libc::SIGKILL) };
     let _ = unsafe { wait_raw(watchdog) };
-    unsafe { libc::_exit(0) }
+    let exit = if ended_leftovers && !fds.terminal {
+        LEFTOVERS_ENDED_EXIT
+    } else {
+        0
+    };
+    unsafe { libc::_exit(exit) }
 }
 
 /// Most rounds [`reap_adopted_orphans`] runs; each kills every adopted child it can see, and a
@@ -1168,6 +1267,63 @@ unsafe fn find_own_children_with_budget(
     out: &mut [libc::pid_t],
     mut expired: impl FnMut(usize) -> bool,
 ) -> Option<usize> {
+    let mut count = 0;
+    let scan = unsafe {
+        scan_proc(|event| {
+            let ProcScan::Process { pid, .. } = event else {
+                if expired(count) {
+                    // Stop scanning, but retain authority already confirmed in this batch. The
+                    // caller signals these children before its separately budgeted reap loop.
+                    return ControlFlow::Break((count > 0).then_some(count));
+                }
+                return ControlFlow::Continue(());
+            };
+            if pid > 1
+                && pid != watchdog
+                && is_own_child(pid)
+                && let Some(slot) = out.get_mut(count)
+            {
+                *slot = pid;
+                count += 1;
+            }
+            if count == out.len() {
+                return ControlFlow::Break(Some(count));
+            }
+            ControlFlow::Continue(())
+        })
+    }?;
+    match scan {
+        ControlFlow::Break(found) => found,
+        ControlFlow::Continue(()) => Some(count),
+    }
+}
+
+/// What [`scan_proc`] shows its visitor.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+enum ProcScan<'a> {
+    /// Another batch of entries is about to be read.
+    Batch,
+    /// One process entry: `name` is its NUL-terminated directory name under `directory`.
+    Process {
+        directory: RawFd,
+        name: &'a [u8],
+        pid: libc::pid_t,
+    },
+}
+
+/// Walks the processes in `/proc` until `visit` breaks. `None` when the directory cannot be
+/// opened or read to its end.
+///
+/// Runs in the guardian after `fork`: it must stay async-signal-safe, so neither it nor `visit`
+/// may allocate. `directory` is valid only during a visit; the walk closes it.
+///
+/// ```ignore
+/// let scan = unsafe { scan_proc(|event| visit(event)) }?;
+/// ```
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn scan_proc<T>(
+    visit: impl FnMut(ProcScan<'_>) -> ControlFlow<T>,
+) -> Option<ControlFlow<T>> {
     let directory = unsafe {
         libc::open(
             c"/proc".as_ptr(),
@@ -1177,14 +1333,20 @@ unsafe fn find_own_children_with_budget(
     if directory < 0 {
         return None;
     }
-    let mut count = 0;
+    let scan = unsafe { scan_proc_entries(directory, visit) };
+    unsafe { libc::close(directory) };
+    scan
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn scan_proc_entries<T>(
+    directory: RawFd,
+    mut visit: impl FnMut(ProcScan<'_>) -> ControlFlow<T>,
+) -> Option<ControlFlow<T>> {
     let mut buffer = [0_u8; 8192];
     loop {
-        if expired(count) {
-            unsafe { libc::close(directory) };
-            // Stop scanning, but retain authority already confirmed in this batch. The
-            // caller signals these children before its separately budgeted reap loop.
-            return (count > 0).then_some(count);
+        if let stop @ ControlFlow::Break(_) = visit(ProcScan::Batch) {
+            return Some(stop);
         }
         let size = unsafe {
             libc::syscall(
@@ -1194,21 +1356,18 @@ unsafe fn find_own_children_with_budget(
                 buffer.len(),
             )
         };
-        if size == 0 || count == out.len() {
-            unsafe { libc::close(directory) };
-            return Some(count);
+        if size == 0 {
+            return Some(ControlFlow::Continue(()));
         }
         if size < 0 {
             if unsafe { errno_raw() } == libc::EINTR {
                 continue;
             }
-            unsafe { libc::close(directory) };
             return None;
         }
         let mut offset = 0;
         while offset < size as usize {
             if offset + 19 > size as usize {
-                unsafe { libc::close(directory) };
                 return None;
             }
             let length = usize::from(u16::from_ne_bytes([
@@ -1216,20 +1375,17 @@ unsafe fn find_own_children_with_budget(
                 buffer[offset + 17],
             ]));
             if length < 20 || offset + length > size as usize {
-                unsafe { libc::close(directory) };
                 return None;
             }
-            if let Some(pid) = parse_proc_pid(&buffer[offset + 19..offset + length])
-                && pid > 1
-                && pid != watchdog
-                && unsafe { is_own_child(pid) }
+            let name = &buffer[offset + 19..offset + length];
+            if let Some(pid) = parse_proc_pid(name)
+                && let stop @ ControlFlow::Break(_) = visit(ProcScan::Process {
+                    directory,
+                    name,
+                    pid,
+                })
             {
-                out[count] = pid;
-                count += 1;
-                if count == out.len() {
-                    unsafe { libc::close(directory) };
-                    return Some(count);
-                }
+                return Some(stop);
             }
             offset += length;
         }
@@ -1393,7 +1549,11 @@ unsafe fn target_main(fds: GuardianFds, spec: &ExecSpec) -> ! {
         {
             exec_failed_and_exit(fds.exec_error_write, unsafe { errno_raw() });
         }
-    } else if unsafe { libc::setpgid(0, 0) } != 0 {
+    } else if unsafe { libc::setsid() } < 0 {
+        // A session of its own rather than only a process group: `mangostudio serve` in a terminal
+        // hands that terminal down to the runtime, and a child still in its session can open
+        // `/dev/tty`, ask a question nobody sees there, and stop until its time limit. The target
+        // leads a process group either way, so every signal to `-target_pgid` reaches it as before.
         exec_failed_and_exit(fds.exec_error_write, unsafe { errno_raw() });
     }
     if !unsafe { write_status_raw(fds.target_ready_write, libc::getpid()) } {
@@ -1527,7 +1687,7 @@ unsafe fn dup_stdio(stdin: RawFd, stdout: RawFd, stderr: RawFd) -> Result<(), ()
 unsafe fn close_except(keep: &[RawFd], descriptor_limit: RawFd) {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        if unsafe { close_except_with_close_range(keep, descriptor_limit) } {
+        if unsafe { close_except_on_linux(keep, descriptor_limit, close_range_raw) } {
             return;
         }
     }
@@ -1614,8 +1774,61 @@ unsafe fn close_except_with_descriptor_census(keep: &[RawFd]) -> bool {
     }
 }
 
+/// Closes by ranges, or else by the descriptors `/proc` says are open.
+///
+/// `close_range` is missing before Linux 5.9 and refused by some sandboxes, and the limit can be
+/// over a billion: walking it then takes longer than the request has. A test passes a
+/// `close_range` that fails.
+///
+/// Usage: `unsafe { close_except_on_linux(keep, limit, close_range_raw) }`
 #[cfg(any(target_os = "linux", target_os = "android"))]
-unsafe fn close_except_with_close_range(keep: &[RawFd], descriptor_limit: RawFd) -> bool {
+unsafe fn close_except_on_linux(
+    keep: &[RawFd],
+    descriptor_limit: RawFd,
+    close_range: unsafe fn(RawFd, RawFd) -> bool,
+) -> bool {
+    (unsafe { close_except_with_close_range(keep, descriptor_limit, close_range) })
+        || unsafe { close_except_with_descriptor_listing(keep) }
+}
+
+/// Closes every descriptor `/proc/self/fd` lists. Runs between `fork` and `exec`: raw system
+/// calls and stack storage only. Returns `false` when the listing cannot be read to its end.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn close_except_with_descriptor_listing(keep: &[RawFd]) -> bool {
+    let directory = unsafe {
+        libc::open(
+            c"/proc/self/fd".as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if directory < 0 {
+        return false;
+    }
+    // Its names are numbers, like the process entries of `/proc`, so the same reader serves. The
+    // listing is ordered by descriptor number, so closing one does not move the ones to come.
+    let listed = unsafe {
+        scan_proc_entries(directory, |event| {
+            if let ProcScan::Process {
+                pid: descriptor, ..
+            } = event
+                && descriptor != directory
+                && !keep.contains(&descriptor)
+            {
+                libc::close(descriptor);
+            }
+            ControlFlow::<()>::Continue(())
+        })
+    };
+    unsafe { libc::close(directory) };
+    listed.is_some()
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn close_except_with_close_range(
+    keep: &[RawFd],
+    descriptor_limit: RawFd,
+    close_range: unsafe fn(RawFd, RawFd) -> bool,
+) -> bool {
     let mut cursor = 0;
     let mut sorted = [-1; 14];
     let mut count = 0;
@@ -1644,12 +1857,12 @@ unsafe fn close_except_with_close_range(keep: &[RawFd], descriptor_limit: RawFd)
         count += 1;
     }
     for descriptor in &sorted[..count] {
-        if cursor < *descriptor && !unsafe { close_range_raw(cursor, *descriptor - 1) } {
+        if cursor < *descriptor && !unsafe { close_range(cursor, *descriptor - 1) } {
             return false;
         }
         cursor = *descriptor + 1;
     }
-    cursor >= descriptor_limit || unsafe { close_range_raw(cursor, descriptor_limit - 1) }
+    cursor >= descriptor_limit || unsafe { close_range(cursor, descriptor_limit - 1) }
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -1759,7 +1972,12 @@ unsafe fn wait_raw(pid: libc::pid_t) -> libc::c_int {
 /// the immediately following group probe either observes remaining ordinary descendants or the
 /// kernel reports `ESRCH` once the group is empty. Descendants which deliberately create a new
 /// session are left to [`reap_adopted_orphans`] on Linux and are outside containment elsewhere.
-unsafe fn wait_group_empty(process_group: libc::pid_t) {
+///
+/// Answers whether a member it reaped had been killed, so one that ended by itself just before the
+/// kill does not count. Only a Linux subreaper sees these; elsewhere the answer is `false`.
+unsafe fn wait_group_empty(process_group: libc::pid_t) -> bool {
+    #[allow(unused_mut, reason = "only a Linux guardian reaps the members")]
+    let mut killed_member = false;
     loop {
         // As a Linux subreaper this guardian adopts group members whose parent died first, and a
         // killed member stays a zombie, still counted by the probe below, until it is reaped.
@@ -1767,7 +1985,10 @@ unsafe fn wait_group_empty(process_group: libc::pid_t) {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
             let mut status = 0;
-            while unsafe { libc::waitpid(-process_group, &mut status, libc::WNOHANG) } > 0 {}
+            while unsafe { libc::waitpid(-process_group, &mut status, libc::WNOHANG) } > 0 {
+                killed_member |=
+                    libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGKILL;
+            }
         }
         // SAFETY: process_group is the target group ID reported by the target itself and remains
         // owned by this guardian until the group has been killed and observed empty.
@@ -1780,7 +2001,7 @@ unsafe fn wait_group_empty(process_group: libc::pid_t) {
             continue;
         }
         if error == libc::ESRCH {
-            return;
+            return killed_member;
         }
         // EPERM still means that a member exists. All processes in this group originated from
         // the request, but treating any other transient kernel result as live avoids publishing
@@ -1792,7 +2013,19 @@ unsafe fn wait_group_empty(process_group: libc::pid_t) {
 /// Kills every live member of the terminal's session, including job-control groups that do not
 /// share the shell's process group. The leader stays unreaped while this runs, pinning its SID.
 /// A process that deliberately creates another session is outside terminal containment.
+///
+/// `false` when a member was left behind: one that refused the signal (it runs as another user,
+/// as under `sudo`), or one still running at the deadline. Every other member is killed first.
 unsafe fn kill_session_members(session: libc::pid_t) -> bool {
+    unsafe { kill_session_members_with(session, |member| kill_session_member(member, session)) }
+}
+
+/// [`kill_session_members`] with the kill of one member as a parameter, so a test can refuse one
+/// without running as another user. `kill` answers like [`kill_session_member`].
+unsafe fn kill_session_members_with(
+    session: libc::pid_t,
+    mut kill: impl FnMut(SessionMember<'_>) -> Option<bool>,
+) -> bool {
     let mut now = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -1809,137 +2042,124 @@ unsafe fn kill_session_members(session: libc::pid_t) -> bool {
         {
             return false;
         }
-        let Some(live) = (unsafe { kill_session_members_once(session) }) else {
-            return false;
+        let mut live = false;
+        let mut refused = false;
+        let scanned = unsafe {
+            visit_session_members(session, |member| match kill(member) {
+                Some(running) => live |= running,
+                None => refused = true,
+            })
         };
+        if scanned.is_none() {
+            return false;
+        }
+        // A refusing member can still end by itself while the others are being killed, so only
+        // the last scan's refusals count.
         if !live {
-            return true;
+            return !refused;
         }
         unsafe { pause_between_group_probes() };
     }
 }
 
+/// One listed process of a terminal's session. Its `/proc` entry is `name` (NUL-terminated) under
+/// `directory`, which is open only during the visit.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-unsafe fn kill_session_members_once(session: libc::pid_t) -> Option<bool> {
-    let directory = unsafe {
-        libc::open(
-            c"/proc".as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    };
-    if directory < 0 {
-        return None;
-    }
-    let mut live = false;
-    let mut buffer = [0_u8; 8192];
-    loop {
-        let size = unsafe {
-            libc::syscall(
-                libc::SYS_getdents64,
+struct SessionMember<'a> {
+    directory: RawFd,
+    name: &'a [u8],
+    pid: libc::pid_t,
+}
+
+/// Shows `visit` every listed process of `session` except its leader. `None` when the process
+/// table cannot be read. Runs in the guardian after `fork`, so `visit` may not allocate.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn visit_session_members(
+    session: libc::pid_t,
+    mut visit: impl FnMut(SessionMember<'_>),
+) -> Option<()> {
+    let _ = unsafe {
+        scan_proc(|event| {
+            if let ProcScan::Process {
                 directory,
-                buffer.as_mut_ptr(),
-                buffer.len(),
-            )
-        };
-        if size == 0 {
-            break;
-        }
-        if size < 0 {
-            if unsafe { errno_raw() } == libc::EINTR {
-                continue;
-            }
-            unsafe { libc::close(directory) };
-            return None;
-        }
-        let mut offset = 0;
-        while offset < size as usize {
-            if offset + 19 > size as usize {
-                unsafe { libc::close(directory) };
-                return None;
-            }
-            let length = usize::from(u16::from_ne_bytes([
-                buffer[offset + 16],
-                buffer[offset + 17],
-            ]));
-            if length < 20 || offset + length > size as usize {
-                unsafe { libc::close(directory) };
-                return None;
-            }
-            let name = &buffer[offset + 19..offset + length];
-            if let Some(pid) = parse_proc_pid(name)
+                name,
+                pid,
+            } = event
                 && pid != session
-                && unsafe { libc::getsid(pid) } == session
+                && libc::getsid(pid) == session
             {
-                let pinned = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-                if pinned < 0 {
-                    let error = unsafe { errno_raw() };
-                    if matches!(error, libc::ENOSYS | libc::EPERM) {
-                        // Older kernels and seccomp profiles can lack pidfds. Recheck the
-                        // process birth time and session immediately before signaling it.
-                        let Some(state) = (unsafe { proc_pid_state(directory, name) }) else {
-                            unsafe { libc::close(directory) };
-                            return None;
-                        };
-                        if state.running {
-                            live = true;
-                            if !unsafe {
-                                kill_unpinned_linux_pid(
-                                    directory,
-                                    name,
-                                    pid,
-                                    session,
-                                    state.start_time,
-                                )
-                            } {
-                                unsafe { libc::close(directory) };
-                                return None;
-                            }
-                        }
-                    } else if error != libc::ESRCH {
-                        unsafe { libc::close(directory) };
-                        return None;
-                    }
-                } else {
-                    let pinned = pinned as RawFd;
-                    let member = unsafe { libc::getsid(pid) } == session;
-                    let state = if member {
-                        unsafe { proc_pid_state(directory, name) }
-                    } else {
-                        Some(ProcPidState {
-                            running: false,
-                            start_time: 0,
-                        })
-                    };
-                    let Some(state) = state else {
-                        unsafe { libc::close(pinned) };
-                        unsafe { libc::close(directory) };
-                        return None;
-                    };
-                    if state.running {
-                        live = true;
-                        if !unsafe {
-                            finish_pidfd_signal(
-                                kill_pinned_linux_pid(pinned),
-                                directory,
-                                name,
-                                pid,
-                                session,
-                                state.start_time,
-                            )
-                        } {
-                            unsafe { libc::close(pinned) };
-                            unsafe { libc::close(directory) };
-                            return None;
-                        }
-                    }
-                    unsafe { libc::close(pinned) };
-                }
+                visit(SessionMember {
+                    directory,
+                    name,
+                    pid,
+                });
             }
-            offset += length;
-        }
+            ControlFlow::<()>::Continue(())
+        })
+    }?;
+    Some(())
+}
+
+/// Kills one session member, answering whether it was still running. `None` when its state could
+/// not be read or it could not be signalled.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn kill_session_member(member: SessionMember<'_>, session: libc::pid_t) -> Option<bool> {
+    let SessionMember {
+        directory,
+        name,
+        pid,
+    } = member;
+    let pinned = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if pinned >= 0 {
+        let pinned = pinned as RawFd;
+        let running = unsafe { kill_pinned_session_member(pinned, directory, name, pid, session) };
+        unsafe { libc::close(pinned) };
+        return running;
     }
-    unsafe { libc::close(directory) };
-    Some(live)
+    match unsafe { errno_raw() } {
+        libc::ESRCH => Some(false),
+        // Older kernels and seccomp profiles can lack pidfds. Recheck the process birth time and
+        // session immediately before signaling it.
+        libc::ENOSYS | libc::EPERM => {
+            let state = unsafe { proc_pid_state(directory, name) }?;
+            let settled = !state.running
+                || unsafe {
+                    kill_unpinned_linux_pid(directory, name, pid, session, state.start_time)
+                };
+            settled.then_some(state.running)
+        }
+        _ => None,
+    }
+}
+
+/// [`kill_session_member`] through a pidfd, which the caller closes.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn kill_pinned_session_member(
+    pinned: RawFd,
+    directory: RawFd,
+    name: &[u8],
+    pid: libc::pid_t,
+    session: libc::pid_t,
+) -> Option<bool> {
+    // The pid may have been recycled between the first session check and the pin.
+    if unsafe { libc::getsid(pid) } != session {
+        return Some(false);
+    }
+    let state = unsafe { proc_pid_state(directory, name) }?;
+    if !state.running {
+        return Some(false);
+    }
+    unsafe {
+        finish_pidfd_signal(
+            kill_pinned_linux_pid(pinned),
+            directory,
+            name,
+            pid,
+            session,
+            state.start_time,
+        )
+    }
+    .then_some(true)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -1989,9 +2209,23 @@ unsafe fn proc_pid_state(directory: RawFd, name: &[u8]) -> Option<ProcPidState> 
             start_time: 0,
         });
     }
+    let state = unsafe { read_proc_pid_state(file) };
+    unsafe { libc::close(file) };
+    state
+}
+
+/// Reads an open `/proc/<pid>/stat`. A process reaped after the open answers `ESRCH` here,
+/// which means gone, exactly like `ENOENT` from the open itself.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn read_proc_pid_state(file: RawFd) -> Option<ProcPidState> {
     let mut stat = [0_u8; 512];
     let read = unsafe { libc::read(file, stat.as_mut_ptr().cast(), stat.len()) };
-    unsafe { libc::close(file) };
+    if read < 0 && unsafe { errno_raw() } == libc::ESRCH {
+        return Some(ProcPidState {
+            running: false,
+            start_time: 0,
+        });
+    }
     if read <= 0 {
         return None;
     }
@@ -2085,8 +2319,15 @@ unsafe fn finish_pidfd_signal(
     }
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+type SessionMember<'a> = libc::pid_t;
+
+/// The macOS counterpart of the Linux `/proc` visit, with the same answer.
 #[cfg(target_os = "macos")]
-unsafe fn kill_session_members_once(session: libc::pid_t) -> Option<bool> {
+unsafe fn visit_session_members(
+    session: libc::pid_t,
+    mut visit: impl FnMut(SessionMember<'_>),
+) -> Option<()> {
     // libproc is a thin kernel wrapper here, but Apple does not formally promise these calls are
     // async-signal-safe. Keep all storage on this guardian's stack and avoid allocator use.
     let mut pids = [0_i32; 65_536];
@@ -2099,14 +2340,34 @@ unsafe fn kill_session_members_once(session: libc::pid_t) -> Option<bool> {
     if count <= 0 || count as usize >= pids.len() {
         return None;
     }
-    let mut live = false;
     for pid in pids[..count as usize].iter().copied() {
-        if pid <= 0 || pid == session || unsafe { libc::getsid(pid) } != session {
-            continue;
+        if pid > 0 && pid != session && unsafe { libc::getsid(pid) } == session {
+            visit(pid);
+        }
+    }
+    Some(())
+}
+
+/// Whether `group` has a running member besides its exited leader. macOS has no subreaper, so
+/// `launchd` reaps the members and only a look before the kill can tell.
+#[cfg(target_os = "macos")]
+unsafe fn group_has_running_member(group: libc::pid_t) -> bool {
+    // As in `visit_session_members`: stack storage only, in a guardian after `fork`.
+    let mut pids = [0_i32; 65_536];
+    let count = unsafe {
+        libc::proc_listallpids(
+            pids.as_mut_ptr().cast(),
+            std::mem::size_of_val(&pids) as libc::c_int,
+        )
+    };
+    let count = usize::try_from(count).unwrap_or(0).min(pids.len());
+    pids[..count].iter().copied().any(|pid| {
+        if pid <= 0 || pid == group || unsafe { libc::getpgid(pid) } != group {
+            return false;
         }
         let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        if unsafe {
+        let read = unsafe {
             libc::proc_pidinfo(
                 pid,
                 libc::PROC_PIDTBSDINFO,
@@ -2114,33 +2375,55 @@ unsafe fn kill_session_members_once(session: libc::pid_t) -> Option<bool> {
                 info.as_mut_ptr().cast(),
                 size,
             )
-        } != size
-        {
-            if unsafe { libc::getsid(pid) } == session {
-                return None;
-            }
-            continue;
-        }
-        let info = unsafe { info.assume_init() };
-        if info.pbi_status == libc::SZOMB {
-            continue;
-        }
-        live = true;
-        // macOS has no public pidfd equivalent. Recheck SID immediately before signaling this
-        // process, though PID reuse between the check and kill remains possible.
-        if unsafe { libc::getsid(pid) } == session
-            && unsafe { libc::kill(pid, libc::SIGKILL) } < 0
-            && unsafe { errno_raw() } != libc::ESRCH
-        {
-            return None;
-        }
+        };
+        read == size && unsafe { info.assume_init() }.pbi_status != libc::SZOMB
+    })
+}
+
+/// Kills one session member, answering whether it was still running. `None` when its state could
+/// not be read or it could not be signalled.
+#[cfg(target_os = "macos")]
+unsafe fn kill_session_member(pid: SessionMember<'_>, session: libc::pid_t) -> Option<bool> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    if unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    } != size
+    {
+        return (unsafe { libc::getsid(pid) } != session).then_some(false);
     }
-    Some(live)
+    let info = unsafe { info.assume_init() };
+    if info.pbi_status == libc::SZOMB {
+        return Some(false);
+    }
+    // macOS has no public pidfd equivalent. Recheck SID immediately before signaling this
+    // process, though PID reuse between the check and kill remains possible.
+    if unsafe { libc::getsid(pid) } == session
+        && unsafe { libc::kill(pid, libc::SIGKILL) } < 0
+        && unsafe { errno_raw() } != libc::ESRCH
+    {
+        return None;
+    }
+    Some(true)
+}
+
+// Other Unix targets retain the existing process-group containment behavior.
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+unsafe fn visit_session_members(
+    _session: libc::pid_t,
+    _visit: impl FnMut(SessionMember<'_>),
+) -> Option<()> {
+    Some(())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
-unsafe fn kill_session_members_once(_session: libc::pid_t) -> Option<bool> {
-    // Other Unix targets retain the existing process-group containment behavior.
+unsafe fn kill_session_member(_pid: SessionMember<'_>, _session: libc::pid_t) -> Option<bool> {
     Some(false)
 }
 
@@ -2328,6 +2611,61 @@ mod tests {
         );
     }
 
+    /// Regression: without `close_range` every descriptor up to the limit was closed one by one,
+    /// which takes seconds per launch when the limit is large. The descriptor above the limit
+    /// passed here is one only the `/proc/self/fd` listing can find.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn without_close_range_the_open_descriptors_are_closed_from_the_listing() {
+        use std::os::fd::{AsRawFd, RawFd};
+
+        unsafe fn refused(_: RawFd, _: RawFd) -> bool {
+            false
+        }
+        const ABOVE_THE_LIMIT: RawFd = 200;
+
+        let (kept_read, kept_write) = super::pipe_cloexec().expect("kept pipe opens");
+        let (stray_read, _stray_write) = super::pipe_cloexec().expect("stray pipe opens");
+        let kept = kept_write.as_raw_fd();
+        let stray = stray_read.as_raw_fd();
+
+        // SAFETY: the child calls only async-signal-safe functions before `_exit`.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "expected fork to succeed | received {pid}");
+        if pid == 0 {
+            let high = unsafe { libc::fcntl(stray, libc::F_DUPFD, ABOVE_THE_LIMIT) };
+            if high < ABOVE_THE_LIMIT {
+                unsafe { libc::_exit(9) };
+            }
+            if !unsafe { super::close_except_on_linux(&[kept], ABOVE_THE_LIMIT, refused) } {
+                unsafe { libc::_exit(8) };
+            }
+            for (status, closed) in [(10, stray), (11, high), (12, 0)] {
+                if unsafe { libc::fcntl(closed, libc::F_GETFD) } >= 0 {
+                    unsafe { libc::_exit(status) };
+                }
+            }
+            if unsafe { libc::write(kept, b"k".as_ptr().cast(), 1) } != 1 {
+                unsafe { libc::_exit(20) };
+            }
+            unsafe { libc::_exit(0) };
+        }
+        drop(kept_write);
+
+        let status = super::wait_for_guardian(pid).expect("child is reaped");
+        let mut byte = [0_u8; 1];
+        // SAFETY: `byte` is valid storage for the one byte requested.
+        let read = unsafe { libc::read(kept_read.as_raw_fd(), byte.as_mut_ptr().cast(), 1) };
+        assert_eq!(
+            (status.code(), read, byte[0]),
+            (Some(0), 1, b'k'),
+            "expected child exit 0 with the kept pipe still writable | received exit {:?} \
+             (8: listing not read; 9: no high descriptor; 10-12: stray, high or stdin stayed \
+             open; 20: kept pipe closed)",
+            status.code()
+        );
+    }
+
     /// A descriptor numbered above what the macOS census can list from its stack buffer must
     /// still be closed: there the census cannot vouch for the table, and the full walk takes over.
     #[test]
@@ -2461,6 +2799,45 @@ mod tests {
         assert!(
             !owned.contains(&unsafe { libc::getpid() }),
             "the guardian cannot list itself"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_proc_scan_visits_this_process_and_stops_when_the_visitor_breaks() {
+        use std::ops::ControlFlow;
+
+        let own = unsafe { libc::getpid() };
+        let mut after_break = 0;
+        let mut found = false;
+        let scan = unsafe {
+            super::scan_proc(|event| {
+                if found {
+                    after_break += 1;
+                }
+                if let super::ProcScan::Process { pid, .. } = event
+                    && pid == own
+                {
+                    found = true;
+                    return ControlFlow::Break(pid);
+                }
+                ControlFlow::Continue(())
+            })
+        };
+        assert_eq!(
+            scan,
+            Some(ControlFlow::Break(own)),
+            "(proc scan): expected a break at this process | received {scan:?}"
+        );
+        assert_eq!(
+            after_break, 0,
+            "(proc scan): expected no visit after the break | received {after_break}"
+        );
+        let whole = unsafe { super::scan_proc(|_| ControlFlow::<()>::Continue(())) };
+        assert_eq!(
+            whole,
+            Some(ControlFlow::Continue(())),
+            "(proc scan): expected a scan nobody stops to reach the end | received {whole:?}"
         );
     }
 
@@ -2600,6 +2977,29 @@ mod tests {
         assert_eq!(parsed.start_time, 987654);
     }
 
+    /// One member exiting between the open and the read must not end the whole session scan.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_process_reaped_after_its_stat_was_opened_reads_as_gone() {
+        use std::os::fd::AsRawFd;
+
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn a process to reap");
+        let stat = std::fs::File::open(format!("/proc/{}/stat", child.id()));
+        child.kill().expect("kill the child");
+        child.wait().expect("reap the child");
+        let stat = stat.expect("open the live child's stat");
+        // SAFETY: the descriptor stays open for the call.
+        let state = unsafe { super::read_proc_pid_state(stat.as_raw_fd()) };
+        assert_eq!(
+            state.map(|state| state.running),
+            Some(false),
+            "(proc stat): expected a reaped process to read as gone | received: no answer or running"
+        );
+    }
+
     #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
     fn unpinned_linux_session_member_is_killed_with_matching_birth_time() {
@@ -2651,6 +3051,69 @@ mod tests {
         assert!(stale_child_alive, "stale identity must not signal child");
         assert!(killed, "fallback signals the matching session member");
         assert_eq!(status.signal(), Some(libc::SIGKILL));
+    }
+
+    /// A `sudo` child refuses the signal. The processes the user owns must still be killed.
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    #[test]
+    fn a_member_that_refuses_the_kill_does_not_protect_the_rest_of_its_session() {
+        use std::io::BufRead;
+        use std::os::unix::process::CommandExt;
+
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 60 & sleep 60 & sleep 60 & echo $!; wait"])
+            .stdout(std::process::Stdio::piped());
+        // SAFETY: only the direct libc setsid syscall runs between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut leader = command.spawn().expect("spawn an isolated session");
+        let mut ready = String::new();
+        std::io::BufReader::new(leader.stdout.take().expect("stdout is piped"))
+            .read_line(&mut ready)
+            .expect("the session leader reports its last child");
+        let session = leader.id() as libc::pid_t;
+
+        // Whichever member the scan lists first refuses, so the others always come after it.
+        let mut refusing = 0;
+        let mut killed = std::collections::BTreeSet::new();
+        // SAFETY: the unreaped leader pins the session ID for the whole sweep.
+        let all_gone = unsafe {
+            super::kill_session_members_with(session, |member| {
+                #[cfg(not(target_os = "macos"))]
+                let pid = member.pid;
+                #[cfg(target_os = "macos")]
+                let pid = member;
+                if refusing == 0 || refusing == pid {
+                    refusing = pid;
+                    return None;
+                }
+                killed.insert(pid);
+                super::kill_session_member(member, session)
+            })
+        };
+        // SAFETY: both processes are this test's own; the group is the leader's.
+        unsafe { libc::kill(-session, libc::SIGKILL) };
+        leader.wait().expect("reap the leader");
+
+        assert!(refusing > 0, "expected the sweep to list a session member");
+        assert_eq!(
+            killed.len(),
+            2,
+            "(session sweep): expected the 2 members besides {refusing} to be killed | \
+             received: {killed:?}"
+        );
+        assert!(
+            !all_gone,
+            "(session sweep): expected a report that {refusing} was left behind | received: \
+             all gone"
+        );
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]

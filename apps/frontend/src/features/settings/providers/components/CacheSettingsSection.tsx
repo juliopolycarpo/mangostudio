@@ -1,6 +1,7 @@
 /**
- * Prompt caching and provider compaction section. A provider without caching
- * keeps only the compaction switch, so the heading names what is actually there.
+ * Prompt caching and provider compaction section. Each control shows only where
+ * the provider's requests carry it, the heading names what is there, and a
+ * provider with neither has no section.
  */
 
 import type {
@@ -12,32 +13,55 @@ import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingToggle } from '@/components/settings/SettingToggle';
 import { Select } from '@/components/ui/Select';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 
 interface CacheSettingsSectionProps {
-  cachingSupported: boolean;
+  /** The preferences the provider can honour; empty hides the control. */
+  preferences: ReadonlyArray<PromptCachePreference>;
+  alwaysOnForSomeModels?: boolean;
+  /** False hides the compaction switch: nothing would read it. */
+  compactionSupported: boolean;
   form: UpdateProviderRuntimeSettingsBody;
   onChange: (form: UpdateProviderRuntimeSettingsBody) => void;
 }
 
-const CACHE_OPTIONS: { value: PromptCachePreference; labelKey: string }[] = [
-  { value: 'auto', labelKey: 'cacheAuto' },
-  { value: 'stable-prefix', labelKey: 'cacheStablePrefix' },
-  { value: 'off', labelKey: 'cacheOff' },
-];
+const CACHE_LABEL_KEYS = {
+  auto: 'cacheAuto',
+  'stable-prefix': 'cacheStablePrefix',
+  off: 'cacheOff',
+} as const satisfies Record<PromptCachePreference, string>;
 
 export function CacheSettingsSection({
-  cachingSupported,
+  preferences,
+  alwaysOnForSomeModels,
+  compactionSupported,
   form,
   onChange,
 }: CacheSettingsSectionProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.providers;
+  const cachingOffered = preferences.length > 0;
+
+  if (!cachingOffered && !compactionSupported) return null;
+  const title = !cachingOffered
+    ? s.sectionCompaction
+    : compactionSupported
+      ? s.sectionCache
+      : s.sectionCacheOnly;
 
   return (
-    <SettingsSection title={cachingSupported ? s.sectionCache : s.sectionCompaction}>
-      {cachingSupported && (
-        <SettingsRow label={s.cachePreference} hint={s.cachePreferenceHint} layout="field">
+    <SettingsSection title={title}>
+      {cachingOffered && (
+        <SettingsRow
+          label={s.cachePreference}
+          hint={
+            alwaysOnForSomeModels
+              ? `${s.cachePreferenceHint} ${s.cacheAlwaysOnHint}`
+              : s.cachePreferenceHint
+          }
+          layout="field"
+        >
           <Select
             id="cache-preference"
             value={form.promptCachePreference ?? 'auto'}
@@ -45,20 +69,19 @@ export function CacheSettingsSection({
               onChange({ ...form, promptCachePreference: value as PromptCachePreference })
             }
             ariaLabel={s.cachePreference}
-            options={CACHE_OPTIONS.map(({ value, labelKey }) => ({
-              value,
-              label: String(s[labelKey as keyof typeof s]),
-            }))}
+            options={preferences.map((value) => ({ value, label: s[CACHE_LABEL_KEYS[value]] }))}
           />
         </SettingsRow>
       )}
 
-      <SettingToggle
-        label={s.compaction}
-        description={s.compactionHint}
-        checked={form.providerCompactionEnabled ?? false}
-        onChange={(providerCompactionEnabled) => onChange({ ...form, providerCompactionEnabled })}
-      />
+      {compactionSupported && (
+        <SettingToggle
+          label={s.compaction}
+          description={s.compactionHint}
+          checked={form.providerCompactionEnabled ?? false}
+          onChange={(providerCompactionEnabled) => onChange({ ...form, providerCompactionEnabled })}
+        />
+      )}
     </SettingsSection>
   );
 }

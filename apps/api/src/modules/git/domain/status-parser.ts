@@ -21,6 +21,8 @@ interface MutableBranchInfo {
   ahead: number;
   behind: number;
   oid?: string;
+  /** Git printed a `branch.ab` line, which it leaves out when the upstream is gone. */
+  compared?: boolean;
 }
 
 /** Parses the exact output of `git status --porcelain=v2 --branch -z`. */
@@ -43,7 +45,7 @@ export function parseGitStatus(output: string): GitStatus {
 
     if (record.startsWith('1 ')) {
       const { fields, path } = splitFixedFields(record, 8);
-      appendTrackedChanges(fields[1], path, undefined, staged, unstaged);
+      appendTrackedChanges(fields, path, undefined, staged, unstaged);
       continue;
     }
 
@@ -52,7 +54,7 @@ export function parseGitStatus(output: string): GitStatus {
       // Under -z the original path is its own NUL-terminated record, so it is
       // consumed here. Paths may contain tabs, so they are never split on one.
       const oldPath = records[++index] || undefined;
-      appendTrackedChanges(fields[1], path, oldPath, staged, unstaged);
+      appendTrackedChanges(fields, path, oldPath, staged, unstaged);
       continue;
     }
 
@@ -96,6 +98,7 @@ function parseBranchHeader(record: string, branch: MutableBranchInfo): void {
   } else if (key === 'branch.upstream') {
     branch.upstream = value;
   } else if (key === 'branch.ab') {
+    branch.compared = true;
     const match = /^\+(\d+) -(\d+)$/.exec(value);
     if (match) {
       branch.ahead = Number(match[1]);
@@ -105,15 +108,17 @@ function parseBranchHeader(record: string, branch: MutableBranchInfo): void {
 }
 
 function finalizeBranch(branch: MutableBranchInfo): GitBranchInfo {
-  const { oid: _oid, ...branchInfo } = branch;
-  if (branchInfo.name === null && branch.oid && branch.oid !== '(initial)') {
-    branchInfo.detachedAt = branch.oid;
-  }
-  return branchInfo;
+  const { oid, compared, ...branchInfo } = branch;
+  const hasCommits = oid !== undefined && oid !== '(initial)';
+  if (branchInfo.name === null && hasCommits) branchInfo.detachedAt = oid;
+  // Without commits there is nothing to compare, whether the upstream exists or not.
+  return branchInfo.upstream && hasCommits && !compared
+    ? { ...branchInfo, upstreamGone: true }
+    : branchInfo;
 }
 
 function appendTrackedChanges(
-  xy: string | undefined,
+  [, xy, submodule]: readonly string[],
   path: string,
   oldPath: string | undefined,
   staged: GitFileChange[],
@@ -125,7 +130,19 @@ function appendTrackedChanges(
   if (stagedStatus) staged.push(createChange(path, stagedStatus, oldPath));
   // A rename/copy lives in the index only; the worktree side is a plain edit of
   // the new path, so it must not inherit the original path.
-  if (unstagedStatus) unstaged.push(createChange(path, unstagedStatus, undefined));
+  if (unstagedStatus) {
+    unstaged.push({
+      ...createChange(path, unstagedStatus, undefined),
+      ...submoduleChange(submodule),
+    });
+  }
+}
+
+/** Reads `S<c><m><u>`: a new commit, modified files and untracked files in a submodule. */
+function submoduleChange(field: string | undefined): Pick<GitFileChange, 'submodule'> {
+  if (field?.startsWith('SC')) return { submodule: 'new-commits' };
+  // `S...` is the submodule itself deleted or replaced, which is like any other path.
+  return field?.startsWith('S') && field !== 'S...' ? { submodule: 'own-changes' } : {};
 }
 
 function createChange(

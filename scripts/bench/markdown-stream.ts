@@ -28,7 +28,9 @@
 import { resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { median } from '../lib/latency-stats';
 import { log } from '../lib/log';
+import { parsePositiveIntegers, roundTo } from './stream-numbers';
 
 const DEFAULT_CHUNK_COUNTS = [200, 2000] as const;
 const DEFAULT_CHARS = 120_000;
@@ -124,15 +126,6 @@ export function buildPrefixes(text: string, count: number): string[] {
   );
 }
 
-export function median(values: readonly number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((left, right) => left - right);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0
-    ? ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
-    : (sorted[middle] ?? 0);
-}
-
 function mean(values: readonly number[]): number {
   return values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length;
 }
@@ -149,7 +142,7 @@ export function summarizeChunkTimes(
     chunks: times.length,
     chars,
     totalMs: times.reduce((sum, value) => sum + value, 0),
-    medianMs: median(times),
+    medianMs: times.length === 0 ? 0 : median(times),
     p95Ms: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0,
     worstMs: sorted.at(-1) ?? 0,
     firstMeanMs: mean(times.slice(0, WINDOW)),
@@ -260,11 +253,6 @@ export async function loadModules(frontendDir: string): Promise<MarkdownModules>
   };
 }
 
-function round(value: number, digits = 2): number {
-  const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
-}
-
 function printHelp(): never {
   log(`Usage:
   bun run scripts/bench/markdown-stream.ts [--frontend-dir apps/frontend] [--runs N]
@@ -276,16 +264,6 @@ function printHelp(): never {
   --chars         Length of the answer in characters (default ${DEFAULT_CHARS})
   --json          One JSON line per scenario instead of a table`);
   process.exit(0);
-}
-
-function parsePositiveIntegers(flag: string, raw: string): number[] {
-  return raw.split(',').map((item) => {
-    const value = Number(item);
-    if (!Number.isInteger(value) || value < 1) {
-      fatal(`\`${flag}\` must be positive integers | received: ${raw}`);
-    }
-    return value;
-  });
 }
 
 if (import.meta.main) {
@@ -324,7 +302,7 @@ if (import.meta.main) {
       const summary = Object.fromEntries(
         Object.entries(chosen).map(([key, value]) => [
           key,
-          typeof value === 'number' ? round(value) : value,
+          typeof value === 'number' ? roundTo(value) : value,
         ])
       );
       if (flags['--json']) console.log(JSON.stringify(summary));
@@ -337,7 +315,7 @@ if (import.meta.main) {
     }
     const phases = measurePhases(modules, prefixes);
     const split = Object.fromEntries(
-      Object.entries(phases).map(([key, value]) => [key, round(value)])
+      Object.entries(phases).map(([key, value]) => [key, roundTo(value)])
     );
     if (flags['--json']) console.log(JSON.stringify({ chunks: count, phases: split }));
     else {

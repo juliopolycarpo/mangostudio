@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -12,6 +11,7 @@ import {
   frontendBuildEnvironment,
   verifyFrontendArtifact,
 } from '../lib/frontend-artifact';
+import { isCommitSha, sha256OfFile } from '../lib/script-guards';
 
 if (import.meta.main) {
   try {
@@ -19,9 +19,7 @@ if (import.meta.main) {
     const producerRevision =
       extra[0] === '--bun-revision' && extra.length === 2 ? extra[1] : undefined;
     if (
-      (command === 'verify'
-        ? !producerRevision || !/^[a-f0-9]{40}$/.test(producerRevision)
-        : extra.length > 0) ||
+      (command === 'verify' ? !isCommitSha(producerRevision) : extra.length > 0) ||
       !['clean', 'record', 'verify'].includes(command ?? '')
     ) {
       throw new Error(
@@ -52,9 +50,7 @@ if (import.meta.main) {
       const identity = {
         sourceSha,
         bunRevision: command === 'verify' ? (producerRevision ?? '') : Bun.revision,
-        lockfileSha256: createHash('sha256')
-          .update(readFileSync(join(ROOT_DIR, 'bun.lock')))
-          .digest('hex'),
+        lockfileSha256: sha256OfFile(join(ROOT_DIR, 'bun.lock')),
         environment: frontendBuildEnvironment(process.env),
       };
       const manifest = join(ROOT_DIR, FRONTEND_ARTIFACT_FILE);

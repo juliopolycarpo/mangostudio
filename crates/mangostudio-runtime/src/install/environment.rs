@@ -1,14 +1,14 @@
 //! The installer's child environment: an allowlist over the toolchain-adjusted host snapshot.
 //!
-//! Mirrors `buildInstallEnvironment` in `apps/runtime/src/services/install.ts`. Inheriting the
-//! whole environment would hand a third-party installer every credential this runtime holds.
+//! Inheriting the whole environment would hand a third-party installer every credential this
+//! runtime holds.
 
 use std::collections::BTreeMap;
 
-use crate::commands::environment::allowlisted_entry;
+use crate::commands::environment::{NETWORK, allowlisted_entry, overlay};
 
-/// Host keys an installer legitimately needs on every platform.
-const INSTALL_ENV_KEYS: [&str; 20] = [
+/// Host keys an installer legitimately needs on every platform, besides [`NETWORK`].
+const INSTALL_ENV_KEYS: [&str; 14] = [
     "PATH",
     "HOME",
     "SHELL",
@@ -23,12 +23,6 @@ const INSTALL_ENV_KEYS: [&str; 20] = [
     "NVM_DIR",
     "FNM_DIR",
     "BUN_INSTALL",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
 ];
 
 /// win32-only keys: what lets PowerShell start, plus what winget and vendor scripts read.
@@ -37,9 +31,12 @@ const INSTALL_ENV_KEYS: [&str; 20] = [
 /// PowerShell 5.1 can hang in module autoload on its first pipeline output (`Write-Output`,
 /// `irm … | iex`) until the recipe times out. The Windows CI runner showed this under the install
 /// allowlist, and the same allowlist plus `PSModulePath` streamed at once. It names module
-/// directories, not credentials, and `WIN32_INSTALL_ENV_KEYS` in
-/// `apps/runtime/src/services/install.ts` forwards it too.
-const WIN32_INSTALL_ENV_KEYS: [&str; 12] = [
+/// directories, not credentials.
+///
+/// The vendor scripts ask `OS` whether this is Windows and the two architecture names which build
+/// to fetch: without them Codex's refuses to run, Antigravity's finds no supported processor and
+/// Claude's takes the x64 build on ARM64. `PROCESSOR_ARCHITEW6432` is set in 32-bit processes only.
+const WIN32_INSTALL_ENV_KEYS: [&str; 15] = [
     "SystemRoot",
     "WINDIR",
     "ComSpec",
@@ -52,6 +49,9 @@ const WIN32_INSTALL_ENV_KEYS: [&str; 12] = [
     "ProgramFiles(x86)",
     "ProgramData",
     "PSModulePath",
+    "OS",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_ARCHITEW6432",
 ];
 
 /// The only keys a recipe's own `env` may set; anything else it sends is dropped.
@@ -87,7 +87,7 @@ pub(crate) fn install_environment(
         .find(|key| key.eq_ignore_ascii_case("PATH"))
         .map_or("PATH", String::as_str);
     let mut env = BTreeMap::new();
-    for key in INSTALL_ENV_KEYS.iter().chain(win32) {
+    for key in INSTALL_ENV_KEYS.iter().chain(NETWORK).chain(win32) {
         if *key == "PATH" {
             if let Some(value) = source.get(path_key) {
                 env.insert("PATH".to_owned(), value.clone());
@@ -101,14 +101,10 @@ pub(crate) fn install_environment(
             env.insert(name.clone(), value.clone());
         }
     }
-    for key in RECIPE_ENV_KEYS {
-        if let Some(value) = recipe.get(key) {
-            if windows {
-                env.retain(|name, _| !name.eq_ignore_ascii_case(key));
-            }
-            env.insert(key.to_owned(), value.clone());
-        }
-    }
+    let constants = RECIPE_ENV_KEYS
+        .iter()
+        .filter_map(|&key| Some((key.to_owned(), recipe.get(key)?.clone())));
+    overlay(&mut env, constants, windows);
     env
 }
 
@@ -161,6 +157,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_installer_gets_the_proxy_and_the_certificates() {
+        let source = map(&[
+            ("ALL_PROXY", "socks5h://proxy.test"),
+            ("SSL_CERT_DIR", "/etc/company/certs"),
+            ("SSL_CERT_FILE", "/etc/company/ca.pem"),
+            ("https_proxy", "http://proxy.test"),
+        ]);
+        assert_eq!(
+            install_environment(&source, &BTreeMap::new(), "linux"),
+            source,
+            "expected every proxy and certificate variable of the host"
+        );
+    }
+
     /// TS: "accepts CODEX_NON_INTERACTIVE and FNM_DIR as constant recipe overrides".
     #[test]
     fn accepts_codex_non_interactive_and_fnm_dir_recipe_overrides() {
@@ -205,6 +216,9 @@ mod tests {
                 "PSModulePath",
                 "C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules",
             ),
+            ("OS", "Windows_NT"),
+            ("PROCESSOR_ARCHITECTURE", "x86"),
+            ("PROCESSOR_ARCHITEW6432", "AMD64"),
         ]);
 
         assert_eq!(
@@ -282,6 +296,35 @@ mod tests {
             1,
             "expected a Windows host to define windir once | received host keys {:?}",
             source.keys().collect::<Vec<_>>()
+        );
+    }
+
+    /// What Codex's and Antigravity's scripts test before they install anything.
+    #[cfg(windows)]
+    #[test]
+    fn a_real_installer_can_tell_that_it_runs_on_windows() {
+        use crate::commands::toolchain::{NativeToolchainFs, build};
+
+        let host = crate::probing::host::build_runtime_path_env(None);
+        let source = build(&host, None, &NativeToolchainFs);
+        let env = install_environment(&source, &BTreeMap::new(), &host.platform);
+        let output = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Write-Output \"$env:OS $env:PROCESSOR_ARCHITECTURE\"",
+            ])
+            .env_clear()
+            .envs(&env)
+            .output()
+            .expect("PowerShell starts under the install environment");
+
+        let shown = String::from_utf8_lossy(&output.stdout);
+        let words: Vec<_> = shown.split_whitespace().collect();
+        assert!(
+            matches!(words[..], ["Windows_NT", "AMD64" | "ARM64"]),
+            "expected `Windows_NT` and a 64-bit processor | received {shown:?}"
         );
     }
 

@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { bumpLockstepVersions, setPackageVersion } from '../lib/prepare-release';
+import { bumpLockstepVersions, releaseNextSteps, setPackageVersion } from '../lib/prepare-release';
 import {
   APP_VERSIONED_CRATES,
   collectVersionConsistency,
@@ -12,6 +11,8 @@ import {
   readPackageVersion,
   WORKSPACE_CARGO_LOCKFILE,
 } from '../lib/release-version';
+import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 
 // Named fake repo: seeds every lockstep manifest into an isolated temp dir so
 // the filesystem-backed bump is tested without touching the real workspace.
@@ -19,7 +20,7 @@ class TempRepo {
   readonly dir: string;
 
   constructor() {
-    this.dir = mkdtempSync(join(tmpdir(), 'mango-prepare-'));
+    this.dir = makeDir('mango-prepare-');
   }
 
   writeRaw(relativePath: string, content: string): void {
@@ -78,10 +79,6 @@ class TempRepo {
       ].join('\n')
     );
   }
-
-  cleanup(): void {
-    rmSync(this.dir, { recursive: true, force: true });
-  }
 }
 
 let repo: TempRepo;
@@ -90,8 +87,30 @@ beforeEach(() => {
   repo = new TempRepo();
 });
 
-afterEach(() => {
-  repo.cleanup();
+const makeDir = useScratchDirs();
+
+describe('releaseNextSteps', () => {
+  const gitCommands = (text: string): string[] =>
+    text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('git '));
+
+  test('prints the commands of the release guide, which push the tag alone', () => {
+    const guide = readText('docs/reference/releasing.md');
+    const section = guide.split('\n## Cutting a release\n')[1]?.split('\n## ')[0] ?? '';
+
+    const printed = gitCommands(releaseNextSteps('0.2.0'));
+
+    expect(printed).toEqual(gitCommands(section));
+    expect(printed.at(-1)).toBe('git push origin v0.2.0');
+  });
+
+  test('sends the commit through a pull request before the tag', () => {
+    const steps = releaseNextSteps('0.2.0');
+    expect(steps.indexOf('pull request')).toBeGreaterThan(steps.indexOf('git commit'));
+    expect(steps.indexOf('pull request')).toBeLessThan(steps.indexOf('git tag'));
+  });
 });
 
 describe('setPackageVersion', () => {

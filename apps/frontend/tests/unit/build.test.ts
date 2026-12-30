@@ -462,6 +462,68 @@ describe('removeTempPaths', () => {
   });
 });
 
+/** Windows has no signals to send to one process. */
+describe.skipIf(process.platform === 'win32')('removeTempPathsOnSignal', () => {
+  test.each([
+    ['SIGHUP', 129],
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const)(
+    'finishes the cleanup when %s keeps coming',
+    async (signal, exitCode) => {
+      const root = await mkdtemp(join(tmpdir(), 'frontend-signal-'));
+      const staged = join(root, '.dist-staging-abc');
+      const dist = join(root, 'dist');
+      const backup = join(root, '.dist-backup-abc');
+      try {
+        // Enough files that repeated signals land while they are being removed.
+        await mkdir(staged);
+        for (let index = 0; index < 4_000; index++) {
+          await writeFile(join(staged, `chunk-${index}.js`), '');
+        }
+        await mkdir(backup);
+        await writeFile(join(backup, 'index.html'), 'old');
+        const build = Bun.spawn({
+          cmd: [
+            process.execPath,
+            '--eval',
+            `import { removeTempPathsOnSignal, trackTempPath } from ${JSON.stringify(join(import.meta.dir, '../../build.ts'))};
+            trackTempPath(${JSON.stringify(staged)});
+            trackTempPath(${JSON.stringify(backup)}, { restoreTo: ${JSON.stringify(dist)} });
+            removeTempPathsOnSignal();
+            console.log('ready');
+            setInterval(() => undefined, 1_000);`,
+          ],
+          stdin: 'ignore',
+          stdout: 'pipe',
+          stderr: 'pipe',
+        });
+        const stderr = new Response(build.stderr).text();
+        try {
+          const { value } = await build.stdout.getReader().read();
+          expect(new TextDecoder().decode(value), 'the build child').toContain('ready');
+          while (build.exitCode === null && build.signalCode === null) {
+            build.kill(signal);
+            await Bun.sleep(1);
+          }
+        } finally {
+          build.kill('SIGKILL');
+          await build.exited;
+        }
+
+        expect(
+          { left: await readdir(root), exitCode: build.exitCode, endedBy: build.signalCode },
+          await stderr
+        ).toEqual({ left: ['dist'], exitCode, endedBy: null });
+        expect(await readFile(join(dist, 'index.html'), 'utf8')).toBe('old');
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    30_000
+  );
+});
+
 /**
  * What the build child needs before it reaches the stylesheet step: its entrypoint, helpers, config
  * and an empty route directory. The 790-odd files under `src/` and `public/` are never read when

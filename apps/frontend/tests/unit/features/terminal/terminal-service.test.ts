@@ -1,10 +1,8 @@
 /**
- * Terminal HTTP service: query hooks, mutation hooks, and the error path a
- * raw `fetch` module has to reproduce by hand (`ApiError`, a 401 redirect,
- * a bodyless 204).
+ * Terminal HTTP service: query hooks, mutation hooks, and the `ApiError` path.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { TerminalAvailability, TerminalSession } from '@mangostudio/shared/terminal';
 import { useQueryClient } from '@tanstack/react-query';
@@ -20,8 +18,8 @@ import {
 import { ApiError } from '../../../../src/lib/utils';
 import { renderHook, waitFor } from '../../../support/harness/render';
 import {
-  createFetchScenario,
   type FetchScenarioMock,
+  installFetchScenario,
 } from '../../../support/mocks/create-fetch-scenario';
 
 const ENVIRONMENT_ID = 'env-1';
@@ -91,15 +89,7 @@ function session(overrides: Partial<TerminalSession> = {}): TerminalSession {
 }
 
 describe('terminal-service', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   describe('availability failure context', () => {
     it('names a missing cache and an observer with no request', () => {
@@ -375,16 +365,72 @@ describe('terminal-service', () => {
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
       expect(result.current.data).toEqual(renamed);
     });
+
+    it('reads the list again when the terminal has already ended', async () => {
+      const list = `/api/terminals?environmentId=${ENVIRONMENT_ID}`;
+      fetchScenario
+        .respondWithJson('GET', list, { body: { sessions: [session()] } })
+        .respondWithJson('PATCH', '/api/terminals/term-1', {
+          status: 404,
+          body: { error: 'Terminal session not found.', code: 'NOT_FOUND' },
+        });
+      const { result } = renderHook(() => ({
+        sessions: useTerminalSessionsQuery(ENVIRONMENT_ID, null),
+        rename: useRenameTerminalMutation(),
+      }));
+      await waitFor(() => expect(result.current.sessions.data).toHaveLength(1));
+      fetchScenario.respondWithJson('GET', list, { body: { sessions: [] } });
+
+      result.current.rename.mutate({ id: 'term-1', body: { title: 'build' } });
+
+      await waitFor(() => expect(result.current.rename.error).toBeInstanceOf(ApiError));
+      await waitFor(() => expect(result.current.sessions.data).toEqual([]));
+    });
   });
 
   describe('useCloseTerminalMutation', () => {
-    it('resolves a bodyless 204 without throwing', async () => {
-      fetchScenario.respondWithJson('DELETE', '/api/terminals/term-1', { status: 204 });
+    it('resolves once the hub confirms the session is closed', async () => {
+      fetchScenario.respondWithJson('DELETE', '/api/terminals/term-1', { body: { ok: true } });
 
       const { result } = renderHook(() => useCloseTerminalMutation());
       result.current.mutate('term-1');
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    });
+
+    /** Closes the one listed terminal, which the hub answers with `status`. */
+    async function closeListedTerminal(status: number) {
+      const list = `/api/terminals?environmentId=${ENVIRONMENT_ID}`;
+      fetchScenario
+        .respondWithJson('GET', list, { body: { sessions: [session()] } })
+        .respondWithJson('DELETE', '/api/terminals/term-1', {
+          status,
+          body: { error: 'Terminal session not found.', code: 'NOT_FOUND' },
+        });
+      const { result } = renderHook(() => ({
+        sessions: useTerminalSessionsQuery(ENVIRONMENT_ID, null),
+        close: useCloseTerminalMutation(),
+      }));
+      await waitFor(() => expect(result.current.sessions.data).toHaveLength(1));
+      fetchScenario.respondWithJson('GET', list, { body: { sessions: [] } });
+      result.current.close.mutate('term-1');
+      await waitFor(() => expect(result.current.close.isIdle).toBe(false));
+      await waitFor(() => expect(result.current.close.isPending).toBe(false));
+      return result;
+    }
+
+    it('counts a terminal that has already ended as closed', async () => {
+      const result = await closeListedTerminal(404);
+
+      expect(result.current.close.status).toBe('success');
+      await waitFor(() => expect(result.current.sessions.data).toEqual([]));
+    });
+
+    it('reports another refusal and still reads the list again', async () => {
+      const result = await closeListedTerminal(500);
+
+      expect(result.current.close.error).toBeInstanceOf(ApiError);
+      await waitFor(() => expect(result.current.sessions.data).toEqual([]));
     });
   });
 });

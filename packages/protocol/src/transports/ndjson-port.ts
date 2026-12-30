@@ -8,13 +8,14 @@
  * `node:`, which keeps it testable with a plain fake sink.
  */
 
-import { closeCodeForCodecError } from '../close';
+import { CLOSE_CODES, closeCodeForCodecError } from '../close';
 import { encodeLine, LineDecoder, resolveFrameLimit } from '../codec/ndjson';
 import type { CodecError } from '../errors';
 import { Listeners } from '../listeners';
 import type { Port, PortClosure } from '../port';
 import { CLOSE_REASON_MAX_LENGTH } from '../schemas/common';
 import type { CloseFrame, Frame } from '../schemas/frames';
+import { PortDelivery } from './port-delivery';
 
 /** Where a port's encoded lines go: one already-framed record at a time. */
 export interface ByteSink {
@@ -34,15 +35,6 @@ export interface NdjsonPortOptions {
   readonly sink: ByteSink;
   /** Largest line the decoder accepts; the 16 MiB default of §11 when absent. */
   readonly maxFrameBytes?: number;
-  /**
-   * Runs the failure the port finds itself, a sink that throws on `send`,
-   * behind whatever input the transport still holds queued, and at once when
-   * none is. A transport that delays reads must supply it: failing inline
-   * would drop the frames that arrived before the pipe broke and report the
-   * closure as a write failure ahead of the peer's own. Absent, the port
-   * fails at once.
-   */
-  readonly afterQueuedInput?: (event: () => void) => void;
 }
 
 /** The port plus the inputs a transport drives it with. */
@@ -56,6 +48,14 @@ export interface NdjsonPortHandle {
   failed(error: Error): void;
   /** The transport ends this port with a code and notifies its Session owner. */
   terminate(code: number, reason?: string): void;
+  /**
+   * Shows the transport each frame as it is decoded, ahead of the owner and
+   * whether or not the owner listens yet. Unlike `port.onFrame` it does not
+   * count as the owner's listener, so held frames stay held.
+   */
+  observeFrames(observer: (frame: Frame) => void): () => void;
+  /** The same for the closure: when the port ends, not when the owner learns. */
+  observeClosure(observer: (closure: PortClosure) => void): () => void;
 }
 
 /** What the port is doing, and what a refused `send` names in its message. */
@@ -79,6 +79,8 @@ export function createNdjsonPort(options: NdjsonPortOptions): NdjsonPortHandle {
     eof: () => port.eof(),
     failed: (error) => port.failed(error),
     terminate: (code, reason) => port.terminate(code, reason),
+    observeFrames: (observer) => port.frameObservers.add(observer),
+    observeClosure: (observer) => port.closureObservers.add(observer),
   };
 }
 
@@ -86,18 +88,18 @@ class NdjsonPort implements Port {
   readonly maxFrameBytes: number;
   readonly #sink: ByteSink;
   readonly #decoder: LineDecoder;
-  readonly #frames = new Listeners<Frame>();
-  readonly #closed = new Listeners<PortClosure>();
+  readonly #delivery: PortDelivery;
+  readonly frameObservers = new Listeners<Frame>();
+  readonly closureObservers = new Listeners<PortClosure>();
   #state: PortState = 'open';
   #why = '';
   #sinkWritable = true;
   #sinkEnded = false;
-  readonly #afterQueuedInput: ((event: () => void) => void) | undefined;
 
   constructor(options: NdjsonPortOptions) {
     this.maxFrameBytes = resolveFrameLimit(options);
+    this.#delivery = new PortDelivery(this.maxFrameBytes);
     this.#sink = options.sink;
-    this.#afterQueuedInput = options.afterQueuedInput;
     this.#decoder = new LineDecoder({ maxFrameBytes: this.maxFrameBytes });
   }
 
@@ -108,23 +110,27 @@ class NdjsonPort implements Port {
   }
 
   onFrame(listener: (frame: Frame) => void): () => void {
-    return this.#frames.add(listener);
+    return this.#delivery.onFrame(listener);
   }
 
   onClosed(listener: (closure: PortClosure) => void): () => void {
-    return this.#closed.add(listener);
+    return this.#delivery.onClosed(listener);
   }
 
   close(code: number, reason?: string): void {
-    if (this.#state !== 'open') return;
+    if (this.#state !== 'open') {
+      this.#delivery.discardFrames();
+      return;
+    }
     this.#state = 'closed';
     this.#why = `closed by this side with ${code}`;
     // The owner asked for this, so the far side is told and no closure is
     // reported back to the owner: `onClosed` is for closures nobody chose.
     this.#writeClose(code, reason);
     this.#endSink();
-    this.#frames.clear();
-    this.#closed.clear();
+    this.#delivery.dispose();
+    this.frameObservers.clear();
+    this.closureObservers.clear();
   }
 
   /** Unlike owner-requested close, transport termination must notify that owner. */
@@ -145,7 +151,11 @@ class NdjsonPort implements Port {
       // A listener may close the port (the session does, on a `close` frame),
       // and everything after that belongs to a stream nobody is reading.
       if (this.#state !== 'open') return;
-      this.#frames.emit(frame);
+      this.frameObservers.emit(frame);
+      if (!this.#delivery.deliver(frame)) {
+        this.terminate(CLOSE_CODES.PROTOCOL_ERROR, this.#delivery.overflowReason);
+        return;
+      }
     }
     if (error !== undefined) this.#refuse(error);
   }
@@ -181,12 +191,10 @@ class NdjsonPort implements Port {
   }
 
   #report(closure: PortClosure): void {
-    this.#frames.clear();
-    try {
-      this.#closed.emitAll(closure);
-    } finally {
-      this.#closed.clear();
-    }
+    this.closureObservers.emit(closure);
+    this.frameObservers.clear();
+    this.closureObservers.clear();
+    this.#delivery.end(closure);
   }
 
   /** True when the line reached the sink; a broken pipe fails the port instead. */
@@ -196,14 +204,8 @@ class NdjsonPort implements Port {
       this.#sink.write(line);
       return true;
     } catch (cause) {
-      const error = cause instanceof Error ? cause : new Error(String(cause));
       this.#sinkWritable = false;
-      // The port stays open until the failure lands, so a refused `send` in
-      // between still has to say why; `failed` sets the same text again.
-      this.#why = error.message;
-      const fail = (): void => this.failed(error);
-      if (this.#afterQueuedInput === undefined) fail();
-      else this.#afterQueuedInput(fail);
+      this.failed(cause instanceof Error ? cause : new Error(String(cause)));
       return false;
     }
   }
@@ -266,12 +268,6 @@ class NdjsonPort implements Port {
   }
 
   #closedError(): Error {
-    if (this.#state === 'open') {
-      // Only a sink that threw, with the failure still waiting behind queued input.
-      return new Error(
-        `NDJSON port cannot write (${this.#why}); expected a writable sink, received a broken one — the port closes once frames already received are delivered.`
-      );
-    }
     return new Error(
       `NDJSON port is in state "${this.#state}" (${this.#why}); expected state "open" to send a frame.`
     );

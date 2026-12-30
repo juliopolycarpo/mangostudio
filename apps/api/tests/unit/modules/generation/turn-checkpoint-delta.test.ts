@@ -292,6 +292,50 @@ describe('CheckpointPlanner', () => {
     expectStoreMatchesLive(store, live);
   });
 
+  it('drops a removed part with a delta and rewrites only the parts behind it', () => {
+    const planner = new CheckpointPlanner();
+    const store = new ReplayedStore();
+    const { parts, live } = newTurn();
+    parts.push({ type: 'tool_result', toolCallId: 'a', content: 'x'.repeat(5_000) });
+    parts.push({ type: 'thinking', text: '' }, { type: 'text', text: 'behind it' });
+    store.apply(planner.plan(live), live);
+
+    parts.splice(2, 1);
+    store.apply(planner.plan(live), live);
+    expectStoreMatchesLive(store, live);
+    expect(store.rebases).toBe(1);
+    expect(store.deltaChars).toBeLessThan(200);
+
+    // The part at the lowered index keeps growing from what the delta stored.
+    (parts[2] as { text: string }).text += ', and on';
+    parts.push({ type: 'text', text: 'next' });
+    store.apply(planner.plan(live), live);
+    expectStoreMatchesLive(store, live);
+    expect(store.rebases).toBe(1);
+  });
+
+  it.each([
+    ['nothing follows', []],
+    ['another part follows', [{ type: 'text', text: 'new' }]],
+  ] satisfies [string, MessagePart[]][])(
+    'does not take a part that moved down for the one it replaced when %s',
+    (_case, added) => {
+      const ending = ' and then I will read the output again.';
+      const planner = new CheckpointPlanner();
+      const store = new ReplayedStore();
+      const { parts, live } = newTurn();
+      parts.push({ type: 'thinking', text: `Run a${ending}` });
+      parts.push({ type: 'thinking', text: `Run b${ending}` });
+      store.apply(planner.plan(live), live);
+
+      parts.splice(1, 1);
+      parts.push(...added);
+      store.apply(planner.plan(live), live);
+
+      expectStoreMatchesLive(store, live);
+    }
+  );
+
   it('writes a replaced text part in full when it is not an extension of the stored one', () => {
     const planner = new CheckpointPlanner();
     const store = new ReplayedStore();

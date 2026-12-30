@@ -7,8 +7,11 @@ import { apiErrorStatus } from '../../../lib/api-error-status';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import { ChatNotFoundError } from '../../chats/domain/chat-ownership';
 import { generateImage, ImageProviderNotSupportedError } from '../application/generate-image';
+import { UnusableReferenceImageError } from '../application/reference-image';
 import { NoModelAvailableError } from '../application/resolve-model';
+import { ProviderReplyError } from '../application/turn-failure';
 import { modelUnavailableResponse } from './model-unavailable-response';
+import { providerReplyErrorResponse } from './provider-reply-error-response';
 
 export const generateRoutes = (app: Elysia) =>
   app.group('', (app) =>
@@ -43,6 +46,15 @@ export const generateRoutes = (app: Elysia) =>
           }
           if (err instanceof ImageProviderNotSupportedError) {
             return apiErrorStatus(422, { error: err.message, code: ERROR_CODES.PROVIDER_ERROR });
+          }
+          if (err instanceof UnusableReferenceImageError) {
+            return apiErrorStatus(422, { error: err.message, code: ERROR_CODES.VALIDATION });
+          }
+          if (err instanceof ProviderReplyError) {
+            // Only the safe text: the cause can quote the key.
+            console.error('[generate] Provider failed:', err.message);
+            const refusal = providerReplyErrorResponse(err);
+            return apiErrorStatus(refusal.status, refusal.body);
           }
           console.error('[generate] Error:', err);
           return apiErrorStatus(500, {

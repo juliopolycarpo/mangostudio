@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { GitStatus } from '@mangostudio/shared/git';
-import { GIT_SCOPES } from '@mangostudio/shared/realtime';
 import { useQuery } from '@tanstack/react-query';
 
 import type * as ApiClient from '@/lib/api-client';
@@ -69,7 +68,6 @@ void mock.module('@/lib/api-client', () => ({
 // Static imports are evaluated before any statement above runs, so the hooks
 // under test have to come in afterwards or they bind the real api-client.
 const {
-  gitWriteScopes,
   useAddWorktree,
   useCommit,
   useDeleteBranch,
@@ -162,6 +160,8 @@ function useSeedTrackedQueries(spies: {
     staleTime: Number.POSITIVE_INFINITY,
   });
 }
+
+const FULL_HASH = 'a'.repeat(40);
 
 describe('Git write hooks', () => {
   beforeEach(() => {
@@ -297,9 +297,54 @@ describe('Git write hooks', () => {
     expect(fetchHistory).not.toHaveBeenCalled();
   });
 
+  it('refreshes after a refused pull without holding the refusal back', async () => {
+    // `git pull --ff-only` fetches first, so the branch is behind by now.
+    mockPull.mockResolvedValue({
+      data: null,
+      error: { status: 409, value: { error: 'Not a fast-forward.', code: 'HISTORY_DIVERGED' } },
+    });
+    const refetchState = jest.fn().mockResolvedValue(repoState);
+    const githubThatNeverAnswers = jest.fn(() => new Promise<never>(() => {}));
+
+    const { result } = renderHook(() => {
+      useSeedTrackedQueries({ state: refetchState, github: githubThatNeverAnswers });
+      return useGitPull('chat-1');
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({})).rejects.toMatchObject({
+        code: 'HISTORY_DIVERGED',
+      });
+    });
+
+    await waitFor(() => expect(refetchState).toHaveBeenCalledTimes(1));
+    expect(githubThatNeverAnswers).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes after a refused commit, whose hook may have edited files', async () => {
+    mockCommit.mockResolvedValue({
+      data: null,
+      error: { status: 422, value: { error: 'Hook refused.', code: 'VALIDATION_ERROR' } },
+    });
+    const refetchState = jest.fn().mockResolvedValue(repoState);
+
+    const { result } = renderHook(() => {
+      useSeedTrackedQueries({ state: refetchState });
+      return useCommit('chat-1');
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ title: 'x' })).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+      });
+    });
+
+    await waitFor(() => expect(refetchState).toHaveBeenCalledTimes(1));
+  });
+
   it('loads the chat-scoped stash list through Eden', async () => {
     mockStashes.mockResolvedValue({
-      data: { stashes: [{ index: 0, message: 'Saved work', branch: 'main' }] },
+      data: { stashes: [{ hash: FULL_HASH, index: 0, message: 'Saved work', branch: 'main' }] },
       error: null,
     });
 
@@ -308,7 +353,7 @@ describe('Git write hooks', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mockStashes).toHaveBeenCalledWith({ query: { chatId: 'chat-2' } });
     expect(result.current.data?.stashes).toEqual([
-      { index: 0, message: 'Saved work', branch: 'main' },
+      { hash: FULL_HASH, index: 0, message: 'Saved work', branch: 'main' },
     ]);
   });
 
@@ -323,12 +368,33 @@ describe('Git write hooks', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync({ index: 2 });
+      await result.current.mutateAsync({ hash: FULL_HASH });
     });
 
-    expect(mockStashApply).toHaveBeenCalledWith({ chatId: 'chat-1', index: 2 });
+    expect(mockStashApply).toHaveBeenCalledWith({ chatId: 'chat-1', hash: FULL_HASH });
     await waitFor(() => expect(refetchStashes).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(refetchState).toHaveBeenCalledTimes(1));
+  });
+
+  it('reloads the stash list when the entry an action names is gone', async () => {
+    mockStashDrop.mockResolvedValue({
+      data: null,
+      error: { status: 409, value: { error: 'Stash is gone.', code: 'STASH_CHANGED' } },
+    });
+    const refetchStashes = jest.fn().mockResolvedValue({ stashes: [] });
+
+    const { result } = renderHook(() => {
+      useSeedTrackedQueries({ stashes: refetchStashes });
+      return useStashDrop('chat-1');
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ hash: FULL_HASH })).rejects.toMatchObject({
+        code: 'STASH_CHANGED',
+      });
+    });
+
+    await waitFor(() => expect(refetchStashes).toHaveBeenCalledTimes(1));
   });
 
   it('drops a stash without invalidating the worktree state', async () => {
@@ -342,10 +408,10 @@ describe('Git write hooks', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync({ index: 0 });
+      await result.current.mutateAsync({ hash: FULL_HASH });
     });
 
-    expect(mockStashDrop).toHaveBeenCalledWith({ chatId: 'chat-1', index: 0 });
+    expect(mockStashDrop).toHaveBeenCalledWith({ chatId: 'chat-1', hash: FULL_HASH });
     await waitFor(() => expect(refetchStashes).toHaveBeenCalledTimes(1));
     // The stack changed, the checkout did not.
     expect(refetchState).not.toHaveBeenCalled();
@@ -362,13 +428,13 @@ describe('Git write hooks', () => {
       return useDeleteBranch('chat-1');
     });
     await act(async () => {
-      await deleteResult.current.mutateAsync({ name: 'feat/old', force: true });
+      await deleteResult.current.mutateAsync({ name: 'feat/old', force: FULL_HASH });
     });
 
     expect(mockBranchDelete).toHaveBeenCalledWith({
       chatId: 'chat-1',
       name: 'feat/old',
-      force: true,
+      force: FULL_HASH,
     });
     await waitFor(() => expect(refetchBranches).toHaveBeenCalledTimes(1));
     expect(refetchState).not.toHaveBeenCalled();
@@ -404,9 +470,9 @@ describe('Git write hooks', () => {
     expect(mockPush).toHaveBeenLastCalledWith({ chatId: 'chat-1' });
 
     await act(async () => {
-      await result.current.mutateAsync({ force: 'with-lease' });
+      await result.current.mutateAsync({ force: FULL_HASH });
     });
-    expect(mockPush).toHaveBeenLastCalledWith({ chatId: 'chat-1', force: 'with-lease' });
+    expect(mockPush).toHaveBeenLastCalledWith({ chatId: 'chat-1', force: FULL_HASH });
   });
 
   it('reads the HEAD commit message only while amend mode is active', async () => {
@@ -476,6 +542,29 @@ describe('Git write hooks', () => {
     expect(refetchHistory).not.toHaveBeenCalled();
   });
 
+  it('refreshes branches and worktrees after a failed add', async () => {
+    mockWorktreeAdd.mockResolvedValue({
+      data: null,
+      error: { status: 500, value: { error: 'git worktree add failed' } },
+    });
+    const refetchWorktrees = jest.fn().mockResolvedValue({ worktrees: [] });
+    const refetchBranches = jest.fn().mockResolvedValue({ branches: [], remotes: [] });
+
+    const { result } = renderHook(() => {
+      useSeedTrackedQueries({ worktrees: refetchWorktrees, branches: refetchBranches });
+      return useAddWorktree('chat-1');
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ path: '/work/feature', mode: 'new-branch', branch: 'feat/x' })
+      ).rejects.toThrow();
+    });
+
+    await waitFor(() => expect(refetchWorktrees).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(refetchBranches).toHaveBeenCalledTimes(1));
+  });
+
   it('removing a worktree sends the force flag and refreshes the same scopes', async () => {
     mockWorktreeRemove.mockResolvedValue({ data: { worktrees: [] }, error: null });
     const refetchWorktrees = jest.fn().mockResolvedValue({ worktrees: [] });
@@ -487,28 +576,16 @@ describe('Git write hooks', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync({ path: '/work/feature', force: true });
+      await result.current.mutateAsync({ path: '/work/feature', head: FULL_HASH, force: true });
     });
 
     expect(mockWorktreeRemove).toHaveBeenCalledWith({
       chatId: 'chat-1',
       path: '/work/feature',
+      head: FULL_HASH,
       force: true,
     });
     await waitFor(() => expect(refetchWorktrees).toHaveBeenCalledTimes(1));
     expect(refetchState).not.toHaveBeenCalled();
-  });
-
-  it('covers every write mutation with a non-empty known scope set', () => {
-    const known = new Set<string>(GIT_SCOPES);
-    const writeHooks = Object.keys(gitWriteScopes);
-    expect(writeHooks.length).toBeGreaterThan(0);
-
-    for (const [name, scopes] of Object.entries(gitWriteScopes)) {
-      expect(scopes.length, `${name} must declare scopes`).toBeGreaterThan(0);
-      for (const scope of scopes) {
-        expect(known.has(scope), `${name} uses unknown scope "${scope}"`).toBe(true);
-      }
-    }
   });
 });

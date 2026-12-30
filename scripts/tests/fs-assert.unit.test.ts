@@ -1,27 +1,15 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, parse, resolve } from 'node:path';
 
 import { assertDirectory, assertFile, assertSafeToDelete, fileError } from '../lib/fs-assert';
+import { useScratchDirs } from './support/scratch-dirs';
 
 // Exercises the helpers against a real isolated temp directory (mocking the
 // filesystem would test nothing) and cleans it up so no data leaks.
-let tempDirs: string[] = [];
-
-const makeTempDir = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'mango-fs-assert-'));
-  tempDirs.push(dir);
-  return dir;
-};
-
-afterEach(() => {
-  for (const dir of tempDirs) {
-    rmSync(dir, { force: true, recursive: true });
-  }
-
-  tempDirs = [];
-});
+const makeScratchDir = useScratchDirs();
+const makeTempDir = (): string => makeScratchDir('mango-fs-assert-');
 
 describe('assertFile', () => {
   test('passes for an existing file', () => {
@@ -137,6 +125,10 @@ describe('assertSafeToDelete', () => {
     expect(() => assertSafeToDelete(parent, { ...options, rootDir: join(parent, 'repo') })).toThrow(
       `Refusing to remove ${dockerLabel} outside the workspace: ${parent}`
     );
+  });
+
+  test('accepts a folder of the workspace whose name starts with two dots', () => {
+    expect(() => assertSafeToDelete(join(rootDir, '..cache'), options)).not.toThrow();
   });
 
   test('rejects a path outside the workspace and temp directory', () => {

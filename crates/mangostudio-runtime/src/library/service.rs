@@ -1,5 +1,4 @@
-//! The five `library.*` read handlers and their registration — the read
-//! half of `apps/runtime/src/services/library/service.ts`.
+//! The five `library.*` read handlers and their registration.
 //!
 //! Every handler re-reads consent before touching the filesystem (the
 //! registry's guard already refused a denied call; this keeps a mid-call
@@ -10,28 +9,32 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use mango_protocol::error::{RemoteError, codes};
 use mango_protocol::session::CallContext;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::cache::{LibraryCache, cancelled, check_cancelled};
 use super::discovery::{LocationSettings, ScanDeps, resolve_scan_targets, scan_library};
 use super::fs::{LibraryFs, NativeLibraryFs};
+use super::in_time::{READ_LIMIT, read_in_time};
 use super::read::{library_location_root, read_library_content};
 use super::settings_sources::read_settings_sources;
+use super::shared_copies::{LibraryCopies, LibrarySharing};
 use super::tree::{TreeError, read_library_tree};
 use super::types::{ReadResult, ReadTreeResult, ScanResult};
 use super::workers::run_library_blocking;
 use crate::blocking::run_blocking;
 use crate::consent::source::ConsentSource;
-use crate::ports::authorization::consent_denial;
 use crate::ports::wall_clock::epoch_millis;
 use crate::probing::detection::path_env::PathEnv;
 use crate::probing::host::{RealLocationFsProbe, build_runtime_path_env};
-use crate::probing::locations::{LOCATION_DEFINITIONS, describe_location};
+use crate::probing::locations::{
+    LOCATION_DEFINITIONS, LocationFsProbe, LocationStatus, describe_location,
+};
 use crate::registry::Registry;
 use crate::tool_argument::tool_argument;
 
@@ -60,7 +63,18 @@ pub(crate) struct ScanParams {
     #[serde(default)]
     pub location_path_overrides: Option<HashMap<String, String>>,
     #[serde(default)]
+    pub sharing: Option<bool>,
+    #[serde(default)]
     pub path_env: Option<PathEnvParams>,
+}
+
+/// `RuntimeLibraryScanResult`.
+#[derive(Debug, Serialize)]
+pub(crate) struct ScanAnswer {
+    #[serde(flatten)]
+    pub scan: ScanResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<LibrarySharing>,
 }
 
 /// `RuntimeLibraryReadParams`.
@@ -110,21 +124,37 @@ fn unresolved(location_id: &str) -> String {
     format!("Library location \"{location_id}\" does not resolve on this machine.")
 }
 
-/// Re-reads this slot's consent — a `runtime.json` read, so every caller
-/// runs it on a blocking worker — and refuses `method` when a capability it
-/// needs is no longer granted.
-pub(crate) fn authorize(consent: &ConsentSource, method: &str) -> Result<(), RemoteError> {
-    let allow = consent.refresh();
-    let missing: Vec<String> = mangostudio_runtime_contract::catalog::capabilities_of(method)
-        .expect("library handlers belong to the catalog")
-        .iter()
-        .filter(|capability| !allow.is_granted(capability))
-        .cloned()
-        .collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    Err(consent_denial(method, &missing, consent.slot().as_str()))
+/// Describes every registered location, in registry order. One that does not
+/// answer in time is there but unreadable, so nothing is written to it.
+pub(crate) fn describe_locations(
+    limit: Duration,
+    env: &PathEnv,
+    probe: Arc<dyn LocationFsProbe>,
+) -> Vec<LocationStatus> {
+    let reads = LOCATION_DEFINITIONS.iter().map(|location| {
+        let (env, probe) = (env.clone(), Arc::clone(&probe));
+        let path = (location.resolve_path)(&env).unwrap_or_default();
+        (path, move || {
+            describe_location(location, &env, probe.as_ref())
+        })
+    });
+    let described = LOCATION_DEFINITIONS.iter().zip(read_in_time(limit, reads));
+    described
+        .map(|(location, status)| {
+            status.unwrap_or_else(|| LocationStatus {
+                id: location.id,
+                kind: location.kind,
+                scope: location.scope,
+                path: (location.resolve_path)(env),
+                access: location.access,
+                exists: true,
+                readable: false,
+                writable: false,
+                target_ids: location.read_by.to_vec(),
+                entry_count: None,
+            })
+        })
+        .collect()
 }
 
 impl LibraryService {
@@ -160,7 +190,7 @@ impl LibraryService {
         // The shared pool rather than a library permit: a consent re-read
         // must never queue behind other scans' walks.
         let consent = Arc::clone(&self.consent);
-        run_blocking(move || authorize(&consent, "library.scan")).await?;
+        run_blocking(move || consent.require_declared("library.scan")).await?;
         let env = self.env(params.path_env.as_ref());
         let targets = resolve_scan_targets(
             &params.location_settings,
@@ -169,6 +199,26 @@ impl LibraryService {
             params.location_path_overrides.as_ref(),
         );
         scan_library(&self.scan, targets, params.force == Some(true), &cancel).await
+    }
+
+    /// `library.scan` with the sharing report when the hub asks for it. The
+    /// report looks at switched-off locations too, which must not hold up a
+    /// scan that only shows the library.
+    pub(crate) async fn scan_and_sharing(
+        &self,
+        params: ScanParams,
+        cancel: CancellationToken,
+    ) -> Result<ScanAnswer, RemoteError> {
+        let env = (params.sharing == Some(true)).then(|| self.env(params.path_env.as_ref()));
+        let scan = self.scan(params, cancel.clone()).await?;
+        check_cancelled(&cancel)?;
+        let sharing = match env {
+            Some(env) => {
+                Some(run_library_blocking(move || LibraryCopies::read(&env).report()).await)
+            }
+            None => None,
+        };
+        Ok(ScanAnswer { scan, sharing })
     }
 
     /// `library.read`.
@@ -181,7 +231,7 @@ impl LibraryService {
         let env = self.env(params.path_env.as_ref());
         let consent = Arc::clone(&self.consent);
         run_library_blocking(move || {
-            authorize(&consent, "library.read")?;
+            consent.require_declared("library.read")?;
             let Some(root) = library_location_root(&params.location_id, &env) else {
                 return Ok(ReadResult::denied(unresolved(&params.location_id)));
             };
@@ -205,7 +255,9 @@ impl LibraryService {
         let platform = self.scan.platform.clone();
         let walk_cancel = cancel.clone();
         let outcome = run_library_blocking(move || {
-            authorize(&consent, "library.read-tree").map_err(TreeError::Refused)?;
+            consent
+                .require_declared("library.read-tree")
+                .map_err(TreeError::Refused)?;
             let Some(root) = library_location_root(&params.location_id, &env) else {
                 return Err(TreeError::Denied(unresolved(&params.location_id)));
             };
@@ -235,13 +287,9 @@ impl LibraryService {
         let env = self.env(params.path_env.as_ref());
         let consent = Arc::clone(&self.consent);
         let locations = run_library_blocking(move || {
-            authorize(&consent, "library.locations")?;
-            Ok::<_, RemoteError>(
-                LOCATION_DEFINITIONS
-                    .iter()
-                    .map(|location| describe_location(location, &env, &RealLocationFsProbe))
-                    .collect::<Vec<_>>(),
-            )
+            consent.require_declared("library.locations")?;
+            let probe = Arc::new(RealLocationFsProbe);
+            Ok::<_, RemoteError>(describe_locations(READ_LIMIT, &env, probe))
         })
         .await?;
         Ok(json!({ "locations": locations }))
@@ -257,7 +305,7 @@ impl LibraryService {
         let env = self.env(params.path_env.as_ref());
         let consent = Arc::clone(&self.consent);
         let sources = run_library_blocking(move || {
-            authorize(&consent, "library.settings-sources")?;
+            consent.require_declared("library.settings-sources")?;
             Ok::<_, RemoteError>(read_settings_sources(&env))
         })
         .await?;
@@ -292,7 +340,11 @@ pub(crate) fn register_service(registry: Registry, service: Arc<LibraryService>)
             "library.scan",
             move |params: ScanParams, context: CallContext| {
                 let service = Arc::clone(&scan);
-                async move { service.scan(params, context.cancel().clone()).await }
+                async move {
+                    service
+                        .scan_and_sharing(params, context.cancel().clone())
+                        .await
+                }
             },
         )
         .implement(

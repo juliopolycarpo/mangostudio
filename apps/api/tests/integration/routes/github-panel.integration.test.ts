@@ -15,13 +15,16 @@ import {
 import type { TSchema } from 'typebox';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
-import { createGithubCache } from '../../../src/modules/github/application/github-cache';
+import {
+  createGithubCache,
+  type GithubCache,
+} from '../../../src/modules/github/application/github-cache';
 import { createGithubReadService } from '../../../src/modules/github/application/github-read-service';
 import { createGithubWriteService } from '../../../src/modules/github/application/github-write-service';
 import { createGithubRoutes } from '../../../src/modules/github/http/github-routes';
 import {
   GhCliError,
+  GhCommandTooLongError,
   GhMutationDeniedError,
 } from '../../../src/modules/github/infrastructure/gh-cli';
 import { insertTestChat, insertTestUser } from '../../support/factories';
@@ -29,7 +32,11 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { FakeGithubCli, type FakeGithubCliOptions } from '../../support/mocks/fake-github-cli';
+import {
+  FakeGithubCli,
+  type FakeGithubCliOptions,
+  type RecordedGhCall,
+} from '../../support/mocks/fake-github-cli';
 
 const REPO_OUTPUT = JSON.stringify({
   nameWithOwner: 'mango/mangostudio',
@@ -144,12 +151,14 @@ let restoreAuth: (() => void) | null = null;
  * The old shell-script shim on PATH no longer intercepts anything — the spawn
  * happens on the runtime now — so the facade itself is the seam.
  */
-function createPanelPlugin(overrides: FakeGithubCliOptions = {}) {
+function createPanelPlugin(
+  overrides: FakeGithubCliOptions = {},
+  cache: GithubCache = createGithubCache()
+) {
   const client = new FakeGithubCli({
     ...overrides,
     stdout: { ...DEFAULT_STDOUT, ...overrides.stdout },
   });
-  const cache = createGithubCache();
   return {
     client,
     plugin: createGithubRoutes({
@@ -158,11 +167,13 @@ function createPanelPlugin(overrides: FakeGithubCliOptions = {}) {
         cache,
         now: () => 1_000,
         homeCwd: () => Promise.resolve('/remote/home'),
+        // `/remote/repo` is not a checkout; `github-pull-request-head` tests use a real one.
+        readHead: () => Promise.resolve(undefined),
       }),
       writes: createGithubWriteService({
+        readHead: () => Promise.resolve(undefined),
         client,
         cache,
-        currentBranch: () => Promise.resolve('feat/panel'),
         pullRequestTemplate: () => Promise.resolve('## Summary'),
         publish: () => Promise.resolve(),
         // `pr checkout` resolves the repository root through the real git
@@ -172,6 +183,7 @@ function createPanelPlugin(overrides: FakeGithubCliOptions = {}) {
         // itself is `git-write-service.test.ts`'s job, not this file's.
         requireRepoRoot: () => Promise.resolve('/remote/repo'),
         withRepoMutationLock: (_selection, _root, mutation) => mutation(),
+        refuseToLoseDetachedHead: () => Promise.resolve(),
       }),
     }),
   };
@@ -179,23 +191,19 @@ function createPanelPlugin(overrides: FakeGithubCliOptions = {}) {
 
 async function createChatWithWorkdir() {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await getDb()
-    .updateTable('chats')
-    .set({ workdir: '/remote/repo' })
-    .where('id', '=', chat.id)
-    .execute();
+  const chat = await insertTestChat(user.id, { workdir: '/remote/repo' });
   return { user, chat };
 }
 
 function get(
   app: ReturnType<typeof createAuthenticatedApiTestApp>['app'],
   path: string,
-  params: Record<string, string>
+  params: Record<string, string>,
+  signal?: AbortSignal
 ) {
   const url = new URL(`http://localhost${path}`);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  return app.handle(new Request(url.toString()));
+  return app.handle(new Request(url.toString(), { signal }));
 }
 
 function post(
@@ -263,6 +271,62 @@ describe('GitHub panel reads', () => {
     // The full per-check array must never reach the client.
     expect(JSON.stringify(payload)).not.toContain('__typename');
   });
+
+  it.each([
+    ['pull request list', '/github/prs', 'pr.list'],
+    ['inbox', '/github/inbox', 'search.prs'],
+  ] as const)(
+    'keeps a shared %s read alive when the client that started it disconnects',
+    async (_name, path, command) => {
+      const { user, chat } = await createChatWithWorkdir();
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const joined = Promise.withResolvers<void>();
+      const cache = createGithubCache();
+      let panelReads = 0;
+      const observedCache: GithubCache = {
+        ...cache,
+        read: (scope, variant, load, options) => {
+          const pending = cache.read(scope, variant, load, options);
+          if (/^(?:prs|inbox):/.test(variant) && ++panelReads === 2) joined.resolve();
+          return pending;
+        },
+      };
+      const { plugin, client } = createPanelPlugin(
+        {
+          respond: {
+            // Settles like the real facade: aborting the call's signal kills it.
+            [command]: async ({ signal }: RecordedGhCall) => {
+              started.resolve();
+              const aborted = Promise.withResolvers<never>();
+              signal?.addEventListener('abort', () =>
+                aborted.reject(new GhCliError([command], null, 'GitHub CLI command aborted.', true))
+              );
+              await Promise.race([release.promise, aborted.promise]);
+              return { stdout: DEFAULT_STDOUT[command], stderr: '', exitCode: 0 };
+            },
+          },
+        },
+        observedCache
+      );
+      const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
+      restoreAuth = restore;
+      const params: Record<string, string> = path === '/github/prs' ? { chatId: chat.id } : {};
+
+      const disconnecting = new AbortController();
+      const first = get(app, path, params, disconnecting.signal);
+      await started.promise;
+      const second = get(app, path, params);
+      await joined.promise;
+      disconnecting.abort();
+      release.resolve();
+
+      const [, response] = await Promise.all([first, second]);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ state: 'ok' });
+      expect(client.ids().filter((id) => id === command)).toHaveLength(1);
+    }
+  );
 
   it('tells the panel a read-only machine cannot run the write actions', async () => {
     const { user, chat } = await createChatWithWorkdir();
@@ -545,8 +609,87 @@ describe('GitHub panel writes', () => {
     expect(client.calls[1]?.params).toEqual({
       title: 'Add the panel',
       body: 'Because.',
-      head: 'feat/panel',
       draft: true,
+    });
+  });
+
+  /**
+   * Every failed write used to answer "GitHub context could not be read".
+   */
+  it('names the write that failed and why, without gh output', async () => {
+    const account = 'secret-account';
+    const cases = [
+      {
+        path: '/github/pr',
+        command: 'pr.create',
+        stderr: `GraphQL: A pull request already exists for ${account}:feat. (createPullRequest)`,
+        status: 409,
+        error: 'The pull request could not be created',
+        details: { operation: 'create', reason: 'pull-request-exists' },
+      },
+      {
+        path: '/github/pr/checkout',
+        command: 'pr.checkout',
+        stderr: `error: Your local changes to the following files would be overwritten by checkout:\n\t${account}.txt`,
+        status: 409,
+        error: 'The pull request branch could not be checked out',
+        details: { operation: 'checkout', reason: 'local-changes' },
+      },
+      {
+        path: '/github/pr/ready',
+        command: 'pr.ready',
+        stderr: `HTTP 502 for ${account}`,
+        status: 500,
+        error: 'The pull request could not be marked as ready for review',
+        details: { operation: 'ready' },
+      },
+    ];
+    for (const { path, command, stderr, status, error, details } of cases) {
+      const { user, chat } = await createChatWithWorkdir();
+      const { plugin } = createPanelPlugin({
+        respond: { [command]: () => Promise.reject(new GhCliError(['pr'], 1, stderr)) },
+      });
+      const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
+      try {
+        const response = await post(app, path, { chatId: chat.id, title: 'T', number: 7 });
+        const body = await response.text();
+        expect(JSON.parse(body)).toEqual({ error, code: ERROR_CODES.GITHUB_WRITE_FAILED, details });
+        expect(response.status).toBe(status);
+        expect(body).not.toContain(account);
+      } finally {
+        restore();
+      }
+    }
+  });
+
+  it('says the description is too long for a Windows machine', async () => {
+    const { user, chat } = await createChatWithWorkdir();
+    const { plugin } = createPanelPlugin({
+      respond: { 'pr.create': () => Promise.reject(new GhCommandTooLongError(['pr', 'create'])) },
+    });
+    const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
+    restoreAuth = restore;
+
+    const response = await post(app, '/github/pr', { chatId: chat.id, title: 'T' });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      details: { operation: 'create', reason: 'description-too-long' },
+    });
+  });
+
+  it('says the change was made when only reading the pull request back failed', async () => {
+    const { user, chat } = await createChatWithWorkdir();
+    const { plugin } = createPanelPlugin({ stdout: { 'pr.view-summary': '{not-json' } });
+    const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
+    restoreAuth = restore;
+
+    const response = await post(app, '/github/pr/ready', { chatId: chat.id, number: 7 });
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      error: expect.stringContaining('The change was made'),
+      details: { operation: 'ready', reason: 'applied-unreadable' },
     });
   });
 

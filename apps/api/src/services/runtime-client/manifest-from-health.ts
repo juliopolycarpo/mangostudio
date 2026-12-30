@@ -179,6 +179,7 @@ export function capabilityManifestFromHealth(
     ...(handshake?.terminalLoginArgv === undefined
       ? {}
       : { terminalLoginArgv: handshake.terminalLoginArgv }),
+    ...(handshake?.installScript === undefined ? {} : { installScript: handshake.installScript }),
     ...(implementation ? { implementation } : {}),
     profile: report.profile,
     allow,

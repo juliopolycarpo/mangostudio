@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
+import {
+  MutationObserver,
+  onlineManager,
+  QueryObserver,
+  type QueryObserverOptions,
+} from '@tanstack/react-query';
 import * as ts from '@typescript/typescript6';
 
+import { messagesQueryOptions } from '@/features/chat/queries';
 import { queryRetryDelay, shouldRetryQuery } from '@/lib/environment-unavailable';
 import { queryClient } from '@/lib/query-client';
 
@@ -75,6 +82,96 @@ describe('queryClient defaults', () => {
 
   it('does not refetch on window focus, so realtime signals stay the refresh path', () => {
     expect(queryClient.getDefaultOptions().queries?.refetchOnWindowFocus).toBe(false);
+  });
+});
+
+describe('coming back to the window', () => {
+  const element = document.createElement('input');
+
+  afterEach(() => {
+    element.remove();
+    queryClient.unmount();
+    queryClient.clear();
+  });
+
+  async function watch(refetchOnWindowFocus: 'always' | false) {
+    let reads = 0;
+    const observer = new QueryObserver(queryClient, {
+      queryKey: ['focus', String(refetchOnWindowFocus)],
+      queryFn: () => ++reads,
+      refetchOnWindowFocus,
+    });
+    queryClient.mount();
+    const unsubscribe = observer.subscribe(() => {});
+    await Bun.sleep(0);
+    return { reads: () => reads, unsubscribe };
+  }
+
+  async function dispatch(target: EventTarget): Promise<void> {
+    target.dispatchEvent(new window.Event('focus'));
+    await Bun.sleep(0);
+  }
+
+  // A window beside the browser never hides the page, so no `visibilitychange` fires.
+  it('reads again on every window focus, for a query that opted in', async () => {
+    const query = await watch('always');
+
+    await dispatch(window);
+    await dispatch(window);
+
+    expect(query.reads()).toBe(3);
+    query.unsubscribe();
+  });
+
+  it('reads nothing when focus moves within the page', async () => {
+    const query = await watch('always');
+    document.body.append(element);
+
+    await dispatch(element);
+
+    expect(query.reads()).toBe(1);
+    query.unsubscribe();
+  });
+
+  it('leaves a query that did not opt in alone', async () => {
+    const query = await watch(false);
+
+    await dispatch(window);
+
+    expect(query.reads()).toBe(1);
+    query.unsubscribe();
+  });
+});
+
+describe('a browser without a network', () => {
+  const onlineBefore = onlineManager.isOnline();
+
+  afterEach(() => {
+    onlineManager.setOnline(onlineBefore);
+    queryClient.clear();
+  });
+
+  // The hub is often on the same machine, which answers with the Wi-Fi off.
+  it('still sends a write', async () => {
+    onlineManager.setOnline(false);
+    const write = new MutationObserver(queryClient, { mutationFn: () => Promise.resolve('saved') });
+    void write.mutate();
+    await Bun.sleep(0);
+
+    const { status, isPaused } = write.getCurrentResult();
+    expect({ status, isPaused }).toEqual({ status: 'success', isPaused: false });
+  });
+
+  it.each([
+    ['a query', { queryKey: ['offline'] } as QueryObserverOptions],
+    // Its persister would otherwise make TanStack choose `offlineFirst`.
+    ['the transcript', messagesQueryOptions('chat-1') as object as QueryObserverOptions],
+  ] as const)('still reads %s', (_what, options) => {
+    expect(queryClient.defaultQueryOptions(options).networkMode).toBe('always');
+  });
+
+  it('reads again once a hub elsewhere can be reached', () => {
+    expect(queryClient.defaultQueryOptions({ queryKey: ['x'] }).refetchOnReconnect).toBe(true);
   });
 });
 

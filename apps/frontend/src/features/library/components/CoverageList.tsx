@@ -98,7 +98,11 @@ export function CoverageList({ resource, locationLabel }: CoverageListProps) {
                           data-comparison={comparison}
                         >
                           <PathLine path={locationLabel(locationId)} />
-                          <Badge variant={COMPARISON_VARIANTS[comparison]}>
+                          <Badge
+                            variant={
+                              resource.keptDifferent ? 'neutral' : COMPARISON_VARIANTS[comparison]
+                            }
+                          >
                             {l.detail.shadowCopy[comparison]}
                           </Badge>
                         </div>

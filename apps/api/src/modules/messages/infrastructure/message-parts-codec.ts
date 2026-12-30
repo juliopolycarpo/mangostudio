@@ -71,6 +71,18 @@ export function decodeMessageParts(raw: string | null | undefined): DecodedMessa
   return { kind: 'ok', parts: parsed as MessagePart[] };
 }
 
+/**
+ * The parts of a stored cell, or none when it is absent or damaged. For recovery
+ * paths that only look for a part and must not fail on a bad row; a read path
+ * that serves the message uses {@link readMessageParts}, which reports the damage.
+ *
+ * Usage: messagePartsOrEmpty('[null]') // []
+ */
+export function messagePartsOrEmpty(raw: string | null | undefined): MessagePart[] {
+  const decoded = decodeMessageParts(raw);
+  return decoded.kind === 'ok' ? decoded.parts : [];
+}
+
 /** Cap on remembered corrupt cells; past it the memory resets, so it never grows unbounded. */
 const REPORTED_CELLS_LIMIT = 256;
 const reportedCells = new Set<string>();

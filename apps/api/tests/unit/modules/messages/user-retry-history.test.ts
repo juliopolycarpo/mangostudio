@@ -8,7 +8,7 @@ import {
   annotateUserRetriedToolResults,
   USER_RETRY_NOTE,
 } from '../../../../src/modules/messages/infrastructure/user-retry-annotation';
-import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { insertTestChat, insertTestMessage, insertTestUser } from '../../../support/factories';
 
 const MODEL_CALL: MessagePart = {
   type: 'tool_call',
@@ -81,19 +81,12 @@ describe('loadRichHistory with a user-initiated retry', () => {
     const user = await insertTestUser();
     const chat = await insertTestChat(user.id);
     const stored = [MODEL_CALL, MODEL_RESULT, USER_CALL, USER_RESULT];
-    await getDb()
-      .insertInto('messages')
-      .values({
-        id: `ai-${chat.id}`,
-        chatId: chat.id,
-        role: 'ai',
-        text: '',
-        timestamp: Date.now(),
-        isGenerating: 0,
-        interactionMode: 'agent',
-        parts: JSON.stringify(stored),
-      })
-      .execute();
+    await insertTestMessage(chat.id, {
+      id: `ai-${chat.id}`,
+      role: 'ai',
+      interactionMode: 'agent',
+      parts: JSON.stringify(stored),
+    });
 
     const history = await loadRichHistory(chat.id, {}, getDb());
 

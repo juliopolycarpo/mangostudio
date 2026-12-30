@@ -2,14 +2,22 @@ import type {
   AgentId,
   AgentProfile,
   AgentProfileUpsertBody,
-  BuiltInAgentId,
   UserAgentId,
 } from '@mangostudio/shared/agents';
-import { assertAgentProfile, isAgentId, isReasoningEffort } from '@mangostudio/shared/agents';
+import {
+  assertAgentProfile,
+  BUILT_IN_AGENT_IDS,
+  isAgentId,
+  isBuiltInAgentId,
+  isReasoningEffort,
+} from '@mangostudio/shared/agents';
 import { MAX_TOOL_ITERATIONS_MAX, MAX_TOOL_ITERATIONS_MIN } from '@mangostudio/shared/app-settings';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 
-const BUILT_IN_AGENT_IDS = ['default', 'explore'] as const;
-const RESERVED_AGENT_SLUGS = ['chat', 'default', 'explore', 'agents', 'claude'] as const;
+import { computeHash } from '../../../utils/hash';
+
+const RESERVED_AGENT_SLUGS = ['chat', ...BUILT_IN_AGENT_IDS, 'agents', 'claude'] as const;
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export class AgentSettingsError extends Error {
@@ -25,12 +33,22 @@ export class AgentSettingsError extends Error {
   }
 }
 
-export function isBuiltInAgentId(value: string): value is BuiltInAgentId {
-  return BUILT_IN_AGENT_IDS.some((agentId) => agentId === value);
+/** The revision of a stored agent, from its exact stored text. */
+export function agentContentRevision(storedText: string): string {
+  return `"${computeHash(storedText)}"`;
 }
 
-export function isUserAgentId(value: string): value is UserAgentId {
-  return /^user:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+export function staleAgentError(): AgentSettingsError {
+  return new AgentSettingsError(
+    'The agent changed after this edit started. Reload it and apply your edit again.',
+    409,
+    ERROR_CODES.CONFLICT
+  );
+}
+
+/** Refuses an edit that was not made on `current`. An edit without a revision always passes. */
+export function assertAgentRevision(expected: string | undefined, current: string): void {
+  if (expected !== undefined && expected !== current) throw staleAgentError();
 }
 
 export function assertAgentId(value: string): AgentId {
@@ -102,6 +120,9 @@ export function normalizeAgentProfile(profile: AgentProfile): AgentProfile {
     toolsEnabled: profile.toolsEnabled,
     subagentIds: normalizeAgentIds(profile.subagentIds),
     metadata: isRecord(profile.metadata) ? profile.metadata : {},
+    ...(profile.frontmatter !== undefined && !isBuiltInAgentId(profile.id)
+      ? { frontmatter: profile.frontmatter }
+      : {}),
   };
 
   return assertAgentProfile(normalized);
@@ -130,6 +151,7 @@ export function profileFromBody(
     toolsEnabled: body.toolsEnabled,
     subagentIds: normalizeAgentIds(body.subagentIds),
     metadata: body.metadata,
+    ...(body.frontmatter !== undefined ? { frontmatter: body.frontmatter } : {}),
   });
 }
 
@@ -143,8 +165,4 @@ function normalizeAgentIds(value: ReadonlyArray<unknown>): ReadonlyArray<AgentId
 
 function clampToolIterations(value: number): number {
   return Math.min(MAX_TOOL_ITERATIONS_MAX, Math.max(MAX_TOOL_ITERATIONS_MIN, Math.round(value)));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

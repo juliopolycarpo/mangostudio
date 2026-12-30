@@ -176,7 +176,10 @@ export function TurnSeparator({
                   chatId={chatId}
                   messageId={msg.id}
                   uncheckpointedSources={fileCheckpoint.uncheckpointedSources}
+                  unrecordedPaths={fileCheckpoint.unrecordedPaths}
+                  nothingRecorded={fileCheckpoint.fileCount === 0}
                   includesShellCapture={fileCheckpoint.includesShellCapture}
+                  pathsChangedByOthers={fileCheckpoint.pathsChangedByOthers}
                 />
               )}
             </div>

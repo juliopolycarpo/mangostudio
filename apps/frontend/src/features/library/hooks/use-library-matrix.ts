@@ -12,7 +12,6 @@ import type {
   LibraryLocationStatus,
   LibraryResource,
   LibraryTargetDescriptor,
-  LibraryTargetId,
   LibraryUnreadableEntry,
   ResourceKind,
 } from '@mangostudio/shared/library';
@@ -23,7 +22,6 @@ import {
   DEFAULT_LIBRARY_FILTERS,
   filterResources,
   groupResourcesByLocation,
-  hasActiveFilters,
   type LibraryFilters,
   type LocationGroup,
   sortResources,
@@ -41,10 +39,8 @@ export interface LibraryMatrixState {
   readonly visible: readonly LibraryResource[];
   readonly groups: readonly LocationGroup[];
   readonly targets: readonly LibraryTargetDescriptor[];
-  readonly targetIds: readonly LibraryTargetId[];
   readonly locations: readonly LibraryLocationStatus[];
   readonly filters: LibraryFilters;
-  readonly filtersActive: boolean;
   readonly setFilters: (update: Partial<LibraryFilters>) => void;
   readonly clearFilters: () => void;
   readonly selected: ReadonlySet<string>;
@@ -130,10 +126,8 @@ export function useLibraryMatrix(kind: ResourceKind, environmentId?: string): Li
     visible,
     groups,
     targets,
-    targetIds: useMemo(() => targets.map((target) => target.id), [targets]),
     locations,
     filters,
-    filtersActive: hasActiveFilters(filters),
     setFilters,
     clearFilters: useCallback(() => setFiltersState(DEFAULT_LIBRARY_FILTERS), []),
     selected,

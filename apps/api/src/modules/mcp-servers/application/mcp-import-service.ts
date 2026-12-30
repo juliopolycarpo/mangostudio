@@ -42,7 +42,8 @@ export async function previewMcpImport(
 export async function importMcpServers(
   db: Kysely<Database>,
   userId: string,
-  body: ImportMcpServersBody
+  body: ImportMcpServersBody,
+  writerId?: string
 ): Promise<ImportMcpServersResponse> {
   const entries = await parseSourceAgainstExisting(db, userId, body);
   const selected = new Set(body.slugs);
@@ -61,7 +62,7 @@ export async function importMcpServers(
     }
 
     try {
-      const server = await createMcpServer(db, userId, addBody);
+      const server = await createMcpServer(db, userId, addBody, writerId);
       results.push({ slug: preview.slug, result: 'created', serverId: server.id });
     } catch (error) {
       if (error instanceof McpServerError && error.status === 409) {

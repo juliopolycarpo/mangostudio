@@ -16,11 +16,7 @@ import { renderTestsSection } from './tests';
 import { renderToolingSection } from './tooling';
 import { renderVerdict } from './verdict';
 
-/**
- * Marker closing the QA metrics comment. Distinct from the retired combined
- * report's `<!-- qa-gate-comment -->` so that comment is recognized as legacy
- * and removed only once both replacement comments are written.
- */
+/** Marker closing the QA metrics comment. */
 export const QA_METRICS_MARKER = '<!-- qa-gate-metrics-comment -->';
 
 const collectErrorNotes = (base: Metrics | null, head: Metrics | null): string[] => {

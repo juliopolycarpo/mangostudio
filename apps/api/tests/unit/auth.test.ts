@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { getAuth, resetAuth } from '../../src/auth';
 import { loadConfigForTest } from '../../src/lib/config';
+import { useAuthStartupTracking } from '../support/harness/auth-startup';
 
+const trackAuthStartup = useAuthStartupTracking();
 const VALID_AUTH_URL = 'http://localhost:3001';
 
 beforeEach(() => {
@@ -27,6 +29,22 @@ describe('getAuth', () => {
     loadConfigForTest({ auth: { secret: 'short', url: VALID_AUTH_URL } });
 
     expect(() => getAuth()).toThrow(/BETTER_AUTH_SECRET must be at least 32 characters/);
+  });
+
+  it('names the session cookie after this hub, so hubs on one host keep their own', async () => {
+    const nameFor = async (secret: string): Promise<string> => {
+      resetAuth();
+      loadConfigForTest({ auth: { secret, url: VALID_AUTH_URL } });
+      return (await trackAuthStartup(getAuth()).$context).authCookies.sessionToken.name;
+    };
+
+    const installed = await nameFor('secret-of-the-installed-hub-32-characters');
+    const checkout = await nameFor('secret-of-the-checkout-hub-32-characters!');
+
+    expect(installed).toMatch(/^mango-[0-9a-f]{16}\.session_token$/);
+    expect(checkout).not.toBe(installed);
+    expect(await nameFor('secret-of-the-installed-hub-32-characters')).toBe(installed);
+    expect(installed).not.toContain('secret');
   });
 
   // Better Auth is one of three gates reading cfg.corsOrigins, and the only
@@ -57,7 +75,7 @@ describe('getAuth', () => {
       },
     });
 
-    const { trustedOrigins } = getAuth().options;
+    const { trustedOrigins } = trackAuthStartup(getAuth()).options;
     // A function, not an array — see the note in src/auth.ts. Better Auth
     // resolves it per request, which is what keeps the memoized instance from
     // pinning the list to whatever config was live at the first getAuth().
@@ -78,7 +96,7 @@ describe('getAuth', () => {
       auth: { secret: 'test-secret-at-least-32-characters-long', url: VALID_AUTH_URL },
       server: { host: '0.0.0.0', port: 3001, publicUrl: '', allowedOrigins: [] },
     });
-    const { trustedOrigins } = getAuth().options;
+    const { trustedOrigins } = trackAuthStartup(getAuth()).options;
     expect((trustedOrigins as () => string[])()).not.toContain('https://late.example.com');
 
     loadConfigForTest({

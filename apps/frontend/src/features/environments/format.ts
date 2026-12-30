@@ -7,6 +7,7 @@
  */
 
 import type {
+  FindingIdentifierParam,
   InstallAction,
   InstallGuardReason,
   InstallRecipeId,
@@ -22,7 +23,12 @@ import type {
   ToolchainRuntimeId,
   VersionManagerStatus,
 } from '@mangostudio/shared/environments';
-import { TOOLCHAIN_RUNTIME_IDS } from '@mangostudio/shared/environments/values';
+import {
+  findingSeverity,
+  findingTemplateParams,
+  isQuietFinding,
+  TOOLCHAIN_RUNTIME_IDS,
+} from '@mangostudio/shared/environments/values';
 import type { CoreMessages, LoadedMessages } from '@mangostudio/shared/i18n';
 import type { ToolIdentityKind } from '@mangostudio/shared/tool-identity';
 import { toolSubjectKey } from '@mangostudio/shared/tool-identity';
@@ -31,36 +37,26 @@ import { formatMessage } from '@/lib/i18n-format';
 
 import type { ResolvedToolIdentity } from './identity/resolve';
 import { type InstallChainStep, resolveInstallChain } from './install-chain';
+import { displayName, type ToolNameLookup } from './tool-display-name';
+
+export {
+  type FindingSeverity,
+  findingSeverity,
+  isQuietFinding,
+  pathPosition,
+} from '@mangostudio/shared/environments/values';
 
 /**
  * Params that name a runtime, agent, or version manager rather than a value,
  * mapped to the identity kind that names the same thing. The param name is what
  * tells us which registry entry a bare id belongs to.
  */
-const IDENTIFIER_PARAM_KINDS: Record<string, ToolIdentityKind> = {
+const IDENTIFIER_PARAM_KINDS: Record<FindingIdentifierParam, ToolIdentityKind> = {
   runtime: 'runtime',
   targetId: 'agent',
   consumer: 'agent',
   manager: 'version-manager',
 };
-
-/** Params carrying a zero-based PATH index the UI shows one-based. */
-const PATH_INDEX_PARAMS = new Set(['effectivePathIndex', 'shadowedPathIndex']);
-
-/**
- * Resolves a runtime, agent target, or version manager id to its product name.
- * Falls back to the raw id so an id added to the contract before its translation
- * degrades to something readable instead of blank.
- */
-export function displayName(t: CoreMessages, id: string): string {
-  return (t.environments.names as Record<string, string | undefined>)[id] ?? id;
-}
-
-/**
- * Custom names by subject key. Injected rather than imported so these helpers
- * stay React-free; `useToolIdentities` is what feeds it.
- */
-export type ToolNameLookup = (subjectKey: string) => string | undefined;
 
 /**
  * The name to print for a tool: the user's own name first, then the chain
@@ -76,12 +72,7 @@ function toolDisplayName(
   return lookup?.(toolSubjectKey(kind, id)) ?? displayName(t, id);
 }
 
-/** PATH entries are shown one-based: `PATH #1` is the first directory searched. */
-export function pathPosition(pathIndex: number): number {
-  return pathIndex + 1;
-}
-
-export function ltsLabel(t: CoreMessages, status: LtsStatus): string {
+export function ltsLabel(t: LoadedMessages<'environments'>, status: LtsStatus): string {
   return t.environments.lts[status];
 }
 
@@ -94,7 +85,7 @@ export function healthLabel(t: CoreMessages, health: RuntimeHealth): string {
  * output did not parse, which every surface renders as a label rather than
  * interpolating an empty value — the one place that decision lives.
  */
-export function versionLabel(t: CoreMessages, version: string | null): string {
+export function versionLabel(t: LoadedMessages<'environments'>, version: string | null): string {
   return version ?? t.environments.versionUnknown;
 }
 
@@ -103,7 +94,10 @@ export function versionLabel(t: CoreMessages, version: string | null): string {
  * phrase already names the field, so prefixing `Version` would read as
  * "Version unknown version".
  */
-export function prefixedVersionLabel(t: CoreMessages, version: string | null): string {
+export function prefixedVersionLabel(
+  t: LoadedMessages<'environments'>,
+  version: string | null
+): string {
   const value = versionLabel(t, version);
   return version === null ? value : `${t.environments.agents.versionLabel} ${value}`;
 }
@@ -121,68 +115,20 @@ export function guardReasonLabel(
  * an `ltsStatus` param becomes its translated label.
  */
 export function describeFinding(
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   finding: RuntimeFinding,
   lookup?: ToolNameLookup
 ): string {
-  const params: Record<string, string> = {};
-  for (const [key, value] of Object.entries(finding.params ?? {})) {
-    const identifierKind = IDENTIFIER_PARAM_KINDS[key];
-    if (identifierKind) {
-      params[key] = toolDisplayName(t, identifierKind, value, lookup);
-    } else if (PATH_INDEX_PARAMS.has(key)) {
-      const parsed = Number(value);
-      params[key] = Number.isFinite(parsed) ? String(pathPosition(parsed)) : value;
-    } else if (key === 'ltsStatus') {
-      params[key] = ltsLabel(t, value as LtsStatus);
-    } else {
-      params[key] = value;
-    }
-  }
-  // `not-found` is shared by runtimes and version managers, but its template
-  // names the subject `{runtime}`; a version manager's finding carries
-  // `manager` instead, so that name is the subject when no runtime is given.
-  // The CLI's `renderFinding` applies the same rule.
-  if (params.runtime === undefined && params.manager !== undefined) {
-    params.runtime = params.manager;
+  const params = findingTemplateParams(finding, (param, id) =>
+    toolDisplayName(t, IDENTIFIER_PARAM_KINDS[param], id, lookup)
+  );
+  if (params.ltsStatus !== undefined) {
+    params.ltsStatus = ltsLabel(t, params.ltsStatus as LtsStatus);
   }
   // A code added to the contract before its translation lands must degrade to
   // something readable, exactly as `displayName` does — never crash the page.
   const template = (t.environments.findings as Record<string, string | undefined>)[finding.code];
   return template ? formatMessage(template, params) : finding.code;
-}
-
-/** Severity of a finding, which drives both its colour and its sort position. */
-export type FindingSeverity = 'fail' | 'warn';
-
-const FAIL_CODES = new Set<RuntimeFinding['code']>([
-  'not-found',
-  'not-executable',
-  'version-below-minimum',
-  'version-below-minimum-for',
-  'cli-not-installed',
-  'version-probe-failed',
-]);
-
-export function findingSeverity(finding: RuntimeFinding): FindingSeverity {
-  // The analyzer's own severity wins when it set one. An `info` finding is
-  // explicitly detail that must not escalate — a stale install below the floor,
-  // a floor belonging to a disabled consumer — so it renders and sorts below a
-  // fail even though its code is one the table would otherwise promote. Without
-  // this, a card could show a green `ok` badge above a red finding row.
-  if (finding.severity === 'info') return 'warn';
-  return FAIL_CODES.has(finding.code) ? 'fail' : 'warn';
-}
-
-/**
- * Whether the analyzer marked a finding `info`: detail that is not a problem —
- * an optional tool that is simply not there, a stale install below a floor, a
- * floor that belongs to a disabled consumer. It lands with the warnings (see
- * {@link findingSeverity}) but is drawn without a warning's triangle, because
- * "absent and optional" is neutral, not a thing to fix.
- */
-export function isQuietFinding(finding: RuntimeFinding): boolean {
-  return finding.severity === 'info';
 }
 
 /**
@@ -272,7 +218,6 @@ export function keyedFindings(findings: readonly RuntimeFinding[], prefix = ''):
  */
 export interface InstallationGroup {
   readonly canonical: RuntimeInstallation;
-  readonly aliases: readonly RuntimeInstallation[];
   /** Total number of paths that reach this binary, the canonical one included. */
   readonly aliasCount: number;
   readonly effective: boolean;
@@ -299,7 +244,6 @@ export function groupInstallations(
     if (!canonical) continue;
     groups.push({
       canonical,
-      aliases: members.filter((member) => member !== canonical),
       aliasCount: members.length,
       effective: members.some((member) => member.effective),
     });
@@ -311,7 +255,7 @@ export function groupInstallations(
   });
 }
 
-/** Installations outside PATH sort last; they can never be the one that runs. */
+/** Installations outside PATH sort last: one of them runs only when PATH has none. */
 function pathIndexRank(installation: RuntimeInstallation): number {
   return installation.pathIndex ?? Number.MAX_SAFE_INTEGER;
 }
@@ -329,10 +273,19 @@ export interface EffectiveInstallation {
  * Array order is never the authority: the `effective` flag is, and after
  * aliases collapse the grouped view is what carries it. The status's own
  * `effective` field stays the fallback for a payload that flags nothing.
+ *
+ * With nothing on the hub's own PATH, the answer is what MangoStudio puts there for the processes
+ * it starts (`autoSelection`): a Node that nvm installed while the hub runs, or one a hub started
+ * as a service cannot see, is installed and used.
  */
 export function effectiveInstallation(status: RuntimeStatus): EffectiveInstallation {
   const groups = groupInstallations(status.installations);
-  const group = groups.find((candidate) => candidate.effective);
+  const automaticPath = status.autoSelection?.installationPath;
+  const group =
+    groups.find((candidate) => candidate.effective) ??
+    (status.effective
+      ? undefined
+      : groups.find((candidate) => candidate.canonical.path === automaticPath));
   return { groups, group, installation: group?.canonical ?? status.effective };
 }
 
@@ -495,7 +448,10 @@ export function chainStepLabel(
 }
 
 /** Where an installation's binary came from, read straight off `pathSource`. */
-export function pathSourceLabel(t: CoreMessages, source: PathSource | undefined): string {
+export function pathSourceLabel(
+  t: LoadedMessages<'environments'>,
+  source: PathSource | undefined
+): string {
   return t.environments.pathSources[source ?? 'system'];
 }
 
@@ -589,10 +545,11 @@ const NODE_SET_DEFAULT_BY_INSTALL: Partial<Record<InstallRecipeId, InstallRecipe
 
 /**
  * The steps that must follow `step` for a fresh Node to be the one that runs.
- * `nvm install` writes no `default` alias and `fnm install --lts` only writes
- * `lts-latest`, so without these the install reports success while `auto`
- * still finds nothing to put on PATH. Empty for winget, or when the catalog
- * has no runnable set-default for the chosen manager.
+ * `nvm install` and `fnm install` create the `default` alias only when there is
+ * none. One left pointing at a removed version stays as it is, so without these
+ * the install reports success while `auto` still finds nothing to put on PATH.
+ * Empty for winget, or when the catalog has no runnable set-default for the
+ * chosen manager.
  * // Usage: <RecipeAction step={step} followUpSteps={nodeInstallFollowUp(recipes, step)} />
  */
 export function nodeInstallFollowUp(
@@ -629,10 +586,9 @@ export function stepFor(recipe: InstallRecipePreview | undefined): InstallChainS
 /**
  * The recipe chain that moves an nvm- or fnm-managed Node to a newer LTS *and*
  * makes it the one that actually runs. Installing a new version alone is not
- * enough for either manager: nvm's `nvm install` does not touch the `default`
- * alias, and fnm's `fnm install` only writes the `lts-latest` alias that
- * `fnm.node.set-default` still has to be pointed at — so the install step
- * always carries its set-default step as a follow-up, never on its own.
+ * enough for either manager: `nvm install` and `fnm install` leave an existing
+ * `default` alias on the old version — so the install step always carries its
+ * set-default step as a follow-up, never on its own.
  */
 const NODE_UPDATE_CHAIN_BY_SOURCE: Partial<
   Record<PathSource, readonly [InstallRecipeId, InstallRecipeId] | readonly [InstallRecipeId]>
@@ -707,7 +663,7 @@ export function nodeUpdateAffordance(
  * chosen at the call site before this function is reached.
  */
 export function pathSourceManagerName(
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   resolve: IdentityResolver,
   source: PathSource
 ): string {
@@ -736,7 +692,7 @@ export function toolchainRuntimeId(id: RuntimeStatus['id']): ToolchainRuntimeId 
  * at all.
  */
 export function toolchainProcessLine(
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   resolve: IdentityResolver,
   status: RuntimeStatus,
   selection: ToolchainChoice
@@ -791,7 +747,7 @@ export function toolchainProcessLine(
  * disappearing, so the line never silently drops one half of the pair.
  */
 export function toolchainSummary(
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   statuses: readonly RuntimeStatus[] | undefined
 ): string | undefined {
   if (statuses === undefined) return undefined;

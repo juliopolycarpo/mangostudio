@@ -33,10 +33,9 @@ describe('shared package manifest', () => {
     expect(() => Bun.resolveSync(SHARED_ROOT, SHARED_DIR)).toThrow('Cannot find package');
   });
 
-  it('resolves every retained subpath, including the compatibility contracts barrel', async () => {
+  it('resolves every exported subpath', async () => {
     const manifest = await readSharedManifest();
 
-    expect(manifest.exports?.['./contracts']).toBe('./src/contracts/index.ts');
     expect(manifest.exports?.['./generation']).toBe('./src/generation/index.ts');
     expect(Object.keys(manifest.exports ?? {}).length).toBeGreaterThan(30);
     for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
@@ -87,9 +86,9 @@ describe('shared package manifest', () => {
     const manifest = await readSharedManifest();
 
     assertFixtureDependencies(manifest);
-    const { fixtures, createMockUser } = await import('@mangostudio/shared/test-utils');
+    const { fixtures, createMockChat } = await import('@mangostudio/shared/test-utils');
     expect(fixtures.uuid()).toMatch(/^[0-9a-f-]{36}$/);
-    expect(createMockUser().email).toEndWith('@mangostudio.test');
+    expect(createMockChat({ title: 'Public export' }).title).toBe('Public export');
   });
 
   it('bundles the public test-utils entry for a browser without the retired dependency', async () => {

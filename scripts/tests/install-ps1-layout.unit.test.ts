@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -41,6 +42,8 @@ import { FIXTURE_DIR_PREFIX, sweepFixtureUserPath } from './support/windows-user
 
 const INSTALL_PS1 = join(import.meta.dir, '..', 'install', 'install.ps1');
 const POWERSHELL = Bun.which('powershell.exe');
+/** Every PowerShell of this host, for the cases where Windows PowerShell 5.1 and PowerShell 7 differ. */
+const POWERSHELLS = ['powershell.exe', 'pwsh.exe'].filter((name) => Bun.which(name) !== null);
 const WINDOWS_BINARY = process.env.MANGOSTUDIO_TEST_WINDOWS_BINARY;
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -179,7 +182,12 @@ function psArg(value: string): string {
   return /^-[A-Za-z]/.test(value) ? value : psQuote(value);
 }
 
-function run(scriptPath: string, args: string[], env: Record<string, string>): RunResult {
+function run(
+  scriptPath: string,
+  args: string[],
+  env: Record<string, string>,
+  powershell: string | null = POWERSHELL
+): RunResult {
   const assignments = Object.entries(env)
     .map(([key, value]) => `$env:${key} = ${psQuote(value)}`)
     .join('; ');
@@ -187,7 +195,7 @@ function run(scriptPath: string, args: string[], env: Record<string, string>): R
   const command =
     `${assignments ? `${assignments}; ` : ''}& ${psQuote(scriptPath)} ${argString}`.trim();
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',
@@ -332,6 +340,15 @@ function craftInstalledState(
   );
 }
 
+/** Windows process ids are multiples of 4, so no process has it. */
+const ENDED_PID = 99_999_999;
+
+/** A version directory the installer would take for its own. */
+function addVersion(l: Layout, version: string): void {
+  mkdirSync(join(l.rootLinux, version), { recursive: true });
+  writeFileSync(join(l.rootLinux, version, 'mangostudio.exe'), 'not a real binary');
+}
+
 describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
   test.skipIf(!POWERSHELL)(
     '--prune keeps current and previous, removes others, leaves the rest alone',
@@ -339,7 +356,7 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
       const l = layout();
       craftInstalledState(l, '0.2.0', { previousVersion: '0.1.0' });
       mkdirSync(join(l.rootLinux, '0.1.0'), { recursive: true });
-      mkdirSync(join(l.rootLinux, '0.0.9'), { recursive: true });
+      addVersion(l, '0.0.9');
       mkdirSync(join(l.rootLinux, 'not-a-version'), { recursive: true });
       writeFileSync(join(l.rootLinux, 'random-file.txt'), 'keep-me');
 
@@ -372,6 +389,52 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
     }
   );
 
+  for (const powershell of POWERSHELLS) {
+    test(`a prune changes nothing in install-origin.json but prunePending (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0', {
+        previousVersion: '0.1.0',
+        extra: {
+          binDir: 'C:\\Users\\Jos\u00e9\\bin',
+          futureField: { label: '\u674e', at: '2026-02-03T04:05:06Z' },
+        },
+      });
+      const before = originRecord(l.rootLinux);
+      const save = (remaining: string) =>
+        runDotSourced(l.scriptPath, `Save-PruneRecord ${psQuote(l.root)} ${remaining}`, powershell);
+
+      const withLeftover = save("@('0.0.9')");
+
+      expect(withLeftover.exitCode, JSON.stringify(withLeftover)).toBe(0);
+      expect(originRecord(l.rootLinux)).toEqual({ ...before, prunePending: ['0.0.9'] });
+
+      const clean = save('@()');
+
+      expect(clean.exitCode, JSON.stringify(clean)).toBe(0);
+      expect(originRecord(l.rootLinux)).toEqual(before);
+    }, 30000);
+
+    test(`an install records an ISO 8601 date whatever the user's calendar is (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0');
+
+      // Thai uses the Buddhist calendar: 2026 is 2569 there.
+      const result = runDotSourced(
+        l.scriptPath,
+        `[System.Threading.Thread]::CurrentThread.CurrentCulture = 'th-TH'; Save-OriginRecord -InstallRoot ${psQuote(l.root)} -OriginKind 'installer' -NewVersion '0.3.0' -OldVersion '0.2.0' -SourceKind '' -SourceSha '' -BinDir ${psQuote(l.bin)}`,
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      const installedAt = String(originRecord(l.rootLinux).installedAt);
+      const ageMinutes = (Date.now() - Date.parse(installedAt)) / 60_000;
+      expect(
+        Math.abs(ageMinutes),
+        `expected installedAt within minutes of now | received: ${installedAt}`
+      ).toBeLessThan(10);
+    }, 30000);
+  }
+
   test.skipIf(!POWERSHELL)('-Rollback fails clearly when there is no previous version', () => {
     const l = layout();
     craftInstalledState(l, '0.1.0');
@@ -391,6 +454,45 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr).toContain('version 9.9.9 is not installed');
   });
+
+  // Named fake of the pointer switch, which would write the real user PATH.
+  const FAKE_INVOKE_USE =
+    'function Invoke-Use([string]$InstallRoot, [string]$BinDir, [string]$OriginKind, [string]$Requested) { Write-Output "fake Invoke-Use $Requested" }';
+
+  for (const powershell of POWERSHELLS) {
+    test(`an upgrade that stopped before the origin record keeps its rollback version (${powershell})`, () => {
+      // The shim already names 0.3.0, the record still 0.2.0.
+      const l = layout();
+      craftInstalledState(l, '0.3.0', {
+        previousVersion: '0.1.0',
+        extra: { version: '0.2.0' },
+      });
+      for (const version of ['0.1.0', '0.2.0']) mkdirSync(join(l.rootLinux, version));
+      const root = psQuote(l.root);
+      const bin = psQuote(l.bin);
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          FAKE_INVOKE_USE,
+          `Invoke-Prune ${root} ${bin}`,
+          `Invoke-Rollback ${root} ${bin} 'installer'`,
+          `$old = Resolve-CurrentVersion ${root} (Get-BinCmdPath ${bin})`,
+          `Save-OriginRecord -InstallRoot ${root} -OriginKind 'upgrade' -NewVersion '0.3.0' -OldVersion $old -SourceKind '' -SourceSha '' -BinDir ${bin}`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      const kept = existsSync(join(l.rootLinux, '0.2.0'));
+      expect(kept, 'expected -Prune to keep 0.2.0 | received: pruned').toBe(true);
+      expect(result.stdout).toContain('fake Invoke-Use 0.2.0');
+      expect(originRecord(l.rootLinux)).toMatchObject({
+        version: '0.3.0',
+        previousVersion: '0.2.0',
+      });
+    }, 30000);
+  }
 
   test.skipIf(!POWERSHELL)('-Uninstall removes the install root and the .cmd shim', () => {
     const l = layout();
@@ -421,6 +523,190 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
       expect(statSync(join(l.binLinux, 'mangostudio.cmd')).isFile()).toBe(true);
     }
   );
+
+  // Named fake of the user PATH edit: reports the call and leaves the registry alone.
+  const FAKE_REMOVE_USER_PATH =
+    'function Remove-UserPath([string]$BinDir) { Write-Host "fake Remove-UserPath $BinDir"; return $true }';
+
+  /** What another program keeps in a root like C:\Tools, some of it named like an entry of ours. */
+  function addForeignEntries(rootLinux: string): string[] {
+    mkdirSync(join(rootLinux, '1.2.3'), { recursive: true });
+    writeFileSync(join(rootLinux, '1.2.3', 'other-program.exe'), 'keep-me');
+    mkdirSync(join(rootLinux, '.staging-other'));
+    writeFileSync(join(rootLinux, 'notes.txt'), 'keep-me');
+    return ['.staging-other', '1.2.3', 'notes.txt'];
+  }
+
+  /** PowerShell that links `<root>\<name>` to `<root>\<target>` with a junction. */
+  function junction(l: Layout, name: string, target: string): string {
+    return `New-Item -ItemType Junction -Path ${psQuote(`${l.root}\\${name}`)} -Target ${psQuote(`${l.root}\\${target}`)} | Out-Null`;
+  }
+
+  for (const powershell of POWERSHELLS) {
+    test(`-Prune in a shared root removes only versions with a hub or recorded as pending (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0', {
+        previousVersion: '0.1.0',
+        extra: { prunePending: ['0.0.8', '4.5.6', 'notes.txt'] },
+      });
+      addVersion(l, '0.1.0');
+      addVersion(l, '0.0.9');
+      mkdirSync(join(l.rootLinux, '0.0.8'));
+      writeFileSync(join(l.rootLinux, '0.0.8', 'mangostudio-runtime.exe'), 'left over');
+      const foreign = addForeignEntries(l.rootLinux);
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `${junction(l, '4.5.6', '1.2.3')}; Invoke-Prune ${psQuote(l.root)} ${psQuote(l.bin)}`,
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(
+        readdirSync(l.rootLinux)
+          .filter((name) => !name.startsWith('.launcher-'))
+          .sort()
+      ).toEqual(['0.1.0', '0.2.0', '4.5.6', 'install-origin.json', ...foreign].sort());
+      expect(existsSync(join(l.rootLinux, '1.2.3', 'other-program.exe'))).toBe(true);
+      const record = JSON.parse(
+        readFileSync(join(l.rootLinux, 'install-origin.json'), 'utf8')
+      ) as object;
+      expect(record).not.toHaveProperty('prunePending');
+    }, 30000);
+
+    test(`-Uninstall removes a version an earlier prune left without its hub (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0', { extra: { prunePending: ['0.0.8'] } });
+      mkdirSync(join(l.rootLinux, '0.0.8'));
+      writeFileSync(join(l.rootLinux, '0.0.8', 'mangostudio-runtime.exe'), 'left over');
+      const foreign = addForeignEntries(l.rootLinux);
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `${FAKE_REMOVE_USER_PATH}; Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)}`,
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(readdirSync(l.rootLinux).sort()).toEqual(foreign);
+    }, 30000);
+
+    test(`-Uninstall in a shared root removes only what the installer put there (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0', { previousVersion: '0.1.0' });
+      mkdirSync(join(l.rootLinux, '0.1.0'));
+      writeFileSync(join(l.rootLinux, '0.1.0', 'mangostudio.exe'), 'not a real binary');
+      const foreign = addForeignEntries(l.rootLinux);
+      for (const scratch of [
+        '.install-0.3.0-1234',
+        '.staging-0.3.0-1234',
+        '.rollback-0.2.0-1234',
+        '.launcher-staging-0.3.0.12-1',
+        '.launcher-trash-0.3.0.12-1',
+      ]) {
+        mkdirSync(join(l.rootLinux, scratch));
+      }
+      writeFileSync(join(l.rootLinux, '.launcher-0.3.0-canary.abc1234.lock'), '');
+      writeFileSync(join(l.rootLinux, 'install-origin.json.tmp.1234'), '{}');
+      writeFileSync(join(l.binLinux, 'other-tool.cmd'), 'keep-me');
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          junction(l, 'current', '0.2.0'),
+          junction(l, '.current.1234', '0.2.0'),
+          FAKE_REMOVE_USER_PATH,
+          `Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)}`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(existsSync(l.rootLinux), `expected ${l.root} kept | received: removed`).toBe(true);
+      expect(readdirSync(l.rootLinux).sort()).toEqual(foreign);
+      expect(existsSync(join(l.rootLinux, '1.2.3', 'other-program.exe'))).toBe(true);
+      expect(readdirSync(l.binLinux)).toEqual(['other-tool.cmd']);
+      // other-tool.cmd is still found through this PATH entry.
+      expect(result.stdout).not.toContain('fake Remove-UserPath');
+      expect(result.stdout).toContain('kept the directory');
+    }, 30000);
+
+    test(`-Uninstall leaves a root that never held an install alone and says so (${powershell})`, () => {
+      const l = layout();
+      const foreign = addForeignEntries(l.rootLinux);
+      mkdirSync(join(l.rootLinux, '.staging-1.2.3-77'));
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          junction(l, 'current', '1.2.3'),
+          FAKE_REMOVE_USER_PATH,
+          `Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)}`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).toContain('No MangoStudio install found in');
+      expect(existsSync(l.rootLinux), `expected ${l.root} kept | received: removed`).toBe(true);
+      expect(readdirSync(l.rootLinux).sort()).toEqual(
+        ['.staging-1.2.3-77', 'current', ...foreign].sort()
+      );
+      expect(existsSync(join(l.rootLinux, '1.2.3', 'other-program.exe'))).toBe(true);
+    }, 30000);
+
+    test(`-Uninstall refuses while the hub runs and removes nothing (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0');
+      writeFileSync(
+        join(l.binLinux, 'mangostudio.cmd'),
+        `@echo off\r\n"${l.root}\\0.2.0\\mangostudio.exe" %*\r\n`
+      );
+      const before = readdirSync(l.rootLinux).sort();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          // What Windows does to the file of a running program.
+          `$hub = [System.IO.File]::Open(${psQuote(`${l.root}\\0.2.0\\mangostudio.exe`)}, 'Open', 'Read', 'Read')`,
+          FAKE_REMOVE_USER_PATH,
+          `try { Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)} } finally { $hub.Dispose() }`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).not.toBe(0);
+      expect(result.stderr.replace(/\s+/g, ' ')).toContain("Run 'mangostudio stop'");
+      expect(result.stdout).not.toContain('fake Remove-UserPath');
+      expect(readdirSync(l.rootLinux).sort()).toEqual(before);
+      expect(existsSync(join(l.binLinux, 'mangostudio.cmd'))).toBe(true);
+    }, 30000);
+
+    test(`-Uninstall removes the default layout, bin directory and PATH entry included (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0');
+      mkdirSync(join(l.rootLinux, 'bin'));
+      writeFileSync(
+        join(l.rootLinux, 'bin', 'mangostudio.cmd'),
+        '@echo off\r\n"%~dp0..\\0.2.0\\mangostudio.exe" %*\r\n'
+      );
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          junction(l, 'current', '0.2.0'),
+          FAKE_REMOVE_USER_PATH,
+          `Invoke-Uninstall ${psQuote(l.root)} ${psQuote(`${l.root}\\bin`)}`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(existsSync(l.rootLinux) ? readdirSync(l.rootLinux) : []).toEqual([]);
+      expect(existsSync(l.rootLinux), `expected ${l.root} removed once empty`).toBe(false);
+      expect(result.stdout).toContain(`fake Remove-UserPath ${l.root}\\bin`);
+    }, 30000);
+  }
 
   test.skipIf(!POWERSHELL)(
     '-Prune and -Uninstall never fail on host architecture detection',
@@ -457,16 +743,16 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
       // -Prune sweeps them explicitly.
       const l = layout();
       craftInstalledState(l, '0.1.0');
-      mkdirSync(join(l.rootLinux, '.install-0.2.0-1234'), { recursive: true });
-      mkdirSync(join(l.rootLinux, '.staging-0.2.0-1234'), { recursive: true });
-      mkdirSync(join(l.rootLinux, '.rollback-0.0.9-1234'), { recursive: true });
+      mkdirSync(join(l.rootLinux, `.install-0.2.0-${ENDED_PID}`), { recursive: true });
+      mkdirSync(join(l.rootLinux, `.staging-0.2.0-${ENDED_PID}`), { recursive: true });
+      mkdirSync(join(l.rootLinux, `.rollback-0.0.9-${ENDED_PID}`), { recursive: true });
 
       const result = run(l.scriptPath, ['-Prune'], l.env);
 
       expect(result.exitCode, JSON.stringify(result)).toBe(0);
-      expect(existsSync(join(l.rootLinux, '.install-0.2.0-1234'))).toBe(false);
-      expect(existsSync(join(l.rootLinux, '.staging-0.2.0-1234'))).toBe(false);
-      expect(existsSync(join(l.rootLinux, '.rollback-0.0.9-1234'))).toBe(false);
+      expect(existsSync(join(l.rootLinux, `.install-0.2.0-${ENDED_PID}`))).toBe(false);
+      expect(existsSync(join(l.rootLinux, `.staging-0.2.0-${ENDED_PID}`))).toBe(false);
+      expect(existsSync(join(l.rootLinux, `.rollback-0.0.9-${ENDED_PID}`))).toBe(false);
       expect(statSync(join(l.rootLinux, '0.1.0')).isDirectory()).toBe(true);
     }
   );
@@ -496,18 +782,133 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
 /**
  * Run `script` with install.ps1 dot-sourced, so a case can call one of its
  * functions without the side effects of a full install (the script guards
- * `Invoke-Main` on `$MyInvocation.InvocationName`).
+ * `Invoke-Main` on `$MyInvocation.InvocationName`). The preferences are the ones
+ * `Invoke-Main` sets for those functions.
  */
-function runDotSourced(scriptPath: string, script: string): RunResult {
+function runDotSourced(
+  scriptPath: string,
+  script: string,
+  powershell: string | null = POWERSHELL
+): RunResult {
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',
     '-Command',
-    `. ${psQuote(scriptPath)}; ${script}`,
+    `. ${psQuote(scriptPath)}; $ErrorActionPreference = 'Stop'; Set-StrictMode -Version Latest; ${script}`,
   ]);
 }
+
+describe('install.ps1 PATH value', () => {
+  const BIN = 'C:\\Users\\ada\\mangostudio\\bin';
+  const CASES = [
+    { name: 'no value', path: null, added: BIN, removed: '' },
+    // What a new Windows account has.
+    { name: 'one entry', path: 'C:\\Apps;', added: `C:\\Apps;${BIN}`, removed: 'C:\\Apps' },
+    {
+      name: 'two entries',
+      path: 'C:\\A;D:\\B',
+      added: `C:\\A;D:\\B;${BIN}`,
+      removed: 'C:\\A;D:\\B',
+    },
+    { name: 'only ours', path: BIN, added: BIN, removed: '' },
+    {
+      name: 'ours, written another way',
+      path: `C:\\A;${BIN.toUpperCase()}\\`,
+      added: `C:\\A;${BIN.toUpperCase()}\\`,
+      removed: 'C:\\A',
+    },
+    {
+      name: 'ours, glued to its neighbour by an older installer',
+      path: `C:\\Apps${BIN};D:\\B`,
+      added: `C:\\Apps;${BIN};D:\\B`,
+      removed: 'C:\\Apps;D:\\B',
+    },
+  ];
+
+  for (const powershell of POWERSHELLS) {
+    test(`gains and loses the bin directory as an entry of its own (${powershell})`, () => {
+      const l = layout();
+      const calls = CASES.flatMap(({ path }) => {
+        const value = path === null ? '$null' : psQuote(path);
+        return [
+          `Join-PathWith ${value} ${psQuote(BIN)}`,
+          `Join-PathWithout ${value} ${psQuote(BIN)}`,
+        ];
+      });
+
+      const result = runDotSourced(
+        l.scriptPath,
+        calls.map((call) => `Write-Output ('=' + (${call}))`).join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      const values = result.stdout.split(/\r?\n/).filter((line) => line.startsWith('='));
+      expect(
+        CASES.map(({ name }, index) => ({
+          name,
+          added: values[index * 2]?.slice(1),
+          removed: values[index * 2 + 1]?.slice(1),
+        }))
+      ).toEqual(CASES.map(({ name, added, removed }) => ({ name, added, removed })));
+    }, 30000);
+  }
+});
+
+describe('install.ps1 session preferences', () => {
+  // Refuses the host before any download, so Invoke-Main runs without the network.
+  const UNSUPPORTED_HOST =
+    "$env:PROCESSOR_ARCHITECTURE = 'bogus-arch'; $env:PROCESSOR_ARCHITEW6432 = ''";
+  // Named fake of the download: reports the progress preference it would run under.
+  const FAKE_INVOKE_WEB_REQUEST =
+    'function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) { throw "fake Invoke-WebRequest progress=$ProgressPreference" }';
+
+  for (const powershell of POWERSHELLS) {
+    test(`iex leaves the preferences of the user's session alone (${powershell})`, () => {
+      const l = layout();
+
+      const result = sh([
+        powershell,
+        '-NoProfile',
+        '-Command',
+        [
+          UNSUPPORTED_HOST,
+          `$env:MANGOSTUDIO_INSTALL_DIR = ${psQuote(l.root)}`,
+          `try { Get-Content -Raw -Encoding UTF8 ${psQuote(l.scriptPath)} | Invoke-Expression } catch { Write-Host "failed: $($_.Exception.Message)" }`,
+          'Write-Host "error=$ErrorActionPreference progress=$ProgressPreference"',
+          "try { $null = $neverAssigned; Write-Host 'strict=off' } catch { Write-Host 'strict=on' }",
+        ].join('; '),
+      ]);
+
+      expect(result.stdout.replace(/\r/g, '').trim().split('\n'), result.stderr).toEqual([
+        'failed: unsupported architecture: bogus-arch',
+        'error=Continue progress=Continue',
+        'strict=off',
+      ]);
+    }, 30000);
+
+    test(`downloads run without the progress bar (${powershell})`, () => {
+      const l = layout();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          FAKE_INVOKE_WEB_REQUEST,
+          `$env:MANGOSTUDIO_INSTALL_DIR = ${psQuote(l.root)}`,
+          "$Version = '0.1.0'",
+          'try { Invoke-Main } catch { Write-Host $_.Exception.Message }',
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain(
+        'fake Invoke-WebRequest progress=SilentlyContinue'
+      );
+    }, 30000);
+  }
+});
 
 describe('install.ps1 shim target', () => {
   // cmd.exe decodes a .cmd in the console's OEM code page, so a path holding a
@@ -546,9 +947,47 @@ describe('install.ps1 shim target', () => {
       // Not just "no ? placeholders": every byte in the file is ascii, so no
       // console code page can mangle the path cmd.exe has to resolve.
       expect(result.stdout).toContain('ascii=True');
-      expect(result.stdout).toContain(`body=@echo off "%~dp0..\\${version}\\mangostudio.exe" %*`);
+      expect(result.stdout).toContain(
+        `:run "%~dp0..\\${version}\\mangostudio.exe" %* & call exit /b %%errorlevel%%`
+      );
       // The shim is still the single source of truth for "what is current".
       expect(result.stdout).toContain(`version=${version}`);
+    });
+  }
+
+  // cmd.exe goes on reading a replaced shim at the old byte offset. A copy of
+  // cmd.exe stands in for the hub: it replaces the shim that started it and
+  // leaves with 75, which must be what the shim's cmd.exe reports.
+  for (const running of ['one-line', 'current'] as const) {
+    test.skipIf(!POWERSHELL)(`keeps the exit code when a ${running} shim is replaced`, () => {
+      const l = layout();
+      const oldVersion = '0.2.0';
+      const newVersion = '0.2.0-canary.abc1234';
+      for (const version of [oldVersion, newVersion]) {
+        mkdirSync(join(l.rootLinux, version), { recursive: true });
+        copyFileSync(systemExecutable('cmd.exe'), join(l.rootLinux, version, 'mangostudio.exe'));
+      }
+      writeFileSync(
+        join(l.linuxDir, 'upgrade.cmd'),
+        '@copy /y next.cmd bin\\mangostudio.cmd >nul\r\n@exit 75\r\n'
+      );
+      const write = (version: string) =>
+        `$shim = Write-Shim ${psQuote(l.root)} '${version}' ${psQuote(l.bin)}`;
+      const oneLine = `Set-Content -Path $shim -Encoding Oem -Value @('@echo off', '"%~dp0..\\root\\${oldVersion}\\mangostudio.exe" %*')`;
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          write(newVersion),
+          `Copy-Item $shim (Join-Path ${psQuote(toWindowsPath(l.linuxDir))} 'next.cmd')`,
+          write(oldVersion),
+          ...(running === 'one-line' ? [oneLine] : []),
+          `Set-Location -LiteralPath ${psQuote(toWindowsPath(l.linuxDir))}`,
+          '& $shim /d /c upgrade.cmd',
+          "Write-Output ('exit=' + $LASTEXITCODE)",
+        ].join('; ')
+      );
+
+      expect(result.stdout, JSON.stringify(result)).toContain('exit=75');
     });
   }
 
@@ -583,7 +1022,7 @@ describe('install.ps1 shim target', () => {
   test.skipIf(!POWERSHELL)('-Uninstall removes a shim written in the relative form', () => {
     const l = layout();
     craftInstalledState(l, '0.1.0');
-    // The relative shape Write-Shim now produces, pointing at the same place.
+    // A relative target on the one-line shim, pointing at the same place.
     writeFileSync(
       join(l.binLinux, 'mangostudio.cmd'),
       '@echo off\r\n"%~dp0..\\root\\0.1.0\\mangostudio.exe" %*\r\n'
@@ -1607,6 +2046,240 @@ describe('install.ps1 npm tarball extraction', () => {
   );
 });
 
+describe('install.ps1 reinstall over an installed version', () => {
+  // The smoke check needs a real hub and Add-UserPath writes the registry: named fakes for both.
+  const FAKE_SMOKE_CHECK =
+    'function Test-SmokeOrFail([string]$Dir, [string]$Expected, [bool]$RemoveOnFailure) { }';
+  const FAKE_ADD_USER_PATH = 'function Add-UserPath([string]$BinDir) { return $false }';
+  // Fails the rename that moves the checked scratch copy in, and only that one.
+  const FAKE_RENAME_ITEM_REFUSING_THE_NEW_COPY = `function Rename-Item {
+    [CmdletBinding()] param([string]$LiteralPath, [string]$NewName)
+    if ((Split-Path $LiteralPath -Leaf).StartsWith('.install-')) { throw 'fake Rename-Item refused the new copy' }
+    Microsoft.PowerShell.Management\\Rename-Item -LiteralPath $LiteralPath -NewName $NewName
+  }`;
+
+  /**
+   * An installed 0.1.0 and the PowerShell that installs it again from a zip. The installed hub is a
+   * copy of ping.exe, so a case can keep it running; the new one is a text file.
+   */
+  function reinstall() {
+    const l = layout();
+    craftInstalledState(l, '0.1.0');
+    const installed = join(l.rootLinux, '0.1.0');
+    copyFileSync(systemExecutable('ping.exe'), join(installed, 'mangostudio.exe'));
+    // A copy made from WSL is read-only, which an installed executable is not.
+    chmodSync(join(installed, 'mangostudio.exe'), 0o755);
+    writeFileSync(join(installed, 'mangostudio-runtime.exe'), 'old runtime');
+    const stage = join(l.linuxDir, 'stage');
+    mkdirSync(stage);
+    writeFileSync(join(stage, 'mangostudio.exe'), 'new hub');
+    const archive = buildZipMember(
+      join(stage, 'mangostudio.exe'),
+      join(l.linuxDir, 'mangostudio-0.1.0-windows-x64.zip')
+    );
+    const script = [
+      FAKE_SMOKE_CHECK,
+      FAKE_ADD_USER_PATH,
+      // The message goes to stdout: PowerShell 7 wraps an uncaught one at the console width.
+      `try { Complete-Install ${psQuote(l.root)} ${psQuote(l.bin)} 'installer' ${psQuote(archive)} '0.1.0' 'local-archive' '' } catch { Write-Host "install failed: $($_.Exception.Message)" }`,
+    ].join('; ');
+    return { ...l, installed, script };
+  }
+
+  /** `script` while the installed hub runs with `workingDirectory`; reports whether it survived. */
+  function withRunningHub(
+    l: Layout,
+    workingDirectory: string,
+    script: string,
+    entry = '0.1.0'
+  ): string {
+    return [
+      `$hub = Start-Process ${psQuote(`${l.root}\\${entry}\\mangostudio.exe`)} -ArgumentList '-n', '120', '127.0.0.1' -WorkingDirectory ${psQuote(workingDirectory)} -WindowStyle Hidden -PassThru`,
+      `try { Start-Sleep -Milliseconds 500; ${script} } finally { Write-Host "hub running=$(-not $hub.HasExited)"; Stop-Process -Id $hub.Id -Force; $hub.WaitForExit() }`,
+    ].join('; ');
+  }
+
+  function expectOldInstallIntact(l: Layout, installed: string): void {
+    const files = existsSync(installed) ? readdirSync(installed).sort() : [];
+    expect(files).toEqual(['mangostudio-runtime.exe', 'mangostudio.exe']);
+    const scratch = readdirSync(l.rootLinux).filter((name) => /^\.(install|rollback)-/.test(name));
+    expect(scratch, 'expected no scratch copy left in the root').toEqual([]);
+  }
+
+  for (const powershell of POWERSHELLS) {
+    test(`replaces the version of a running hub and keeps the locked copy aside (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      const result = runDotSourced(l.scriptPath, withRunningHub(l, l.root, script), powershell);
+
+      expect(result.stdout, result.stderr).not.toContain('install failed');
+      expect(result.stdout).toContain('hub running=True');
+      expect(readFileSync(join(installed, 'mangostudio.exe'), 'utf8')).toBe('new hub');
+      expect(result.stdout).toContain('The replaced copy is still in use');
+
+      const pruned = run(l.scriptPath, ['-Prune'], l.env, powershell);
+
+      expect(pruned.exitCode, JSON.stringify(pruned)).toBe(0);
+      expect(readdirSync(l.rootLinux).filter((name) => name.startsWith('.rollback-'))).toEqual([]);
+    }, 90000);
+
+    test(`installs again in the same window while the first replaced copy is locked (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        withRunningHub(l, l.root, `${script}; ${script}`),
+        powershell
+      );
+
+      expect(result.stdout).toContain('The replaced copy is still in use');
+      expect(result.stdout, result.stderr).not.toContain('install failed');
+      expect(result.stdout.match(/Installed MangoStudio 0\.1\.0/g)).toHaveLength(2);
+      expect(readFileSync(join(installed, 'mangostudio.exe'), 'utf8')).toBe('new hub');
+    }, 90000);
+
+    test(`leaves the install as it was when Windows refuses to move it (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      // A process whose working directory is the version directory pins that directory.
+      const result = runDotSourced(
+        l.scriptPath,
+        withRunningHub(l, `${l.root}\\0.1.0`, script),
+        powershell
+      );
+
+      expect(result.stdout).toContain('hub running=True');
+      expectOldInstallIntact(l, installed);
+      expect(result.stdout, result.stderr).toContain('install failed: cannot replace');
+    }, 90000);
+
+    test(`an upgrade prunes, but keeps the version of a running hub and its runtime (${powershell})`, () => {
+      const { installed, script: _script, ...l } = reinstall();
+      const upgrade = (version: string): string => {
+        const name = `mangostudio-${version}-windows-x64.zip`;
+        const archive = buildZipMember(
+          join(l.linuxDir, 'stage', 'mangostudio.exe'),
+          join(l.linuxDir, name)
+        );
+        return `Complete-Install ${psQuote(l.root)} ${psQuote(l.bin)} 'upgrade' ${psQuote(archive)} '${version}' 'local-archive' ''`;
+      };
+
+      const running = runDotSourced(
+        l.scriptPath,
+        [
+          FAKE_SMOKE_CHECK,
+          FAKE_ADD_USER_PATH,
+          `Set-CurrentJunction ${psQuote(l.root)} '0.1.0'`,
+          // Through the junction, the way a restart starts the hub.
+          withRunningHub(l, l.root, `${upgrade('0.2.0')}; ${upgrade('0.3.0')}`, 'current'),
+        ].join('; '),
+        powershell
+      );
+
+      expect(running.exitCode, JSON.stringify(running)).toBe(0);
+      expect(running.stdout).toContain('Kept 0.1.0, which is in use');
+      const kept = readdirSync(l.rootLinux).filter((name) => /^\d/.test(name));
+      expect(kept.sort()).toEqual(['0.1.0', '0.2.0', '0.3.0']);
+      expect(readdirSync(installed).sort()).toEqual(['mangostudio-runtime.exe', 'mangostudio.exe']);
+      expect(originRecord(l.rootLinux).prunePending).toEqual(['0.1.0']);
+
+      const restarted = runDotSourced(
+        l.scriptPath,
+        [FAKE_SMOKE_CHECK, FAKE_ADD_USER_PATH, upgrade('0.4.0')].join('; '),
+        powershell
+      );
+
+      expect(restarted.exitCode, JSON.stringify(restarted)).toBe(0);
+      const left = readdirSync(l.rootLinux).filter((name) => /^\d/.test(name));
+      expect(left.sort()).toEqual(['0.3.0', '0.4.0']);
+      expect(originRecord(l.rootLinux)).not.toHaveProperty('prunePending');
+    }, 120000);
+
+    test(`-Prune keeps a version whose hub runs from the copy a repair set aside (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+      for (const version of ['0.2.0', '0.3.0']) addVersion(l, version);
+      const cmd = readCmd(l.binLinux);
+
+      const result = runDotSourced(
+        l.scriptPath,
+        withRunningHub(
+          l,
+          l.root,
+          [
+            script,
+            `Save-OriginRecord -InstallRoot ${psQuote(l.root)} -OriginKind 'upgrade' -NewVersion '0.3.0' -OldVersion '0.2.0' -SourceKind '' -SourceSha '' -BinDir ${psQuote(l.bin)}`,
+            `Write-Shim ${psQuote(l.root)} '0.3.0' ${psQuote(l.bin)} | Out-Null`,
+            `Invoke-Prune ${psQuote(l.root)} ${psQuote(l.bin)}`,
+          ].join('; ')
+        ),
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain('Kept 0.1.0, which is in use');
+      expect(existsSync(join(installed, 'mangostudio.exe'))).toBe(true);
+      expect(readCmd(l.binLinux)).not.toBe(cmd);
+      // The locked copy itself must not end the prune either.
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).toContain('Could not remove .rollback-0.1.0-');
+    }, 90000);
+
+    test(`a failing prune does not fail the upgrade (${powershell})`, () => {
+      const { script, ...l } = reinstall();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `function Invoke-Prune { throw 'the disk is gone' }; ${script.replace("'installer'", "'upgrade'")}`,
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).not.toContain('install failed');
+      expect(result.stdout).toContain('the next upgrade tries again. the disk is gone');
+      expect(result.stdout).toContain('Run: mangostudio serve');
+      expect(originRecord(l.rootLinux).origin).toBe('upgrade');
+    }, 60000);
+
+    test(`the version stays locked until the record names it (${powershell})`, () => {
+      const { script, ...l } = reinstall();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `function Save-OriginRecord { param($InstallRoot, $OriginKind, $NewVersion, $OldVersion, $SourceKind, $SourceSha, $BinDir) try { Exit-VersionLock (Enter-VersionLock $InstallRoot $NewVersion 0); Write-Host 'lock=free' } catch { Write-Host 'lock=held' } }; ${script}; Exit-VersionLock (Enter-VersionLock ${psQuote(l.root)} '0.1.0' 0); Write-Host 'lock=released'`,
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain('lock=held');
+      expect(result.stdout, result.stderr).toContain('lock=released');
+    }, 60000);
+
+    test(`-Prune keeps the staging directory of a live upgrade (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.1.0');
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `New-Item -ItemType Directory "${l.root}\\.staging-0.2.0-$PID" | Out-Null; Invoke-Prune ${psQuote(l.root)} ${psQuote(l.bin)}; Write-Host "kept=$(Test-Path "${l.root}\\.staging-0.2.0-$PID")"`,
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain('kept=True');
+    }, 60000);
+
+    test(`puts the old version back when the new one cannot move in (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `${FAKE_RENAME_ITEM_REFUSING_THE_NEW_COPY}; ${script}`,
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain('refused the new copy');
+      expectOldInstallIntact(l, installed);
+    }, 90000);
+  }
+});
+
 // The Cargo launcher serializes installs of one version on an exclusive lock on
 // `<install root>\.launcher-<version>.lock`; install.ps1 takes it around the version directory
 // swap and a prune's removal. The holder below is a launcher stand-in that shares nothing with
@@ -1737,7 +2410,7 @@ describe('install.ps1 version lock', () => {
       const l = layout();
       craftInstalledState(l, '0.2.0', { previousVersion: '0.1.0' });
       mkdirSync(join(l.rootLinux, '0.1.0'), { recursive: true });
-      mkdirSync(join(l.rootLinux, '0.0.9'), { recursive: true });
+      addVersion(l, '0.0.9');
       const lock = await holdLauncherLock(l.root, '0.0.9', 120);
       try {
         const held = run(l.scriptPath, ['-Prune'], {
@@ -1766,7 +2439,7 @@ describe('install.ps1 version lock', () => {
       const l = layout();
       craftInstalledState(l, '0.2.0', { previousVersion: '0.1.0' });
       mkdirSync(join(l.rootLinux, '0.1.0'), { recursive: true });
-      mkdirSync(join(l.rootLinux, '0.0.9'), { recursive: true });
+      addVersion(l, '0.0.9');
       const lock = await holdLauncherLock(l.root, '0.0.9', 3);
       try {
         const result = run(l.scriptPath, ['-Prune'], l.env);

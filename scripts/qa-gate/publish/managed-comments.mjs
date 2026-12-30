@@ -12,20 +12,6 @@ export const QA_METRICS_MARKER = '<!-- qa-gate-metrics-comment -->';
 /** Marker for the commits + changelog preview comment (update-or-create target). */
 export const QA_COMMITS_MARKER = '<!-- qa-gate-commits-comment -->';
 
-/**
- * Markers of retired comments: the combined QA report that carried metrics,
- * commits, and changelog in one body, plus the older standalone commit summary
- * and changelog preview. Recognized only so they are cleaned up, and only once
- * both replacement comments are written.
- */
-export const LEGACY_MARKERS = Object.freeze([
-  '<!-- qa-gate-comment -->',
-  '<!-- pr-commits-comment -->',
-  '<!-- changelog-preview-comment -->',
-]);
-
-const ALL_MARKERS = Object.freeze([QA_METRICS_MARKER, QA_COMMITS_MARKER, ...LEGACY_MARKERS]);
-
 /** Fallback body published when the QA metrics failed to render. */
 export const METRICS_FALLBACK_BODY = [
   '## PR QA Report',
@@ -62,7 +48,11 @@ export function endsWithMarkerLine(body, marker) {
 
 function managedMarkerForComment(comment) {
   if (comment?.user?.type !== 'Bot' || typeof comment.body !== 'string') return null;
-  return ALL_MARKERS.find((marker) => endsWithMarkerLine(comment.body, marker)) ?? null;
+  return (
+    [QA_METRICS_MARKER, QA_COMMITS_MARKER].find((marker) =>
+      endsWithMarkerLine(comment.body, marker)
+    ) ?? null
+  );
 }
 
 /**
@@ -144,8 +134,7 @@ async function upsertComment({ github, context }, { pullNumber, marker, body, ma
     keptId = data.id;
   }
 
-  // Duplicates of this marker only: the sibling comment and legacy comments
-  // are not this write's to remove.
+  // Duplicates of this marker only: the sibling comment is not this write's to remove.
   for (const { comment } of existing) {
     if (comment.id === keptId) continue;
     await github.rest.issues.deleteComment({ ...context.repo, comment_id: comment.id });
@@ -158,10 +147,7 @@ async function upsertComment({ github, context }, { pullNumber, marker, body, ma
  *
  * Re-checks the PR head before writing so a stale run can never overwrite a
  * newer run's comments. The two writes are independent: one failing never
- * prevents the other. Legacy comments (LEGACY_MARKERS, including the retired
- * combined report) are deleted only when both writes succeeded, so a
- * mid-publish failure never leaves the PR without its commit or QA
- * information. Any write error is rethrown after the other write was tried.
+ * prevents the other, and any write error is rethrown after the other write was tried.
  *
  * // Usage: await publishQaComments({ github, context, core }, { pullNumber, expectedHeadSha, metricsBody, commitsBody })
  */
@@ -202,11 +188,6 @@ export async function publishQaComments(
       errors,
       `both QA comments failed to publish: ${errors.map((error) => error?.message ?? error).join('; ')}`
     );
-  }
-
-  for (const { comment, marker } of managed) {
-    if (!LEGACY_MARKERS.includes(marker)) continue;
-    await github.rest.issues.deleteComment({ ...context.repo, comment_id: comment.id });
   }
   return true;
 }

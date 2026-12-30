@@ -5,24 +5,16 @@ use std::fs::{self, OpenOptions};
 use std::io;
 #[cfg(unix)]
 use std::io::Write;
-use std::path::Path;
-#[cfg(any(unix, windows))]
-use std::path::PathBuf;
-#[cfg(any(unix, windows))]
-use std::process::{Command, Stdio};
-#[cfg(any(unix, windows))]
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
-#[cfg(any(unix, windows))]
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-#[cfg(any(unix, windows))]
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::{ServiceAction, ServiceMode};
 #[cfg(unix)]
 use crate::runtime_home::home_dir;
-#[cfg(any(unix, windows))]
 use crate::runtime_home::{
     RuntimeSlot, read_runtime_slot_config, read_runtime_slot_credentials, slot_current_binary_path,
 };
@@ -40,93 +32,141 @@ const UNIT: &str = "mangostudio-runtime.service";
 const LABEL: &str = "com.mangostudio.runtime";
 #[cfg(unix)]
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the manager lets a stopping runtime finish before it kills it.
+#[cfg(unix)]
+const STOP_GRACE: Duration = Duration::from_secs(30);
+/// For a command that returns only once the runtime has ended. It outlasts [`STOP_GRACE`], so a
+/// runtime that uses all of it is not reported as timed out.
+#[cfg(unix)]
+const STOP_COMMAND_TIMEOUT: Duration = STOP_GRACE.saturating_add(Duration::from_secs(15));
+/// Waits between `launchctl` retries while the old job is still exiting.
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+const LAUNCHD_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_millis(1000),
+    Duration::from_millis(2000),
+];
+/// `launchctl` exit codes for a job that is exiting: 5 is EIO, 37 is "operation already in
+/// progress".
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+const LAUNCHD_TRANSIENT_EXIT_CODES: [i32; 2] = [5, 37];
+
+/// Waits for a service manager command, killing and reaping it once `timeout` has passed.
+/// `describe` names the command in that failure.
+///
+/// Usage: `wait_bounded(&mut child, COMMAND_TIMEOUT, || "systemctl --user stop".to_owned())?`.
+fn wait_bounded(
+    child: &mut Child,
+    timeout: Duration,
+    describe: impl FnOnce() -> String,
+) -> io::Result<ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            child.kill()?;
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("{} exceeded {timeout:?}", describe()),
+            ));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What a service manager command answered. `code` is `None` when a signal ended it.
+#[cfg(unix)]
+struct ExecOutput {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+#[cfg(unix)]
+impl ExecOutput {
+    fn success(&self) -> bool {
+        self.code == Some(0)
+    }
+}
 
 #[cfg(unix)]
 trait Exec {
-    fn run(&self, program: &str, args: &[&str]) -> io::Result<bool>;
-    #[cfg(target_os = "macos")]
-    fn capture(&self, program: &str, args: &[&str]) -> io::Result<(bool, String)>;
+    /// Runs `program`, killing it once `timeout` has passed.
+    fn run_within(&self, timeout: Duration, program: &str, args: &[&str])
+    -> io::Result<ExecOutput>;
+
+    fn run(&self, program: &str, args: &[&str]) -> io::Result<ExecOutput> {
+        self.run_within(COMMAND_TIMEOUT, program, args)
+    }
+
+    #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+    fn sleep(&self, delay: Duration) {
+        thread::sleep(delay);
+    }
 }
 
 #[cfg(unix)]
 struct ProcessExec;
 
+/// Reads a child's pipe on its own thread, so a chatty command cannot fill it and stall.
+#[cfg(unix)]
+fn drain_pipe(
+    pipe: Option<impl io::Read + Send + 'static>,
+) -> thread::JoinHandle<io::Result<String>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            pipe.read_to_end(&mut bytes)?;
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    })
+}
+
 #[cfg(unix)]
 impl Exec for ProcessExec {
-    fn run(&self, program: &str, args: &[&str]) -> io::Result<bool> {
-        let mut child = Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let deadline = Instant::now() + COMMAND_TIMEOUT;
-        loop {
-            if let Some(status) = child.try_wait()? {
-                return Ok(status.success());
-            }
-            if Instant::now() >= deadline {
-                child.kill()?;
-                let _ = child.wait();
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!("{program} {args:?} exceeded 30 seconds"),
-                ));
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn capture(&self, program: &str, args: &[&str]) -> io::Result<(bool, String)> {
+    fn run_within(
+        &self,
+        timeout: Duration,
+        program: &str,
+        args: &[&str],
+    ) -> io::Result<ExecOutput> {
         let mut child = Command::new(program)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
-        let mut stdout = child.stdout.take().expect("stdout was piped");
-        let reader = thread::spawn(move || {
-            let mut output = String::new();
-            use std::io::Read as _;
-            stdout.read_to_string(&mut output).map(|_| output)
-        });
-        let deadline = Instant::now() + COMMAND_TIMEOUT;
-        let success = loop {
-            if let Some(status) = child.try_wait()? {
-                break status.success();
-            }
-            if Instant::now() >= deadline {
-                child.kill()?;
-                let _ = child.wait();
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!("{program} {args:?} exceeded 30 seconds"),
-                ));
-            }
-            thread::sleep(Duration::from_millis(50));
+        let stdout = drain_pipe(child.stdout.take());
+        let stderr = drain_pipe(child.stderr.take());
+        let status = wait_bounded(&mut child, timeout, || format!("{program} {args:?}"))?;
+        let collect = |reader: thread::JoinHandle<io::Result<String>>| {
+            reader
+                .join()
+                .map_err(|_| io::Error::other(format!("{program} output reader panicked")))?
         };
-        let output = reader
-            .join()
-            .map_err(|_| io::Error::other("launchctl output reader panicked"))??;
-        Ok((success, output))
+        Ok(ExecOutput {
+            code: status.code(),
+            stdout: collect(stdout)?,
+            stderr: collect(stderr)?,
+        })
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn launchd_plist_path(home: &Path) -> PathBuf {
+    home.join("Library/LaunchAgents")
+        .join(format!("{LABEL}.plist"))
+}
+
+#[cfg(target_os = "linux")]
 fn unit_path(home: &Path) -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        home.join("Library/LaunchAgents")
-            .join(format!("{LABEL}.plist"))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        home.join(".config/systemd/user").join(UNIT)
-    }
+    home.join(".config/systemd/user").join(UNIT)
 }
 
-#[cfg(any(unix, windows))]
 fn configured_mode(requested: Option<ServiceMode>, home: &Path) -> io::Result<ServiceMode> {
     let config = read_runtime_slot_config(RuntimeSlot::Remote, home);
     if let Some(error) = config.error {
@@ -155,27 +195,9 @@ fn configured_mode(requested: Option<ServiceMode>, home: &Path) -> io::Result<Se
     }
 }
 
-/// The mode `config` alone implies: connect when only `hubUrl` is set,
-/// serve when only `serveListen` is, otherwise none. Mirrors
-/// `runtime-service.ts`'s `inferConfiguredMode`; an unusable config
-/// implies none.
-#[cfg(any(unix, windows))]
-fn inferred_mode(home: &Path) -> Option<ServiceMode> {
-    let config = read_runtime_slot_config(RuntimeSlot::Remote, home);
-    match (
-        config.stored_string("hubUrl").is_some(),
-        config.stored_string("serveListen").is_some(),
-    ) {
-        (true, false) => Some(ServiceMode::Connect),
-        (false, true) => Some(ServiceMode::Serve),
-        _ => None,
-    }
-}
-
 /// The mode an installed systemd unit or launchd plist runs, read from
 /// its command line: `ExecStart=… connect|serve`, or the last
-/// `<string>connect|serve</string>` argument. Mirrors
-/// `runtime-service.ts`'s `modeFromUnitBody`.
+/// `<string>connect|serve</string>` argument.
 ///
 /// Usage: `mode_from_unit_body("ExecStart=/x/mangostudio-runtime serve\n")`
 /// is `Some(ServiceMode::Serve)`.
@@ -206,14 +228,12 @@ fn mode_from_unit_body(body: &str) -> Option<ServiceMode> {
 /// Adds the shared `RuntimeServiceStatusSchema`'s required `mode` to a
 /// status report: the installed unit's own mode when it names one, else
 /// what the slot's config implies, else `null`.
-#[cfg(any(unix, windows))]
 fn with_mode(mut status: Value, unit_mode: Option<ServiceMode>, home: &Path) -> Value {
-    let mode = unit_mode.or_else(|| inferred_mode(home));
+    let mode = unit_mode.or_else(|| configured_mode(None, home).ok());
     status["mode"] = mode.map_or(Value::Null, |mode| json!(mode.as_str()));
     status
 }
 
-#[cfg(any(unix, windows))]
 fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
     let config = read_runtime_slot_config(RuntimeSlot::Remote, home);
     if let Some(error) = config.error {
@@ -265,14 +285,19 @@ fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
             format!("remote credentials are unusable: {error}"),
         ));
     }
-    let credential = match mode {
-        ServiceMode::Connect => "pairingToken",
-        ServiceMode::Serve => "serveToken",
+    let (credential, remedy) = match mode {
+        ServiceMode::Connect => ("pairingToken", "run connect once with its token"),
+        // `serve` never writes down a token it was given, so only a run that generates one helps.
+        ServiceMode::Serve => (
+            "serveToken",
+            "run serve once without --token and without MANGOSTUDIO_RUNTIME_SERVE_TOKEN, so it \
+             generates a token and stores it; a token passed to serve is never stored",
+        ),
     };
     if credentials.stored_string(credential).is_none() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{mode:?} needs {credential}; run connect or serve once with its token"),
+            format!("{} needs {credential}; {remedy}", mode.as_str()),
         ));
     }
     let binary = slot_current_binary_path(RuntimeSlot::Remote, home);
@@ -303,14 +328,14 @@ fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
     Ok(binary)
 }
 
+/// One word of a unit setting. systemd reads `%%` as one `%`. `$` stays as it is: systemd expands
+/// it only in the arguments after the program, not in the program path or in `Environment=`.
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
-fn quote_systemd_arg(value: &str) -> String {
-    // systemd reads `$$` as one literal `$` (and `%%` as one `%`). Rust's
-    // `replace` has no JS-style `$$` substitution rule, so write `$$` here.
-    let escaped = value.replace('%', "%%").replace('$', "$$");
+fn quote_systemd_word(value: &str) -> String {
+    let escaped = value.replace('%', "%%");
     if escaped
         .chars()
-        .any(|char| char.is_whitespace() || char == '"' || char == '\\')
+        .any(|char| char.is_whitespace() || matches!(char, '"' | '\'' | '\\'))
     {
         format!("\"{}\"", escaped.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
@@ -319,12 +344,14 @@ fn quote_systemd_arg(value: &str) -> String {
 }
 
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
-fn render_systemd(binary: &Path, mode: ServiceMode) -> String {
+fn render_systemd(binary: &Path, home: &Path, mode: ServiceMode) -> String {
     format!(
-        "[Unit]\nDescription=MangoStudio runtime ({})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart={} {}\nRestart=on-failure\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec=30s\n\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription=MangoStudio runtime ({})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nEnvironment={}\nExecStart={} {}\nRestart=on-failure\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec={}s\n\n[Install]\nWantedBy=default.target\n",
         mode.as_str(),
-        quote_systemd_arg(&binary.to_string_lossy()),
-        mode.as_str()
+        quote_systemd_word(&format!("MANGO_HOME={}", home.to_string_lossy())),
+        quote_systemd_word(&binary.to_string_lossy()),
+        mode.as_str(),
+        STOP_GRACE.as_secs()
     )
 }
 
@@ -337,11 +364,13 @@ fn xml_escape(text: &str) -> String {
 }
 
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
-fn render_launchd(binary: &Path, mode: ServiceMode) -> String {
+fn render_launchd(binary: &Path, home: &Path, mode: ServiceMode) -> String {
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{LABEL}</string><key>ProgramArguments</key><array><string>{}</string><string>{}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ExitTimeOut</key><integer>30</integer></dict></plist>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{LABEL}</string><key>EnvironmentVariables</key><dict><key>MANGO_HOME</key><string>{}</string></dict><key>ProgramArguments</key><array><string>{}</string><string>{}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ExitTimeOut</key><integer>{}</integer></dict></plist>\n",
+        xml_escape(&home.to_string_lossy()),
         xml_escape(&binary.to_string_lossy()),
-        mode.as_str()
+        mode.as_str(),
+        STOP_GRACE.as_secs()
     )
 }
 
@@ -363,25 +392,130 @@ fn write_unit(path: &Path, body: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// The failure of a manager command, with what the manager said.
 #[cfg(unix)]
-fn require(exec: &impl Exec, program: &str, args: &[&str]) -> io::Result<()> {
-    if exec.run(program, args)? {
+fn command_failure(program: &str, args: &[&str], output: &ExecOutput) -> io::Error {
+    let code = output
+        .code
+        .map_or_else(|| "signal".to_owned(), |code| format!("exit {code}"));
+    let said = [&output.stderr, &output.stdout]
+        .into_iter()
+        .map(|text| text.trim())
+        .find(|text| !text.is_empty())
+        .map_or_else(String::new, |text| format!(": {text}"));
+    io::Error::other(format!(
+        "{program} {args:?} failed ({code}); expected a working per-user service manager{said}"
+    ))
+}
+
+#[cfg(unix)]
+fn require_within(
+    exec: &impl Exec,
+    timeout: Duration,
+    program: &str,
+    args: &[&str],
+) -> io::Result<()> {
+    let output = exec.run_within(timeout, program, args)?;
+    if output.success() {
         Ok(())
     } else {
-        Err(io::Error::other(format!(
-            "{program} {args:?} failed; expected a working per-user service manager"
-        )))
+        Err(command_failure(program, args, &output))
     }
 }
 
+#[cfg(unix)]
+fn require(exec: &impl Exec, program: &str, args: &[&str]) -> io::Result<()> {
+    require_within(exec, COMMAND_TIMEOUT, program, args)
+}
+
+/// What to tell the operator when `loginctl enable-linger` did not work.
+#[cfg(target_os = "linux")]
+fn linger_warning(result: &io::Result<ExecOutput>) -> Option<String> {
+    let said = match result {
+        Ok(output) if output.success() => return None,
+        Ok(output) => output.stderr.trim().to_owned(),
+        Err(error) => error.to_string(),
+    };
+    let needs_root = [
+        "Access denied",
+        "not authorized",
+        "Interactive authentication required",
+    ]
+    .iter()
+    .any(|marker| said.contains(marker));
+    Some(if needs_root {
+        "linger was not enabled (needs root). Run:\n  sudo loginctl enable-linger $USER".to_owned()
+    } else {
+        format!("could not enable user lingering; the service may stop at logout: {said}")
+    })
+}
+
+/// Whether linger is on for the current user, or `None` when `loginctl` cannot say.
+#[cfg(target_os = "linux")]
+fn linger_enabled(exec: &impl Exec) -> Option<bool> {
+    let uid = exec.run("id", &["-u"]).ok().filter(ExecOutput::success)?;
+    let shown = exec
+        .run(
+            "loginctl",
+            &["show-user", uid.stdout.trim(), "-p", "Linger"],
+        )
+        .ok()
+        .filter(ExecOutput::success)?;
+    Some(shown.stdout.contains("Linger=yes"))
+}
+
+/// Whether launchd still has the job in its domain, running or on its way out.
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn launchd_job_loaded(exec: &impl Exec, target: &str) -> io::Result<bool> {
+    Ok(exec.run("launchctl", &["print", target])?.success())
+}
+
+/// Takes the job out of its domain. A failed `bootout` only counts while the job is still there,
+/// and a job that is already on its way out is waited for, a bounded number of times.
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 fn stop_launchd(exec: &impl Exec, target: &str) -> io::Result<()> {
-    if !exec.run("launchctl", &["bootout", target])? && exec.run("launchctl", &["print", target])? {
-        return Err(io::Error::other(format!(
-            "launchctl bootout failed for {target}; expected the job to leave its domain"
-        )));
+    let args = ["bootout", target];
+    let result = exec.run_within(STOP_COMMAND_TIMEOUT, "launchctl", &args)?;
+    if result.success() || !launchd_job_loaded(exec, target)? {
+        return Ok(());
     }
-    Ok(())
+    if result
+        .code
+        .is_some_and(|code| LAUNCHD_TRANSIENT_EXIT_CODES.contains(&code))
+    {
+        for delay in LAUNCHD_RETRY_DELAYS {
+            exec.sleep(delay);
+            if !launchd_job_loaded(exec, target)? {
+                return Ok(());
+            }
+        }
+    }
+    Err(command_failure("launchctl", &args, &result))
+}
+
+/// Loads the plist into the domain. Right after a `bootout`, `bootstrap` can answer 5 or 37 while
+/// the old job is still exiting, so those are retried with a growing, bounded wait, and only while
+/// `launchctl print` still lists the job: the same codes answer a bootstrap that failed for
+/// another reason, which waiting does not help.
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn bootstrap_launchd(exec: &impl Exec, domain: &str, target: &str, plist: &str) -> io::Result<()> {
+    let args = ["bootstrap", domain, plist];
+    let mut delays = LAUNCHD_RETRY_DELAYS.into_iter();
+    loop {
+        let result = exec.run("launchctl", &args)?;
+        if result.success() {
+            return Ok(());
+        }
+        let delay = delays.next().filter(|_| {
+            result
+                .code
+                .is_some_and(|code| LAUNCHD_TRANSIENT_EXIT_CODES.contains(&code))
+        });
+        match delay {
+            Some(delay) if launchd_job_loaded(exec, target)? => exec.sleep(delay),
+            _ => return Err(command_failure("launchctl", &args, &result)),
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -395,18 +529,37 @@ fn operate(
 ) -> io::Result<Value> {
     let path = unit_path(account_home);
     let installed = path.is_file();
+    // Exists while a running service may still be on the unit this one replaced. systemd ignores
+    // the suffix.
+    let restart_due = path.with_extension("service.restart-due");
     match action {
         ServiceAction::Install => {
             let mode = configured_mode(mode, home)?;
             let binary = check_install(mode, home)?;
             require(exec, "systemctl", &["--user", "show-environment"])?;
-            write_unit(&path, &render_systemd(&binary, mode))?;
+            let body = render_systemd(&binary, home, mode);
+            if installed && fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
+                // Written before the unit, so an install that stops anywhere after it is
+                // finished by the next one, which finds the unit's text already in place.
+                write_unit(&restart_due, "")?;
+            }
+            write_unit(&path, &body)?;
             require(exec, "systemctl", &["--user", "daemon-reload"])?;
-            require(exec, "systemctl", &["--user", "enable", "--now", UNIT])?;
-            if !exec.run("loginctl", &["enable-linger"]).unwrap_or(false) {
-                eprintln!(
-                    "mangostudio-runtime: could not enable user lingering; the service may stop at logout"
-                );
+            if restart_due.is_file() {
+                // `enable --now` leaves a running service on the unit it was started from.
+                // `restart` also starts a stopped one.
+                require(exec, "systemctl", &["--user", "enable", UNIT])?;
+                require(
+                    exec,
+                    "systemctl",
+                    &["--user", "--no-block", "restart", UNIT],
+                )?;
+                fs::remove_file(&restart_due)?;
+            } else {
+                require(exec, "systemctl", &["--user", "enable", "--now", UNIT])?;
+            }
+            if let Some(warning) = linger_warning(&exec.run("loginctl", &["enable-linger"])) {
+                eprintln!("mangostudio-runtime: {warning}");
             }
         }
         ServiceAction::Uninstall => {
@@ -414,6 +567,7 @@ fn operate(
                 require(exec, "systemctl", &["--user", "disable", UNIT])?;
                 require(exec, "systemctl", &["--user", "--no-block", "stop", UNIT])?;
                 fs::remove_file(&path)?;
+                let _ = fs::remove_file(&restart_due);
                 require(exec, "systemctl", &["--user", "daemon-reload"])?;
             }
         }
@@ -421,7 +575,7 @@ fn operate(
             let body = fs::read_to_string(&path).unwrap_or_default();
             let unit_mode = mode_from_unit_body(&body);
             let bus = exec.run("systemctl", &["--user", "show-environment"]);
-            match bus {
+            match bus.map(|output| output.success()) {
                 Err(_) => {
                     return Ok(with_mode(
                         json!({"schemaVersion":1,"platform":"unsupported","unitName":UNIT,"installed":false,"enabled":false,"running":false,"error":"systemd is not available","errorCode":"no-systemd"}),
@@ -441,27 +595,41 @@ fn operate(
             let enabled = installed
                 && exec
                     .run("systemctl", &["--user", "is-enabled", UNIT])
-                    .unwrap_or(false);
+                    .is_ok_and(|output| output.success());
             let running = installed
                 && exec
                     .run("systemctl", &["--user", "is-active", UNIT])
-                    .unwrap_or(false);
+                    .is_ok_and(|output| output.success());
             let current = slot_current_binary_path(RuntimeSlot::Remote, home);
-            return Ok(with_mode(
-                json!({"schemaVersion":1,"platform":"linux","unitName":UNIT,"installed":installed,"enabled":enabled,"running":running,"execUsesCurrent":body.contains(&quote_systemd_arg(&current.to_string_lossy())),"currentBinaryPresent":current.is_file(),"manager":{"unitPath":path}}),
-                unit_mode,
-                home,
-            ));
+            let mut status = json!({"schemaVersion":1,"platform":"linux","unitName":UNIT,"installed":installed,"enabled":enabled,"running":running,"execUsesCurrent":body.contains(&quote_systemd_word(&current.to_string_lossy())),"currentBinaryPresent":current.is_file(),"manager":{"unitPath":path}});
+            if let Some(linger) = linger_enabled(exec) {
+                status["linger"] = json!(linger);
+            }
+            return Ok(with_mode(status, unit_mode, home));
         }
         ServiceAction::Start => require(exec, "systemctl", &["--user", "start", UNIT])?,
         ServiceAction::Stop if force => {
-            require(
-                exec,
-                "systemctl",
-                &["--user", "kill", "--signal=SIGKILL", UNIT],
-            )?;
+            // The stop job comes first: a runtime killed with none pending counts as a failure,
+            // and `Restart=on-failure` starts it again.
+            require(exec, "systemctl", &["--user", "--no-block", "stop", UNIT])?;
+            let killed = exec.run("systemctl", &["--user", "kill", "--signal=SIGKILL", UNIT])?;
+            if !killed.success() {
+                // Nothing was left to signal, or the signal was refused. A blocking stop returns
+                // only once the unit is down, which covers both.
+                require_within(
+                    exec,
+                    STOP_COMMAND_TIMEOUT,
+                    "systemctl",
+                    &["--user", "stop", UNIT],
+                )?;
+            }
         }
-        ServiceAction::Stop => require(exec, "systemctl", &["--user", "stop", UNIT])?,
+        ServiceAction::Stop => require_within(
+            exec,
+            STOP_COMMAND_TIMEOUT,
+            "systemctl",
+            &["--user", "stop", UNIT],
+        )?,
         ServiceAction::Restart => require(
             exec,
             "systemctl",
@@ -480,10 +648,23 @@ fn operate(
     account_home: &Path,
     exec: &impl Exec,
 ) -> io::Result<Value> {
-    let path = unit_path(account_home);
-    let (uid_ok, uid) = exec.capture("id", &["-u"])?;
-    let uid = uid.trim();
-    if !uid_ok || uid.parse::<u32>().is_err() {
+    operate_launchd(action, mode, force, home, account_home, exec)
+}
+
+/// The launchd verbs. Also built for Linux tests, so they run without a Mac.
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn operate_launchd(
+    action: ServiceAction,
+    mode: Option<ServiceMode>,
+    force: bool,
+    home: &Path,
+    account_home: &Path,
+    exec: &impl Exec,
+) -> io::Result<Value> {
+    let path = launchd_plist_path(account_home);
+    let id = exec.run("id", &["-u"])?;
+    let uid = id.stdout.trim();
+    if !id.success() || uid.parse::<u32>().is_err() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("id -u returned {uid:?}; expected a numeric user ID"),
@@ -496,9 +677,9 @@ fn operate(
         ServiceAction::Install => {
             let mode = configured_mode(mode, home)?;
             let binary = check_install(mode, home)?;
-            write_unit(&path, &render_launchd(&binary, mode))?;
-            let _ = exec.run("launchctl", &["bootout", &target]);
-            require(exec, "launchctl", &["bootstrap", &domain, &path_text])?;
+            write_unit(&path, &render_launchd(&binary, home, mode))?;
+            stop_launchd(exec, &target)?;
+            bootstrap_launchd(exec, &domain, &target, &path_text)?;
             require(exec, "launchctl", &["kickstart", "-k", &target])?;
         }
         ServiceAction::Uninstall => {
@@ -511,8 +692,10 @@ fn operate(
             let installed = path.is_file();
             let running = installed
                 && exec
-                    .capture("launchctl", &["print", &target])
-                    .is_ok_and(|(success, output)| success && output.contains("state = running"));
+                    .run("launchctl", &["print", &target])
+                    .is_ok_and(|output| {
+                        output.success() && output.stdout.contains("state = running")
+                    });
             let current = slot_current_binary_path(RuntimeSlot::Remote, home);
             let body = fs::read_to_string(&path).unwrap_or_default();
             let current_xml = xml_escape(&current.to_string_lossy());
@@ -523,12 +706,9 @@ fn operate(
             ));
         }
         ServiceAction::Start | ServiceAction::Restart => {
-            if !exec.run("launchctl", &["bootstrap", &domain, &path_text])?
-                && !exec.run("launchctl", &["print", &target])?
-            {
-                return Err(io::Error::other(format!(
-                    "launchctl bootstrap failed for {target}; expected the job to be loaded"
-                )));
+            // A loaded job is not bootstrapped again, which only fails.
+            if !launchd_job_loaded(exec, &target)? {
+                bootstrap_launchd(exec, &domain, &target, &path_text)?;
             }
             if action == ServiceAction::Restart {
                 require(exec, "launchctl", &["kickstart", "-k", &target])?;
@@ -536,10 +716,13 @@ fn operate(
                 require(exec, "launchctl", &["kickstart", &target])?;
             }
         }
-        ServiceAction::Stop if force => {
-            require(exec, "launchctl", &["kill", "SIGKILL", &target])?;
-        }
         ServiceAction::Stop => {
+            if force {
+                // The exit code is not checked: a job that is not running or not loaded has
+                // nothing to kill. The bootout below is what keeps it stopped, since `KeepAlive`
+                // revives a killed job that is still in the domain.
+                exec.run("launchctl", &["kill", "SIGKILL", &target])?;
+            }
             stop_launchd(exec, &target)?;
         }
     }
@@ -649,35 +832,24 @@ mod windows {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()?;
-            let deadline = Instant::now() + timeout;
-            loop {
-                if child.try_wait()?.is_some() {
-                    let output = child.wait_with_output()?;
-                    let stdout = String::from_utf8_lossy(&output.stdout);
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    return Ok((
-                        output.status.success(),
-                        if output.status.success() {
-                            stdout.trim().to_owned()
-                        } else {
-                            // Operators read this in `service` errors: a leftover CLIXML
-                            // envelope becomes the message it carries.
-                            super::powershell_output::decode_clixml(&stderr)
-                                .trim()
-                                .to_owned()
-                        },
-                    ));
-                }
-                if Instant::now() >= deadline {
-                    child.kill()?;
-                    let _ = child.wait();
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("PowerShell Scheduled Task command exceeded {timeout:?}"),
-                    ));
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
+            wait_bounded(&mut child, timeout, || {
+                "PowerShell Scheduled Task command".to_owned()
+            })?;
+            let output = child.wait_with_output()?;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            Ok((
+                output.status.success(),
+                if output.status.success() {
+                    stdout.trim().to_owned()
+                } else {
+                    // Operators read this in `service` errors: a leftover CLIXML
+                    // envelope becomes the message it carries.
+                    super::powershell_output::decode_clixml(&stderr)
+                        .trim()
+                        .to_owned()
+                },
+            ))
         }
     }
 
@@ -689,23 +861,16 @@ mod windows {
         STANDARD.encode(utf16)
     }
 
-    fn mode_arg(mode: ServiceMode) -> &'static str {
-        match mode {
-            ServiceMode::Connect => "connect",
-            ServiceMode::Serve => "serve",
-        }
-    }
-
     pub(super) fn task_runner(shim: &Path, home: &Path, mode: ServiceMode) -> String {
         format!(
             "$ErrorActionPreference = 'Stop'\n$env:MANGO_HOME = {}\nwhile ($true) {{\n  $global:LASTEXITCODE = $null\n  & {} {}\n  if ($null -eq $LASTEXITCODE) {{ exit 1 }}\n  if ($LASTEXITCODE -ne 75) {{ exit $LASTEXITCODE }}\n  Start-Sleep -Milliseconds 250\n}}",
             ps_quote(&home.to_string_lossy()),
             ps_quote(&shim.to_string_lossy()),
-            ps_quote(mode_arg(mode))
+            ps_quote(mode.as_str())
         )
     }
 
-    fn task_arguments(shim: &Path, home: &Path, mode: ServiceMode) -> String {
+    pub(super) fn task_arguments(shim: &Path, home: &Path, mode: ServiceMode) -> String {
         format!(
             "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand {}",
             encode_script(&task_runner(shim, home, mode))
@@ -774,7 +939,6 @@ mod windows {
                     std::process::id(),
                     std::thread::current().id()
                 ),
-                MANAGER_TIMEOUT,
             ) {
                 Ok(claim) => return Ok(claim),
                 Err(error) if settle_retries(&error) && Instant::now() < deadline => {
@@ -797,7 +961,8 @@ mod windows {
         error.kind() == io::ErrorKind::WouldBlock || is_windows_access_denied(error)
     }
 
-    fn inspect_task_owner(home: &Path, exec: &impl Exec) -> io::Result<()> {
+    /// The task's status, once it is known to be absent or the current user's.
+    fn inspect_task_owner(home: &Path, exec: &impl Exec) -> io::Result<Value> {
         let status = operate(ServiceAction::Status, None, false, home, exec)?;
         if status["error"]
             .as_str()
@@ -816,7 +981,7 @@ mod windows {
                 ),
             ));
         }
-        Ok(())
+        Ok(status)
     }
 
     /// Operates the current user's root Scheduled Task. Usage: `operate(ServiceAction::Status, None, false, home, &ProcessExec)`.
@@ -833,7 +998,16 @@ mod windows {
             ServiceAction::Install => {
                 let mode = configured_mode(mode, home)?;
                 let shim = check_install(mode, home)?;
-                inspect_task_owner(home, exec)?;
+                let status = inspect_task_owner(home, exec)?;
+                let runs_this_action = status["running"] == true
+                    && status["execUsesCurrent"] == true
+                    && status["mode"] == mode.as_str();
+                if status["installed"] == true && !runs_this_action {
+                    // Registering leaves the running instance on its old action, and
+                    // `Start-ScheduledTask` ignores a task that is already running. A task that
+                    // is not running can still have a runtime left by a stop that failed halfway.
+                    operate(ServiceAction::Stop, None, false, home, exec)?;
+                }
                 require(
                     exec,
                     &install_script(&shim, home, mode)?,
@@ -1159,6 +1333,85 @@ mod windows_tests {
         assert!(!home.join("runtime/remote/runtime-update.lock").exists());
     }
 
+    /// `Start-ScheduledTask` ignores a running task, so a reinstall that changes the action has
+    /// to stop the old one first, and one that changes nothing must leave it running.
+    #[test]
+    fn reinstalling_stops_everything_but_a_task_running_the_same_action() {
+        use crate::runtime_home::{write_runtime_slot_config, write_runtime_slot_credentials};
+
+        let home = scratch_dir("win-service-reinstall");
+        std::fs::create_dir_all(&*home).unwrap();
+        write_runtime_slot_config(
+            RuntimeSlot::Remote,
+            &home,
+            &[
+                ("setup", Some(json!({"state":"configured","by":"cli"}))),
+                ("hubUrl", Some(json!("wss://hub.example"))),
+                ("serveListen", Some(json!("0.0.0.0:8787"))),
+            ],
+        )
+        .unwrap();
+        write_runtime_slot_credentials(
+            RuntimeSlot::Remote,
+            &home,
+            &[
+                ("pairingToken", Some(json!("pairing"))),
+                ("serveToken", Some(json!("serving"))),
+            ],
+        )
+        .unwrap();
+        let source = home.join("downloaded-runtime.exe");
+        std::fs::write(&source, b"runtime bytes").unwrap();
+        super::super::install_source(&source, RuntimeSlot::Remote, "1.2.3", &home).unwrap();
+        let shim = slot_current_binary_path(RuntimeSlot::Remote, &home);
+        let connect_task = |state: &str| {
+            json!({
+                "installed": true,
+                "state": state,
+                "enabled": true,
+                "execute": "powershell.exe",
+                "arguments": super::windows::task_arguments(&shim, &home, ServiceMode::Connect),
+                "principal": "julio",
+                "principalSid": "S-1-5-21-1",
+                "currentSid": "S-1-5-21-1",
+            })
+        };
+        for (state, mode, expected) in [
+            ("Running", ServiceMode::Connect, vec!["register"]),
+            ("Running", ServiceMode::Serve, vec!["stop", "register"]),
+            // What a stop that could not end the old runtime leaves behind.
+            ("Ready", ServiceMode::Connect, vec!["stop", "register"]),
+            ("Ready", ServiceMode::Serve, vec!["stop", "register"]),
+        ] {
+            let exec = FakeTaskExec {
+                calls: Mutex::new(Vec::new()),
+                timeouts: Mutex::new(Vec::new()),
+                output: connect_task(state).to_string(),
+            };
+            operate(ServiceAction::Install, Some(mode), false, &home, &exec).unwrap();
+            let calls = exec.calls.lock().unwrap();
+            let received: Vec<_> = calls
+                .iter()
+                .filter_map(|script| {
+                    if script.contains("Register-ScheduledTask") {
+                        Some("register")
+                    } else if script.contains("Stop-ScheduledTask") {
+                        Some("stop")
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert_eq!(
+                received,
+                expected,
+                "expected {expected:?} installing {} over a {state} connect task | \
+                 received: {received:?}",
+                mode.as_str()
+            );
+        }
+    }
+
     /// A settle waits out a busy slot and an access denial (a lock or
     /// reclaim marker still delete-pending) alike; any other failure, such
     /// as a denial reported without its OS code, ends it at once.
@@ -1191,7 +1444,6 @@ mod windows_tests {
         let claim = SlotUpdateLock::acquire(
             &crate::runtime_home::slot_dir(RuntimeSlot::Remote, &home),
             "slow-installer".into(),
-            Duration::from_secs(30),
         )
         .unwrap();
         let installer = std::thread::spawn(move || {
@@ -1560,8 +1812,9 @@ mod windows_tests {
 
     /// The regression for #2776's second gap: with the shared `$deadline` already spent,
     /// the survivor check ran once right after an asynchronous `Stop-Process`. The seam
-    /// makes each kill land `KILL_GRACE / 2` after its request, so only a check that
-    /// waits out the grace sees the tree gone and the verb does not throw.
+    /// lands the kill on the second check after the request, halfway through a grace that
+    /// it counts in checks, so only a check that repeats within the grace sees the tree
+    /// gone and the verb does not throw, however slow one poll is.
     #[test]
     fn a_tree_is_terminated_when_the_deadline_is_spent_before_the_kill_lands() {
         use super::scheduled_task::{KILL_GRACE, terminate_runner_tree};
@@ -1574,10 +1827,14 @@ mod windows_tests {
             dot_sourced_report_fixtures("win-service-expired-deadline");
         script_lines.extend(record_runner_tree_lines(pid));
         script_lines.extend([
-            format!("Use-ServiceTestDelayedKill {}", KILL_GRACE.as_millis() / 2),
+            format!(
+                "Use-ServiceTestDelayedKill 2 {}",
+                KILL_GRACE.as_millis() / 4
+            ),
             // The stop wait and the snapshot have used the whole budget by now.
             "$deadline = (Get-Date).AddSeconds(-5)".to_owned(),
             terminate_runner_tree(),
+            "Restore-ServiceTestClock".to_owned(),
             "Get-ServiceTestReceipt $serviceTestCaptured | ConvertTo-Json -Compress -Depth 5"
                 .to_owned(),
         ]);
@@ -1611,7 +1868,7 @@ mod windows_tests {
         let (_fixture, mut script_lines) = dot_sourced_report_fixtures("win-service-late-survivor");
         script_lines.extend(record_runner_tree_lines(pid));
         script_lines.extend([
-            "Use-ServiceTestDelayedKill -1".to_owned(),
+            "Use-ServiceTestDelayedKill 0".to_owned(),
             "$deadline = (Get-Date).AddSeconds(-5)".to_owned(),
             "$failure = $null; $clock = [Diagnostics.Stopwatch]::StartNew()".to_owned(),
             "try {".to_owned(),
@@ -2102,78 +2359,128 @@ mod windows_tests {
     }
 }
 
-#[cfg(not(any(unix, windows)))]
-pub(super) fn run(
-    _action: ServiceAction,
-    _mode: Option<ServiceMode>,
-    _force: bool,
-    _home: &Path,
-) -> io::Result<Value> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "per-user service management requires Linux systemd or macOS launchd",
-    ))
-}
-
-#[cfg(all(test, not(any(unix, windows))))]
-mod unsupported_tests {
-    use super::*;
-
-    #[test]
-    fn service_operation_reports_unsupported_until_a_native_backend_exists() {
-        let error = run(ServiceAction::Status, None, false, Path::new(".")).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-        assert!(error.to_string().contains("Linux systemd or macOS launchd"));
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manager_command_past_its_timeout_is_killed_and_named() {
+        let mut child = Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn sleep");
+        let error = wait_bounded(&mut child, Duration::from_millis(100), || {
+            "sleep 60".to_owned()
+        })
+        .expect_err("sleep 60 outlives the timeout");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            error.to_string() == "sleep 60 exceeded 100ms",
+            "expected the command and its timeout named | received: {error}"
+        );
+        let status = child.try_wait().expect("the child was reaped");
+        assert!(
+            status.is_some_and(|status| !status.success()),
+            "expected the child killed and reaped | received: {status:?}"
+        );
+    }
+
+    #[test]
+    fn a_manager_command_that_ends_in_time_reports_its_own_status() {
+        let mut child = Command::new("false").spawn().expect("spawn false");
+        let status =
+            wait_bounded(&mut child, COMMAND_TIMEOUT, String::new).expect("false ends in time");
+        assert_eq!(status.code(), Some(1));
+    }
+
     #[cfg(target_os = "linux")]
     use crate::runtime_home::{write_runtime_slot_config, write_runtime_slot_credentials};
     #[cfg(target_os = "linux")]
     use crate::test_support::scratch_dir;
+    #[cfg(target_os = "linux")]
     use std::sync::Mutex;
 
+    #[cfg(target_os = "linux")]
+    fn answered(code: i32, stdout: &str, stderr: &str) -> io::Result<ExecOutput> {
+        Ok(ExecOutput {
+            code: Some(code),
+            stdout: stdout.to_owned(),
+            stderr: stderr.to_owned(),
+        })
+    }
+
+    /// Records every call and succeeds, as a manager with a running job would.
     #[cfg(target_os = "linux")]
     struct FakeExec(Mutex<Vec<String>>);
     #[cfg(target_os = "linux")]
     impl Exec for FakeExec {
-        fn run(&self, program: &str, args: &[&str]) -> io::Result<bool> {
+        fn run_within(
+            &self,
+            _timeout: Duration,
+            program: &str,
+            args: &[&str],
+        ) -> io::Result<ExecOutput> {
             self.0
                 .lock()
                 .unwrap()
                 .push(format!("{program} {}", args.join(" ")));
-            Ok(true)
-        }
-
-        #[cfg(target_os = "macos")]
-        fn capture(&self, program: &str, args: &[&str]) -> io::Result<(bool, String)> {
-            self.0
-                .lock()
-                .unwrap()
-                .push(format!("{program} {}", args.join(" ")));
-            Ok((
-                true,
-                if program == "id" {
-                    "501"
-                } else {
-                    "state = running"
-                }
-                .into(),
-            ))
+            let stdout = match (program, args.first()) {
+                ("id", _) => "501\n",
+                ("launchctl", Some(&"print")) => "state = running",
+                ("loginctl", Some(&"show-user")) => "Linger=yes\n",
+                _ => "",
+            };
+            answered(0, stdout, "")
         }
     }
 
-    struct SequenceExec(Mutex<std::collections::VecDeque<bool>>);
-    impl Exec for SequenceExec {
-        fn run(&self, _program: &str, _args: &[&str]) -> io::Result<bool> {
-            Ok(self.0.lock().unwrap().pop_front().unwrap())
+    /// A [`FakeExec`] with scripted failures: each `(word, code, stderr)` answers the next call
+    /// whose arguments include `word`, once, in order. It records timeouts and waits, and never
+    /// sleeps.
+    #[cfg(target_os = "linux")]
+    struct ScriptedExec {
+        answers: Mutex<Vec<(&'static str, i32, &'static str)>>,
+        inner: FakeExec,
+        timeouts: Mutex<Vec<Duration>>,
+        sleeps: Mutex<Vec<u128>>,
+    }
+    #[cfg(target_os = "linux")]
+    impl ScriptedExec {
+        fn new(answers: &[(&'static str, i32, &'static str)]) -> Self {
+            Self {
+                answers: Mutex::new(answers.to_vec()),
+                inner: FakeExec(Mutex::new(Vec::new())),
+                timeouts: Mutex::new(Vec::new()),
+                sleeps: Mutex::new(Vec::new()),
+            }
         }
-        #[cfg(target_os = "macos")]
-        fn capture(&self, _program: &str, _args: &[&str]) -> io::Result<(bool, String)> {
-            Ok((false, String::new()))
+
+        fn calls(&self) -> Vec<String> {
+            self.inner.0.lock().unwrap().clone()
+        }
+    }
+    #[cfg(target_os = "linux")]
+    impl Exec for ScriptedExec {
+        fn run_within(
+            &self,
+            timeout: Duration,
+            program: &str,
+            args: &[&str],
+        ) -> io::Result<ExecOutput> {
+            let usual = self.inner.run_within(timeout, program, args)?;
+            self.timeouts.lock().unwrap().push(timeout);
+            let mut answers = self.answers.lock().unwrap();
+            match answers.iter().position(|(word, ..)| args.contains(word)) {
+                Some(index) => {
+                    let (_, code, stderr) = answers.remove(index);
+                    answered(code, "", stderr)
+                }
+                None => Ok(usual),
+            }
+        }
+
+        fn sleep(&self, delay: Duration) {
+            self.sleeps.lock().unwrap().push(delay.as_millis());
         }
     }
 
@@ -2181,15 +2488,32 @@ mod tests {
     struct NoBusExec;
     #[cfg(target_os = "linux")]
     impl Exec for NoBusExec {
-        fn run(&self, _program: &str, _args: &[&str]) -> io::Result<bool> {
-            Ok(false)
+        fn run_within(
+            &self,
+            _timeout: Duration,
+            _program: &str,
+            _args: &[&str],
+        ) -> io::Result<ExecOutput> {
+            answered(1, "", "Failed to connect to bus")
         }
+    }
+
+    #[test]
+    fn a_manager_command_reports_its_exit_code_and_both_streams() {
+        let output = ProcessExec
+            .run("sh", &["-c", "echo said; echo refused >&2; exit 5"])
+            .expect("run sh");
+        assert_eq!(
+            (output.code, output.stdout.as_str(), output.stderr.as_str()),
+            (Some(5), "said\n", "refused\n")
+        );
     }
 
     #[test]
     fn systemd_unit_names_current_and_thirty_second_stop_cap() {
         let text = render_systemd(
             Path::new("/tmp/remote/current/mangostudio-runtime"),
+            Path::new("/tmp"),
             ServiceMode::Connect,
         );
         assert!(text.contains("ExecStart=/tmp/remote/current/mangostudio-runtime connect"));
@@ -2198,14 +2522,15 @@ mod tests {
     }
 
     #[test]
-    fn systemd_unit_escapes_a_dollar_as_exactly_two_dollars() {
+    fn systemd_unit_keeps_a_dollar_in_the_program_path() {
         let text = render_systemd(
             Path::new("/tmp/a$b/remote/current/mangostudio-runtime"),
+            Path::new("/tmp/a$b"),
             ServiceMode::Connect,
         );
         assert!(
-            text.contains("ExecStart=/tmp/a$$b/remote/current/mangostudio-runtime connect"),
-            "expected ExecStart with `$` escaped as `$$`; received unit:\n{text}"
+            text.contains("ExecStart=/tmp/a$b/remote/current/mangostudio-runtime connect"),
+            "expected ExecStart with the path's `$` as written; received unit:\n{text}"
         );
     }
 
@@ -2213,6 +2538,7 @@ mod tests {
     fn launchd_plist_names_current_and_thirty_second_stop_cap() {
         let text = render_launchd(
             Path::new("/tmp/mango & co/remote/current/mangostudio-runtime"),
+            Path::new("/tmp/mango & co"),
             ServiceMode::Serve,
         );
         assert!(text.contains("/current/mangostudio-runtime"));
@@ -2220,12 +2546,210 @@ mod tests {
         assert!(text.contains("<key>ExitTimeOut</key><integer>30</integer>"));
     }
 
+    /// The service manager starts the runtime without the shell's environment, so a runtime
+    /// installed under a custom `MANGO_HOME` would otherwise read `~/.mango`.
+    #[test]
+    fn units_carry_the_mango_home_they_were_installed_under() {
+        let home = Path::new(r#"/data/50% o'mango $home "x""#);
+        let binary = home.join("runtime/remote/current/mangostudio-runtime");
+        let systemd = render_systemd(&binary, home, ServiceMode::Connect);
+        let expected = r#"Environment="MANGO_HOME=/data/50%% o'mango $home \"x\"""#;
+        assert!(
+            systemd.lines().any(|line| line == expected),
+            "expected the line {expected} | received unit:\n{systemd}"
+        );
+        let launchd = render_launchd(&binary, home, ServiceMode::Connect);
+        let expected = "<key>EnvironmentVariables</key><dict><key>MANGO_HOME</key>\
+                        <string>/data/50% o'mango $home &quot;x&quot;</string></dict>";
+        assert!(
+            launchd.contains(expected),
+            "expected {expected} | received plist:\n{launchd}"
+        );
+    }
+
+    /// Units written before `MANGO_HOME` was added stay on disk until the next install.
+    #[test]
+    fn the_mode_is_read_from_units_with_and_without_a_mango_home() {
+        let home = Path::new("/data/mango");
+        let binary = home.join("runtime/remote/current/mangostudio-runtime");
+        for mode in [ServiceMode::Connect, ServiceMode::Serve] {
+            let systemd = render_systemd(&binary, home, mode);
+            let launchd = render_launchd(&binary, home, mode);
+            let old_systemd = systemd.replace("Environment=MANGO_HOME=/data/mango\n", "");
+            let old_launchd = launchd.replace(
+                "<key>EnvironmentVariables</key><dict><key>MANGO_HOME</key>\
+                 <string>/data/mango</string></dict>",
+                "",
+            );
+            assert!(
+                !old_systemd.contains("MANGO_HOME") && !old_launchd.contains("MANGO_HOME"),
+                "expected old units without MANGO_HOME | received:\n{old_systemd}\n{old_launchd}"
+            );
+            for body in [&systemd, &launchd, &old_systemd, &old_launchd] {
+                let received = mode_from_unit_body(body);
+                assert!(
+                    received == Some(mode),
+                    "expected mode {} | received {:?} from:\n{body}",
+                    mode.as_str(),
+                    received.map(ServiceMode::as_str)
+                );
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    const TARGET: &str = "gui/501/com.mangostudio.runtime";
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn launchd_stop_reports_a_failed_bootout_when_job_is_still_loaded() {
-        let loaded = SequenceExec(Mutex::new([false, true].into()));
-        assert!(stop_launchd(&loaded, "gui/501/com.mangostudio.runtime").is_err());
-        let absent = SequenceExec(Mutex::new([false, false].into()));
-        assert!(stop_launchd(&absent, "gui/501/com.mangostudio.runtime").is_ok());
+        let loaded = ScriptedExec::new(&[("bootout", 1, "Boot-out failed: 1: not permitted")]);
+        let error = stop_launchd(&loaded, TARGET).expect_err("the job is still loaded");
+        assert!(
+            error
+                .to_string()
+                .contains("Boot-out failed: 1: not permitted"),
+            "expected the manager's text | received: {error}"
+        );
+        assert!(
+            loaded.sleeps.lock().unwrap().is_empty(),
+            "expected no wait for a refusal that is not transient"
+        );
+        let absent = ScriptedExec::new(&[("bootout", 3, ""), ("print", 113, "")]);
+        stop_launchd(&absent, TARGET).expect("a job that is not loaded is already stopped");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launchd_stop_waits_for_a_job_that_is_still_exiting() {
+        let exiting = ScriptedExec::new(&[
+            ("bootout", 37, ""),
+            ("print", 0, ""),
+            ("print", 0, ""),
+            ("print", 113, ""),
+        ]);
+        stop_launchd(&exiting, TARGET).expect("the job left its domain");
+        assert_eq!(*exiting.sleeps.lock().unwrap(), [250, 500]);
+        let timeout = exiting.timeouts.lock().unwrap()[0];
+        assert!(
+            timeout > STOP_GRACE,
+            "expected bootout to get more than {STOP_GRACE:?} | received: {timeout:?}"
+        );
+    }
+
+    /// A home whose launchd install passes every precondition.
+    #[cfg(target_os = "linux")]
+    fn launchd_home(name: &str) -> crate::test_support::ScratchDir {
+        configured_home(
+            name,
+            &[("hubUrl", Some(json!("wss://hub.example")))],
+            &[("pairingToken", Some(json!("pairing")))],
+            true,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn launchd(
+        action: ServiceAction,
+        force: bool,
+        home: &Path,
+        exec: &ScriptedExec,
+    ) -> io::Result<Value> {
+        operate_launchd(action, None, force, home, home, exec)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_launchd_reinstall_retries_bootstrap_while_the_old_job_exits() {
+        let home = launchd_home("service-launchd-retry");
+        let exec = ScriptedExec::new(&[("bootstrap", 5, ""), ("bootstrap", 37, "")]);
+        launchd(ServiceAction::Install, false, &home, &exec).expect("the third bootstrap lands");
+        let plist = launchd_plist_path(&home);
+        let bootstrap = format!("launchctl bootstrap gui/501 {}", plist.display());
+        let print = format!("launchctl print {TARGET}");
+        assert_eq!(
+            exec.calls(),
+            [
+                "id -u".to_owned(),
+                format!("launchctl bootout {TARGET}"),
+                bootstrap.clone(),
+                print.clone(),
+                bootstrap.clone(),
+                print,
+                bootstrap,
+                format!("launchctl kickstart -k {TARGET}"),
+            ]
+        );
+        assert_eq!(*exec.sleeps.lock().unwrap(), [250, 500]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_launchd_bootstrap_retry_gives_up_with_the_managers_text() {
+        const BUSY: &str = "Bootstrap failed: 37: Operation already in progress";
+        for (case, answers, waits) in [
+            (
+                "a job that never exits",
+                vec![("bootstrap", 37, BUSY); 5],
+                vec![250, 500, 1000, 2000],
+            ),
+            (
+                "a job that is not loaded",
+                vec![("bootstrap", 37, BUSY), ("print", 113, "")],
+                vec![],
+            ),
+            (
+                "a refusal that is not transient",
+                vec![("bootstrap", 78, BUSY)],
+                vec![],
+            ),
+        ] {
+            let home = launchd_home("service-launchd-give-up");
+            let exec = ScriptedExec::new(&answers);
+            let error = launchd(ServiceAction::Install, false, &home, &exec)
+                .expect_err("bootstrap never succeeds");
+            assert!(
+                error.to_string().contains(BUSY),
+                "expected the manager's text for {case} | received: {error}"
+            );
+            assert_eq!(*exec.sleeps.lock().unwrap(), waits, "{case}");
+            assert!(
+                !exec.calls().iter().any(|call| call.contains("kickstart")),
+                "expected no kickstart for {case} | received: {:?}",
+                exec.calls()
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_forced_launchd_stop_boots_the_job_out_and_start_loads_it_again() {
+        let home = scratch_dir("service-launchd-force");
+        let stop = ScriptedExec::new(&[]);
+        launchd(ServiceAction::Stop, true, &home, &stop).unwrap();
+        assert_eq!(
+            stop.calls(),
+            [
+                "id -u".to_owned(),
+                format!("launchctl kill SIGKILL {TARGET}"),
+                format!("launchctl bootout {TARGET}"),
+            ]
+        );
+
+        let start = ScriptedExec::new(&[("print", 113, "")]);
+        launchd(ServiceAction::Start, false, &home, &start).unwrap();
+        assert_eq!(
+            start.calls(),
+            [
+                "id -u".to_owned(),
+                format!("launchctl print {TARGET}"),
+                format!(
+                    "launchctl bootstrap gui/501 {}",
+                    launchd_plist_path(&home).display()
+                ),
+                format!("launchctl kickstart {TARGET}"),
+            ]
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -2233,18 +2757,77 @@ mod tests {
     fn restart_is_nonblocking_and_stop_asks_supervisor_once() {
         let home = scratch_dir("service-actions");
         fs::create_dir_all(&*home).unwrap();
-        let fake = FakeExec(Mutex::new(Vec::new()));
-        operate(ServiceAction::Restart, None, false, &home, &home, &fake).unwrap();
-        operate(ServiceAction::Stop, None, false, &home, &home, &fake).unwrap();
-        operate(ServiceAction::Stop, None, true, &home, &home, &fake).unwrap();
+        let exec = ScriptedExec::new(&[]);
+        for (action, force) in [
+            (ServiceAction::Restart, false),
+            (ServiceAction::Stop, false),
+            (ServiceAction::Stop, true),
+            (ServiceAction::Start, false),
+        ] {
+            operate(action, None, force, &home, &home, &exec).unwrap();
+        }
         assert_eq!(
-            *fake.0.lock().unwrap(),
-            vec![
+            exec.calls(),
+            [
                 "systemctl --user --no-block restart mangostudio-runtime.service",
                 "systemctl --user stop mangostudio-runtime.service",
-                "systemctl --user kill --signal=SIGKILL mangostudio-runtime.service"
+                "systemctl --user --no-block stop mangostudio-runtime.service",
+                "systemctl --user kill --signal=SIGKILL mangostudio-runtime.service",
+                "systemctl --user start mangostudio-runtime.service",
             ]
         );
+        let timeout = exec.timeouts.lock().unwrap()[1];
+        assert!(
+            timeout > STOP_GRACE,
+            "expected a blocking stop to get more than {STOP_GRACE:?} | received: {timeout:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_forced_stop_waits_for_the_unit_when_the_kill_signals_nothing() {
+        let home = scratch_dir("service-force-nothing");
+        let exec = ScriptedExec::new(&[("kill", 1, "Failed to kill unit")]);
+        operate(ServiceAction::Stop, None, true, &home, &home, &exec).unwrap();
+        assert_eq!(
+            exec.calls().last().map(String::as_str),
+            Some("systemctl --user stop mangostudio-runtime.service")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_stop_reports_the_managers_text() {
+        let home = scratch_dir("service-stop-text");
+        let exec = ScriptedExec::new(&[("stop", 5, "Unit is not loaded.")]);
+        let error = operate(ServiceAction::Stop, None, false, &home, &home, &exec)
+            .expect_err("the manager refused the stop");
+        assert!(
+            error.to_string().contains("(exit 5)")
+                && error.to_string().ends_with(": Unit is not loaded."),
+            "expected the exit code and the manager's text | received: {error}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_refused_linger_names_the_command_that_needs_root() {
+        for said in [
+            "Could not enable linger: Access denied",
+            "Interactive authentication required.",
+        ] {
+            let warning = linger_warning(&answered(1, "", said)).unwrap_or_default();
+            assert!(
+                warning.ends_with("sudo loginctl enable-linger $USER"),
+                "expected the root command for {said:?} | received: {warning:?}"
+            );
+        }
+        let other = linger_warning(&answered(1, "", "bus is gone")).unwrap_or_default();
+        assert!(
+            other.ends_with(": bus is gone"),
+            "expected the manager's text | received: {other:?}"
+        );
+        assert_eq!(linger_warning(&answered(0, "", "")), None);
     }
 
     #[cfg(target_os = "linux")]
@@ -2253,7 +2836,7 @@ mod tests {
         let home = scratch_dir("service-uninstall-failure");
         let path = unit_path(&home);
         write_unit(&path, "[Service]\n").unwrap();
-        let failing = SequenceExec(Mutex::new([false].into()));
+        let failing = ScriptedExec::new(&[("disable", 1, "")]);
         let error = operate(
             ServiceAction::Uninstall,
             None,
@@ -2350,6 +2933,7 @@ mod tests {
         ] {
             assert_eq!(status[field], true, "service status {field}");
         }
+        assert_eq!(status["linger"], true, "service status linger");
         for action in [
             ServiceAction::Start,
             ServiceAction::Restart,
@@ -2370,6 +2954,8 @@ mod tests {
                 "systemctl --user show-environment",
                 "systemctl --user is-enabled mangostudio-runtime.service",
                 "systemctl --user is-active mangostudio-runtime.service",
+                "id -u",
+                "loginctl show-user 501 -p Linger",
                 "systemctl --user start mangostudio-runtime.service",
                 "systemctl --user --no-block restart mangostudio-runtime.service",
                 "systemctl --user stop mangostudio-runtime.service",
@@ -2442,7 +3028,7 @@ mod tests {
         let binary = slot_current_binary_path(RuntimeSlot::Remote, &home);
         write_unit(
             &unit_path(&home),
-            &render_systemd(&binary, ServiceMode::Serve),
+            &render_systemd(&binary, &home, ServiceMode::Serve),
         )
         .unwrap();
         let installed = operate(ServiceAction::Status, None, false, &home, &home, &fake).unwrap();
@@ -2498,7 +3084,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn reinstalling_rewrites_the_unit_and_re_enables_it() {
+    fn reinstalling_restarts_the_service_only_when_its_unit_changed() {
         let home = configured_home(
             "service-reinstall",
             &[
@@ -2511,61 +3097,45 @@ mod tests {
             ],
             true,
         );
-        let fake = FakeExec(Mutex::new(Vec::new()));
-        operate(
-            ServiceAction::Install,
-            Some(ServiceMode::Connect),
-            false,
-            &home,
-            &home,
-            &fake,
-        )
-        .unwrap();
-        operate(
-            ServiceAction::Install,
-            Some(ServiceMode::Serve),
-            false,
-            &home,
-            &home,
-            &fake,
-        )
-        .unwrap();
+        let enable_now = "systemctl --user enable --now mangostudio-runtime.service";
+        let enable = "systemctl --user enable mangostudio-runtime.service";
+        let restart = "systemctl --user --no-block restart mangostudio-runtime.service";
+        for (step, mode, expected) in [
+            ("a first install", ServiceMode::Connect, vec![enable_now]),
+            (
+                "an unchanged reinstall",
+                ServiceMode::Connect,
+                vec![enable_now],
+            ),
+            ("a changed mode", ServiceMode::Serve, vec![enable, restart]),
+        ] {
+            let fake = FakeExec(Mutex::new(Vec::new()));
+            operate(
+                ServiceAction::Install,
+                Some(mode),
+                false,
+                &home,
+                &home,
+                &fake,
+            )
+            .unwrap();
+            let calls = fake.0.lock().unwrap();
+            let received: Vec<_> = calls
+                .iter()
+                .map(String::as_str)
+                .filter(|call| call.contains(" enable ") || call.contains(" restart "))
+                .collect();
+            assert_eq!(
+                received, expected,
+                "expected {step} to run {expected:?} | received: {received:?}"
+            );
+        }
 
         let body = fs::read_to_string(unit_path(&home)).unwrap();
         assert!(
             body.contains("/current/mangostudio-runtime serve\n"),
             "expected the rewritten unit to run serve | received:\n{body}"
         );
-        let enables = fake
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|call| {
-                call.as_str() == "systemctl --user enable --now mangostudio-runtime.service"
-            })
-            .count();
-        assert!(
-            enables == 2,
-            "expected enable calls: 2 | received: {enables}"
-        );
-    }
-
-    /// Fails exactly the calls whose arguments include `failing`.
-    #[cfg(target_os = "linux")]
-    struct FailingVerbExec {
-        failing: &'static str,
-        calls: Mutex<Vec<String>>,
-    }
-    #[cfg(target_os = "linux")]
-    impl Exec for FailingVerbExec {
-        fn run(&self, program: &str, args: &[&str]) -> io::Result<bool> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("{program} {}", args.join(" ")));
-            Ok(!args.contains(&self.failing))
-        }
     }
 
     #[cfg(target_os = "linux")]
@@ -2577,22 +3147,68 @@ mod tests {
             &[("pairingToken", Some(json!("pairing")))],
             true,
         );
-        let exec = FailingVerbExec {
-            failing: "enable",
-            calls: Mutex::new(Vec::new()),
-        };
+        let exec = ScriptedExec::new(&[("enable", 1, "")]);
         let error = operate(ServiceAction::Install, None, false, &home, &home, &exec)
             .expect_err("a failed enable must fail the install");
         assert!(
             error.to_string().contains("enable"),
             "expected an error naming enable | received: {error}"
         );
-        let calls = exec.calls.lock().unwrap();
+        let calls = exec.calls();
         assert!(
             calls.last().map(String::as_str)
                 == Some("systemctl --user enable --now mangostudio-runtime.service"),
             "expected the install to stop at enable | received: {calls:?}"
         );
+    }
+
+    /// The unit already has its new text after any of these failures, so the text alone cannot
+    /// tell the next install that the running service is still on the old one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn installing_again_finishes_a_change_that_failed_halfway() {
+        for failing in ["daemon-reload", "enable", "restart"] {
+            let home = configured_home(
+                &format!("service-half-{failing}"),
+                &[
+                    ("hubUrl", Some(json!("wss://hub.example"))),
+                    ("serveListen", Some(json!("0.0.0.0:8787"))),
+                ],
+                &[
+                    ("pairingToken", Some(json!("pairing"))),
+                    ("serveToken", Some(json!("serving"))),
+                ],
+                true,
+            );
+            let install = |mode, exec: &ScriptedExec| {
+                operate(
+                    ServiceAction::Install,
+                    Some(mode),
+                    false,
+                    &home,
+                    &home,
+                    exec,
+                )
+            };
+            install(ServiceMode::Connect, &ScriptedExec::new(&[])).unwrap();
+            install(ServiceMode::Serve, &ScriptedExec::new(&[(failing, 1, "")]))
+                .expect_err("the manager refused a step of the change");
+
+            for (attempt, restarts) in [("the next install", 1), ("the one after it", 0)] {
+                let exec = ScriptedExec::new(&[]);
+                install(ServiceMode::Serve, &exec).unwrap();
+                let calls = exec.calls();
+                let received = calls
+                    .iter()
+                    .filter(|call| call.contains(" restart "))
+                    .count();
+                assert_eq!(
+                    received, restarts,
+                    "expected {attempt} after a failed {failing} to restart the service \
+                     {restarts} time(s) | received: {calls:?}"
+                );
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -2694,6 +3310,38 @@ mod tests {
         );
     }
 
+    /// `serve --token -` does not store its token, so telling the operator to run serve "with its
+    /// token" leads back to the same refusal.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_token_names_the_run_that_stores_one() {
+        for (mode, expected) in [
+            (
+                ServiceMode::Connect,
+                "connect needs pairingToken; run connect once with its token",
+            ),
+            (
+                ServiceMode::Serve,
+                "serve needs serveToken; run serve once without --token",
+            ),
+        ] {
+            let home = configured_home(
+                "service-missing-token",
+                &[
+                    ("hubUrl", Some(json!("wss://hub.example"))),
+                    ("serveListen", Some(json!("0.0.0.0:8787"))),
+                ],
+                &[],
+                true,
+            );
+            let error = check_install(mode, &home).expect_err("no token is stored");
+            assert!(
+                error.to_string().starts_with(expected),
+                "expected a refusal starting with: {expected} | received: {error}"
+            );
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn exec_uses_current_is_false_for_a_unit_pointing_at_another_homes_current() {
@@ -2707,7 +3355,7 @@ mod tests {
         let foreign_binary = slot_current_binary_path(RuntimeSlot::Remote, &foreign);
         write_unit(
             &unit_path(&home),
-            &render_systemd(&foreign_binary, ServiceMode::Connect),
+            &render_systemd(&foreign_binary, &foreign, ServiceMode::Connect),
         )
         .unwrap();
         let fake = FakeExec(Mutex::new(Vec::new()));

@@ -1,6 +1,8 @@
-import type {
-  ToolParameterDescriptor,
-  ToolSettingsDescriptor,
+import {
+  isValidToolParameterText,
+  type ToolParameterDescriptor,
+  type ToolParameterFormat,
+  type ToolSettingsDescriptor,
 } from '@mangostudio/shared/tool-settings';
 
 import { migrateLegacyToolParameters } from './execution-timeout';
@@ -10,7 +12,7 @@ import {
   normalizeStringArray,
   normalizeStringList,
 } from './list-normalization';
-import type { EffectiveToolSettings, RegisteredTool, ToolDefinition } from './types';
+import type { EffectiveToolSettings, RegisteredTool } from './types';
 
 export class ToolParameterError extends Error {
   constructor(message: string) {
@@ -59,27 +61,6 @@ export function getToolDescriptorsForTools(
   );
 }
 
-function getToolDefinitionForSettings(
-  tool: RegisteredTool,
-  settings: EffectiveToolSettings
-): ToolDefinition | null {
-  return settings.enabled ? (tool.buildDefinition?.(settings) ?? tool.definition) : null;
-}
-
-export function getToolDefinitionsForTools(
-  tools: ReadonlyArray<RegisteredTool>,
-  settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
-): ToolDefinition[] {
-  return tools
-    .map((tool) =>
-      getToolDefinitionForSettings(
-        tool,
-        getSafeEffectiveToolSettings(tool, settingsByToolName.get(tool.definition.name))
-      )
-    )
-    .filter((definition): definition is ToolDefinition => definition !== null);
-}
-
 export function normalizeToolParameters(
   tool: RegisteredTool,
   parameters: Record<string, unknown>
@@ -111,6 +92,34 @@ export function normalizeToolParameters(
   }
 
   return normalized;
+}
+
+const EXPECTED_TEXT: Record<ToolParameterFormat, string> = {
+  timezone: 'an IANA timezone such as "America/Sao_Paulo"',
+  locale: 'a BCP 47 locale such as "en-US"',
+};
+
+/**
+ * Refuses a new text value that is not what its parameter names. Only for values being saved: a
+ * stored one that fails {@link normalizeToolParameters} resets the whole tool to its defaults,
+ * which would turn a tool the user disabled back on.
+ *
+ * @example assertToolParameterTexts(tool, { timezone: 'Sao Paulo' }); // throws ToolParameterError
+ */
+export function assertToolParameterTexts(
+  tool: RegisteredTool,
+  updates: Readonly<Record<string, unknown>>
+): void {
+  for (const { name, format } of tool.settings.parameterDescriptors) {
+    const value = updates[name];
+    if (!format || typeof value !== 'string') continue;
+    const text = value.trim();
+    // Blank clears the setting: the tool then uses its own default.
+    if (!text || isValidToolParameterText(format, text)) continue;
+    throw new ToolParameterError(
+      `Parameter "${name}" for tool "${tool.definition.name}" must be ${EXPECTED_TEXT[format]}, not "${text}".`
+    );
+  }
 }
 
 export function getSafeEffectiveToolSettings(

@@ -30,6 +30,16 @@ version manager is. Each row is a finding with the remedy that clears it:
 Nothing here adds an endpoint. The section reads the same queries the Toolchains, Agents and
 This machine tabs already own, so the checklist cannot disagree with `mangostudio doctor`.
 
+## Removing an environment
+
+An environment that a chat or an MCP server uses cannot be removed: `DELETE /api/environments/:id`
+answers 409 with `reason: "still-used"`, and `GET /api/environments/:id/usage` names the first five of
+each with the totals. The removal dialog lists them and opens a chat from its name.
+
+A chat with messages keeps its environment. Its folder, the file checkpoints behind undo and its
+vendor session belong to that machine, so the way to free the environment is to delete the chat. A chat
+without messages can be given another environment in its header, and an MCP server in its form.
+
 ## Toolchain selection
 
 Every environment carries a selection, `{ node: 'auto' | <path>, bun: 'auto' | <path> }`,
@@ -48,8 +58,9 @@ foreign key to `environments`. Deleting an environment removes its row in the sa
 The hub resolves the selection and sends it on every spawn method — `shell.run`,
 `install.run`, `terminal.open` and `external-agent.open`. The runtime's `commands/toolchain.rs` builds
 the base environment once per spawn: at most one directory per runtime is put first on `PATH`,
-plus `NVM_DIR`, `FNM_DIR` or `BUN_INSTALL` when the directory came from that manager and the
-variable was not already set. Each consumer then applies its own secret policy on top.
+and when it came from nvm, fnm or Bun's own folder, `NVM_DIR`, `FNM_DIR` or `BUN_INSTALL` names
+that folder. A variable of the hub that names a missing nvm or fnm folder is replaced. A Windows pin is stored as the probe's canonical `\\?\C:\...` path
+and goes on `PATH` as `C:\...`, because `npm` and `npx` do not run from the first form. Each consumer then applies its own secret policy on top.
 
 `auto` means "what a login shell would see", computed without executing any profile: nvm's
 `default` alias (including `lts/*` chains and the listing-based aliases `node`, `stable` and a
@@ -63,7 +74,9 @@ The Node and Bun runtime statuses carry that answer as `autoSelection`: `reason`
 (`manager-default`, `well-known-directory` or `inherited-path`), the prepended `dir`, and the
 `installationPath` of the probed installation it lands on. It comes from the same resolution
 that builds a spawn's `PATH`, so the card's "Processes run …" line names the installation
-processes get rather than the one the inherited `PATH` happens to put first.
+processes get rather than the one the inherited `PATH` happens to put first. The probe searches
+`dir` as well, so a Node that nvm installed is listed even when the hub's own `PATH` lacks it (a hub
+that runs as a service, or was already up). The pages then count it as installed and show its version.
 
 A terminal shell runs the user's startup files after that environment is in place, and an `nvm
 use`, `fnm env` or `volta` line in them rewrites `PATH`. When a selection resolves to directories,
@@ -146,10 +159,11 @@ What matters for this page:
   because it is a prefix rather than the Bun directory and a machine pointing it at a shared
   location would turn the step into a delete of that whole tree. Tracked in #1011.
 - **First install**: "Install Node" on POSIX without nvm runs `nvm.install`, then
-  `nvm.node.install`; with nvm present it runs only the Node step. First install has no
-  `set-default` follow-up. On Windows the winget default is one step; the fnm alternative
-  is two when fnm is absent (`fnm.install`, then `fnm.node.install`), or only the Node step
-  when fnm is already installed. On POSIX, fnm is installed by `fnm.install.official` and shows
+  `nvm.node.install` and `nvm.node.set-default`; with nvm present it runs only the last two.
+  The `set-default` step is there because `nvm install` and `fnm install` keep a `default` alias
+  that already exists, even one pointing at a removed version. On Windows the winget default is
+  one step; the fnm alternative is three when fnm is absent (`fnm.install`, `fnm.node.install`,
+  `fnm.node.set-default`), or the last two when fnm is already installed. On POSIX, fnm is installed by `fnm.install.official` and shows
   up in the Node card as an installable manager, but nvm stays the default for a first install. One confirmation lists the chain, with one console per step.
 - **Node update**: an outdated effective nvm/fnm Node runs that manager's `node.install`
   followed by `node.set-default`, so the new LTS becomes effective. Winget uses only

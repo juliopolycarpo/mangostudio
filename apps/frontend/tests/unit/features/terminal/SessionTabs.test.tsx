@@ -1,7 +1,7 @@
 import { describe, expect, it, jest } from 'bun:test';
 
 import type { TerminalSession } from '@mangostudio/shared/terminal';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { SessionTabs, type SessionTabsProps } from '../../../../src/features/terminal/SessionTabs';
@@ -79,6 +79,20 @@ describe('SessionTabs', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
+  it('keeps the rename open while an IME is composing', async () => {
+    const user = userEvent.setup();
+    const { props } = renderTabs();
+    await user.dblClick(screen.getByRole('tab', { name: 'Build' }));
+    const input = screen.getByRole('textbox', { name: 'Terminal name' });
+    fireEvent.change(input, { target: { value: 'nihon' } });
+
+    // Enter then accepts a suggestion; it does not mean the text is finished.
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+    expect(props.onRename).not.toHaveBeenCalled();
+    expect(input).toBeInTheDocument();
+  });
+
   it('starts a rename on a double click and drops it on Escape or an empty title', async () => {
     const user = userEvent.setup();
     const { props } = renderTabs();
@@ -86,7 +100,10 @@ describe('SessionTabs', () => {
     await user.dblClick(screen.getByRole('tab', { name: 'Server' }));
     const input = screen.getByRole('textbox', { name: 'Terminal name' });
     expect(input).toHaveValue('Server');
-    await user.type(input, 'x{Escape}');
+    await user.type(input, 'x');
+    // `false` is a prevented event: the mobile drawer around the tabs reads that
+    // as an answered Escape and stays open.
+    expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(false);
     expect(screen.queryByRole('textbox')).toBeNull();
 
     await user.dblClick(screen.getByRole('tab', { name: 'Server' }));

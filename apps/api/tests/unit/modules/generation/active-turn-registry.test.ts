@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  abortChatTurns,
   ActiveTurnConflictError,
   cancelActiveTurn,
   findActiveTurnByChat,
@@ -57,5 +58,35 @@ describe('registerActiveTurn', () => {
     expect(findActiveTurnByChat(chatId)?.messageId).toBe(messageId);
     releaseSecond();
     expect(isActiveTurn(messageId)).toBe(false);
+  });
+});
+
+describe('abortChatTurns', () => {
+  it('aborts the internal turns of that chat and user, and nothing else', () => {
+    const chatId = crypto.randomUUID();
+    const own = recordingTurn(chatId);
+    const otherChat = recordingTurn(crypto.randomUUID());
+    const otherUser = recordingTurn(chatId);
+    const external = recordingTurn(chatId);
+    const releases = [
+      registerActiveTurn(crypto.randomUUID(), own.turn),
+      registerActiveTurn(crypto.randomUUID(), otherChat.turn),
+      registerActiveTurn(crypto.randomUUID(), { ...otherUser.turn, userId: 'user-2' }),
+      registerActiveTurn(crypto.randomUUID(), {
+        ...external.turn,
+        external: { sessionId: 's', targetId: 'claude', environmentId: 'local' },
+      }),
+    ];
+
+    const aborted = abortChatTurns(chatId, 'user-1', 'user_cancelled');
+    for (const release of releases) release();
+
+    expect(aborted).toBe(1);
+    expect({
+      own: own.aborts,
+      otherChat: otherChat.aborts,
+      otherUser: otherUser.aborts,
+      external: external.aborts,
+    }).toEqual({ own: ['user_cancelled'], otherChat: [], otherUser: [], external: [] });
   });
 });

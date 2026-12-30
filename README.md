@@ -27,14 +27,20 @@ Run MangoStudio without cloning the repository. Every channel ships the same
 prebuilt binary and verifies downloads
 against `SHA256SUMS` where applicable.
 
-| Channel                | Command                                                                                                                  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| npm / bun              | `npm i -g mangostudio` / `bun add -g mangostudio`                                                                        |
-| Homebrew (macOS/Linux) | `brew install juliopolycarpo/tap/mangostudio`                                                                            |
-| Scoop (Windows)        | `scoop bucket add juliopolycarpo https://github.com/juliopolycarpo/scoop-bucket` then `scoop install mangostudio`        |
-| Cargo                  | `cargo install mangostudio` (full app; see [launcher details](crates/mangostudio-launcher/README.md))                    |
-| Docker                 | `docker run -p 3001:3001 -v mango-data:/data ghcr.io/juliopolycarpo/mangostudio`                                         |
-| Manual                 | Download from [GitHub Releases](https://github.com/juliopolycarpo/mangostudio/releases/latest), verify with `SHA256SUMS` |
+| Channel                | Command                                                                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| npm / bun              | `npm i -g mangostudio` / `bun add -g mangostudio`                                                                                       |
+| Homebrew (macOS/Linux) | `brew install juliopolycarpo/tap/mangostudio`                                                                                           |
+| Scoop (Windows)        | `scoop bucket add juliopolycarpo https://github.com/juliopolycarpo/scoop-bucket` then `scoop install mangostudio`                       |
+| Cargo                  | `cargo install mangostudio` (full app; see [launcher details](crates/mangostudio-launcher/README.md))                                   |
+| Docker                 | `docker run -d --name mangostudio -p 3001:3001 -v mango-data:/data -e BETTER_AUTH_SECRET="<secret>" ghcr.io/juliopolycarpo/mangostudio` |
+| Manual                 | Download from [GitHub Releases](https://github.com/juliopolycarpo/mangostudio/releases/latest), verify with `SHA256SUMS`                |
+
+For Docker, replace `<secret>` with at least 32 random characters, for example from
+`openssl rand -base64 32`, and keep the value: the container does not start without it, and a new one
+signs everyone out. The data is in the `mango-data` volume. Stop with
+`docker stop -t 20 mangostudio`, so running replies can finish. See
+[Docker deployment](docs/operations/deployment.md#docker).
 
 The prebuilt app needs no local Rust compiler. `cargo install mangostudio` compiles the launcher
 and requires Rust 1.100.0 or newer. See the
@@ -204,6 +210,12 @@ work = "another-key-here"
 
 MangoStudio will sync these keys automatically the next time the Settings page is loaded or a generation is requested.
 
+Keys you write by hand are shared by every user of the hub. A key that a user adds in Settings
+with the `config.toml` method belongs to that user only: the hub also lists its name in a second
+table, for example `[gemini_api_keys_private]`, and never shares a key listed there, even after its
+connector or its owner's account is gone. To share such a key, delete its line from that table once
+the connector no longer exists.
+
 ### Cursor
 
 Cursor is **not** a connector. It runs as an external agent — pick it in the composer's runner
@@ -254,7 +266,6 @@ mangostudio/
 │   │       └── routes/             # TanStack Router pages
 │   └── shared/
 │       └── src/
-│           ├── contracts/          # Contract barrel export
 │           ├── <module>/           # Per-module contracts + schemas (auth, chat, connectors…)
 │           ├── streaming/          # SSE event types + schemas
 │           ├── types/              # Domain types (provider, agent-events, gallery)
@@ -366,16 +377,16 @@ Scanned via `jscpd` during CI (qa-gate). Configuration is defined inline in `scr
 
 The frontend ships with a built-in design system under `apps/frontend/src/components/ui/`:
 
-- **`Button`** — variants `primary`, `secondary`, `ghost`; `loading` prop
+- **`Button`** — variants `primary`, `secondary`, `subtle`, `subtle-danger`, `danger`; `loading` prop
 - **`Input`** — label, error message, spread of `InputHTMLAttributes`
-- **`Card`** — variants `glass` (glassmorphism) and `solid`
+- **`Card`** — flat surface with a hairline border
 - **`Spinner`** — loading indicator with sizes `sm`, `md`, `lg`
 - **`Toast`** — non-blocking notifications via `useToast()` hook
 - **`Toggle`** — accessibility-first toggle switch
 
 ## Internationalization (i18n)
 
-UI strings are centralized in `@mangostudio/shared/i18n`. Supports pt-BR (default) and en, with automatic detection via `navigator.language`.
+UI strings are centralized in `@mangostudio/shared/i18n`. Supports en (default) and pt-BR, with automatic detection via `navigator.language`.
 
 ```tsx
 import { useI18n } from '@/hooks/use-i18n';
@@ -386,7 +397,7 @@ function MyComponent() {
 }
 ```
 
-The `Messages` type is inferred directly from the `pt-BR.ts` dictionary (`as const`). Adding a key without translating it in `en.ts` is a compile-time error.
+The `Messages` type is inferred directly from the `pt-BR.ts` dictionary (`as const`). Adding a key without an English translation (`en.ts`, or `en-<name>.ts` for a feature's own keys) is a compile-time error.
 
 ## Documentation
 

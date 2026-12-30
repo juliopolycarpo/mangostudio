@@ -1,5 +1,6 @@
 //! Capture, hash, and reverse replay of filesystem checkpoint snapshots.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use mango_protocol::session::CallContext;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use super::access::Access;
 use super::freshness::{ContentDigest, ReadObservation};
 use super::io;
 use super::params::{
@@ -18,7 +20,7 @@ use super::params::{
 };
 use super::policy::PathPolicy;
 use super::service::{
-    ResponseBudget, Service, before_json, run_locked, snapshot_limit, snapshot_limit_bytes,
+    Before, ResponseBudget, Service, before_json, run_locked, snapshot_limit, snapshot_limit_bytes,
 };
 use super::stage::{SNAPSHOT_CHUNK_MAX_BYTES, SNAPSHOT_INLINE_MAX_BYTES, StageStore, Staged};
 use crate::blocking::run_blocking;
@@ -119,18 +121,17 @@ impl Service {
         snapshot_limit(path, size, max_bytes)?;
         if size <= SNAPSHOT_INLINE_MAX_BYTES {
             let observed = io::read(policy, path, SNAPSHOT_INLINE_MAX_BYTES as usize, cancel)?;
-            return Ok(CapturedFile::Inline(observed.bytes));
+            return Ok(CapturedFile::Inline(observed));
         }
         let mut source = io::open_regular_for_streaming(policy, path)?;
+        let access = Access::of(&source).map_err(io::io_error)?;
         let staged = self
             .state
             .stage
             .stage_stream(&mut source, size, max_bytes, cancel)
             .map_err(|error| oversized_while_streaming(path, max_bytes, error))?;
-        Ok(CapturedFile::Staged(StagedGuard::new(
-            &self.state.stage,
-            staged,
-        )))
+        let guard = StagedGuard::new(&self.state.stage, staged);
+        Ok(CapturedFile::Staged(guard, access))
     }
 
     async fn read_snapshot_chunk(
@@ -159,7 +160,7 @@ impl Service {
         run_blocking(move || {
             io::check_cancel(&cancel)?;
             self.authorize("snapshot.stage-chunk", false)?;
-            let bytes = decode_node_base64(&params.content_base64);
+            let bytes = decode_content(&params.content_base64, "stage a snapshot chunk")?;
             if bytes.len() as u64 > SNAPSHOT_CHUNK_MAX_BYTES {
                 return Err(RemoteError::new(
                     codes::INVALID_PARAMS,
@@ -271,23 +272,23 @@ impl Service {
             let checked_paths = all_paths.iter().map(PathBuf::as_path).collect::<Vec<_>>();
             let policy = compiler.compile(
                 &self,
-                "snapshot.revert",
                 &Some(requested_policy.clone()),
                 &checked_paths,
-                false,
                 &cancel,
             )?;
-            let reverted = decide_revert(&policy, &params.expected, &cancel, &mut hasher)?;
-            if !reverted {
-                // An upload the hub got wrong must fail here, before the
-                // first mutation, not as a half-applied replay.
-                verify_staged_sources(&self.state.stage, &params.operations, &cancel)?;
-            }
+            let Replay { steps, mut current } = plan_replay(
+                &policy,
+                &params.expected,
+                &params.operations,
+                &cancel,
+                &mut hasher,
+            )?;
+            // An upload the hub got wrong must fail here, before the first
+            // mutation, not as a half-applied replay.
+            verify_staged_sources(&self.state.stage, &steps, &cancel)?;
             // The expected-state pass is the last safe cancellation point. The
             // replay below is one reverse transaction from the caller's point
-            // of view, so a cancellation after the first mutation must not
-            // leave a set that neither matches its after-state nor its restored
-            // state on a retry.
+            // of view: it ends only where a step cannot be done.
             let reverted_files = params
                 .operations
                 .iter()
@@ -300,44 +301,21 @@ impl Service {
             // containment path to change. Repeat both checks immediately
             // before the first possible mutation while the whole path set is
             // still locked.
-            let policy = compiler.compile(
-                &self,
-                "snapshot.revert",
-                &Some(requested_policy),
-                &checked_paths,
-                false,
-                &cancel,
-            )?;
+            let policy =
+                compiler.compile(&self, &Some(requested_policy), &checked_paths, &cancel)?;
             // `compile` checks cancellation before its own authorization and
             // path work. Check again after that work so a cancellation that
             // lands while it runs cannot report an idempotent success or
             // begin replay.
             io::check_cancel(&cancel)?;
-            if reverted {
-                return Ok(result);
-            }
-            for operation in &params.operations {
-                match operation {
-                    SnapshotRevertOperation::Create { path } => {
-                        remove_created_file(&policy, path)?;
-                        lock(&self.state.ledger).forget(&params.chat_id, path);
-                    }
-                    SnapshotRevertOperation::Restore { path, .. } => {
-                        let source = operation
-                            .restore_source()?
-                            .expect("a restore carries a content source");
-                        restore_content(&self, &policy, &params.chat_id, path, source)?;
-                    }
-                    SnapshotRevertOperation::Move { path, moved_to, .. } => {
-                        let source = operation
-                            .restore_source()?
-                            .expect("a move carries a content source");
-                        io::assert_regular(&policy, moved_to, "revert move")?;
-                        io::move_no_overwrite(&policy, moved_to, path)?;
-                        lock(&self.state.ledger).rekey(&params.chat_id, moved_to, path);
-                        restore_content(&self, &policy, &params.chat_id, path, source)?;
-                    }
+            refuse_directories_that_stay(&policy, &params.operations, &steps, &current)?;
+            refuse_files_where_a_directory_goes(&steps, &current)?;
+            for step in &steps {
+                if step.puts_back_a_file(&current) {
+                    refuse_file_above(step.path, &current)?;
+                    remove_emptied_directory(&policy, step.path)?;
                 }
+                run_step(&self, &policy, &params.chat_id, step, &mut current)?;
             }
             Ok(result)
         })
@@ -345,33 +323,42 @@ impl Service {
     }
 }
 
-/// A file's pre-mutation bytes as a checkpoint records them.
+/// A file's pre-mutation bytes and mode as a checkpoint records them.
 pub(super) enum CapturedFile<'a> {
     /// Small enough to ride in the response as base64.
-    Inline(Vec<u8>),
+    Inline(io::Observed),
     /// Held in the staging area; the response names it and the hub pulls it.
-    Staged(StagedGuard<'a>),
+    Staged(StagedGuard<'a>, Access),
 }
 
 impl CapturedFile<'_> {
     /// The SHA-256 of the captured bytes.
     pub(super) fn sha256(&self) -> String {
         match self {
-            Self::Inline(bytes) => io::sha256_hex(bytes),
-            Self::Staged(guard) => guard.staged.sha256.clone(),
+            Self::Inline(observed) => io::sha256_hex(&observed.bytes),
+            Self::Staged(guard, _) => guard.staged.sha256.clone(),
         }
     }
 
     /// The `before` value of a `mutations[]` record.
     pub(super) fn json(&self) -> Value {
         match self {
-            Self::Inline(bytes) => before_json(Some(bytes)),
-            Self::Staged(guard) => json!({
-                "exists": true,
-                "hash": guard.staged.sha256,
-                "sizeBytes": guard.staged.size,
-                "stagedId": guard.staged.id,
-            }),
+            Self::Inline(observed) => before_json(Some(Before::of(observed))),
+            Self::Staged(guard, access) => {
+                let mut before = json!({
+                    "exists": true,
+                    "hash": guard.staged.sha256,
+                    "sizeBytes": guard.staged.size,
+                    "stagedId": guard.staged.id,
+                });
+                if let Some(mode) = access.mode() {
+                    before["mode"] = json!(mode);
+                }
+                if let Some(owner) = access.ownership() {
+                    before["owner"] = json!(owner);
+                }
+                before
+            }
         }
     }
 
@@ -379,7 +366,7 @@ impl CapturedFile<'_> {
     /// names it is being returned. A capture that errors instead drops the
     /// guard, which releases the copy nobody will ever pull.
     pub(super) fn keep_staged(self) {
-        if let Self::Staged(guard) = self {
+        if let Self::Staged(guard, _) = self {
             guard.keep();
         }
     }
@@ -417,13 +404,7 @@ impl Drop for StagedGuard<'_> {
 /// Names the file in a refusal raised while streaming it into the staging
 /// area, where the stage itself only knows byte counts.
 fn oversized_while_streaming(path: &Path, max_bytes: u64, error: RemoteError) -> RemoteError {
-    let too_large = error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("kind"))
-        .and_then(Value::as_str)
-        == Some("snapshot_too_large");
-    if !too_large {
+    if io::detail_str(&error, "kind") != Some("snapshot_too_large") {
         return error;
     }
     error
@@ -432,6 +413,7 @@ fn oversized_while_streaming(path: &Path, max_bytes: u64, error: RemoteError) ->
 }
 
 /// Where a revert operation's restored bytes come from.
+#[derive(Clone, Copy)]
 enum RestoreSource<'a> {
     Inline(&'a str),
     Staged { id: &'a str, hash: &'a str },
@@ -449,6 +431,7 @@ impl SnapshotRevertOperation {
                 content_base64,
                 staged_id,
                 hash,
+                ..
             }
             | Self::Move {
                 path,
@@ -471,6 +454,16 @@ impl SnapshotRevertOperation {
                     hash.is_some()
                 ),
             )),
+        }
+    }
+
+    /// The access to give the restored file, when the capture has it.
+    fn access(&self) -> Option<Access> {
+        match self {
+            Self::Create { .. } => None,
+            Self::Restore { mode, owner, .. } | Self::Move { mode, owner, .. } => {
+                Access::recorded(*mode, owner.clone())
+            }
         }
     }
 
@@ -581,14 +574,14 @@ impl SnapshotHasher for NativeSnapshotHasher {
     }
 }
 
+/// Authorizes `snapshot.revert` again and compiles its policy; a seam so a test
+/// can cancel during the last compilation.
 trait SnapshotPolicyCompiler {
     fn compile(
         &mut self,
         service: &Service,
-        method: &str,
         policy: &Option<PathPolicy>,
         paths: &[&Path],
-        capture_snapshot: bool,
         cancel: &CancellationToken,
     ) -> Result<super::policy::CompiledPolicy, RemoteError>;
 }
@@ -599,110 +592,468 @@ impl SnapshotPolicyCompiler for NativeSnapshotPolicyCompiler {
     fn compile(
         &mut self,
         service: &Service,
-        method: &str,
         policy: &Option<PathPolicy>,
         paths: &[&Path],
-        capture_snapshot: bool,
         cancel: &CancellationToken,
     ) -> Result<super::policy::CompiledPolicy, RemoteError> {
-        service.compile_policy(method, policy, paths, capture_snapshot, cancel)
+        service.compile_policy("snapshot.revert", policy, paths, false, cancel)
     }
 }
 
-fn decide_revert(
+/// One change of a revert. A move takes two, so an undo that stops between them
+/// is in a state of its own.
+struct Step<'a> {
+    path: &'a Path,
+    change: Change<'a>,
+}
+
+enum Change<'a> {
+    RenameFrom(&'a Path),
+    Write {
+        source: RestoreSource<'a>,
+        sha256: String,
+        access: Option<Access>,
+    },
+    Delete,
+}
+
+/// What every path of a revert holds: a SHA-256, or [`ABSENT_HASH`].
+type PathStates<'a> = HashMap<&'a Path, String>;
+
+impl Step<'_> {
+    fn changes(&self, states: &PathStates<'_>) -> bool {
+        let content = match &self.change {
+            // Something else removed the file since: there is nothing to move,
+            // and the content to write is known.
+            Change::RenameFrom(from) => return states[from] != ABSENT_HASH,
+            Change::Write { sha256, .. } => sha256,
+            Change::Delete => ABSENT_HASH,
+        };
+        states[self.path] != content
+    }
+
+    /// Whether the step needs its name free of a directory.
+    fn puts_back_a_file(&self, states: &PathStates<'_>) -> bool {
+        !matches!(self.change, Change::Delete) && states[self.path] == ABSENT_HASH
+    }
+}
+
+impl<'a> Step<'a> {
+    fn apply(&self, states: &mut PathStates<'a>) {
+        let content = match &self.change {
+            Change::RenameFrom(from) => states
+                .insert(from, ABSENT_HASH.to_owned())
+                .unwrap_or_else(|| ABSENT_HASH.to_owned()),
+            Change::Write { sha256, .. } => sha256.clone(),
+            Change::Delete => ABSENT_HASH.to_owned(),
+        };
+        states.insert(self.path, content);
+    }
+}
+
+/// The steps a revert still has to run, and what the paths hold before them.
+struct Replay<'a> {
+    steps: Vec<Step<'a>>,
+    current: PathStates<'a>,
+}
+
+/// Finds out how far an earlier attempt at this revert got, and returns the
+/// steps that are left.
+///
+/// Every step has a known result, so the content of all paths is known after
+/// each of them, starting from what the message left. The revert goes on from
+/// the first of those states that the disk is in; two equal states lead to the
+/// same end. A disk in none of them was changed by somebody else, which is a
+/// conflict. Paths that cannot affect each other ([`connected_paths`]) are
+/// compared separately.
+fn plan_replay<'a>(
     policy: &super::policy::CompiledPolicy,
-    expected: &[SnapshotExpectedPath],
+    expected: &'a [SnapshotExpectedPath],
+    operations: &'a [SnapshotRevertOperation],
     cancel: &CancellationToken,
     hasher: &mut impl SnapshotHasher,
-) -> Result<bool, RemoteError> {
-    let reverted = already_reverted(policy, expected, cancel, hasher)?;
+) -> Result<Replay<'a>, RemoteError> {
+    let mut current = PathStates::new();
+    let paths = expected.iter().map(|entry| entry.path.as_path());
+    for path in paths.chain(operations.iter().flat_map(SnapshotRevertOperation::paths)) {
+        if !current.contains_key(path) {
+            let observed = hasher.hash_if_present(policy, path, cancel)?;
+            current.insert(path, observed.unwrap_or_else(|| ABSENT_HASH.to_owned()));
+        }
+    }
     // This must be after the final expected-state hash, including idempotent
     // retries, and before replay starts.
     io::check_cancel(cancel)?;
-    Ok(reverted)
-}
+    // A path the hub says nothing about counts as unchanged.
+    let mut states = current.clone();
+    states.extend(
+        expected
+            .iter()
+            .map(|entry| (entry.path.as_path(), entry.after_hash.clone())),
+    );
 
-fn already_reverted(
-    policy: &super::policy::CompiledPolicy,
-    expected: &[SnapshotExpectedPath],
-    cancel: &CancellationToken,
-    hasher: &mut impl SnapshotHasher,
-) -> Result<bool, RemoteError> {
-    let mut pending_path = None;
-    let mut reverted_path = None;
-    for entry in expected {
-        let observed = hasher
-            .hash_if_present(policy, &entry.path, cancel)?
-            .unwrap_or_else(|| ABSENT_HASH.to_owned());
-        let matches_after = observed == entry.after_hash;
-        let matches_reverted = entry
-            .reverted_hash
-            .as_ref()
-            .is_some_and(|hash| observed == *hash);
-        if !matches_after && !matches_reverted {
-            return Err(snapshot_conflict(&entry.path));
+    let set_of = connected_paths(expected, operations);
+    let mut sets: BTreeMap<usize, (Vec<&Path>, Vec<&SnapshotRevertOperation>)> = BTreeMap::new();
+    for (path, set) in &set_of {
+        sets.entry(*set).or_default().0.push(path);
+    }
+    for operation in operations {
+        let set = set_of[operation.path()];
+        sets.entry(set).or_default().1.push(operation);
+    }
+    let mut steps = Vec::new();
+    let mut unmatched = HashSet::new();
+    for (paths, operations) in sets.values() {
+        let mut differing: HashSet<&Path> = paths.iter().copied().collect();
+        let mut compare = |states: &PathStates<'_>| {
+            differing.retain(|path| states[path] != current[path]);
+            paths.iter().all(|path| states[path] == current[path])
+        };
+        let mut resumed = compare(&states);
+        for step in steps_of(operations)? {
+            if !step.changes(&states) {
+                continue;
+            }
+            step.apply(&mut states);
+            if resumed {
+                steps.push(step);
+            } else {
+                resumed = compare(&states);
+            }
         }
-        if matches_after && !matches_reverted {
-            pending_path.get_or_insert(&entry.path);
-        } else if matches_reverted && !matches_after {
-            reverted_path.get_or_insert(&entry.path);
+        if !resumed {
+            // Blame a file that never held its content; failing that, files
+            // whose contents do not go together.
+            unmatched.extend(if differing.is_empty() {
+                paths.iter().copied().collect()
+            } else {
+                differing
+            });
         }
     }
-    if pending_path.is_some()
-        && let Some(path) = reverted_path
-    {
+    let conflicts: Vec<_> = expected
+        .iter()
+        .filter(|entry| unmatched.contains(entry.path.as_path()))
+        .collect();
+    let changed =
+        |entry: &&&SnapshotExpectedPath| current[entry.path.as_path()] != entry.after_hash;
+    if let Some(entry) = conflicts.iter().find(changed).or(conflicts.first()) {
+        return Err(snapshot_conflict(&entry.path));
+    }
+    Ok(Replay { steps, current })
+}
+
+/// Splits operations into steps. Where the next operation writes the same path
+/// again, this one's content is left out: nobody needs it, and a large file is
+/// written once.
+fn steps_of<'a>(operations: &[&'a SnapshotRevertOperation]) -> Result<Vec<Step<'a>>, RemoteError> {
+    let mut steps = Vec::new();
+    for (index, operation) in operations.iter().enumerate() {
+        let path = operation.path();
+        if let SnapshotRevertOperation::Move { moved_to, .. } = operation {
+            let change = Change::RenameFrom(moved_to);
+            steps.push(Step { path, change });
+        }
+        let overwritten = operations.get(index + 1).is_some_and(|next| {
+            next.path() == path && !matches!(next, SnapshotRevertOperation::Move { .. })
+        });
+        if overwritten {
+            continue;
+        }
+        let change = match operation.restore_source()? {
+            None => Change::Delete,
+            Some(source) => {
+                let sha256 = match source {
+                    RestoreSource::Inline(content) => {
+                        ContentDigest::of(&decode_content(content, &restoring(path))?).sha256
+                    }
+                    RestoreSource::Staged { hash, .. } => hash.to_owned(),
+                };
+                Change::Write {
+                    source,
+                    sha256,
+                    access: operation.access(),
+                }
+            }
+        };
+        steps.push(Step { path, change });
+    }
+    Ok(steps)
+}
+
+/// Numbers the sets of paths that affect each other, in the order of their first
+/// operation: the two ends of a move, and a file and the paths below it, which
+/// cannot exist at the same time. Any other path is a set of its own.
+fn connected_paths<'a>(
+    expected: &'a [SnapshotExpectedPath],
+    operations: &'a [SnapshotRevertOperation],
+) -> HashMap<&'a Path, usize> {
+    let paths = operations.iter().flat_map(SnapshotRevertOperation::paths);
+    let paths = paths.chain(expected.iter().map(|entry| entry.path.as_path()));
+    let mut set_of = HashMap::new();
+    for (path, set) in paths.zip(0..) {
+        set_of.entry(path).or_insert(set);
+    }
+    let moves = operations.iter().filter_map(|operation| match operation {
+        SnapshotRevertOperation::Move { path, moved_to, .. } => {
+            Some((path.as_path(), moved_to.as_path()))
+        }
+        _ => None,
+    });
+    let nested = set_of.keys().flat_map(|path| {
+        let above = path.ancestors().skip(1);
+        above
+            .filter(|above| set_of.contains_key(above))
+            .map(|above| (*path, above))
+    });
+    let connections: Vec<_> = moves.chain(nested).collect();
+    for (path, other) in connections {
+        let [kept, joined] = [path, other].map(|path| set_of[path]);
+        if kept == joined {
+            continue;
+        }
+        for set in set_of.values_mut() {
+            if [kept, joined].contains(set) {
+                *set = kept.min(joined);
+            }
+        }
+    }
+    set_of
+}
+
+/// Refuses the revert if a directory stands where a step puts a file back and
+/// will still hold something then. The turn replaced the file with a directory,
+/// which [`remove_emptied_directory`] removes right before the step.
+fn refuse_directories_that_stay(
+    policy: &super::policy::CompiledPolicy,
+    operations: &[SnapshotRevertOperation],
+    steps: &[Step<'_>],
+    current: &PathStates<'_>,
+) -> Result<(), RemoteError> {
+    let leaving: HashSet<&Path> = operations
+        .iter()
+        .filter_map(|operation| match operation {
+            SnapshotRevertOperation::Create { path } => Some(path.as_path()),
+            SnapshotRevertOperation::Move { moved_to, .. } => Some(moved_to.as_path()),
+            SnapshotRevertOperation::Restore { .. } => None,
+        })
+        .collect();
+    for step in steps.iter().filter(|step| step.puts_back_a_file(current)) {
+        refuse_directory_that_stays(policy, step.path, &leaving)?;
+    }
+    Ok(())
+}
+
+/// Refuses the directory at `path` unless it and those below it hold nothing
+/// but files of `leaving`. A directory without any is not one the revert
+/// empties, and stays.
+fn refuse_directory_that_stays(
+    policy: &super::policy::CompiledPolicy,
+    path: &Path,
+    leaving: &HashSet<&Path>,
+) -> Result<(), RemoteError> {
+    let Some(entries) = io::directory_entries(policy, path)? else {
+        return Ok(());
+    };
+    if !leaving.iter().any(|file| file.starts_with(path)) {
         return Err(snapshot_conflict(path));
     }
-    Ok(reverted_path.is_some())
+    for (entry, is_directory) in entries {
+        if is_directory {
+            refuse_directory_that_stays(policy, &entry, leaving)?;
+        } else if !leaving.contains(entry.as_path()) {
+            return Err(snapshot_conflict(&entry));
+        }
+    }
+    Ok(())
 }
 
-/// Proves every staged upload a revert names still matches the digest the hub
+/// Refuses the revert if a step puts a file back below a path that is itself a
+/// file by then. This follows the steps, because an earlier one may move or
+/// remove the file.
+fn refuse_files_where_a_directory_goes(
+    steps: &[Step<'_>],
+    current: &PathStates<'_>,
+) -> Result<(), RemoteError> {
+    let mut states = current.clone();
+    for step in steps {
+        if step.puts_back_a_file(&states) {
+            refuse_file_above(step.path, &states)?;
+        }
+        step.apply(&mut states);
+    }
+    Ok(())
+}
+
+/// Refuses the nearest thing above `path` that is not a directory. `states` says
+/// what the paths of the revert hold; the disk answers for any other.
+fn refuse_file_above(path: &Path, states: &PathStates<'_>) -> Result<(), RemoteError> {
+    for above in path.ancestors().skip(1) {
+        match states.get(above) {
+            Some(state) if state == ABSENT_HASH => continue,
+            Some(_) => return Err(snapshot_conflict(above)),
+            None => {}
+        }
+        match std::fs::symlink_metadata(above) {
+            // A link counts as what it leads to, and a broken one is in the way.
+            Ok(entry) if entry.is_dir() || above.is_dir() => return Ok(()),
+            Ok(entry) if !entry.is_symlink() && leaves_under_another_name(above, states) => {}
+            Ok(_) => return Err(snapshot_conflict(above)),
+            Err(error) if io::is_absent(&error) => {}
+            Err(error) => return Err(io::io_error(error)),
+        }
+    }
+    Ok(())
+}
+
+/// Whether the file at `path` is one of the revert's paths, gone by now, that is
+/// spelled differently: in other case, or through a linked directory.
+fn leaves_under_another_name(path: &Path, states: &PathStates<'_>) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|file| {
+        states.iter().any(|(other, state)| {
+            state == ABSENT_HASH
+                && std::fs::symlink_metadata(other).is_ok_and(|entry| !entry.is_symlink())
+                && std::fs::canonicalize(other).is_ok_and(|other| other == file)
+        })
+    })
+}
+
+/// Removes the directory at `path`, if one is there, with the empty ones below
+/// it. This looks at the disk right before the step that needs the name: an
+/// earlier step may have emptied the directory, or made it for a file that a
+/// later one moved on.
+fn remove_emptied_directory(
+    policy: &super::policy::CompiledPolicy,
+    path: &Path,
+) -> Result<(), RemoteError> {
+    let Some(entries) = io::directory_entries(policy, path)? else {
+        return Ok(());
+    };
+    for (entry, is_directory) in entries {
+        if !is_directory {
+            return Err(snapshot_conflict(&entry));
+        }
+        remove_emptied_directory(policy, &entry)?;
+    }
+    io::remove_empty_directory(policy, path).map_err(|error| conflict_at(path, error))
+}
+
+/// Runs one step if its paths still hold what `current` says, and records what
+/// it leaves there. A save that landed since the check is a conflict.
+fn run_step<'a>(
+    service: &Service,
+    policy: &super::policy::CompiledPolicy,
+    chat_id: &str,
+    step: &Step<'a>,
+    current: &mut PathStates<'a>,
+) -> Result<(), RemoteError> {
+    let path = step.path;
+    match &step.change {
+        Change::RenameFrom(moved_to) => {
+            rename_back(policy, moved_to, path, &current[moved_to])?;
+            lock(&service.state.ledger).rekey(chat_id, moved_to, path);
+        }
+        Change::Write { source, access, .. } => {
+            let state = match current[path].as_str() {
+                ABSENT_HASH => io::CurrentContent::Absent,
+                sha256 => io::CurrentContent::Sha256(sha256),
+            };
+            restore_content(
+                service,
+                policy,
+                chat_id,
+                path,
+                (*source, access.clone()),
+                state,
+            )
+            .map_err(|error| conflict_at(path, error))?;
+        }
+        Change::Delete => {
+            io::delete_current(policy, path, &current[path])
+                .map_err(|error| conflict_at(path, error))?;
+            lock(&service.state.ledger).forget(chat_id, path);
+        }
+    }
+    step.apply(current);
+    Ok(())
+}
+
+fn rename_back(
+    policy: &super::policy::CompiledPolicy,
+    moved_to: &Path,
+    path: &Path,
+    sha256: &str,
+) -> Result<(), RemoteError> {
+    io::assert_regular(policy, moved_to, "revert move")
+        .and_then(|_| io::move_current(policy, moved_to, path, sha256))
+        .map(|_| ())
+        .map_err(|error| {
+            let changed = io::detail_str(&error, "kind") == Some("file_changed");
+            if changed || io::is_not_found(&error) {
+                return snapshot_conflict(moved_to);
+            }
+            conflict_at(path, error)
+        })
+}
+
+fn conflict_at(path: &Path, error: RemoteError) -> RemoteError {
+    if io::is_destination_conflict(&error) {
+        return snapshot_conflict(path);
+    }
+    error
+}
+
+/// Proves every staged upload a revert still needs matches the digest the hub
 /// sent for it, reading each in fixed memory.
 fn verify_staged_sources(
     store: &StageStore,
-    operations: &[SnapshotRevertOperation],
+    steps: &[Step<'_>],
     cancel: &CancellationToken,
 ) -> Result<(), RemoteError> {
-    for operation in operations {
-        if let Some(RestoreSource::Staged { id, hash }) = operation.restore_source()? {
+    for step in steps {
+        if let Change::Write {
+            source: RestoreSource::Staged { id, hash },
+            ..
+        } = step.change
+        {
             store.open_verified(id, hash, cancel)?;
         }
     }
     Ok(())
 }
 
+/// Publishes the restored content over the `current` one at `path`, records it
+/// as read. A staged upload is copied in fixed memory and
+/// checked against its hash before it replaces anything.
 fn restore_content(
     service: &Service,
     policy: &super::policy::CompiledPolicy,
     chat_id: &str,
     path: &Path,
-    source: RestoreSource<'_>,
+    (source, access): (RestoreSource<'_>, Option<Access>),
+    current: io::CurrentContent<'_>,
 ) -> Result<(), RemoteError> {
-    match source {
+    let (mtime, digest) = match source {
         RestoreSource::Inline(content_base64) => {
-            restore_bytes(service, policy, chat_id, path, content_base64)
+            let bytes = decode_content(content_base64, &restoring(path))?;
+            let content = io::Payload::Bytes(&bytes);
+            let mtime = service
+                .write_io
+                .restore(policy, path, content, access, current)?;
+            (mtime, ContentDigest::of(&bytes))
         }
         RestoreSource::Staged { id, hash } => {
-            restore_staged(service, policy, chat_id, path, id, hash)
+            let (mut staged, size) = service.state.stage.open(id)?;
+            let content = io::Payload::Stream {
+                source: &mut staged,
+                sha256: hash,
+            };
+            let mtime = service
+                .write_io
+                .restore(policy, path, content, access, current)?;
+            let sha256 = hash.to_owned();
+            (mtime, ContentDigest { sha256, size })
         }
-    }
-}
-
-/// Publishes a staged upload over `path` by copying it in fixed memory; the
-/// copy is checked against `hash` before it replaces anything.
-fn restore_staged(
-    service: &Service,
-    policy: &super::policy::CompiledPolicy,
-    chat_id: &str,
-    path: &Path,
-    staged_id: &str,
-    hash: &str,
-) -> Result<(), RemoteError> {
-    let (mut staged, size) = service.state.stage.open(staged_id)?;
-    let mtime = io::write_atomic_stream(policy, path, &mut staged, hash)?;
-    let digest = ContentDigest {
-        sha256: hash.to_owned(),
-        size,
     };
     lock(&service.state.ledger).record_read_digest(
         chat_id,
@@ -712,37 +1063,6 @@ fn restore_staged(
         ReadObservation::WholeFile,
     );
     Ok(())
-}
-
-fn restore_bytes(
-    service: &Service,
-    policy: &super::policy::CompiledPolicy,
-    chat_id: &str,
-    path: &Path,
-    content_base64: &str,
-) -> Result<(), RemoteError> {
-    let bytes = decode_node_base64(content_base64);
-    let mtime = service.write_io.write_atomic(policy, path, &bytes)?;
-    let digest = ContentDigest::of(&bytes);
-    lock(&service.state.ledger).record_read_digest(
-        chat_id,
-        path,
-        &digest,
-        mtime,
-        ReadObservation::WholeFile,
-    );
-    Ok(())
-}
-
-fn remove_created_file(
-    policy: &super::policy::CompiledPolicy,
-    path: &Path,
-) -> Result<(), RemoteError> {
-    match io::delete_file(policy, path) {
-        Ok(()) => Ok(()),
-        Err(error) if io::is_not_found(&error) => Ok(()),
-        Err(error) => Err(error),
-    }
 }
 
 fn snapshot_conflict(path: &Path) -> RemoteError {
@@ -757,41 +1077,22 @@ fn snapshot_conflict(path: &Path) -> RemoteError {
     .with_detail("resolvedPath", path.display().to_string())
 }
 
-/// Decodes the permissive `Buffer.from(value, "base64")` subset used by the
-/// TypeScript runtime: each UTF-16 code unit is truncated to its low byte,
-/// ASCII noise is ignored, both alphabets are accepted, and the first padding
-/// marker ends the input.
-fn decode_node_base64(content: &str) -> Vec<u8> {
-    let mut sextets = Vec::with_capacity(content.len());
-    for byte in content.encode_utf16().map(|unit| unit as u8) {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            b'=' => break,
-            _ => continue,
-        };
-        sextets.push(value);
-    }
-    let mut bytes = Vec::with_capacity(sextets.len() / 4 * 3 + 2);
-    let (groups, remainder) = sextets.as_chunks::<4>();
-    for group in groups {
-        bytes.push(group[0] << 2 | group[1] >> 4);
-        bytes.push(group[1] << 4 | group[2] >> 2);
-        bytes.push(group[2] << 6 | group[3]);
-    }
-    match remainder {
-        [first, second] => bytes.push(first << 2 | second >> 4),
-        [first, second, third] => {
-            bytes.push(first << 2 | second >> 4);
-            bytes.push(second << 4 | third >> 2);
-        }
-        [] | [_] => {}
-        _ => unreachable!("base64 remainder is at most three sextets"),
-    }
-    bytes
+fn restoring(path: &Path) -> String {
+    format!("restore \"{}\"", path.display())
+}
+
+/// Every hub sends what `Buffer.toString('base64')` writes, so anything else is
+/// damaged content that must not reach a file.
+fn decode_content(content: &str, action: &str) -> Result<Vec<u8>, RemoteError> {
+    STANDARD.decode(content).map_err(|error| {
+        RemoteError::new(
+            codes::INVALID_PARAMS,
+            format!(
+                "Cannot {action}: received contentBase64 of {} characters that is malformed ({error}); expected standard base64 with padding.",
+                content.len()
+            ),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -806,26 +1107,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::consent::source::ConsentSource;
     use crate::filesystem::io::sha256_hex as hash_bytes;
-    use crate::filesystem::service::{NativeMoveIo, NativeWriteIo, State, WriteIo};
+    use crate::filesystem::service::{NativeMoveIo, NativeWriteIo, WriteIo, test_service};
     use crate::filesystem::stage::{SNAPSHOT_DEFAULT_MAX_BYTES, SNAPSHOT_HARD_MAX_BYTES};
     use crate::runtime_home::{RuntimeSlot, write_runtime_slot_config};
-    use crate::test_support::{ScratchDir, scratch_dir};
+    use crate::test_support::ScratchDir;
+    use crate::test_support::scratch_dir;
 
     fn fixture() -> (ScratchDir, Arc<Service>) {
         fixture_with_write_io(Arc::new(NativeWriteIo))
     }
 
     fn fixture_with_write_io(write_io: Arc<dyn WriteIo>) -> (ScratchDir, Arc<Service>) {
-        let home = scratch_dir("filesystem-snapshot");
-        let service = Arc::new(Service {
-            state: Arc::new(State::default()),
-            consent: ConsentSource::new(RuntimeSlot::Host, home.to_path_buf()),
-            move_io: Arc::new(NativeMoveIo),
-            write_io,
-        });
-        (home, service)
+        test_service("filesystem-snapshot", Arc::new(NativeMoveIo), write_io)
     }
 
     struct CancellingLastHash {
@@ -883,14 +1177,11 @@ mod tests {
         fn compile(
             &mut self,
             service: &Service,
-            method: &str,
             policy: &Option<PathPolicy>,
             paths: &[&Path],
-            capture_snapshot: bool,
             cancel: &CancellationToken,
         ) -> Result<super::super::policy::CompiledPolicy, RemoteError> {
-            let compiled =
-                service.compile_policy(method, policy, paths, capture_snapshot, cancel)?;
+            let compiled = NativeSnapshotPolicyCompiler.compile(service, policy, paths, cancel)?;
             self.calls += 1;
             if self.calls == 2 {
                 self.cancel.cancel();
@@ -915,13 +1206,15 @@ mod tests {
             io::write_atomic_if_unchanged(policy, path, expected, bytes)
         }
 
-        fn write_atomic(
+        fn restore(
             &self,
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
-            bytes: &[u8],
+            content: io::Payload<'_>,
+            access: Option<Access>,
+            current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
-            let mtime = io::write_atomic(policy, path, bytes, false)?;
+            let mtime = io::restore(policy, path, content, access, current)?;
             if self.writes.fetch_add(1, Ordering::SeqCst) == 0 {
                 self.cancel.cancel();
             }
@@ -929,8 +1222,13 @@ mod tests {
         }
     }
 
+    const FULL_DISK: &str = "no space left on device";
+
+    /// Counts the writes and fails the one at `fail_at`, counted from 1.
+    #[derive(Default)]
     struct CountingReplayWriteIo {
         writes: AtomicUsize,
+        fail_at: usize,
     }
 
     impl WriteIo for CountingReplayWriteIo {
@@ -944,14 +1242,18 @@ mod tests {
             io::write_atomic_if_unchanged(policy, path, expected, bytes)
         }
 
-        fn write_atomic(
+        fn restore(
             &self,
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
-            bytes: &[u8],
+            content: io::Payload<'_>,
+            access: Option<Access>,
+            current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
-            self.writes.fetch_add(1, Ordering::SeqCst);
-            io::write_atomic(policy, path, bytes, false)
+            if self.writes.fetch_add(1, Ordering::SeqCst) + 1 == self.fail_at {
+                return Err(RemoteError::new(codes::INTERNAL, FULL_DISK));
+            }
+            io::restore(policy, path, content, access, current)
         }
     }
 
@@ -971,11 +1273,13 @@ mod tests {
             io::write_atomic_if_unchanged(policy, path, expected, bytes)
         }
 
-        fn write_atomic(
+        fn restore(
             &self,
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
-            bytes: &[u8],
+            content: io::Payload<'_>,
+            access: Option<Access>,
+            current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             self.started.store(true, Ordering::SeqCst);
             self.release
@@ -983,7 +1287,7 @@ mod tests {
                 .expect("test release mutex is not poisoned")
                 .recv()
                 .expect("test release sender remains alive");
-            io::write_atomic(policy, path, bytes, false)
+            io::restore(policy, path, content, access, current)
         }
     }
 
@@ -1006,25 +1310,26 @@ mod tests {
             io::write_atomic_if_unchanged(policy, path, expected, bytes)
         }
 
-        fn write_atomic(
+        fn restore(
             &self,
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
-            bytes: &[u8],
+            content: io::Payload<'_>,
+            access: Option<Access>,
+            current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             if !self.swapped.swap(true, Ordering::SeqCst) {
                 std::fs::remove_dir_all(&self.parent).unwrap();
                 std::os::unix::fs::symlink(&self.outside, &self.parent).unwrap();
             }
-            io::write_atomic(policy, path, bytes, false)
+            io::restore(policy, path, content, access, current)
         }
     }
 
-    fn expected(path: PathBuf, after: &[u8], reverted: Option<&[u8]>) -> SnapshotExpectedPath {
+    fn expected(path: PathBuf, after: &[u8]) -> SnapshotExpectedPath {
         SnapshotExpectedPath {
             path,
             after_hash: hash_bytes(after),
-            reverted_hash: reverted.map(hash_bytes),
         }
     }
 
@@ -1034,6 +1339,8 @@ mod tests {
             content_base64: Some(content_base64.to_owned()),
             staged_id: None,
             hash: None,
+            mode: None,
+            owner: None,
         }
     }
 
@@ -1289,6 +1596,176 @@ mod tests {
         );
     }
 
+    /// Undoes a delete, an edit and a move from exactly what their calls captured.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn revert_gives_every_file_the_mode_it_had() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (home, service) = fixture();
+        let set_mode = |path: &Path, mode: u32| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let files = [
+            ("script", 0o755),
+            ("secret", 0o600),
+            ("read-only", 0o444),
+            ("edited", 0o640),
+            ("moved", 0o700),
+        ];
+        for (name, mode) in files {
+            let path = home.join(name);
+            std::fs::write(&path, b"old\n").unwrap();
+            set_mode(&path, mode);
+            lock(&service.state.ledger).record_read_digest(
+                "chat",
+                &path,
+                &ContentDigest::of(b"old\n"),
+                0.0,
+                ReadObservation::WholeFile,
+            );
+        }
+        let delete =
+            |name: &str| json!({"type":"delete","inputPath":name,"resolvedPath":home.join(name)});
+        let hunks = json!([{"lines":[{"type":"delete","content":"old","ending":"\n"},{"type":"add","content":"new","ending":"\n"}]}]);
+        let patch = json!({"chatId":"chat","captureSnapshot":true,"operations":[
+            delete("script"), delete("secret"), delete("read-only"),
+            {"type":"update","inputPath":"edited","resolvedPath":home.join("edited"),"hunks":hunks},
+            {"type":"update","inputPath":"moved","resolvedPath":home.join("moved"),"moveTo":"there","resolvedMoveTo":home.join("there"),"hunks":hunks},
+        ]});
+        let patched = super::super::patch_apply::apply(
+            Arc::clone(&service),
+            serde_json::from_value(patch).unwrap(),
+            CancellationToken::new(),
+            ResponseBudget::unbounded(),
+        )
+        .await
+        .unwrap();
+        // Something put the edited file back with other permissions before the turn ended.
+        set_mode(&home.join("edited"), 0o644);
+
+        let mut expected = Vec::new();
+        let mut operations = Vec::new();
+        for mutation in patched["mutations"].as_array().unwrap() {
+            let path = &mutation["path"];
+            let (kind, moved_to) = match &mutation["movedTo"] {
+                Value::Null => ("restore", Value::Null),
+                moved_to => ("move", moved_to.clone()),
+            };
+            let holds = if moved_to.is_null() { path } else { &moved_to };
+            expected.push(json!({"path":holds,"afterHash":mutation["afterHash"]}));
+            operations.push(json!({"type":kind,"path":path,"movedTo":moved_to,
+                "contentBase64":mutation["before"]["contentBase64"],"mode":mutation["before"]["mode"],
+                "owner":mutation["before"]["owner"]}));
+        }
+        let params = json!({"chatId":"chat","expected":expected,"operations":operations});
+        revert(&service, serde_json::from_value(params).unwrap())
+            .await
+            .unwrap();
+
+        for (name, mode) in files {
+            let path = home.join(name);
+            assert_eq!(std::fs::read(&path).unwrap(), b"old\n", "{name}");
+            let received = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(
+                received, mode,
+                "(snapshot.revert): expected {name} with mode {mode:o} | received: {received:o}"
+            );
+        }
+    }
+
+    /// A changed file keeps its group and access list, and so do a changed, a
+    /// moved and a deleted one after the undo. Without them the file would be
+    /// closed to a server that reads it through its group.
+    #[cfg(any(target_os = "linux", windows))]
+    #[tokio::test]
+    async fn a_change_and_its_undo_keep_the_group_and_the_access_list() {
+        let (home, service) = fixture();
+        let [edited, moved, there, deleted] =
+            ["edited", "moved", "there", "deleted"].map(|name| home.join(name));
+        let access_of = |path: &Path| Access::of(&std::fs::File::open(path).unwrap()).unwrap();
+        for path in [&edited, &moved, &deleted] {
+            std::fs::write(path, b"old\n").unwrap();
+            #[cfg(target_os = "linux")]
+            crate::filesystem::access::give_a_group_and_a_list(path);
+            #[cfg(windows)]
+            crate::filesystem::windows_access_list::give_an_own_list(path, false);
+            lock(&service.state.ledger).record_read_digest(
+                "chat",
+                path,
+                &ContentDigest::of(b"old\n"),
+                0.0,
+                ReadObservation::WholeFile,
+            );
+        }
+        let before = access_of(&edited);
+        let hunks = json!([{"lines":[{"type":"delete","content":"old","ending":"\n"},{"type":"add","content":"new","ending":"\n"}]}]);
+        let patch = json!({"chatId":"chat","captureSnapshot":true,"operations":[
+            {"type":"delete","inputPath":"deleted","resolvedPath":deleted},
+            {"type":"update","inputPath":"edited","resolvedPath":edited,"hunks":hunks},
+            {"type":"update","inputPath":"moved","resolvedPath":moved,"moveTo":"there","resolvedMoveTo":there,"hunks":hunks},
+        ]});
+        let patched = super::super::patch_apply::apply(
+            Arc::clone(&service),
+            serde_json::from_value(patch).unwrap(),
+            CancellationToken::new(),
+            ResponseBudget::unbounded(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(access_of(&edited), before, "after the edit");
+        assert_eq!(access_of(&there), before, "after the edit and move");
+
+        let operation = |index: usize, kind: &str| {
+            let mutation = &patched["mutations"][index];
+            let captured = &mutation["before"];
+            json!({"type":kind,"path":mutation["path"],"movedTo":mutation["movedTo"],
+                "contentBase64":captured["contentBase64"],
+                "mode":captured["mode"],"owner":captured["owner"]})
+        };
+        let new = hash_bytes(b"new\n");
+        let params = json!({"chatId":"chat",
+            "expected":[{"path":deleted,"afterHash":ABSENT_HASH},{"path":edited,"afterHash":new},
+                {"path":there,"afterHash":new}],
+            "operations":[operation(2, "move"),operation(1, "restore"),operation(0, "restore")]});
+        revert(&service, serde_json::from_value(params).unwrap())
+            .await
+            .unwrap();
+        for path in [&edited, &moved, &deleted] {
+            assert_eq!(std::fs::read(path).unwrap(), b"old\n");
+            assert_eq!(access_of(path), before, "{} after the undo", path.display());
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_capture_records_the_mode_of_a_small_and_a_staged_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (home, service) = fixture();
+        for size in [3, 2 * SNAPSHOT_INLINE_MAX_BYTES as usize] {
+            let path = home.join("captured");
+            std::fs::write(&path, vec![b'x'; size]).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+            let captured = Arc::clone(&service)
+                .capture_snapshot(
+                    SnapshotCaptureParams {
+                        path,
+                        snapshot_max_bytes: None,
+                    },
+                    ResponseBudget::unbounded(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                captured["mode"], 0o750,
+                "(snapshot.capture): expected mode 0o750 for {size} bytes | received: {}",
+                captured["mode"]
+            );
+        }
+    }
+
     #[tokio::test]
     async fn revert_restores_a_staged_upload_byte_identical() {
         let (home, service) = fixture();
@@ -1302,12 +1779,14 @@ mod tests {
             SnapshotRevertParams {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
-                expected: vec![expected(path.clone(), b"after", None)],
+                expected: vec![expected(path.clone(), b"after")],
                 operations: vec![SnapshotRevertOperation::Restore {
                     path: path.clone(),
                     content_base64: None,
                     staged_id: Some("upload-restore".to_owned()),
                     hash: Some(hash_bytes(&bytes)),
+                    mode: None,
+                    owner: None,
                 }],
             },
         )
@@ -1346,8 +1825,8 @@ mod tests {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
                 expected: vec![
-                    expected(small.clone(), b"after-small", None),
-                    expected(large.clone(), b"after-large", None),
+                    expected(small.clone(), b"after-small"),
+                    expected(large.clone(), b"after-large"),
                 ],
                 operations: vec![
                     restore(small.clone(), "YmVmb3JlLXNtYWxs"),
@@ -1356,6 +1835,8 @@ mod tests {
                         content_base64: None,
                         staged_id: Some("upload-corrupt".to_owned()),
                         hash: Some(hash_bytes(b"not the uploaded bytes")),
+                        mode: None,
+                        owner: None,
                     },
                 ],
             },
@@ -1390,8 +1871,8 @@ mod tests {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
                 expected: vec![
-                    expected(small.clone(), b"after-small", None),
-                    expected(large.clone(), b"after-large", None),
+                    expected(small.clone(), b"after-small"),
+                    expected(large.clone(), b"after-large"),
                 ],
                 operations: vec![
                     restore(small.clone(), "YmVmb3JlLXNtYWxs"),
@@ -1400,6 +1881,8 @@ mod tests {
                         content_base64: None,
                         staged_id: Some("never-uploaded".to_owned()),
                         hash: Some(hash_bytes(b"x")),
+                        mode: None,
+                        owner: None,
                     },
                 ],
             },
@@ -1425,18 +1908,24 @@ mod tests {
             content_base64: Some("YQ==".to_owned()),
             staged_id: Some("up".to_owned()),
             hash: Some(hash_bytes(b"a")),
+            mode: None,
+            owner: None,
         };
         let neither = SnapshotRevertOperation::Restore {
             path: path.clone(),
             content_base64: None,
             staged_id: None,
             hash: None,
+            mode: None,
+            owner: None,
         };
         let staged_without_hash = SnapshotRevertOperation::Restore {
             path: path.clone(),
             content_base64: None,
             staged_id: Some("up".to_owned()),
             hash: None,
+            mode: None,
+            owner: None,
         };
         for (label, operation) in [
             ("both", both),
@@ -1448,7 +1937,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(path.clone(), b"after", None)],
+                    expected: vec![expected(path.clone(), b"after")],
                     operations: vec![operation],
                 },
             )
@@ -1519,6 +2008,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hash_returns_null_for_a_path_below_a_file() {
+        let (home, service) = fixture();
+        std::fs::write(home.join("was-directory"), b"now a file").unwrap();
+        let below = home.join("was-directory").join("a.txt");
+        let result = service
+            .hash_snapshot(SnapshotHashParams { path: below }, CancellationToken::new())
+            .await;
+        assert_eq!(
+            result.as_ref().map_err(|error| error.message.as_str()),
+            Ok(&json!({"hash": null})),
+            "expected a path below a file to be absent"
+        );
+    }
+
+    #[tokio::test]
     async fn hash_reports_size_and_modification_time_of_a_present_file_only() {
         let (home, service) = fixture();
         let present = home.join("stat-bytes");
@@ -1582,13 +2086,15 @@ mod tests {
     fn a_cancel_during_the_final_hash_refuses_an_already_reverted_retry() {
         let cancel = CancellationToken::new();
         let path = PathBuf::from("already-reverted");
-        let expected = vec![expected(path, b"after", Some(b"before"))];
+        let expected = vec![expected(path, b"after")];
         let mut hasher = CancellingLastHash {
             values: vec![Some(hash_bytes(b"before"))],
             cancel: cancel.clone(),
         };
         let policy = PathPolicy::default().compile().unwrap();
-        let error = decide_revert(&policy, &expected, &cancel, &mut hasher).unwrap_err();
+        let error = plan_replay(&policy, &expected, &[], &cancel, &mut hasher)
+            .err()
+            .expect("the cancelled check must not plan a replay");
         assert_eq!(error.code, codes::CANCELLED);
     }
 
@@ -1602,7 +2108,7 @@ mod tests {
             SnapshotRevertParams {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
-                expected: vec![expected(path.clone(), b"after", Some(b"zero"))],
+                expected: vec![expected(path.clone(), b"after")],
                 operations: vec![
                     restore(path.clone(), "b25l"),
                     restore(path.clone(), "emVybw=="),
@@ -1631,7 +2137,6 @@ mod tests {
                 expected: vec![SnapshotExpectedPath {
                     path: path.clone(),
                     after_hash: ABSENT_HASH.to_owned(),
-                    reverted_hash: None,
                 }],
                 operations: vec![SnapshotRevertOperation::Create { path }],
             },
@@ -1657,12 +2162,10 @@ mod tests {
                     SnapshotExpectedPath {
                         path: source.clone(),
                         after_hash: ABSENT_HASH.to_owned(),
-                        reverted_hash: Some(hash_bytes(b"before-move")),
                     },
                     SnapshotExpectedPath {
                         path: moved_to.clone(),
                         after_hash: hash_bytes(b"after-move"),
-                        reverted_hash: Some(ABSENT_HASH.to_owned()),
                     },
                 ],
                 operations: vec![SnapshotRevertOperation::Move {
@@ -1671,6 +2174,8 @@ mod tests {
                     content_base64: Some("YmVmb3JlLW1vdmU=".to_owned()),
                     staged_id: None,
                     hash: None,
+                    mode: None,
+                    owner: None,
                 }],
             },
         )
@@ -1686,7 +2191,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn already_reverted_retries_are_noops_but_mixed_sets_conflict() {
+    async fn reverted_files_are_skipped_but_contents_that_do_not_go_together_conflict() {
         let (home, service) = fixture();
         let retry = home.join("retry");
         std::fs::write(&retry, b"before").unwrap();
@@ -1695,7 +2200,7 @@ mod tests {
             SnapshotRevertParams {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
-                expected: vec![expected(retry.clone(), b"after", Some(b"before"))],
+                expected: vec![expected(retry.clone(), b"after")],
                 operations: vec![restore(retry.clone(), "YmVmb3Jl")],
             },
         )
@@ -1714,16 +2219,532 @@ mod tests {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
                 expected: vec![
-                    expected(pending, b"after-one", Some(b"before-one")),
-                    expected(restored.clone(), b"after-two", Some(b"before-two")),
+                    expected(pending.clone(), b"after-one"),
+                    expected(restored.clone(), b"after-two"),
                 ],
-                operations: vec![],
+                operations: vec![SnapshotRevertOperation::Move {
+                    path: restored.clone(),
+                    moved_to: pending.clone(),
+                    content_base64: Some("YmVmb3JlLXR3bw==".to_owned()),
+                    staged_id: None,
+                    hash: None,
+                    mode: None,
+                    owner: None,
+                }],
             },
         )
         .await
         .unwrap_err();
         assert_eq!(error.details.unwrap()["kind"], "snapshot_conflict");
         assert!(error.message.contains(&restored.display().to_string()));
+        assert_eq!(std::fs::read(&pending).unwrap(), b"after-one");
+        assert_eq!(std::fs::read(&restored).unwrap(), b"before-two");
+    }
+
+    /// Saves a file the way an editor would, just before the undo writes
+    /// `before_writing`: after its check of the whole set, once.
+    struct SavingDuringReplayWriteIo {
+        before_writing: PathBuf,
+        save_to: PathBuf,
+        saved: AtomicBool,
+    }
+
+    impl SavingDuringReplayWriteIo {
+        fn fixture(before_writing: &str, save_to: &str) -> (ScratchDir, ScratchDir, Arc<Service>) {
+            let files = scratch_dir("snapshot-save-during-replay");
+            let (home, service) = fixture_with_write_io(Arc::new(Self {
+                before_writing: files.join(before_writing),
+                save_to: files.join(save_to),
+                saved: AtomicBool::new(false),
+            }));
+            (files, home, service)
+        }
+    }
+
+    impl WriteIo for SavingDuringReplayWriteIo {
+        fn write_atomic_if_unchanged(
+            &self,
+            policy: &super::super::policy::CompiledPolicy,
+            path: &Path,
+            expected: &[u8],
+            bytes: &[u8],
+        ) -> Result<f64, RemoteError> {
+            io::write_atomic_if_unchanged(policy, path, expected, bytes)
+        }
+
+        fn restore(
+            &self,
+            policy: &super::super::policy::CompiledPolicy,
+            path: &Path,
+            content: io::Payload<'_>,
+            access: Option<Access>,
+            current: io::CurrentContent<'_>,
+        ) -> Result<f64, RemoteError> {
+            if path == self.before_writing && !self.saved.swap(true, Ordering::SeqCst) {
+                std::fs::write(&self.save_to, b"saved meanwhile").unwrap();
+            }
+            io::restore(policy, path, content, access, current)
+        }
+    }
+
+    fn state(path: &Path, after: Option<&[u8]>) -> SnapshotExpectedPath {
+        SnapshotExpectedPath {
+            path: path.to_path_buf(),
+            after_hash: after.map_or(ABSENT_HASH.to_owned(), hash_bytes),
+        }
+    }
+
+    fn revert_params(
+        root: Option<&Path>,
+        expected: Vec<SnapshotExpectedPath>,
+        operations: Vec<SnapshotRevertOperation>,
+    ) -> SnapshotRevertParams {
+        SnapshotRevertParams {
+            chat_id: "chat".to_owned(),
+            containment_root: root.map(Path::to_path_buf),
+            expected,
+            operations,
+        }
+    }
+
+    fn assert_conflict_on(result: Result<Value, RemoteError>, path: &Path) {
+        let error = result.expect_err("a file saved during the undo is a conflict");
+        assert_eq!(
+            error.details,
+            snapshot_conflict(path).details,
+            "received: {error:?}"
+        );
+        assert_eq!(error.message, snapshot_conflict(path).message);
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            b"saved meanwhile",
+            "the save must survive"
+        );
+    }
+
+    /// The first restore goes through, the second meets a save that landed
+    /// after the check of the whole set. Once that file is put back, the same
+    /// undo finishes.
+    #[tokio::test]
+    async fn revert_keeps_a_file_saved_during_the_undo_and_a_retry_finishes_it() {
+        for confined in [false, true] {
+            for after in [Some(b"after".as_slice()), None] {
+                let (files, _home, service) =
+                    SavingDuringReplayWriteIo::fixture("second", "second");
+                let [first, second] = ["first", "second"].map(|name| files.join(name));
+                std::fs::write(&first, b"after").unwrap();
+                if let Some(after) = after {
+                    std::fs::write(&second, after).unwrap();
+                }
+                let params = || {
+                    revert_params(
+                        confined.then_some(&*files),
+                        vec![state(&first, Some(b"after")), state(&second, after)],
+                        vec![
+                            restore(first.clone(), "YmVmb3Jl"),
+                            restore(second.clone(), "YmVmb3Jl"),
+                        ],
+                    )
+                };
+
+                assert_conflict_on(revert(&service, params()).await, &second);
+                assert_eq!(std::fs::read(&first).unwrap(), b"before");
+
+                std::fs::remove_file(&second).unwrap();
+                if let Some(after) = after {
+                    std::fs::write(&second, after).unwrap();
+                }
+                let retried = revert(&service, params()).await.unwrap();
+                assert_eq!(retried, json!({"revertedFiles":2}));
+                assert_eq!(std::fs::read(&first).unwrap(), b"before");
+                assert_eq!(std::fs::read(&second).unwrap(), b"before");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn revert_keeps_a_created_file_saved_during_the_undo() {
+        let (files, _home, service) = SavingDuringReplayWriteIo::fixture("first", "created");
+        let [first, created] = ["first", "created"].map(|name| files.join(name));
+        std::fs::write(&first, b"after").unwrap();
+        std::fs::write(&created, b"after").unwrap();
+
+        let result = revert(
+            &service,
+            revert_params(
+                None,
+                vec![
+                    state(&first, Some(b"after")),
+                    state(&created, Some(b"after")),
+                ],
+                vec![
+                    restore(first, "YmVmb3Jl"),
+                    SnapshotRevertOperation::Create {
+                        path: created.clone(),
+                    },
+                ],
+            ),
+        )
+        .await;
+
+        assert_conflict_on(result, &created);
+    }
+
+    /// Undoing a move checks the moved file, the name it goes back to, and the
+    /// file again before its content is replaced.
+    #[tokio::test]
+    async fn revert_keeps_a_save_on_either_side_of_a_move() {
+        for (before_writing, save_to) in [
+            ("first", "moved"),
+            ("first", "source"),
+            ("source", "source"),
+        ] {
+            let (files, _home, service) =
+                SavingDuringReplayWriteIo::fixture(before_writing, save_to);
+            let [first, source, moved] = ["first", "source", "moved"].map(|name| files.join(name));
+            std::fs::write(&first, b"after").unwrap();
+            std::fs::write(&moved, b"after").unwrap();
+
+            let result = revert(
+                &service,
+                revert_params(
+                    None,
+                    vec![
+                        state(&first, Some(b"after")),
+                        state(&source, None),
+                        state(&moved, Some(b"after")),
+                    ],
+                    vec![
+                        restore(first, "YmVmb3Jl"),
+                        SnapshotRevertOperation::Move {
+                            path: source,
+                            moved_to: moved,
+                            content_base64: Some("YmVmb3Jl".to_owned()),
+                            staged_id: None,
+                            hash: None,
+                            mode: None,
+                            owner: None,
+                        },
+                    ],
+                ),
+            )
+            .await;
+
+            assert_conflict_on(result, &files.join(save_to));
+        }
+    }
+
+    /// The turn edited `first`, then `second`, then `first` again. Stopping at
+    /// `second` must not leave the middle content of `first` behind.
+    #[tokio::test]
+    async fn stopped_revert_leaves_no_intermediate_content() {
+        let (files, _home, service) = SavingDuringReplayWriteIo::fixture("second", "second");
+        let [first, second] = ["first", "second"].map(|name| files.join(name));
+        std::fs::write(&first, b"after").unwrap();
+        std::fs::write(&second, b"after").unwrap();
+        let params = || {
+            revert_params(
+                None,
+                vec![
+                    state(&first, Some(b"after")),
+                    state(&second, Some(b"after")),
+                ],
+                vec![
+                    restore(first.clone(), "bWlkZGxl"),
+                    restore(second.clone(), "YmVmb3Jl"),
+                    restore(first.clone(), "emVybw=="),
+                ],
+            )
+        };
+
+        assert_conflict_on(revert(&service, params()).await, &second);
+        assert_eq!(std::fs::read(&first).unwrap(), b"zero");
+
+        std::fs::write(&second, b"after").unwrap();
+        revert(&service, params()).await.unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"zero");
+        assert_eq!(std::fs::read(&second).unwrap(), b"before");
+    }
+
+    #[test]
+    fn moves_and_directories_connect_paths() {
+        let moved = |path: &str, moved_to: &str| SnapshotRevertOperation::Move {
+            path: path.into(),
+            moved_to: moved_to.into(),
+            content_base64: Some(String::new()),
+            staged_id: None,
+            hash: None,
+            mode: None,
+            owner: None,
+        };
+        let operations = [
+            moved("a", "b"),
+            moved("x", "y"),
+            restore("alone".into(), ""),
+            moved("c", "d"),
+            moved("b", "c"),
+        ];
+        let sets = connected_paths(&[], &operations);
+        let set = |path: &str| sets[Path::new(path)];
+        for path in ["b", "c", "d"] {
+            assert_eq!(set(path), set("a"), "expected {path} connected to a");
+        }
+        assert_eq!(set("x"), set("y"));
+        assert_ne!(set("x"), set("a"));
+        for path in ["a", "x"] {
+            assert_ne!(set("alone"), set(path));
+        }
+
+        let operations = [
+            restore("dir/deep/file".into(), ""),
+            restore("dir".into(), ""),
+            restore("dirt".into(), ""),
+        ];
+        let sets = connected_paths(&[], &operations);
+        let set = |path: &str| sets[Path::new(path)];
+        assert_eq!(set("dir/deep/file"), set("dir"));
+        assert_ne!(set("dirt"), set("dir"), "a common prefix is no parent");
+    }
+
+    /// A large file that was only moved is moved back, not written again.
+    #[tokio::test]
+    async fn pure_move_of_a_staged_file_is_not_written_a_second_time() {
+        let writes = Arc::new(CountingReplayWriteIo::default());
+        let (home, service) = fixture_with_write_io(Arc::clone(&writes) as Arc<dyn WriteIo>);
+        let [source, moved] = ["source", "moved"].map(|name| home.join(name));
+        std::fs::write(&moved, b"content").unwrap();
+        upload_staged(&service, "upload-move", b"content").await;
+
+        revert(
+            &service,
+            revert_params(
+                None,
+                vec![state(&source, None), state(&moved, Some(b"content"))],
+                vec![SnapshotRevertOperation::Move {
+                    path: source.clone(),
+                    moved_to: moved.clone(),
+                    content_base64: None,
+                    staged_id: Some("upload-move".to_owned()),
+                    hash: Some(hash_bytes(b"content")),
+                    mode: None,
+                    owner: None,
+                }],
+            ),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(std::fs::read(&source).unwrap(), b"content");
+        assert!(!moved.exists());
+        assert_eq!(writes.writes.load(Ordering::SeqCst), 0);
+    }
+
+    /// One finished turn: what it left, what was there before, and the
+    /// operations that undo it, latest change first.
+    struct Turn {
+        name: &'static str,
+        after: &'static [(&'static str, Option<&'static str>)],
+        before: &'static [(&'static str, Option<&'static str>)],
+        operations: fn(&Path) -> Vec<SnapshotRevertOperation>,
+        /// How often the undo writes content; renames and deletes come on top.
+        writes: usize,
+    }
+
+    fn move_back(root: &Path, path: &str, moved_to: &str, before: &str) -> SnapshotRevertOperation {
+        SnapshotRevertOperation::Move {
+            path: root.join(path),
+            moved_to: root.join(moved_to),
+            content_base64: Some(STANDARD.encode(before)),
+            staged_id: None,
+            hash: None,
+            mode: None,
+            owner: None,
+        }
+    }
+
+    const TURNS_WITH_MOVES: [Turn; 5] = [
+        Turn {
+            name: "move and edit",
+            after: &[("a", None), ("b", Some("two"))],
+            before: &[("a", Some("one")), ("b", None)],
+            operations: |root| vec![move_back(root, "a", "b", "one")],
+            writes: 1,
+        },
+        Turn {
+            name: "chained move, edited each time",
+            after: &[("a", None), ("b", None), ("c", Some("three"))],
+            before: &[("a", Some("one")), ("b", None), ("c", None)],
+            operations: |root| {
+                vec![
+                    move_back(root, "b", "c", "two"),
+                    move_back(root, "a", "b", "one"),
+                ]
+            },
+            writes: 2,
+        },
+        Turn {
+            name: "edit, move, edit",
+            after: &[("a", None), ("b", Some("three"))],
+            before: &[("a", Some("one")), ("b", None)],
+            operations: |root| {
+                vec![
+                    restore(root.join("b"), &STANDARD.encode("two")),
+                    move_back(root, "a", "b", "two"),
+                    restore(root.join("a"), &STANDARD.encode("one")),
+                ]
+            },
+            writes: 2,
+        },
+        Turn {
+            name: "move and edit, then a new file under the old name",
+            after: &[("a", Some("new")), ("b", Some("two"))],
+            before: &[("a", Some("one")), ("b", None)],
+            operations: |root| {
+                vec![
+                    SnapshotRevertOperation::Create {
+                        path: root.join("a"),
+                    },
+                    move_back(root, "a", "b", "one"),
+                ]
+            },
+            writes: 1,
+        },
+        Turn {
+            name: "move, then a new file where a shell command removed the moved one",
+            after: &[("a", None), ("b", Some("new"))],
+            before: &[("a", Some("one")), ("b", None)],
+            operations: |root| {
+                vec![
+                    SnapshotRevertOperation::Create {
+                        path: root.join("b"),
+                    },
+                    move_back(root, "a", "b", "one"),
+                ]
+            },
+            writes: 1,
+        },
+    ];
+
+    impl Turn {
+        fn params(&self, root: &Path, confined: bool) -> SnapshotRevertParams {
+            let expected = self
+                .after
+                .iter()
+                .map(|(name, after)| state(&root.join(name), after.map(str::as_bytes)));
+            revert_params(
+                confined.then_some(root),
+                expected.collect(),
+                (self.operations)(root),
+            )
+        }
+
+        fn finish(&self, root: &Path) {
+            for (name, content) in self.after {
+                match content {
+                    Some(content) => std::fs::write(root.join(name), content).unwrap(),
+                    None => drop(std::fs::remove_file(root.join(name))),
+                }
+            }
+        }
+    }
+
+    fn contents(root: &Path) -> BTreeMap<String, String> {
+        std::fs::read_dir(root)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let name = entry.file_name().into_string().unwrap();
+                (name, std::fs::read_to_string(entry.path()).unwrap())
+            })
+            .collect()
+    }
+
+    /// Runs `check` on a directory where the undo of each turn failed at each
+    /// of its writes, as it does on a full disk.
+    async fn for_every_interrupted_undo(
+        mut check: impl AsyncFnMut(&Turn, &Path, &Arc<Service>, bool, String),
+    ) {
+        for confined in [false, true] {
+            for turn in &TURNS_WITH_MOVES {
+                for fail_at in 1..=turn.writes {
+                    let case = format!("{}, write {fail_at}, confined: {confined}", turn.name);
+                    let files = scratch_dir("snapshot-interrupted-undo");
+                    turn.finish(&files);
+                    let writes = Arc::new(CountingReplayWriteIo {
+                        fail_at,
+                        ..CountingReplayWriteIo::default()
+                    });
+                    let (_home, service) =
+                        fixture_with_write_io(Arc::clone(&writes) as Arc<dyn WriteIo>);
+
+                    let error = revert(&service, turn.params(&files, confined))
+                        .await
+                        .expect_err("the disk is full");
+                    assert_eq!(error.message, FULL_DISK, "{case}");
+                    check(turn, &files, &service, confined, case).await;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_undo_that_stopped_at_any_write_is_finished_by_the_next_one() {
+        for_every_interrupted_undo(async |turn, files, service, confined, case| {
+            let result = revert(service, turn.params(files, confined)).await;
+            result.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+            let before = turn.before.iter().filter_map(|(name, content)| {
+                content.map(|content| ((*name).to_owned(), content.to_owned()))
+            });
+            assert_eq!(contents(files), before.collect(), "{case}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_save_between_two_undos_is_a_conflict_and_nothing_changes() {
+        for_every_interrupted_undo(async |turn, files, service, confined, case| {
+            let left = contents(files);
+            for (name, content) in &left {
+                let path = files.join(name);
+                std::fs::write(&path, "saved").unwrap();
+                let saved = contents(files);
+
+                let error = revert(service, turn.params(files, confined))
+                    .await
+                    .expect_err(&case);
+
+                assert_eq!(error.message, snapshot_conflict(&path).message, "{case}");
+                assert_eq!(contents(files), saved, "{case}");
+                std::fs::write(&path, content).unwrap();
+            }
+        })
+        .await;
+    }
+
+    /// Removing a file is a step as well, and so is a rename: an undo can be
+    /// stopped after either by a crash.
+    #[tokio::test]
+    async fn an_undo_goes_on_from_every_state_between_its_steps() {
+        let turn = &TURNS_WITH_MOVES[3];
+        for between in [
+            [("a", None), ("b", Some("two"))],
+            [("a", Some("two")), ("b", None)],
+            [("a", Some("one")), ("b", None)],
+        ] {
+            let (_home, service) = fixture();
+            let files = scratch_dir("snapshot-between-steps");
+            for (name, content) in between {
+                if let Some(content) = content {
+                    std::fs::write(files.join(name), content).unwrap();
+                }
+            }
+
+            let result = revert(&service, turn.params(&files, false)).await;
+
+            result.unwrap_or_else(|error| panic!("{between:?}: {error:?}"));
+            let before = [("a".to_owned(), "one".to_owned())];
+            assert_eq!(contents(&files), before.into(), "{between:?}");
+        }
     }
 
     #[tokio::test]
@@ -1741,9 +2762,9 @@ mod tests {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
                 expected: vec![
-                    expected(first.clone(), b"after-first", Some(b"before-first")),
-                    expected(source.clone(), b"source", None),
-                    expected(destination.clone(), b"destination", None),
+                    expected(first.clone(), b"after-first"),
+                    expected(source.clone(), b"source"),
+                    expected(destination.clone(), b"destination"),
                 ],
                 operations: vec![
                     restore(first.clone(), "YmVmb3JlLWZpcnN0"),
@@ -1753,6 +2774,8 @@ mod tests {
                         content_base64: Some("c291cmNl".to_owned()),
                         staged_id: None,
                         hash: None,
+                        mode: None,
+                        owner: None,
                     },
                 ],
             },
@@ -1780,8 +2803,8 @@ mod tests {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
                     expected: vec![
-                        expected(first.clone(), b"after-first", Some(b"before-first")),
-                        expected(second.clone(), b"after-second", Some(b"before-second")),
+                        expected(first.clone(), b"after-first"),
+                        expected(second.clone(), b"after-second"),
                     ],
                     operations: vec![
                         restore(first.clone(), "YmVmb3JlLWZpcnN0"),
@@ -1801,9 +2824,7 @@ mod tests {
 
     #[tokio::test]
     async fn consent_revoked_after_hashing_refuses_before_any_replay_write() {
-        let writes = Arc::new(CountingReplayWriteIo {
-            writes: AtomicUsize::new(0),
-        });
+        let writes = Arc::new(CountingReplayWriteIo::default());
         let (home, service) = fixture_with_write_io(Arc::clone(&writes) as Arc<dyn WriteIo>);
         let path = home.join("after");
         std::fs::write(&path, b"after").unwrap();
@@ -1812,7 +2833,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(path.clone(), b"after", Some(b"before"))],
+                    expected: vec![expected(path.clone(), b"after")],
                     operations: vec![restore(path.clone(), "YmVmb3Jl")],
                 },
                 ResponseBudget::unbounded(),
@@ -1832,9 +2853,7 @@ mod tests {
     #[tokio::test]
     async fn cancellation_during_the_final_policy_check_refuses_before_replay_writes() {
         let cancel = CancellationToken::new();
-        let writes = Arc::new(CountingReplayWriteIo {
-            writes: AtomicUsize::new(0),
-        });
+        let writes = Arc::new(CountingReplayWriteIo::default());
         let (home, service) = fixture_with_write_io(Arc::clone(&writes) as Arc<dyn WriteIo>);
         let path = home.join("after");
         std::fs::write(&path, b"after").unwrap();
@@ -1843,7 +2862,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(path.clone(), b"after", Some(b"before"))],
+                    expected: vec![expected(path.clone(), b"after")],
                     operations: vec![restore(path.clone(), "YmVmb3Jl")],
                 },
                 ResponseBudget::unbounded(),
@@ -1872,7 +2891,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(path.clone(), b"after", Some(b"before"))],
+                    expected: vec![expected(path.clone(), b"after")],
                     operations: vec![restore(path.clone(), "YmVmb3Jl")],
                 },
                 ResponseBudget::unbounded(),
@@ -1904,7 +2923,7 @@ mod tests {
                     SnapshotRevertParams {
                         chat_id: "chat".to_owned(),
                         containment_root: None,
-                        expected: vec![expected(task_path.clone(), b"after", Some(b"before"))],
+                        expected: vec![expected(task_path.clone(), b"after")],
                         operations: vec![restore(task_path, "YmVmb3Jl")],
                     },
                     ResponseBudget::unbounded(),
@@ -2007,7 +3026,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(revert_path.clone(), b"after", Some(b"before"))],
+                    expected: vec![expected(revert_path.clone(), b"after")],
                     operations: vec![restore(revert_path, "YmVmb3Jl")],
                 },
             )
@@ -2048,7 +3067,6 @@ mod tests {
                 expected: vec![SnapshotExpectedPath {
                     path: escaped.clone(),
                     after_hash: ABSENT_HASH.to_owned(),
-                    reverted_hash: None,
                 }],
                 operations: vec![SnapshotRevertOperation::Create {
                     path: escaped.clone(),
@@ -2079,22 +3097,18 @@ mod tests {
         std::fs::create_dir(&parent).unwrap();
         let path = parent.join("file");
         std::fs::write(&path, b"after").unwrap();
-        let service = Arc::new(Service {
-            state: Arc::new(State::default()),
-            consent: ConsentSource::new(RuntimeSlot::Host, home.to_path_buf()),
-            move_io: Arc::new(NativeMoveIo),
-            write_io: Arc::new(ParentSwappingWriteIo {
-                parent,
-                outside: outside.to_path_buf(),
-                swapped: AtomicBool::new(false),
-            }),
-        });
+        let write_io = ParentSwappingWriteIo {
+            parent,
+            outside: outside.to_path_buf(),
+            swapped: AtomicBool::new(false),
+        };
+        let (_runtime_home, service) = fixture_with_write_io(Arc::new(write_io));
         let error = revert(
             &service,
             SnapshotRevertParams {
                 chat_id: "chat".to_owned(),
                 containment_root: Some(root),
-                expected: vec![expected(path.clone(), b"after", Some(b"before"))],
+                expected: vec![expected(path.clone(), b"after")],
                 operations: vec![restore(path, "YmVmb3Jl")],
             },
         )
@@ -2104,21 +3118,371 @@ mod tests {
         assert!(!outside.join("file").exists());
     }
 
-    #[test]
-    fn base64_restore_matches_nodes_permissive_utf16_buffer_decoding() {
-        for (encoded, decoded) in [
-            ("TQ", b"M".as_slice()),
-            ("TWE===", b"Ma".as_slice()),
-            ("T!W@E#", b"Ma".as_slice()),
-            ("-_8", &[251, 255][..]),
-            ("A===", b"".as_slice()),
-            ("AA=A", &[0][..]),
-            ("\u{0154}Q==", b"M".as_slice()),
-            ("\u{ff34}Q==", &[225][..]),
-            ("💖TQ==", b"".as_slice()),
-            ("T\u{013d}Q==", b"".as_slice()),
-        ] {
-            assert_eq!(decode_node_base64(encoded), decoded, "{encoded}");
+    #[tokio::test]
+    async fn malformed_base64_is_refused_before_a_revert_changes_anything() {
+        let (home, service) = fixture();
+        let [first, second] = ["first", "second"].map(|name| home.join(name));
+        for path in [&first, &second] {
+            std::fs::write(path, b"after").unwrap();
         }
+        for malformed in ["YmVmb3J", "YmVm\nb3Jl", "_-8=", "%%%"] {
+            let error = revert(
+                &service,
+                SnapshotRevertParams {
+                    chat_id: "chat".to_owned(),
+                    containment_root: None,
+                    expected: vec![
+                        expected(first.clone(), b"after"),
+                        expected(second.clone(), b"after"),
+                    ],
+                    operations: vec![
+                        restore(first.clone(), "YmVmb3Jl"),
+                        restore(second.clone(), malformed),
+                    ],
+                },
+            )
+            .await
+            .expect_err("malformed content is not restored");
+            assert_eq!(
+                error.code,
+                codes::INVALID_PARAMS,
+                "{malformed:?}: {error:?}"
+            );
+            assert!(
+                error.message.contains(&second.display().to_string())
+                    && error.message.contains("expected standard base64"),
+                "expected the path and the shape named | received: {}",
+                error.message
+            );
+            for path in [&first, &second] {
+                assert_eq!(std::fs::read(path).unwrap(), b"after", "{malformed:?}");
+            }
+
+            let staged = Arc::clone(&service)
+                .stage_snapshot_chunk(
+                    SnapshotStageChunkParams {
+                        staged_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+                        offset: 0,
+                        content_base64: malformed.to_owned(),
+                    },
+                    CancellationToken::new(),
+                )
+                .await
+                .expect_err("a malformed chunk is not staged");
+            assert_eq!(
+                staged.code,
+                codes::INVALID_PARAMS,
+                "{malformed:?}: {staged:?}"
+            );
+        }
+    }
+
+    /// A turn that replaced the file `a` with a directory of two files.
+    fn file_replaced_by_directory(home: &Path) -> (PathBuf, impl Fn() -> SnapshotRevertParams) {
+        let file = home.join("a");
+        let [inner, nested] = [file.join("b"), file.join("sub").join("c")];
+        std::fs::create_dir_all(file.join("sub")).unwrap();
+        std::fs::write(&inner, b"inner").unwrap();
+        std::fs::write(&nested, b"nested").unwrap();
+        let root = home.to_path_buf();
+        let replaced = file.clone();
+        let params = move || SnapshotRevertParams {
+            chat_id: "chat".to_owned(),
+            containment_root: Some(root.clone()),
+            expected: vec![
+                SnapshotExpectedPath {
+                    path: replaced.clone(),
+                    after_hash: ABSENT_HASH.to_owned(),
+                },
+                expected(inner.clone(), b"inner"),
+                expected(nested.clone(), b"nested"),
+            ],
+            operations: vec![
+                SnapshotRevertOperation::Create {
+                    path: nested.clone(),
+                },
+                SnapshotRevertOperation::Create {
+                    path: inner.clone(),
+                },
+                restore(replaced.clone(), "YmVmb3Jl"),
+            ],
+        };
+        (file, params)
+    }
+
+    #[tokio::test]
+    async fn a_file_replaced_by_a_directory_comes_back() {
+        let (home, service) = fixture();
+        let (file, params) = file_replaced_by_directory(&home);
+        // The second round starts where a revert stopped that had deleted the
+        // files and not yet the directories.
+        for stopped_before in [false, true] {
+            if stopped_before {
+                std::fs::remove_file(&file).unwrap();
+                std::fs::create_dir_all(file.join("sub")).unwrap();
+            }
+            let result = revert(&service, params()).await;
+            assert_eq!(
+                result.map_err(|error| error.message),
+                Ok(json!({"revertedFiles": 3})),
+                "stopped before: {stopped_before}"
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), b"before");
+        }
+    }
+
+    /// The turn moved `a` to `b`, created `a/created` and deleted `b`. The undo
+    /// has to delete `a/created` before it moves `b` back.
+    #[tokio::test]
+    async fn a_moved_file_comes_back_after_the_directory_under_its_name_is_empty() {
+        for confined in [false, true] {
+            let (home, service) = fixture();
+            let files = home.join("files");
+            let [a, b, created] = ["a", "b", "a/created"].map(|name| files.join(name));
+            std::fs::create_dir_all(&a).unwrap();
+            std::fs::write(&created, "created").unwrap();
+            let params = revert_params(
+                confined.then_some(files.as_path()),
+                vec![
+                    state(&a, None),
+                    state(&b, None),
+                    state(&created, Some(b"created")),
+                ],
+                vec![
+                    restore(b.clone(), &STANDARD.encode("one")),
+                    SnapshotRevertOperation::Create { path: created },
+                    move_back(&files, "a", "b", "one"),
+                ],
+            );
+            let result = revert(&service, params).await;
+            result.unwrap_or_else(|error| panic!("confined: {confined}: {error:?}"));
+            assert_eq!(
+                contents(&files),
+                [("a".to_owned(), "one".to_owned())].into()
+            );
+        }
+    }
+
+    /// The turn deleted `a`, created `a/b/c`, moved it to `c` and removed the
+    /// empty directories, so only the undo makes them again.
+    #[tokio::test]
+    async fn a_directory_the_undo_made_itself_does_not_stay_in_the_way() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        let [a, nested, moved] = ["a", "a/b/c", "c"].map(|name| files.join(name));
+        std::fs::create_dir(&files).unwrap();
+        std::fs::write(&moved, "created").unwrap();
+        let params = revert_params(
+            None,
+            vec![
+                state(&a, None),
+                state(&nested, None),
+                state(&moved, Some(b"created")),
+            ],
+            vec![
+                move_back(&files, "a/b/c", "c", "created"),
+                SnapshotRevertOperation::Create { path: nested },
+                restore(a, &STANDARD.encode("before")),
+            ],
+        );
+        revert(&service, params).await.unwrap();
+        assert_eq!(
+            contents(&files),
+            [("a".to_owned(), "before".to_owned())].into()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_directory_with_anything_else_in_it_is_kept_and_nothing_changes() {
+        for (extra, is_directory) in [("sub/kept.log", false), ("empty", true)] {
+            let (home, service) = fixture();
+            let (file, params) = file_replaced_by_directory(&home);
+            let extra = file.join(extra);
+            if is_directory {
+                std::fs::create_dir(&extra).unwrap();
+            } else {
+                std::fs::write(&extra, b"not part of the turn").unwrap();
+            }
+            let error = revert(&service, params())
+                .await
+                .expect_err("a directory with other content is not removed");
+            let details = error.details.as_ref().unwrap();
+            assert_eq!(details["kind"], "snapshot_conflict", "{error:?}");
+            assert_eq!(
+                details["resolvedPath"].as_str().map(PathBuf::from),
+                Some(extra.clone()),
+                "expected the entry in the way to be named"
+            );
+            assert!(extra.exists());
+            assert_eq!(std::fs::read(file.join("b")).unwrap(), b"inner");
+            assert_eq!(std::fs::read(file.join("sub/c")).unwrap(), b"nested");
+        }
+    }
+
+    /// The turn moved `notes/x` to `x` and edited `z`, and `notes` was removed.
+    /// The undo puts `z` back first and needs the folder `notes` after that.
+    fn undo_that_needs_a_folder(files: &Path) -> SnapshotRevertParams {
+        std::fs::create_dir(files).unwrap();
+        std::fs::write(files.join("x"), "moved").unwrap();
+        std::fs::write(files.join("z"), "edited").unwrap();
+        revert_params(
+            Some(files),
+            vec![
+                state(&files.join("notes/x"), None),
+                state(&files.join("x"), Some(b"moved")),
+                state(&files.join("z"), Some(b"edited")),
+            ],
+            vec![
+                restore(files.join("z"), &STANDARD.encode("before")),
+                move_back(files, "notes/x", "x", "moved"),
+            ],
+        )
+    }
+
+    fn assert_conflict_at(error: &RemoteError, path: &Path) {
+        assert_eq!(
+            error.details,
+            snapshot_conflict(path).details,
+            "expected a conflict that names what is in the way | received: {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_where_a_folder_has_to_be_refuses_the_undo_before_any_change() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        let params = undo_that_needs_a_folder(&files);
+        std::fs::write(files.join("notes"), "not part of the turn").unwrap();
+        let before = contents(&files);
+
+        let error = revert(&service, params)
+            .await
+            .expect_err("an undo cannot make a folder where a file is");
+
+        assert_conflict_at(&error, &files.join("notes"));
+        assert_eq!(contents(&files), before);
+    }
+
+    /// The check of the whole set has passed when the file appears.
+    #[tokio::test]
+    async fn a_file_saved_during_the_undo_where_a_folder_has_to_be_is_a_conflict() {
+        let (scratch, _home, service) =
+            SavingDuringReplayWriteIo::fixture("files/z", "files/notes");
+        let files = scratch.join("files");
+        let params = undo_that_needs_a_folder(&files);
+        assert_conflict_on(revert(&service, params).await, &files.join("notes"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_broken_link_where_a_folder_has_to_be_refuses_the_undo_before_any_change() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        let params = undo_that_needs_a_folder(&files);
+        let link = files.join("notes");
+        std::os::unix::fs::symlink(files.join("nowhere"), &link).unwrap();
+
+        let error = revert(&service, params)
+            .await
+            .expect_err("an undo cannot make a folder where a broken link is");
+
+        assert_conflict_at(&error, &link);
+        assert_eq!(std::fs::read(files.join("z")).unwrap(), b"edited");
+    }
+
+    /// The turn deleted `notes/x`, then edited a file somebody else had put at
+    /// `notes`. The undo gives that file its content back, so it stays.
+    #[tokio::test]
+    async fn a_file_the_undo_keeps_refuses_the_undo_of_what_was_below_it() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        let [notes, inside] = ["notes", "notes/x"].map(|name| files.join(name));
+        std::fs::create_dir(&files).unwrap();
+        std::fs::write(&notes, "edited").unwrap();
+        let params = revert_params(
+            Some(&files),
+            vec![state(&notes, Some(b"edited")), state(&inside, None)],
+            vec![
+                restore(notes.clone(), &STANDARD.encode("theirs")),
+                restore(inside, &STANDARD.encode("before")),
+            ],
+        );
+
+        let error = revert(&service, params)
+            .await
+            .expect_err("the undo keeps the file that is in the way");
+
+        assert_conflict_at(&error, &notes);
+        assert_eq!(std::fs::read(&notes).unwrap(), b"edited");
+    }
+
+    #[tokio::test]
+    async fn a_file_the_undo_removes_or_moves_first_is_not_in_the_way() {
+        for moved in [false, true] {
+            let (home, service) = fixture();
+            let files = home.join("files");
+            let [notes, inside] = ["notes", "notes/x"].map(|name| files.join(name));
+            std::fs::create_dir(&files).unwrap();
+            std::fs::write(&notes, "other").unwrap();
+            let mut states = vec![state(&notes, Some(b"other")), state(&inside, None)];
+            let first = if moved {
+                states.push(state(&files.join("other"), None));
+                move_back(&files, "other", "notes", "other")
+            } else {
+                SnapshotRevertOperation::Create { path: notes }
+            };
+            let operations = vec![first, restore(inside.clone(), &STANDARD.encode("before"))];
+
+            let result = revert(&service, revert_params(Some(&files), states, operations)).await;
+
+            result.unwrap_or_else(|error| panic!("moved: {moved}: {error:?}"));
+            assert_eq!(std::fs::read(&inside).unwrap(), b"before", "moved: {moved}");
+        }
+    }
+
+    /// As on a disk that ignores case, one file has two spellings here.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_the_undo_removes_under_another_name_is_not_in_the_way() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        std::fs::create_dir(&files).unwrap();
+        std::fs::write(files.join("notes"), "created").unwrap();
+        std::os::unix::fs::symlink(&files, home.join("link")).unwrap();
+        let created = home.join("link/notes");
+        let inside = files.join("notes/x");
+        let params = revert_params(
+            None,
+            vec![state(&created, Some(b"created")), state(&inside, None)],
+            vec![
+                SnapshotRevertOperation::Create { path: created },
+                restore(inside.clone(), &STANDARD.encode("before")),
+            ],
+        );
+
+        revert(&service, params).await.unwrap();
+
+        assert_eq!(std::fs::read(&inside).unwrap(), b"before");
+    }
+
+    #[test]
+    fn only_an_empty_directory_is_removed() {
+        let home = scratch_dir("filesystem-snapshot-empty-directory");
+        let policy = PathPolicy::default().compile().unwrap();
+        let directory = home.join("directory");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("file"), b"content").unwrap();
+        assert_eq!(
+            io::directory_entries(&policy, &directory).unwrap(),
+            Some(vec![(directory.join("file"), false)])
+        );
+        let file = io::directory_entries(&policy, &directory.join("file"));
+        assert_eq!(file.unwrap(), None, "a file has no entries");
+
+        let error = io::remove_empty_directory(&policy, &directory).unwrap_err();
+        assert!(io::is_destination_conflict(&error), "received {error:?}");
+        std::fs::remove_file(directory.join("file")).unwrap();
+        io::remove_empty_directory(&policy, &directory).unwrap();
+        assert!(!directory.exists());
     }
 }

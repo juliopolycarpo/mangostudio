@@ -19,8 +19,10 @@ import { openFailureMessage } from './open-failure-message';
 import {
   useCloseTerminalMutation,
   useOpenTerminalMutation,
+  useRefreshTerminals,
   useTerminalSessionsQuery,
 } from './services/terminal-service';
+import { TerminalListError } from './TerminalListError';
 import { TerminalUnavailableNotice } from './TerminalUnavailableNotice';
 import { useTerminalAvailability } from './use-terminal-availability';
 
@@ -36,7 +38,16 @@ export function TerminalIndexPage() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as EnvironmentScopeSearch;
   const environmentId = search.environmentId ?? LOCAL_ENVIRONMENT_ID;
-  const [activeId, setActiveId] = useState<string | null>(null);
+  // By machine, because the machine is in the URL: Back and Forward change it without
+  // going through this page, and an open request can answer after it changed. A shell
+  // drawn under another machine's name would run commands in the wrong place.
+  const [openIds, setOpenIds] = useState<Readonly<Record<string, string | null>>>({});
+  const activeId = openIds[environmentId] ?? null;
+  const showSession = (id: string | null) =>
+    setOpenIds((current) => ({ ...current, [environmentId]: id }));
+  // The session "New terminal" just opened, until the user shows or hides a
+  // row: only that one takes the keyboard.
+  const [justOpenedId, setJustOpenedId] = useState<string | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
 
   const {
@@ -57,6 +68,7 @@ export function TerminalIndexPage() {
   // may well open a terminal.
   const showEnvironment = !(unavailable && unavailableReason === 'disabled');
   const noSessions = sessionsQuery.isSuccess && sessions.length === 0;
+  const refreshTerminals = useRefreshTerminals();
   const openMutation = useOpenTerminalMutation();
   const closeMutation = useCloseTerminalMutation();
   const closingSession = sessions.find((session) => session.id === closingId) ?? null;
@@ -67,14 +79,16 @@ export function TerminalIndexPage() {
     closeMutation.mutate(id, {
       onSuccess: () => {
         setClosingId(null);
-        setActiveId((current) => (current === id ? null : current));
+        setOpenIds((current) =>
+          current[environmentId] === id ? { ...current, [environmentId]: null } : current
+        );
       },
       onError: () => toast(t.terminal.closeFailed, 'error'),
     });
   }
 
   function changeEnvironment(nextEnvironmentId: string): void {
-    setActiveId(null);
+    setOpenIds({});
     setClosingId(null);
     void navigate({
       to: '/terminal',
@@ -89,7 +103,10 @@ export function TerminalIndexPage() {
     openMutation.mutate(
       { environmentId },
       {
-        onSuccess: (session) => setActiveId(session.id),
+        onSuccess: (session) => {
+          showSession(session.id);
+          setJustOpenedId(session.id);
+        },
         onError: (error) => toast(openFailureMessage(t, error), 'error'),
       }
     );
@@ -139,7 +156,12 @@ export function TerminalIndexPage() {
       ) : null}
 
       {showSessions ? (
-        noSessions ? (
+        sessionsQuery.isError && !sessionsQuery.data ? (
+          <TerminalListError
+            onRetry={() => void sessionsQuery.refetch()}
+            retrying={sessionsQuery.isFetching}
+          />
+        ) : noSessions ? (
           <EmptyState
             icon={<TerminalSquare size={ICON_LG} />}
             title={t.terminal.page.noSessions}
@@ -180,7 +202,10 @@ export function TerminalIndexPage() {
                       type="button"
                       variant="subtle"
                       size="sm"
-                      onClick={() => setActiveId(open ? null : session.id)}
+                      onClick={() => {
+                        setJustOpenedId(null);
+                        showSession(open ? null : session.id);
+                      }}
                     >
                       {open ? t.terminal.page.hide : t.terminal.page.openHere}
                     </Button>
@@ -216,7 +241,14 @@ export function TerminalIndexPage() {
 
       {activeId ? (
         <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-stroke">
-          <LazyTerminalView key={activeId} sessionId={activeId} />
+          <LazyTerminalView
+            key={activeId}
+            sessionId={activeId}
+            takesFocus={activeId === justOpenedId}
+            // The view outlives its row, so that the last output stays readable.
+            unlisted={sessionsQuery.isSuccess && !sessions.some(({ id }) => id === activeId)}
+            onExit={refreshTerminals}
+          />
         </div>
       ) : null}
     </div>

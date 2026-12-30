@@ -81,19 +81,46 @@ pub fn encode_frame_bytes(frame: &Frame, max_frame_bytes: usize) -> Result<Vec<u
     let max_frame_bytes = checked_max_frame_bytes(max_frame_bytes)
         .map_err(|message| CodecError::new(CodecErrorKind::Schema, message))?;
     validate(frame).map_err(|error| CodecError::new(CodecErrorKind::Schema, error.to_string()))?;
-    let bytes = serde_json::to_vec(frame).map_err(|error| {
-        CodecError::new(
-            CodecErrorKind::Schema,
-            format!(
-                "received a {} frame that would not serialise: {error}",
-                frame.type_name()
-            ),
-        )
-    })?;
+    let bytes = serde_json::to_vec(frame).map_err(|error| would_not_serialise(frame, &error))?;
     if bytes.len() > max_frame_bytes {
         return Err(too_large(bytes.len(), max_frame_bytes));
     }
     Ok(bytes)
+}
+
+fn would_not_serialise(frame: &Frame, error: &serde_json::Error) -> CodecError {
+    CodecError::new(
+        CodecErrorKind::Schema,
+        format!(
+            "received a {} frame that would not serialise: {error}",
+            frame.type_name()
+        ),
+    )
+}
+
+/// The length [`encode_frame_bytes`] would give `frame`, without building the
+/// bytes. The frame is validated the same way; no limit applies.
+#[cfg(feature = "tokio")]
+pub(crate) fn measure_frame_bytes(frame: &Frame) -> Result<usize, CodecError> {
+    /// Counts what is written to it and keeps nothing.
+    struct ByteCounter(usize);
+
+    impl std::io::Write for ByteCounter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    validate(frame).map_err(|error| CodecError::new(CodecErrorKind::Schema, error.to_string()))?;
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, frame)
+        .map_err(|error| would_not_serialise(frame, &error))?;
+    Ok(counter.0)
 }
 
 /// Encodes one frame as an NDJSON record: [`encode_frame_bytes`] plus a `\n`.
@@ -413,6 +440,8 @@ impl LineDecoder {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "tokio")]
+    use super::measure_frame_bytes;
     use super::{
         DEFAULT_MAX_FRAME_BYTES, LineDecoder, MIN_MAX_FRAME_BYTES, decode_line, encode_frame_bytes,
         encode_line,
@@ -432,6 +461,38 @@ mod tests {
         let line = encode_line(&Frame::Ping, DEFAULT_MAX_FRAME_BYTES).expect("encodes");
         assert_eq!(line.last(), Some(&b'\n'));
         assert_eq!(line.len(), 16);
+    }
+
+    #[cfg(feature = "tokio")]
+    #[test]
+    fn measuring_agrees_with_encoding_for_every_frame_type() {
+        let lines = [
+            r#"{"type":"hello","protocol":{"major":1,"minor":1},"peer":{"name":"a","version":"1","role":"hub"},"capabilities":{"x":[1.5]}}"#,
+            r#"{"type":"req","id":"r-1","method":"a.b","params":{"text":"\u0000\"\\ é 🥭"}}"#,
+            r#"{"type":"res","id":"r-1","result":null}"#,
+            r#"{"type":"err","id":"r-1","error":{"code":"DENIED","message":"no","details":{"a":1}}}"#,
+            r#"{"type":"evt","topic":"a.b","seq":3,"streamId":"s","payload":[],"end":true}"#,
+            r#"{"type":"cancel","id":"r-1"}"#,
+            r#"{"type":"ping"}"#,
+            r#"{"type":"pong"}"#,
+            r#"{"type":"close","code":4000,"reason":"bye"}"#,
+        ];
+        for line in lines {
+            let frame = decode_line(line.as_bytes(), DEFAULT_MAX_FRAME_BYTES).expect(line);
+            let encoded = encode_frame_bytes(&frame, DEFAULT_MAX_FRAME_BYTES).expect(line);
+            assert_eq!(measure_frame_bytes(&frame), Ok(encoded.len()), "{line}");
+        }
+    }
+
+    #[cfg(feature = "tokio")]
+    #[test]
+    fn measuring_refuses_an_invalid_frame() {
+        let frame = Frame::Close(Close {
+            code: 1,
+            reason: None,
+        });
+        let error = measure_frame_bytes(&frame).expect_err("the code is out of range");
+        assert_eq!(error.kind, CodecErrorKind::Schema);
     }
 
     #[test]

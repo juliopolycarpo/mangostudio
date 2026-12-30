@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, relative, sep } from 'node:path';
+import { delimiter, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import ts from '@typescript/typescript6';
@@ -12,16 +12,18 @@ import {
   createTurboBuildCommand,
   discardStandaloneReadme,
   elysiaAotEntry,
-  frontendDistAsidePath,
   hubBuildConfig,
   type HubBuildContext,
   hubCompileRoot,
   parseBinaryCompilerMode,
   selectBuildWorkspaces,
 } from '../lib/build';
-import { ROOT_DIR, WORKSPACES } from '../lib/config';
+import { ROOT_DIR } from '../lib/config';
 import { trimmedHubFeatures } from '../lib/hub-trim';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 /** Spelled out here, not imported, so a rename or a dropped switch in the script fails the test. */
 const AUTOLOAD_SWITCHES = [
@@ -53,33 +55,25 @@ function compileOptions(config: Bun.BuildConfig): Bun.CompileBuildOptions {
 
 describe('discardStandaloneReadme', () => {
   test('removes a stale README and keeps the staged binaries', () => {
-    const outDir = mkdtempSync(join(tmpdir(), 'mangostudio-build-readme-'));
-    try {
-      mkdirSync(join(outDir, 'linux-x64'));
-      writeFileSync(join(outDir, 'README.md'), 'from an earlier successful build');
-      writeFileSync(join(outDir, 'linux-x64', 'mangostudio'), 'binary');
+    const outDir = makeDir('mangostudio-build-readme-');
+    mkdirSync(join(outDir, 'linux-x64'));
+    writeFileSync(join(outDir, 'README.md'), 'from an earlier successful build');
+    writeFileSync(join(outDir, 'linux-x64', 'mangostudio'), 'binary');
 
-      discardStandaloneReadme(outDir);
+    discardStandaloneReadme(outDir);
 
-      expect(
-        {
-          readme: existsSync(join(outDir, 'README.md')),
-          binary: existsSync(join(outDir, 'linux-x64', 'mangostudio')),
-        },
-        'expected README.md removed and the binary kept'
-      ).toEqual({ readme: false, binary: true });
-    } finally {
-      rmSync(outDir, { recursive: true, force: true });
-    }
+    expect(
+      {
+        readme: existsSync(join(outDir, 'README.md')),
+        binary: existsSync(join(outDir, 'linux-x64', 'mangostudio')),
+      },
+      'expected README.md removed and the binary kept'
+    ).toEqual({ readme: false, binary: true });
   });
 
   test('does nothing when no README exists', () => {
-    const outDir = mkdtempSync(join(tmpdir(), 'mangostudio-build-readme-'));
-    try {
-      expect(() => discardStandaloneReadme(outDir)).not.toThrow();
-    } finally {
-      rmSync(outDir, { recursive: true, force: true });
-    }
+    const outDir = makeDir('mangostudio-build-readme-');
+    expect(() => discardStandaloneReadme(outDir)).not.toThrow();
   });
 });
 
@@ -177,7 +171,7 @@ describe('build script', () => {
     ['fake Turbo', (directory: string) => fakeTurboPreload(directory, 'frontend')],
   ] as const)('the %s preload asks the package registry for nothing', async (_, source) => {
     const registry = new FakeRegistry();
-    const directory = mkdtempSync(join(tmpdir(), 'mango-preload-registry-'));
+    const directory = makeDir('mango-preload-registry-');
     try {
       const preload = join(directory, 'preload.ts');
       const entry = join(directory, 'entry.ts');
@@ -201,7 +195,6 @@ describe('build script', () => {
       ).toEqual([]);
     } finally {
       await registry.stop();
-      rmSync(directory, { recursive: true, force: true });
     }
   });
 
@@ -245,42 +238,38 @@ describe('build script', () => {
   });
 
   test('keeps owned Turbo cache flags before a forwarded task separator', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'turbo-cache-arguments-'));
-    try {
-      const preload = join(directory, 'force-uncacheable.ts');
-      writeFileSync(preload, uncacheableInputsPreload());
-      const child = Bun.spawnSync(
-        [
-          process.execPath,
-          '--preload',
-          preload,
-          join(ROOT_DIR, 'scripts/build-turbo.ts'),
-          '--dry=json',
-          '--filter=@mangostudio/protocol',
-          '--',
-          '--tailwind-cache-probe',
-        ],
-        {
-          cwd: ROOT_DIR,
-          stdout: 'pipe',
-          stderr: 'pipe',
-          env: {
-            ...process.env,
-            PATH: `${join(ROOT_DIR, 'node_modules/.bin')}${delimiter}${process.env.PATH ?? ''}`,
-          },
-        }
-      );
-      expect(child.exitCode, new TextDecoder().decode(child.stderr)).toBe(0);
-      const result = JSON.parse(new TextDecoder().decode(child.stdout)) as {
-        tasks: { cliArguments: string[] }[];
-      };
-      expect(
-        result.tasks[0].cliArguments,
-        'owned cache flags must configure Turbo, not the task'
-      ).toEqual(['--tailwind-cache-probe']);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const directory = makeDir('turbo-cache-arguments-');
+    const preload = join(directory, 'force-uncacheable.ts');
+    writeFileSync(preload, uncacheableInputsPreload());
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        '--preload',
+        preload,
+        join(ROOT_DIR, 'scripts/build-turbo.ts'),
+        '--dry=json',
+        '--filter=@mangostudio/protocol',
+        '--',
+        '--tailwind-cache-probe',
+      ],
+      {
+        cwd: ROOT_DIR,
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: {
+          ...process.env,
+          PATH: `${join(ROOT_DIR, 'node_modules/.bin')}${delimiter}${process.env.PATH ?? ''}`,
+        },
+      }
+    );
+    expect(child.exitCode, new TextDecoder().decode(child.stderr)).toBe(0);
+    const result = JSON.parse(new TextDecoder().decode(child.stdout)) as {
+      tasks: { cliArguments: string[] }[];
+    };
+    expect(
+      result.tasks[0].cliArguments,
+      'owned cache flags must configure Turbo, not the task'
+    ).toEqual(['--tailwind-cache-probe']);
   });
 
   test.each([
@@ -296,47 +285,40 @@ describe('build script', () => {
   ] as const)(
     'only parks frontend outputs for a real cacheable build (%s)',
     (_, args, scenario, clears) => {
-      const root = mkdtempSync(join(tmpdir(), 'mango-turbo-replay-'));
-      try {
-        const dist = join(root, 'apps/frontend/dist');
-        const metafile = join(root, 'apps/frontend/dist-metafile.json');
-        mkdirSync(dist, { recursive: true });
-        writeFileSync(join(dist, 'stale.js'), 'old');
-        writeFileSync(metafile, 'old');
-        const probe = join(root, 'fake-turbo.ts');
-        writeFileSync(probe, fakeTurboPreload(root, scenario));
-        const result = Bun.spawnSync(
-          [process.execPath, '--preload', probe, join(ROOT_DIR, 'scripts/build-turbo.ts'), ...args],
-          { cwd: root, stdout: 'pipe', stderr: 'pipe' }
-        );
-        if (scenario === 'plan-error') {
-          expect(result.exitCode, result.stderr.toString()).toBe(17);
-          expect(result.stderr.toString()).toContain('received missing directory');
-          expect(existsSync(join(root, 'executed'))).toBe(false);
-          expect(readFileSync(join(dist, 'stale.js'), 'utf8')).toBe('old');
-          expect(readFileSync(metafile, 'utf8')).toBe('old');
-          return;
-        }
-        expect(result.exitCode, result.stderr.toString()).toBe(0);
-        expect(
-          existsSync(join(dist, 'stale.js')),
-          'expected stale chunk presence after Turbo'
-        ).toBe(!clears);
-        expect(existsSync(join(root, 'planned'))).toBe(
-          scenario === 'frontend' || scenario === 'api'
-        );
-        expect(JSON.parse(readFileSync(join(root, 'executed'), 'utf8'))).toEqual([
-          'turbo',
-          'run',
-          'build',
-          ...args,
-          ...(scenario === 'uncacheable' ? ['--cache=local:,remote:'] : []),
-        ]);
-        expect(readFileSync(metafile, 'utf8')).toBe(clears ? 'cached metadata' : 'old');
-        expect(result.stdout.toString()).toBe('');
-      } finally {
-        rmSync(root, { recursive: true, force: true });
+      const root = makeDir('mango-turbo-replay-');
+      const dist = join(root, 'apps/frontend/dist');
+      const metafile = join(root, 'apps/frontend/dist-metafile.json');
+      mkdirSync(dist, { recursive: true });
+      writeFileSync(join(dist, 'stale.js'), 'old');
+      writeFileSync(metafile, 'old');
+      const probe = join(root, 'fake-turbo.ts');
+      writeFileSync(probe, fakeTurboPreload(root, scenario));
+      const result = Bun.spawnSync(
+        [process.execPath, '--preload', probe, join(ROOT_DIR, 'scripts/build-turbo.ts'), ...args],
+        { cwd: root, stdout: 'pipe', stderr: 'pipe' }
+      );
+      if (scenario === 'plan-error') {
+        expect(result.exitCode, result.stderr.toString()).toBe(17);
+        expect(result.stderr.toString()).toContain('received missing directory');
+        expect(existsSync(join(root, 'executed'))).toBe(false);
+        expect(readFileSync(join(dist, 'stale.js'), 'utf8')).toBe('old');
+        expect(readFileSync(metafile, 'utf8')).toBe('old');
+        return;
       }
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      expect(existsSync(join(dist, 'stale.js')), 'expected stale chunk presence after Turbo').toBe(
+        !clears
+      );
+      expect(existsSync(join(root, 'planned'))).toBe(scenario === 'frontend' || scenario === 'api');
+      expect(JSON.parse(readFileSync(join(root, 'executed'), 'utf8'))).toEqual([
+        'turbo',
+        'run',
+        'build',
+        ...args,
+        ...(scenario === 'uncacheable' ? ['--cache=local:,remote:'] : []),
+      ]);
+      expect(readFileSync(metafile, 'utf8')).toBe(clears ? 'cached metadata' : 'old');
+      expect(result.stdout.toString()).toBe('');
     }
   );
 
@@ -375,6 +357,17 @@ describe('build script', () => {
     expect(buildScript).toMatch(
       /buildsFrontend && cacheArguments.length === 0\s*\? await buildWithCleanFrontendOutputs\(ROOT_DIR, buildWorkspaces\)/
     );
+  });
+
+  // A Turbo replay writes into `dist/`, so an interrupted one leaves a partial
+  // bundle there. Only the shared transaction tells it from a complete build.
+  test('builds the standalone frontend inside the shared output transaction', () => {
+    const buildScript = readText('scripts/build.ts');
+
+    expect(buildScript).toMatch(
+      /cacheArguments\.length === 0 \? buildWithCleanFrontendOutputs\(ROOT_DIR, build\) : build\(\)/
+    );
+    expect(buildScript).not.toContain('renameSync');
   });
 
   test('keeps root formatting checks aware of Turbo configuration files', () => {
@@ -588,79 +581,44 @@ describe('binary compiler selection', () => {
  * so the verdict belongs to the repository and not to whoever runs the test.
  */
 function untrackedUnder(gitignore: string, dirs: readonly string[]): string[] {
-  const repo = mkdtempSync(join(tmpdir(), 'mangostudio-aside-ignore-'));
+  const repo = makeDir('mangostudio-backup-ignore-');
   const git = (...args: string[]): string => {
     const result = Bun.spawnSync(['git', ...args], { cwd: repo });
     if (!result.success) throw new Error(`git ${args.join(' ')}: ${result.stderr.toString()}`);
     return result.stdout.toString();
   };
-  try {
-    git('init', '--quiet');
-    const noGlobalIgnore = join(repo, '.git', 'no-global-ignore');
-    writeFileSync(noGlobalIgnore, '');
-    writeFileSync(join(repo, '.gitignore'), gitignore);
-    for (const dir of dirs) {
-      mkdirSync(join(repo, dir), { recursive: true });
-      writeFileSync(join(repo, dir, 'index.html'), 'previous bundle');
-    }
-    const listed = git(
-      '-c',
-      `core.excludesFile=${noGlobalIgnore}`,
-      'ls-files',
-      '--others',
-      '--exclude-standard'
-    );
-    return listed.split('\n').filter((file) => dirs.some((dir) => file.startsWith(`${dir}/`)));
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
+  git('init', '--quiet');
+  const noGlobalIgnore = join(repo, '.git', 'no-global-ignore');
+  writeFileSync(noGlobalIgnore, '');
+  writeFileSync(join(repo, '.gitignore'), gitignore);
+  for (const dir of dirs) {
+    mkdirSync(join(repo, dir), { recursive: true });
+    writeFileSync(join(repo, dir, 'index.html'), 'previous bundle');
   }
+  const listed = git(
+    '-c',
+    `core.excludesFile=${noGlobalIgnore}`,
+    'ls-files',
+    '--others',
+    '--exclude-standard'
+  );
+  return listed.split('\n').filter((file) => dirs.some((dir) => file.startsWith(`${dir}/`)));
 }
 
-describe('frontendDistAsidePath', () => {
-  const frontendDist = join(WORKSPACES.frontend.path, 'dist');
-  const repoRelative = (path: string): string => relative(ROOT_DIR, path).split(sep).join('/');
-
-  test('puts the previous bundle beside dist, one directory per pid', () => {
-    const first = frontendDistAsidePath(frontendDist, 4242);
-    const second = frontendDistAsidePath(frontendDist, 4243);
-    const shape = {
-      beside: dirname(first) === dirname(frontendDist),
-      distinct: new Set([frontendDist, first, second]).size,
-      keyedByPid: first.endsWith('4242'),
-    };
-
-    expect(
-      shape,
-      `expected backup beside dist, distinct per pid, keyed by pid: {"beside":true,"distinct":3,"keyedByPid":true} | received: ${JSON.stringify(shape)} (${first})`
-    ).toEqual({ beside: true, distinct: 3, keyedByPid: true });
-  });
-
-  test('is the path withFrontendDistAside moves the bundle to', () => {
-    const buildScript = readText('scripts/build.ts');
-
-    expect(buildScript).toContain('frontendDistAsidePath(frontendDist, process.pid)');
-    expect(buildScript).not.toContain('.aside-');
-  });
+describe('frontend bundle backup', () => {
+  // Where `buildWithCleanFrontendOutputs` keeps the previous bundle during a build.
+  const backup = 'apps/frontend/.dist-backup-a1b2c3';
 
   test('is listed as untracked when .gitignore has no rule for it', () => {
     // The control that keeps the next test honest: the probe must see an
     // unignored backup, or "nothing untracked" would pass for the wrong reason.
-    const aside = repoRelative(frontendDistAsidePath(frontendDist, process.pid));
-
-    expect(untrackedUnder('dist/\n', [aside])).toEqual([`${aside}/index.html`]);
+    expect(untrackedUnder('dist/\n', [backup])).toEqual([`${backup}/index.html`]);
   });
 
   test('is ignored by the root .gitignore, so Turbo never hashes the old bundle as frontend input', () => {
-    const pids = [process.pid, 1, 2_147_483_647];
-    const asides = pids.map((pid) => repoRelative(frontendDistAsidePath(frontendDist, pid)));
-    const rule = `/${asides[0].replace(/\d+$/, '*')}/`;
-
-    const untracked = untrackedUnder(readText('.gitignore'), asides);
-
-    const verdict = untracked.length === 0 ? 'ignored' : `untracked ${untracked.join(', ')}`;
     expect(
-      verdict,
-      `expected dist backup ${asides[0]} (missing .gitignore rule: ${rule}): ignored | received: ${verdict}`
-    ).toBe('ignored');
+      untrackedUnder(readText('.gitignore'), [backup]),
+      `expected ${backup}: ignored by the root .gitignore`
+    ).toEqual([]);
   });
 });

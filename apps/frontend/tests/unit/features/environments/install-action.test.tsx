@@ -5,14 +5,17 @@
  * keeps its console.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import type { InstallStreamEvent } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 
-import { InstallAction } from '../../../../src/features/environments/components/InstallAction';
-import { render, screen, waitFor } from '../../../support/harness/render';
+import { InstallAction as InstallButton } from '../../../../src/features/environments/components/InstallAction';
+import { InstallPanel } from '../../../../src/features/environments/components/InstallPanel';
+import { InstallScope } from '../../../../src/features/environments/components/InstallScope';
+import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { installRecipe } from './fixtures';
 
 const NVM_RECIPE = installRecipe({
@@ -37,6 +40,16 @@ const NODE_RECIPE = installRecipe({
 });
 
 const CHAIN_LABEL = 'Install nvm, then Node.js';
+
+/** The button with the scope and the panel every card gives it. */
+function InstallAction(props: ComponentProps<typeof InstallButton>) {
+  return (
+    <InstallScope>
+      <InstallButton {...props} />
+      <InstallPanel />
+    </InstallScope>
+  );
+}
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -110,13 +123,13 @@ describe('InstallAction', () => {
   }
 
   beforeEach(() => {
+    // Reset here and not in an `afterEach`: that one runs while the previous
+    // test's card is still mounted, and a request the card makes before
+    // `bun.setup.ts` unmounts it would be counted against this test.
+    fetchMock.mockReset();
     // `vi.stubGlobal` has no Bun equivalent. `bun.setup.ts` reinstates its
     // unreachable `fetch` after every test, so a plain assignment cannot leak.
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-  });
-
-  afterEach(() => {
-    fetchMock.mockReset();
   });
 
   it('renders the copyable command and issues no request when a guard refuses', async () => {
@@ -140,6 +153,34 @@ describe('InstallAction', () => {
       en.environments.install.guardBlocked['server-not-loopback']
     );
     expect(installRequests()).toHaveLength(0);
+  });
+
+  it('says why the hub could not prepare the install', async () => {
+    const reason =
+      'The installer could not be downloaded: the hub could not resolve or connect to the installer host.';
+    fetchMock.mockImplementation((input: unknown) =>
+      Promise.resolve(
+        String(input).includes('/api/environments/install/prepare')
+          ? Response.json({ error: reason, code: 'PROVIDER_ERROR' }, { status: 502 })
+          : json([])
+      )
+    );
+    const recipe = installRecipe({ guard: { allowed: true, reasons: [] } });
+    render(
+      <InstallAction
+        recipe={recipe}
+        catalog={[recipe]}
+        input={{ kind: 'none' }}
+        label="Install Bun"
+      />
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Install Bun' }));
+
+    const failed = await screen.findByText(
+      en.environments.install.runStatus.install['spawn-failed']
+    );
+    expect(failed.parentElement).toHaveTextContent(reason);
   });
 
   it('offers the install again once the guard that refused it flips', async () => {
@@ -179,7 +220,7 @@ describe('InstallAction', () => {
       action: 'uninstall',
       runnable: false,
       unrunnableReason: 'vendor-undocumented',
-      copyCommand: 'rm -rf ~/.local/bin/agent ~/.cursor',
+      copyCommand: 'rm -rf ~/.local/share/cursor-agent/versions',
     });
 
     render(
@@ -198,6 +239,29 @@ describe('InstallAction', () => {
     expect(block.textContent).toContain(recipe.copyCommand);
     // No run affordance at all — copying is the only path this recipe offers.
     expect(screen.queryByRole('button', { name: 'Uninstall Cursor' })).not.toBeInTheDocument();
+    expect(installRequests()).toHaveLength(0);
+  });
+
+  it('refuses a chain whose step the runtime is too old to run, showing that step', async () => {
+    const outdated = {
+      ...NVM_RECIPE,
+      runnable: false,
+      unrunnableReason: 'runtime-outdated',
+    } as const;
+
+    render(
+      <InstallAction
+        recipe={NODE_RECIPE}
+        catalog={[outdated, NODE_RECIPE]}
+        input={{ kind: 'node-version', version: 'lts' }}
+        label="Install LTS"
+      />
+    );
+    await userEvent.click(screen.getByRole('button', { name: CHAIN_LABEL }));
+
+    const block = screen.getByTestId('copy-command-block');
+    expect(block.textContent).toContain(en.environments.install.unrunnable['runtime-outdated']);
+    expect(block.textContent).toContain(NVM_RECIPE.copyCommand);
     expect(installRequests()).toHaveLength(0);
   });
 
@@ -445,10 +509,64 @@ describe('InstallAction', () => {
       expect(screen.getByTestId('install-console').textContent).toContain('unpacking')
     );
     expect(screen.getByTestId('install-console').textContent).toContain(
-      en.environments.install.runStatus.succeeded
+      en.environments.install.runStatus.install.succeeded
     );
     expect(screen.getByTestId('install-exit-summary')).toBeInTheDocument();
     // A lone install is not a chain, so nothing labels it as a step.
     expect(screen.queryByTestId('install-step-label')).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['uninstall', 'Remove', 'Removing…', 'Cancel removal', 'Removal finished'],
+    ['update', 'Run update', 'Updating…', 'Cancel update', 'Update finished'],
+    [
+      'set-default',
+      'Change version',
+      'Setting the version…',
+      'Cancel version change',
+      'Version set',
+    ],
+  ] as const)(
+    'never calls a run that does %s an install',
+    async (action, run, running, cancel, done) => {
+      const recipe = installRecipe({ action });
+      let finish: () => void = () => undefined;
+      fetchMock.mockImplementation((input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes('/install/prepare')) {
+          return Promise.resolve(json({ preparationId: 'prep-1', expiresAt: null, recipe }));
+        }
+        if (url.includes('/log')) {
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              finish = () => {
+                const frame = `data: ${JSON.stringify(exitEvent('succeeded'))}\n\n`;
+                controller.enqueue(new TextEncoder().encode(frame));
+                controller.close();
+              };
+            },
+          });
+          return Promise.resolve(
+            new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+          );
+        }
+        return Promise.resolve(json({ runId: 'run-1', attached: true }));
+      });
+      render(
+        <InstallAction recipe={recipe} catalog={[recipe]} input={{ kind: 'none' }} label="Go" />
+      );
+
+      await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+      await screen.findByTestId('install-argv');
+      await userEvent.click(screen.getByRole('button', { name: run }));
+
+      const console = await screen.findByTestId('install-console');
+      expect(within(console).getByText(running)).toBeInTheDocument();
+      expect(within(console).getByRole('button', { name: cancel })).toBeInTheDocument();
+
+      finish();
+      expect(await within(console).findByText(done)).toBeInTheDocument();
+      expect(console.textContent?.toLowerCase()).not.toContain('install');
+    }
+  );
 });

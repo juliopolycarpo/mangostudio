@@ -1,4 +1,9 @@
 import { safeJsonParse } from '../../../lib/safe-parse';
+import {
+  type PartialToolOutput,
+  ToolExecutionAbortedError,
+  ToolExecutionTimedOutError,
+} from '../../../services/tools/execution-timeout';
 
 /**
  * Parse a tool-call arguments JSON string into a plain object, defaulting to an
@@ -28,8 +33,20 @@ export function stringifyToolResult(result: unknown): string {
 /**
  * Reduce an unknown thrown value to a concise, user-facing tool error message.
  *
- * // Usage: catch (error) { result = { error: errorToToolMessage(error) }; }
+ * // Usage: throw new ToolPolicyError(errorToToolMessage(error), 'unknown_tool');
  */
 export function errorToToolMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Tool execution failed';
+}
+
+/**
+ * The result of a call that threw: its message, and what a command had printed
+ * when a time limit or a stop ended it.
+ *
+ * // Usage: catch (error) { result = toolFailureResult(error); }
+ */
+export function toolFailureResult(error: unknown): { error: string } & Partial<PartialToolOutput> {
+  const wasStopped =
+    error instanceof ToolExecutionTimedOutError || error instanceof ToolExecutionAbortedError;
+  return { error: errorToToolMessage(error), ...(wasStopped ? error.partialOutput : {}) };
 }

@@ -1,7 +1,7 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "lib": ["ES2022"],
+    "lib": ["ES2024"],
     "types": ["bun"],
     "allowJs": true,
     "checkJs": false

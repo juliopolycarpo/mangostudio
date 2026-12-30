@@ -16,8 +16,8 @@ import * as chatRepositoryNs from '../../../src/modules/chats/infrastructure/cha
 import * as messageRepositoryNs from '../../../src/modules/messages/infrastructure/message-repository';
 import * as providerSettingsRepositoryNs from '../../../src/modules/provider-settings/infrastructure/provider-settings-repository';
 import * as toolSettingsRepositoryNs from '../../../src/modules/tool-settings/infrastructure/tool-settings-repository';
-import * as geminiNs from '../../../src/services/gemini';
 import * as providerRegistryNs from '../../../src/services/providers/core/provider-registry';
+import * as geminiModelCatalogNs from '../../../src/services/providers/gemini/model-catalog';
 import * as toolsNs from '../../../src/services/tools';
 import { ActivityInsertCapture } from '../../support/activity-insert-capture';
 import { moduleMockerFor, restoreMockedModules } from '../../support/mocks/module-mocks';
@@ -210,7 +210,10 @@ const RESTORED_MODULES = [
     specifier: '../../../src/modules/app-settings/application/app-settings-service',
     live: appSettingsServiceNs,
   },
-  { specifier: '../../../src/services/gemini', live: geminiNs },
+  {
+    specifier: '../../../src/services/providers/gemini/model-catalog',
+    live: geminiModelCatalogNs,
+  },
   {
     specifier: '../../../src/modules/provider-settings/infrastructure/provider-settings-repository',
     live: providerSettingsRepositoryNs,

@@ -20,6 +20,10 @@ export const ERROR_CODES = {
    * can echo part of the key.
    */
   PROVIDER_CREDENTIAL_REJECTED: 'PROVIDER_CREDENTIAL_REJECTED',
+  /** A connector was not deleted because its key could not be removed from `config.toml` or `.env`. */
+  CONNECTOR_KEY_NOT_REMOVED: 'CONNECTOR_KEY_NOT_REMOVED',
+  /** A save was refused because the hub's keychain would not store a secret value; nothing changed. */
+  SECRET_NOT_STORED: 'SECRET_NOT_STORED',
   /**
    * The environment a request targets could not be reached: its runtime is not
    * installed, failed to start, is backing off after a failure, or is disabled.
@@ -40,21 +44,70 @@ export const ERROR_CODES = {
   CHATGPT_REAUTH_REQUIRED: 'CHATGPT_REAUTH_REQUIRED',
   NOTHING_TO_COMMIT: 'NOTHING_TO_COMMIT',
   AMEND_WITHOUT_HEAD: 'AMEND_WITHOUT_HEAD',
+  /** An amend names a commit that is no longer the latest one. */
+  HEAD_CHANGED: 'HEAD_CHANGED',
   SIGNING_FAILED: 'SIGNING_FAILED',
+  /** The signing key needs a passphrase, and nothing on that machine could give it to Git. */
+  SIGNING_KEY_LOCKED: 'SIGNING_KEY_LOCKED',
+  /** `git stash push` found no changes it may save, so no entry was made. */
+  NOTHING_TO_STASH: 'NOTHING_TO_STASH',
   STASH_CONFLICT: 'STASH_CONFLICT',
+  /**
+   * The step would lose work of, or cannot run during, a merge, cherry-pick,
+   * revert, rebase or `git am` in progress. `details.operation` is that Git
+   * command.
+   */
+  GIT_OPERATION_UNFINISHED: 'GIT_OPERATION_UNFINISHED',
+  /** Files are still in conflict, so nothing can be stashed. */
+  GIT_CONFLICTS_UNRESOLVED: 'GIT_CONFLICTS_UNRESOLVED',
+  /** Conflicted files to stage still have conflict markers; `details.paths` lists them, one per line. */
+  CONFLICT_MARKERS: 'CONFLICT_MARKERS',
+  /** The stash a request names is gone from the list, or the list has it more than once. */
+  STASH_CHANGED: 'STASH_CHANGED',
   CHECKOUT_BLOCKED: 'CHECKOUT_BLOCKED',
+  /** `details.tip` is the commit a forced delete has to name. */
   BRANCH_NOT_MERGED: 'BRANCH_NOT_MERGED',
+  /** A forced delete names a commit the branch no longer points at. */
+  BRANCH_CHANGED: 'BRANCH_CHANGED',
+  /** A worktree removal names a commit that worktree no longer has checked out. */
+  WORKTREE_CHANGED: 'WORKTREE_CHANGED',
+  /** Git removes a worktree with submodules only by force, with what is in them. */
+  WORKTREE_HAS_SUBMODULES: 'WORKTREE_HAS_SUBMODULES',
+  /**
+   * The step would leave a detached HEAD whose commits no branch, remote branch
+   * or tag has. `details.tip` is the commit to name in `abandonCommit` to go on.
+   */
+  DETACHED_COMMITS: 'DETACHED_COMMITS',
   AUTH_REQUIRED: 'AUTH_REQUIRED',
   NON_FAST_FORWARD: 'NON_FAST_FORWARD',
+  /** On a refused push, `details.tip` is the remote commit a forced push has to name. */
   HISTORY_DIVERGED: 'HISTORY_DIVERGED',
+  /** A forced push names a commit the remote branch is no longer at. */
+  REMOTE_CHANGED: 'REMOTE_CHANGED',
   GIT_LOCKED: 'GIT_LOCKED',
   GIT_COMMAND_FAILED: 'GIT_COMMAND_FAILED',
+  /**
+   * A pull request was not opened, marked ready or checked out.
+   * `details.operation` says which, and `details.reason` why, when that is one of
+   * the causes a person can act on (`GithubWriteFailureReason`).
+   */
+  GITHUB_WRITE_FAILED: 'GITHUB_WRITE_FAILED',
   /**
    * A library removal would leave no copy of a resource anywhere and the
    * request did not name it in `acknowledgeLastCopy`. Distinct from a plain
    * validation failure because the fix is the user's, not the client's.
    */
   LAST_COPY_UNACKNOWLEDGED: 'LAST_COPY_UNACKNOWLEDGED',
+  /**
+   * The hub already has an account and its configuration does not open sign-up.
+   * Its own code, apart from `PERMISSION_DENIED`, because the remedy is a change
+   * to the hub's configuration, not something the person signing up can do.
+   */
+  SIGN_UP_CLOSED: 'SIGN_UP_CLOSED',
+  /** The password that confirms an account deletion is not the account's. */
+  WRONG_PASSWORD: 'WRONG_PASSWORD',
+  /** A stored key could not be removed, so the account it belongs to was not deleted. */
+  ACCOUNT_KEY_NOT_REMOVED: 'ACCOUNT_KEY_NOT_REMOVED',
   /** The request carried a valid API key, but the owner has not enabled the external API. */
   EXTERNAL_API_DISABLED: 'EXTERNAL_API_DISABLED',
   /** An API key attempted an operation its scope or credential policy forbids. */
@@ -92,6 +145,13 @@ export const ERROR_CODES = {
    * already has it — or to let that chat's lease expire.
    */
   EXTERNAL_SESSION_HELD: 'EXTERNAL_SESSION_HELD',
+  /**
+   * This agent lists its sessions one folder at a time and the request named none.
+   *
+   * Its own code because the remedy is neither a retry nor a refresh: the client
+   * asks for a folder, where an empty list would claim the machine has no sessions.
+   */
+  EXTERNAL_SESSIONS_NEED_WORKSPACE: 'EXTERNAL_SESSIONS_NEED_WORKSPACE',
   /**
    * A native review was asked for on a workspace that is not a Git repository.
    *

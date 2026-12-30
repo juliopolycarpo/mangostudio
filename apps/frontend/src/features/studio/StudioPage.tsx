@@ -149,19 +149,23 @@ function RecentStrip({
     );
   }
 
-  if (status === 'error') {
-    return <Callout tone="danger">{t.studio.recent.error}</Callout>;
-  }
+  const loadError =
+    status === 'error' ? <Callout tone="danger">{t.studio.recent.error}</Callout> : null;
 
   if (items.length === 0) {
-    return <EmptyState icon={<Image size={ICON_LG} />} title={t.studio.recent.empty} />;
+    return (
+      loadError ?? <EmptyState icon={<Image size={ICON_LG} />} title={t.studio.recent.empty} />
+    );
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-6">
-      {items.map((item) => (
-        <GalleryTile key={item.id} item={item} onView={onView} compact />
-      ))}
-    </div>
+    <>
+      {loadError}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-6">
+        {items.map((item) => (
+          <GalleryTile key={item.id} item={item} onView={onView} compact />
+        ))}
+      </div>
+    </>
   );
 }

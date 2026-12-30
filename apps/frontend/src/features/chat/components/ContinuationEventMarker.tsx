@@ -2,6 +2,7 @@ import type { CoreMessages } from '@mangostudio/shared/i18n';
 import type { ContinuationReasonCode, ProviderType } from '@mangostudio/shared/types';
 
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 import { EventRule } from './EventRule';
 
@@ -41,24 +42,6 @@ function resolveTitleTemplate(reasonCode: ContinuationReasonCode, t: CoreMessage
   }
 }
 
-function applyTemplateVars(
-  template: string,
-  vars: {
-    provider: string;
-    model: string;
-    fromProvider: string;
-    fromMode: string;
-    toMode: string;
-  }
-): string {
-  return template
-    .replace(/{provider}/g, vars.provider)
-    .replace(/{model}/g, vars.model)
-    .replace(/{fromProvider}/g, vars.fromProvider)
-    .replace(/{fromMode}/g, vars.fromMode)
-    .replace(/{toMode}/g, vars.toMode);
-}
-
 const isError = (reasonCode: ContinuationReasonCode): boolean =>
   reasonCode === 'tool_result_cursor_loss';
 
@@ -73,7 +56,7 @@ export function ContinuationEventMarker({
 }: ContinuationEventMarkerProps) {
   const { t } = useI18n();
   const template = resolveTitleTemplate(reasonCode, t);
-  const label = applyTemplateVars(template, {
+  const label = formatMessage(template, {
     provider,
     model: modelName,
     fromProvider: fromProvider ?? provider,

@@ -138,3 +138,24 @@ describe('getWebSocketBaseUrl', () => {
     expect(getWebSocketBaseUrl().startsWith('ws://')).toBe(true);
   });
 });
+
+describe('hubFileUrl', () => {
+  it.each([
+    ['/images/a.png', 'https://api.example.com/images/a.png'],
+    ['/uploads/b.pdf', 'https://api.example.com/uploads/b.pdf'],
+    ['https://cdn.example.com/c.png', 'https://cdn.example.com/c.png'],
+    ['//cdn.example.com/c.png', '//cdn.example.com/c.png'],
+    ['data:image/png;base64,AA', 'data:image/png;base64,AA'],
+  ])('asks the hub, not the host of the page, for %s', async (url, expected) => {
+    setRuntimeApiUrl('https://api.example.com');
+    const { hubFileUrl } = await import('@/lib/api-base-url');
+
+    expect(hubFileUrl(url)).toBe(expected);
+  });
+
+  it('leaves the path alone when the hub serves the page', async () => {
+    const { hubFileUrl } = await import('@/lib/api-base-url');
+
+    expect(hubFileUrl('/images/a.png')).toBe('/images/a.png');
+  });
+});

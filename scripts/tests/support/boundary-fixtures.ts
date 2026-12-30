@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { ROOT_DIR } from '../../lib/config';
+import { nestedBunTestEnvironment } from './child-supervision';
+import { createScratchDirs } from './scratch-dirs';
 
-const tempRoots: string[] = [];
+const sourceTrees = createScratchDirs();
 
 /**
  * Write one fixture source under `root`, creating its directories.
@@ -30,8 +31,7 @@ export function createSourceTree(
   source: string,
   options: { git?: boolean } = {}
 ): string {
-  const root = mkdtempSync(join(tmpdir(), 'mango-import-boundary-'));
-  tempRoots.push(root);
+  const root = sourceTrees.make('mango-import-boundary-');
   if (options.git) {
     const result = Bun.spawnSync(['git', 'init', '--quiet'], { cwd: root });
     if (!result.success) throw new Error(result.stderr.toString());
@@ -47,7 +47,7 @@ export function createSourceTree(
  * afterEach(removeSourceTrees);
  */
 export function removeSourceTrees(): void {
-  for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+  sourceTrees.removeAll();
 }
 
 /**
@@ -84,6 +84,8 @@ export function lintSource(
   writeFileSync(join(root, 'eslint.config.mjs'), `export default ${JSON.stringify(blocks)};\n`);
   const result = Bun.spawnSync([process.execPath, 'lint', '--no-script', path], {
     cwd: root,
+    // `bun lint` has a report format of its own for coding agents.
+    env: { ...nestedBunTestEnvironment(), NO_COLOR: '1', FORCE_COLOR: undefined },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -101,6 +103,8 @@ export function lintConfiguredSource(
   writeFileSync(join(root, 'bunfig.toml'), readFileSync(join(ROOT_DIR, 'bunfig.toml')));
   const result = Bun.spawnSync([process.execPath, 'lint', '--no-script', path], {
     cwd: root,
+    // `bun lint` has a report format of its own for coding agents.
+    env: { ...nestedBunTestEnvironment(), NO_COLOR: '1', FORCE_COLOR: undefined },
     stdout: 'pipe',
     stderr: 'pipe',
   });

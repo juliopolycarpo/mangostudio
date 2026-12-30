@@ -3,6 +3,8 @@
  * by coupling parsing with runtime validation in a single function.
  */
 
+import { isRecord } from '@mangostudio/shared/utils/is-record';
+
 /**
  * Parses a JSON string and returns the result as a plain object,
  * or null on any parse failure. Avoids scattered try/catch + intermediate casts.
@@ -11,10 +13,7 @@ export function safeJsonParse(raw: string | null | undefined): Record<string, un
   if (!raw) return null;
   try {
     const result: unknown = JSON.parse(raw);
-    if (typeof result === 'object' && result !== null && !Array.isArray(result)) {
-      return result as Record<string, unknown>;
-    }
-    return null;
+    return isRecord(result) ? result : null;
   } catch {
     return null;
   }
@@ -31,16 +30,4 @@ export function parseJsonWith<T>(
   const parsed = safeJsonParse(raw);
   if (!parsed) return null;
   return guard(parsed);
-}
-
-/**
- * Parses a JSON string into any JSON value.
- * Returns the original string when parsing fails.
- */
-export function parseJsonValueOrRawString(raw: string): unknown {
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    return raw;
-  }
 }

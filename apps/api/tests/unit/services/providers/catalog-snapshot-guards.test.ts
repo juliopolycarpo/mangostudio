@@ -23,7 +23,9 @@ function expectCount(label: string, expected: number, received: number): void {
 }
 
 function metadataRows(enabledModels: string[]): SecretMetadataRow[] {
-  return [{ enabledModels: JSON.stringify(enabledModels) }] as unknown as SecretMetadataRow[];
+  return [
+    { provider: 'gemini', enabledModels: JSON.stringify(enabledModels) },
+  ] as unknown as SecretMetadataRow[];
 }
 
 function textProvider(models = [TEXT_MODEL]): AIProvider {
@@ -98,6 +100,31 @@ describe('catalog snapshot entry bound', () => {
     service.invalidate('invalidate-me');
 
     expectCount('snapshots after invalidate', 0, snapshotStore.size);
+  });
+
+  it('forgets every user when invalidated without one, and ignores a refresh under way', async () => {
+    const heldRead = createGate<SecretMetadataRow[]>();
+    let metadataCalls = 0;
+    const snapshotStore = new Map<string, ModelCatalogResponse>();
+    const service = createUnifiedModelCatalogService({
+      listProviders: () => ['gemini'],
+      getProviderFn: () => textProvider(),
+      listAllSecretMetadataFn: () => {
+        metadataCalls++;
+        return metadataCalls === 3 ? heldRead.wait() : Promise.resolve(metadataRows([]));
+      },
+      snapshotStore,
+    });
+    await service.getUnifiedModelCatalog('first');
+    await service.getUnifiedModelCatalog('second');
+    const underWay = service.refresh('third');
+    await heldRead.reached;
+
+    service.invalidate();
+    heldRead.release(metadataRows([]));
+    await underWay;
+
+    expectCount('snapshots after invalidating everyone', 0, snapshotStore.size);
   });
 });
 
@@ -181,7 +208,10 @@ describe('catalog invalidated refresh', () => {
   });
 });
 
-describe('catalog recalculation supersedes in-flight reads', () => {
+describe.each([
+  ['one user', (userId: string) => userId],
+  ['everyone', () => undefined],
+] as const)('catalog recalculation of %s supersedes in-flight reads', (_scope, target) => {
   it('does not cache an older refresh whose metadata read predates recalculate()', async () => {
     const heldRead = createGate<SecretMetadataRow[]>();
     let enabled: string[] = [];
@@ -200,7 +230,7 @@ describe('catalog recalculation supersedes in-flight reads', () => {
     await heldRead.reached;
     // The user enables a model after the older read started; that read still sees none.
     enabled = [TEXT_MODEL.modelId];
-    service.recalculate('recalc-user');
+    service.recalculate(target('recalc-user'));
     heldRead.release(metadataRows([]));
     await olderRefresh;
 
@@ -223,11 +253,11 @@ describe('catalog recalculation supersedes in-flight reads', () => {
     });
 
     await service.getUnifiedModelCatalog('dirty-user');
-    service.recalculate('dirty-user');
+    service.recalculate(target('dirty-user'));
     const olderRecalc = service.getUnifiedModelCatalog('dirty-user');
     await heldRead.reached;
     enabled = [];
-    service.recalculate('dirty-user');
+    service.recalculate(target('dirty-user'));
     heldRead.release(metadataRows([TEXT_MODEL.modelId]));
     await olderRecalc;
 

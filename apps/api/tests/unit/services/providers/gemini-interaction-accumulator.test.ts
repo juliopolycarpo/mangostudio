@@ -488,12 +488,11 @@ describe('createGeminiInteractionAccumulator', () => {
     expect(accumulator.interactionId).toBe('int_abandoned');
   });
 
-  it.each(['in_progress', 'queued', 'requires_action', 'incomplete', 'completed'])(
+  it.each(['in_progress', 'queued', 'requires_action', 'completed'])(
     'treats status %s as a live interaction',
     (status) => {
       // `requires_action` is the normal terminal status of a turn that called a
-      // tool, and `incomplete` is completion with truncated output — failing
-      // either would break the paths they describe.
+      // tool, so failing it would break tool use.
       const accumulator = createGeminiInteractionAccumulator();
 
       accumulator.mapEvent(

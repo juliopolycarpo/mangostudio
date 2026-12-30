@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="5" assertions="2" failures="2" skipped="0" time="0.036281592">
+  <testsuite name="tests/a.test.ts" file="tests/a.test.ts" tests="2" assertions="1" failures="0" skipped="0" time="0.001369481" hostname="mr9a" timestamp="2026-12-24T11:48:05.035Z">
+    <testcase name="passes" classname="" time="0.000076" file="tests/a.test.ts" line="3" assertions="1" />
+    <testcase name="schedules an error" classname="" time="0.000079" file="tests/a.test.ts" line="6" assertions="0" />
+  </testsuite>
+  <testsuite name="tests/b.test.ts" file="tests/b.test.ts" tests="3" assertions="1" failures="2" skipped="0" time="0.031032066" hostname="mr9a" timestamp="2026-12-24T11:48:05.036Z">
+    <testcase name="(unhandled error)" classname="" time="0" file="tests/b.test.ts" assertions="0">
+      <failure type="Error" message="boom between tests">Error: boom between tests&#10;      at tests/a.test.ts:8:41&#10;</failure>
+    </testcase>
+    <testcase name="fails" classname="" time="0.000193" file="tests/b.test.ts" line="3" assertions="1">
+      <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 2&#10;Received: 1&#10;">AssertionError: expect(received).toBe(expected)&#10;&#10;Expected: 2&#10;Received: 1&#10;&#10;      at tests/b.test.ts:4:13&#10;</failure>
+    </testcase>
+    <testcase name="runs when the error lands" classname="" time="0.030316" file="tests/b.test.ts" line="6" assertions="0" />
+  </testsuite>
+</testsuites>

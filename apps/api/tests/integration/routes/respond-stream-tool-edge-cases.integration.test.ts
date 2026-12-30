@@ -1,10 +1,12 @@
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
+import { SubagentDelegationError } from '../../../src/modules/generation/application/subagent-turn-types';
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import type { AgentTurnRequest } from '../../../src/services/providers/types';
 import { insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
+import { registryServing } from '../../support/providers/registry-serving';
 import {
   createTestStreamDb,
   makeAgentProfile,
@@ -83,7 +85,6 @@ describe('POST /respond/stream — tool execution edge cases', () => {
 
       return {
         getAllTools: () => [registeredTool],
-        getAllToolDefinitions: () => [toolDefinition],
         getTool: () => registeredTool,
         // Enabled at definition time so the model still sees the tool; the
         // user disables it before execution, which rejects the stale call.
@@ -94,38 +95,37 @@ describe('POST /respond/stream — tool execution edge cases', () => {
       };
     });
 
-    await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (req: AgentTurnRequest) {
-            await Promise.resolve();
-            iteration += 1;
-            if (iteration === 1) {
-              yield {
-                type: 'tool_call_started',
-                callId: 'time-1',
-                name: 'get_current_datetime',
-              };
-              yield {
-                type: 'tool_call_completed',
-                callId: 'time-1',
-                name: 'get_current_datetime',
-                arguments: '{}',
-              };
-              yield { type: 'turn_completed', providerState: null };
-              return;
-            }
-            const toolResult = req.toolResults?.[0];
+    await mockModule('../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (req: AgentTurnRequest) {
+          await Promise.resolve();
+          iteration += 1;
+          if (iteration === 1) {
             yield {
-              type: 'assistant_text_delta',
-              text: `Tool result: ${toolResult?.result ?? 'none'}`,
+              type: 'tool_call_started',
+              callId: 'time-1',
+              name: 'get_current_datetime',
+            };
+            yield {
+              type: 'tool_call_completed',
+              callId: 'time-1',
+              name: 'get_current_datetime',
+              arguments: '{}',
             };
             yield { type: 'turn_completed', providerState: null };
-          },
-        }),
-    }));
+            return;
+          }
+          const toolResult = req.toolResults?.[0];
+          yield {
+            type: 'assistant_text_delta',
+            text: `Tool result: ${toolResult?.result ?? 'none'}`,
+          };
+          yield { type: 'turn_completed', providerState: null };
+        },
+      })
+    );
 
     const dbMock = createTestStreamDb({ userId: TEST_USER.id, insertedMessages });
     await mockModule('../../../src/db/database', () => ({ getDb: () => dbMock }));
@@ -205,7 +205,6 @@ describe('POST /respond/stream — tool execution edge cases', () => {
 
       return {
         getAllTools: () => [],
-        getAllToolDefinitions: () => [toolDefinition],
         getTool: () => ({
           definition: toolDefinition,
           settings: {
@@ -224,38 +223,37 @@ describe('POST /respond/stream — tool execution edge cases', () => {
       };
     });
 
-    await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (req: AgentTurnRequest) {
-            await Promise.resolve();
-            iteration += 1;
-            if (iteration === 1) {
-              yield {
-                type: 'tool_call_started',
-                callId: 'time-1',
-                name: 'get_current_datetime',
-              };
-              yield {
-                type: 'tool_call_completed',
-                callId: 'time-1',
-                name: 'get_current_datetime',
-                arguments: '{}',
-              };
-              yield { type: 'turn_completed', providerState: null };
-              return;
-            }
-            const toolResult = req.toolResults?.[0];
+    await mockModule('../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (req: AgentTurnRequest) {
+          await Promise.resolve();
+          iteration += 1;
+          if (iteration === 1) {
             yield {
-              type: 'assistant_text_delta',
-              text: `Tool result: ${toolResult?.result ?? 'none'}`,
+              type: 'tool_call_started',
+              callId: 'time-1',
+              name: 'get_current_datetime',
+            };
+            yield {
+              type: 'tool_call_completed',
+              callId: 'time-1',
+              name: 'get_current_datetime',
+              arguments: '{}',
             };
             yield { type: 'turn_completed', providerState: null };
-          },
-        }),
-    }));
+            return;
+          }
+          const toolResult = req.toolResults?.[0];
+          yield {
+            type: 'assistant_text_delta',
+            text: `Tool result: ${toolResult?.result ?? 'none'}`,
+          };
+          yield { type: 'turn_completed', providerState: null };
+        },
+      })
+    );
 
     const dbMock = createTestStreamDb({ userId: TEST_USER.id, insertedMessages });
     await mockModule('../../../src/db/database', () => ({ getDb: () => dbMock }));
@@ -288,11 +286,11 @@ describe('POST /respond/stream — tool execution edge cases', () => {
     });
   });
 
-  it('stops delegation retry when the stream is aborted during backoff', async () => {
-    let delegationCallCount = 0;
+  it('aborts a running delegation when the client closes the stream', async () => {
+    let delegationSignal: AbortSignal | undefined;
     // Simulates a client disconnect: the route aborts streamTextTurn's signal
     // from the ReadableStream's cancel() callback, so cancelling the reader is
-    // how a real abort reaches the delegation retry loop.
+    // how a real abort reaches a running subagent.
     // eslint-disable-next-line prefer-const -- This binding is assigned after a callback closes over it.
     let cancelStream: (() => void) | undefined;
 
@@ -312,7 +310,7 @@ describe('POST /respond/stream — tool execution edge cases', () => {
         Promise.resolve({
           multiAgentSettings: {
             enabled: true,
-            traceVisibility: 'full',
+            traceVisibility: 'on',
             maxDepth: 2,
             maxSubagentCalls: 5,
             timeoutMs: 5000,
@@ -346,13 +344,10 @@ describe('POST /respond/stream — tool execution edge cases', () => {
     }));
 
     mockSubagentRunner(() => ({
-      runSubagentTurn: () => {
-        delegationCallCount += 1;
-        // Abort synchronously on the first attempt: the empty result below is
-        // invalid, so without the abort the loop would retry up to 4 times.
-        // Aborting here must stop it before attempt 2's backoff completes.
+      runSubagentTurn: (input: { signal?: AbortSignal }) => {
+        delegationSignal = input.signal;
         cancelStream?.();
-        return Promise.resolve({});
+        return Promise.reject(new SubagentDelegationError('Subagent aborted.', 'ABORTED'));
       },
     }));
 
@@ -373,40 +368,38 @@ describe('POST /respond/stream — tool execution edge cases', () => {
 
       return {
         getAllTools: () => [delegateTool],
-        getAllToolDefinitions: () => [delegateTool.definition],
         getTool: () => delegateTool,
         getSafeEffectiveToolSettings: () => ({ enabled: true, parameters: {} }),
         executeTool: () => Promise.resolve({}),
       };
     });
 
-    await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (req: AgentTurnRequest) {
-            await Promise.resolve();
-            if (!req.toolResults) {
-              yield {
-                type: 'tool_call_started',
-                callId: 'delegate-1',
-                name: 'delegate_to_agent',
-              };
-              yield {
-                type: 'tool_call_completed',
-                callId: 'delegate-1',
-                name: 'delegate_to_agent',
-                arguments: JSON.stringify({ agentId: 'user:explorer', task: 'Test abort.' }),
-              };
-              yield { type: 'turn_completed', providerState: null };
-              return;
-            }
-            yield { type: 'assistant_text_delta', text: 'OK' };
+    await mockModule('../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (req: AgentTurnRequest) {
+          await Promise.resolve();
+          if (!req.toolResults) {
+            yield {
+              type: 'tool_call_started',
+              callId: 'delegate-1',
+              name: 'delegate_to_agent',
+            };
+            yield {
+              type: 'tool_call_completed',
+              callId: 'delegate-1',
+              name: 'delegate_to_agent',
+              arguments: JSON.stringify({ agentId: 'user:explorer', task: 'Test abort.' }),
+            };
             yield { type: 'turn_completed', providerState: null };
-          },
-        }),
-    }));
+            return;
+          }
+          yield { type: 'assistant_text_delta', text: 'OK' };
+          yield { type: 'turn_completed', providerState: null };
+        },
+      })
+    );
 
     const dbMock = createTestStreamDb({ userId: TEST_USER.id });
     await mockModule('../../../src/db/database', () => ({ getDb: () => dbMock }));
@@ -433,17 +426,12 @@ describe('POST /respond/stream — tool execution edge cases', () => {
     if (!body) throw new Error('Expected an SSE response body stream.');
     const reader = body.getReader();
     cancelStream = () => void reader.cancel();
-    // Drive the stream to completion. runSubagentTurn cancels it on the first
-    // attempt, which aborts the signal before attempt 2's backoff elapses.
+    // Drive the stream to completion. The delegation cancels it once it starts.
     while (true) {
       const { done } = await reader.read();
       if (done) break;
     }
 
-    // Abort lands inside attempt 1, so every later attempt short-circuits in
-    // sleepWithAbort and never re-invokes the subagent. The original test only
-    // checked that delegation started, which passed even though the abort was
-    // a no-op and all 4 attempts actually ran.
-    expect(delegationCallCount).toBe(1);
+    expect(delegationSignal?.aborted).toBe(true);
   });
 });

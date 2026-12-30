@@ -3,10 +3,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 import {
   type McpServer,
   type McpServerListResponse,
   McpServerSchema,
+  type McpServerToolsResponse,
+  McpServerToolsResponseSchema,
   type TestMcpServerResponse,
   TestMcpServerResponseSchema,
 } from '@mangostudio/shared/mcp';
@@ -14,13 +17,22 @@ import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { loadConfigForTest } from '../../../src/lib/config';
+import {
+  readFromServerRow,
+  requireMcpServerRow,
+} from '../../../src/modules/mcp-servers/application/mcp-server-service';
 import { mcpServerRoutes } from '../../../src/modules/mcp-servers/http/mcp-server-routes';
+import { upsertToolSettings } from '../../../src/modules/tool-settings/infrastructure/tool-settings-repository';
+import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { closeAllMcpClients } from '../../../src/services/mcp/connection-manager';
+import { createUsableApiKey } from '../../support/api-key-fixture';
+import { insertTestUser } from '../../support/factories';
 import { startSilentMcpHttpEndpoint } from '../../support/fixtures/mcp/silent-mcp-http-endpoint';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 // The in-memory database is shared by every test in this process, so each
@@ -33,14 +45,6 @@ const FIXTURE_PATH = join(import.meta.dir, '../../support/fixtures/mcp/echo-stdi
 
 let secretDir: string;
 let restoreAuth: (() => void) | null = null;
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
 
 function stdioBody(slug: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -132,6 +136,42 @@ describe('mcp server routes', () => {
     expect(listPayload.servers[0]?.id).toBe(payload.id);
   });
 
+  it('refuses the older of two edits and keeps what the other tab saved', async () => {
+    const app = authedApp();
+    const opened = (await (
+      await app.handle(jsonRequest('/mcp/servers', 'POST', stdioBody('github')))
+    ).json()) as McpServer;
+    const save = (body: Record<string, unknown>, revision: string) =>
+      app.handle(jsonRequest(`/mcp/servers/${opened.id}`, 'PUT', body, { 'if-match': revision }));
+
+    const first = await save({ command: 'bunx', timeoutMs: null }, opened.revision);
+    const second = await save({ command: 'bun', timeoutMs: 5000 }, opened.revision);
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(409);
+    expect(await second.json()).toMatchObject({ code: 'CONFLICT' });
+    const list = (await (
+      await app.handle(jsonRequest('/mcp/servers', 'GET'))
+    ).json()) as McpServerListResponse;
+    expect(list.servers[0]).toMatchObject({ command: 'bunx', timeoutMs: null });
+    expect(list.servers[0]?.revision).toBe(((await first.json()) as McpServer).revision);
+  });
+
+  it('gives a server a new revision when only its secrets change', async () => {
+    const app = authedApp();
+    const opened = (await (
+      await app.handle(jsonRequest('/mcp/servers', 'POST', stdioBody('github')))
+    ).json()) as McpServer;
+
+    const saved = (await (
+      await app.handle(
+        jsonRequest(`/mcp/servers/${opened.id}`, 'PUT', { secretEnv: { TOKEN: 'one' } })
+      )
+    ).json()) as McpServer;
+
+    expect(saved.revision).not.toBe(opened.revision);
+  });
+
   it('binds a server to an owned environment and refuses one that is not', async () => {
     const app = authedApp();
     const stamp = Date.now();
@@ -141,9 +181,10 @@ describe('mcp server routes', () => {
       .values({
         id: environmentId,
         userId: testUser.id,
-        name: 'WSL Ubuntu',
+        name: 'WSL for MCP',
         transportKind: 'wsl',
-        configJson: '{"distro":"Ubuntu"}',
+        // Its own distro: the row stays, and tests that remove a runtime ask who else uses one.
+        configJson: '{"distro":"mcp-servers-test"}',
         enabled: 1,
         allowInstalls: 0,
         createdAt: stamp,
@@ -351,6 +392,82 @@ describe('mcp server routes', () => {
     });
   });
 
+  // The tool settings list holds no tool of a disabled server, so this read is
+  // the only place the page can learn a saved switch from.
+  it('lists each tool of a disabled server with its saved switch', async () => {
+    const app = authedApp();
+    const created = await app.handle(
+      jsonRequest(
+        '/mcp/servers',
+        'POST',
+        stdioBody('echo-switches', {
+          command: process.execPath,
+          args: [FIXTURE_PATH],
+          env: {},
+          enabled: false,
+        })
+      )
+    );
+    const { id } = (await created.json()) as McpServer;
+    await upsertToolSettings(getDb(), testUser.id, 'mcp__echo-switches__env-keys', {
+      enabled: false,
+      parameters: {},
+    });
+
+    const response = await app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET'));
+    const payload = (await response.json()) as McpServerToolsResponse;
+
+    expect(response.status).toBe(200);
+    expect(Value.Check(McpServerToolsResponseSchema, payload)).toBe(true);
+    expect(payload.tools.map((tool) => [tool.name, tool.enabled])).toEqual([
+      ['echo', true],
+      ['env-keys', false],
+      ['crash', true],
+    ]);
+  });
+
+  it('ends the session of a disabled server once its test is done', async () => {
+    const app = authedApp();
+    const created = await app.handle(
+      jsonRequest(
+        '/mcp/servers',
+        'POST',
+        stdioBody('echo-disabled', {
+          command: process.execPath,
+          args: [FIXTURE_PATH],
+          env: {},
+          enabled: false,
+        })
+      )
+    );
+    const { id } = (await created.json()) as McpServer;
+    const statusInList = async () => {
+      const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+      return ((await list.json()) as McpServerListResponse).servers[0]?.status;
+    };
+
+    const probe = await app.handle(jsonRequest(`/mcp/servers/${id}/test`, 'POST'));
+    expect((await probe.json()) as TestMcpServerResponse).toMatchObject({ ok: true });
+    expect(await statusInList()).toBe('disconnected');
+
+    // Two reads share the session, so the first one to end may not close it on the other.
+    const row = await requireMcpServerRow(getDb(), testUser.id, id);
+    const opened = Promise.withResolvers<void>();
+    const otherEnded = Promise.withResolvers<void>();
+    const statusDuringSlowRead = readFromServerRow(getDb(), row, async () => {
+      opened.resolve();
+      await otherEnded.promise;
+      return await statusInList();
+    });
+    await opened.promise;
+    const other = await app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET'));
+    otherEnded.resolve();
+
+    expect(other.status).toBe(200);
+    expect(await statusDuringSlowRead).toBe('connected');
+    expect(await statusInList()).toBe('disconnected');
+  });
+
   it('reports unresponsive servers through the probe body and 502 on tools', async () => {
     const endpoint = await startSilentMcpHttpEndpoint();
     try {
@@ -375,6 +492,12 @@ describe('mcp server routes', () => {
       expect(probePayload.ok).toBe(false);
       expect(probePayload.status).toBe('error');
       expect(probePayload.error).toBeString();
+      // The page reads the list again after a test, and has to find the same answer there.
+      const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+      expect(((await list.json()) as McpServerListResponse).servers[0]).toMatchObject({
+        status: 'error',
+        statusError: probePayload.error,
+      });
 
       const tools = await app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET'));
       expect(endpoint.requests).toEqual(['POST /', 'POST /']);
@@ -383,6 +506,136 @@ describe('mcp server routes', () => {
     } finally {
       await endpoint.stop();
     }
+  });
+});
+
+it('leaves the session of an edited server alone when a test of the old one fails', async () => {
+  const endpoint = await startSilentMcpHttpEndpoint();
+  try {
+    const app = authedApp();
+    const created = await app.handle(
+      jsonRequest('/mcp/servers', 'POST', {
+        name: 'Edited',
+        slug: 'edited',
+        transport: 'http',
+        url: endpoint.url,
+        timeoutMs: 1_500,
+      })
+    );
+    const { id } = (await created.json()) as McpServer;
+    const oldTest = app.handle(jsonRequest(`/mcp/servers/${id}/test`, 'POST'));
+    while (endpoint.requests.length === 0) await Bun.sleep(10);
+
+    await app.handle(
+      jsonRequest(`/mcp/servers/${id}`, 'PUT', {
+        transport: 'stdio',
+        command: process.execPath,
+        args: [FIXTURE_PATH],
+        timeoutMs: null,
+      })
+    );
+    const tools = await app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET'));
+    expect(tools.status).toBe(200);
+    expect(await (await oldTest).json()).toMatchObject({ ok: false });
+
+    const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+    expect(((await list.json()) as McpServerListResponse).servers[0]?.status).toBe('connected');
+  } finally {
+    await endpoint.stop();
+  }
+});
+
+describe('credentials outside the write-only fields', () => {
+  const ARGS = ['serve', '--api-key', 'PRIVATE', '--token=PRIVATE', '--port', '80'];
+  const ENV = { SLACK: 'PRIVATE' };
+  // Nothing listens on port 1.
+  const URL_WITH_KEY = 'http://ada:PRIVATE@127.0.0.1:1/mcp?api_key=PRIVATE&page=2';
+
+  async function createServers() {
+    const user = await insertTestUser();
+    const app = authedApp(user);
+    const stdio = stdioBody('local', { args: ARGS, env: ENV });
+    const http = { name: 'Web', slug: 'web', transport: 'http', url: URL_WITH_KEY };
+    const ids: string[] = [];
+    for (const body of [stdio, http]) {
+      const created = await app.handle(jsonRequest('/mcp/servers', 'POST', body));
+      expect(created.status, `(POST ${body.slug}): expected status 201`).toBe(201);
+      ids.push(((await created.json()) as McpServer).id);
+    }
+    return { app, user, httpId: ids[1] };
+  }
+
+  async function readWithKey(userId: string, scope: 'read-only' | 'full', path: string) {
+    const { key } = await createUsableApiKey(userId, scope);
+    const app = createApiTestApp(apiKeyGuard, mcpServerRoutes);
+    return app.handle(
+      new Request(`http://localhost${path}`, { headers: { [API_KEY_HEADER]: key } })
+    );
+  }
+
+  it('hides them from a read-only key and keeps the rest', async () => {
+    const { user } = await createServers();
+
+    const response = await readWithKey(user.id, 'read-only', '/mcp/servers');
+    const { servers } = (await response.json()) as McpServerListResponse;
+
+    expect(JSON.stringify(servers)).not.toContain('PRIVATE');
+    expect(servers.every((server) => Value.Check(McpServerSchema, server))).toBe(true);
+    expect(servers).toMatchObject([
+      {
+        command: 'bun',
+        args: ['serve', '--api-key', '[hidden]', '[hidden]', '--port', '80'],
+        env: { SLACK: '[hidden]' },
+      },
+      { url: 'http://127.0.0.1:1/mcp?api_key=&page=2' },
+    ]);
+  });
+
+  it('hides from a read-only key a command line that holds one', async () => {
+    const user = await insertTestUser();
+    const script = `curl -H 'X-Api-Key: PRIVATE' https://x.test`;
+    const body = {
+      ...stdioBody('script', { args: ['-c', script, '--key', 'PRIVATE', '--key', 'server.pem'] }),
+      command: 'npx server --token PRIVATE',
+    };
+    const created = await authedApp(user).handle(jsonRequest('/mcp/servers', 'POST', body));
+    expect(created.status, '(POST script): expected status 201').toBe(201);
+
+    const response = await readWithKey(user.id, 'read-only', '/mcp/servers');
+
+    expect(((await response.json()) as McpServerListResponse).servers).toMatchObject([
+      {
+        command: '[hidden]',
+        args: ['-c', '[hidden]', '--key', '[hidden]', '--key', 'server.pem'],
+      },
+    ]);
+  });
+
+  it('shows them to a session and a full key, which would save a mask back', async () => {
+    const { app, user } = await createServers();
+    const stored = [{ args: ARGS, env: ENV }, { url: URL_WITH_KEY }];
+
+    const session = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+    expect(((await session.json()) as McpServerListResponse).servers).toMatchObject(stored);
+
+    const key = await readWithKey(user.id, 'full', '/mcp/servers');
+    expect(((await key.json()) as McpServerListResponse).servers).toMatchObject(stored);
+  });
+
+  it('names the server it could not reach without the credentials in its URL', async () => {
+    const { app, httpId } = await createServers();
+
+    const tools = await app.handle(jsonRequest(`/mcp/servers/${httpId}/tools`, 'GET'));
+    const failure = await tools.text();
+    expect(tools.status).toBe(502);
+    expect(failure).toContain('127.0.0.1:1/mcp');
+    expect(failure).not.toContain('PRIVATE');
+
+    const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+    const { servers } = (await list.json()) as McpServerListResponse;
+    const statusError = servers.find((server) => server.id === httpId)?.statusError;
+    expect(statusError).toContain('127.0.0.1:1/mcp');
+    expect(statusError).not.toContain('PRIVATE');
   });
 });
 

@@ -1,11 +1,16 @@
-import type { NativeWatchApi, TrackingIssue, WorkflowJobResult } from '../../ci/native-watch/api';
+import type {
+  IssueComment,
+  NativeWatchApi,
+  TrackingIssue,
+  WorkflowJobResult,
+} from '../../ci/native-watch/api';
 
 /** In-memory GitHub for the native platform watch; records every mutation in `calls`. */
 export class FakeNativeWatchApi implements NativeWatchApi {
   lastScheduledSha: string | null = null;
   jobs: WorkflowJobResult[] = [];
   issues: TrackingIssue[] = [];
-  comments = new Map<number, string[]>();
+  comments = new Map<number, IssueComment[]>();
   calls: string[] = [];
   private nextIssueNumber = 100;
 
@@ -21,7 +26,7 @@ export class FakeNativeWatchApi implements NativeWatchApi {
     return Promise.resolve([...this.issues]);
   }
 
-  listIssueCommentBodies(issueNumber: number): Promise<string[]> {
+  listIssueComments(issueNumber: number): Promise<IssueComment[]> {
     return Promise.resolve(this.comments.get(issueNumber) ?? []);
   }
 
@@ -34,7 +39,10 @@ export class FakeNativeWatchApi implements NativeWatchApi {
 
   commentOnIssue(issueNumber: number, body: string): Promise<void> {
     this.calls.push(`comment #${issueNumber}`);
-    this.comments.set(issueNumber, [...(this.comments.get(issueNumber) ?? []), body]);
+    this.comments.set(issueNumber, [
+      ...(this.comments.get(issueNumber) ?? []),
+      { body, author: 'github-actions[bot]' },
+    ]);
     return Promise.resolve();
   }
 

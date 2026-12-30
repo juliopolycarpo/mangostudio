@@ -9,52 +9,31 @@
 
 import { describe, expect, it, jest } from 'bun:test';
 
-import type { Chat } from '@mangostudio/shared/chat';
+import type { ChatFolder } from '@mangostudio/shared/chat';
 import type { Environment } from '@mangostudio/shared/environments';
-import {
-  type ExternalAgentDescriptor,
-  NO_EXTERNAL_AGENT_CAPABILITIES,
-} from '@mangostudio/shared/external-agents';
-import { createMockChat } from '@mangostudio/shared/test-utils';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { WorkspaceHub, type WorkspaceHubProps } from '../../../src/features/home/WorkspaceHub';
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
+import { localEnvironment } from '../../support/fixtures/local-environment';
 import { flushAsyncRender } from '../../support/harness/render';
 import { renderWithRouter } from '../../support/harness/render-with-router';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const CHAT_ID = 'chat-1';
 
-const LOCAL_ENVIRONMENT: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL_ENVIRONMENT = localEnvironment();
 
-/**
- * Only the fields the hub reads are named; everything else comes from the
- * shared factory, so a new `Chat` field does not have to be added here too.
- * The timestamps are fixed rather than faker's `now` because the uncommitted
- * work list is ordered by them.
- */
-function chat(id: string, title: string): Chat {
-  return createMockChat({
-    id,
-    title,
-    createdAt: 1,
-    updatedAt: 1,
-    textModel: null,
-    imageModel: null,
-    workdir: '/srv/projects/mango',
-  });
+/** A folder on Local whose latest chat is `id`, as the hub's overview reports it. */
+function folder(id: string, title: string, workdir: string): ChatFolder {
+  return {
+    environmentId: 'local',
+    workdir,
+    sessionCount: 1,
+    latestChat: { id, title },
+    runners: [],
+  };
 }
 
 function skillInstance(locationId: string, contentHash: string) {
@@ -106,20 +85,15 @@ const DIVERGENT_SKILL = {
   ],
 };
 
-const INSTALLED_CLAUDE: ExternalAgentDescriptor = {
+const INSTALLED_CLAUDE = externalAgentDescriptor({
   targetId: 'claude',
-  environmentId: 'local',
-  installed: true,
   discoveryState: 'determined',
-  authState: 'signed-in',
-  capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-  supportedConfigurations: [],
   discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-};
+});
 
 interface ScenarioOverrides {
   gitState?: unknown;
-  chats?: Chat[];
+  folders?: ChatFolder[];
   gitBatch?: Record<string, unknown>;
   agents?: unknown[];
   environments?: Environment[];
@@ -133,8 +107,8 @@ function installScenario(overrides: ScenarioOverrides = {}) {
     .respondWithJson('GET', `/api/git/state?chatId=${CHAT_ID}`, {
       body: overrides.gitState ?? { state: 'no-workdir' },
     })
-    .respondWithJson('GET', '/api/chats?limit=50', {
-      body: { items: overrides.chats ?? [], nextCursor: null },
+    .respondWithJson('GET', '/api/chats/overview', {
+      body: { folders: overrides.folders ?? [], weeklySessions: {} },
     })
     .respondWithJson('POST', '/api/git/state/batch', {
       body: { states: overrides.gitBatch ?? {} },
@@ -338,18 +312,28 @@ describe('WorkspaceHub', () => {
     }
   });
 
-  it('lists other chats holding uncommitted work and jumps to one', async () => {
+  it('lists other folders holding uncommitted work and jumps to one', async () => {
     const { scenario, props } = await renderHub(
-      {},
+      { workdir: '/srv/projects/mango' },
       {
-        chats: [chat(CHAT_ID, 'This one'), chat('chat-2', 'The forgotten refactor')],
+        folders: [
+          folder(CHAT_ID, 'This one', '/srv/projects/mango'),
+          folder('chat-2', 'The forgotten refactor', '/srv/projects/lsp-store'),
+        ],
         gitBatch: {
+          [CHAT_ID]: {
+            branch: 'main',
+            ahead: 0,
+            behind: 0,
+            changedFileCount: 1,
+            workdir: '/srv/projects/mango',
+          },
           'chat-2': {
             branch: 'refactor/git-panel',
             ahead: 1,
             behind: 0,
             changedFileCount: 5,
-            workdir: '/srv/projects/mango',
+            workdir: '/srv/projects/lsp-store',
           },
         },
       }
@@ -359,6 +343,8 @@ describe('WorkspaceHub', () => {
       const row = await screen.findByRole('button', { name: 'Open The forgotten refactor' });
       expect(row).toHaveTextContent('5 files changed');
       expect(row).toHaveTextContent('1 unpushed');
+      // This chat's own folder is dirty too, but the workspace card shows it.
+      expect(screen.queryByRole('button', { name: 'Open This one' })).toBeNull();
       await user.click(row);
       expect(props.onSelectChat).toHaveBeenCalledWith('chat-2');
     } finally {

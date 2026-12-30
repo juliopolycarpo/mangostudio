@@ -38,6 +38,10 @@ test('a failed or cancelled publisher reports possible partial external state', 
   expect(summary).toContain('"approval_sha256"');
   expect(summary).toContain('"channels"');
 });
+test('a result GitHub does not document is shown as it is, as possible partial state', () => {
+  const summary = renderCanaryPromotionSummary(needs('abandoned', 'success'), revision, url);
+  expect(summary).toContain('| npm-canary | abandoned | External state may be partial or changed');
+});
 test('only a successful verified preflight explains a skipped channel as complete', () => {
   expect(renderCanaryPromotionSummary(needs('success', 'skipped'), revision, url)).toContain(
     'preflight verified this channel complete'
@@ -56,8 +60,8 @@ test('missing or malformed workflow evidence fails with its expected shape', () 
   expect(() => renderCanaryPromotionSummary(needs(), revision, 'file:///tmp/run')).toThrow(
     'expected GitHub Actions run URL'
   );
-  expect(() => renderCanaryPromotionSummary(needs('unknown'), revision, url)).toThrow(
-    'unknown: expected workflow job conclusion'
+  expect(() => renderCanaryPromotionSummary(needs(''), revision, url)).toThrow(
+    'Invalid npm-canary result "": expected a nonempty string'
   );
 });
 test('oversized evidence is rejected and Markdown fences cannot terminate the JSON block', () => {

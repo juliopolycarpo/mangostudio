@@ -110,6 +110,7 @@ function baseDeps(
       isInteractive: () => false,
       confirm: () => Promise.resolve(false),
       log: (msg) => lines.push(msg),
+      rollbackWarning: () => Promise.resolve(undefined),
       ...overrides,
     },
     lines,
@@ -185,6 +186,24 @@ describe('runUpgrade --yes', () => {
 
     expect(lines.at(-1)).toContain('Upgraded through homebrew.');
     expect(lines.at(-1)).not.toContain('the requested version');
+  });
+
+  it('does not claim an upgrade that a Windows package manager has yet to start', async () => {
+    const service = new QueueUpgradeService([
+      upgradedReport('not-running', {
+        installedVia: { ...INSTALLED_VIA, manager: 'npm' },
+        target: undefined,
+        logFile: 'C:\\Users\\j\\.mango\\logs\\upgrade-1.log',
+        message: 'The package manager runs after this process exits.',
+      }),
+    ]);
+    const { deps, lines } = baseDeps(service);
+
+    await runUpgrade(baseArgs({ yes: true }), deps);
+
+    expect(lines.at(-1)).toBe(
+      'Handed the upgrade to npm. The package manager runs after this process exits.'
+    );
   });
 
   it('honors --no-restart', async () => {
@@ -371,6 +390,32 @@ describe('runUpgrade --rollback', () => {
     expect(service.rollbackCalls).toHaveLength(0);
     expect(lines[0]).toContain('needs --yes');
   });
+
+  it.each([{ yes: false }, { yes: true }])(
+    'warns about the database before anything else, with $yes for --yes, and outside --json',
+    async ({ yes }) => {
+      const service = new QueueUpgradeService([upgradedReport('skipped')]);
+      const order: string[] = [];
+      const { deps, lines } = baseDeps(service, {
+        isInteractive: () => true,
+        rollbackWarning: () => Promise.resolve('WARNING: 1.0.0 cannot open the database'),
+        warn: (message) => order.push(`${message} (${service.rollbackCalls.length} rollbacks)`),
+        confirm: () => {
+          order.push('asked');
+          return Promise.resolve(true);
+        },
+      });
+
+      await runUpgrade(baseArgs({ rollback: true, yes, json: true }), deps);
+
+      expect(order).toEqual([
+        'WARNING: 1.0.0 cannot open the database (0 rollbacks)',
+        ...(yes ? [] : ['asked']),
+      ]);
+      expect(service.rollbackCalls).toHaveLength(1);
+      expect(() => JSON.parse(lines.join('\n'))).not.toThrow();
+    }
+  );
 
   it('rolls back with --yes, honoring --no-restart, and says so rather than "upgraded"', async () => {
     const service = new QueueUpgradeService([{ ...upgradedReport('skipped'), target: undefined }]);

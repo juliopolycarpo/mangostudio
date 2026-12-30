@@ -4,14 +4,9 @@ import type { Messages } from '@mangostudio/shared/i18n';
 import { useMutation } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
-import {
-  cancelChatGptOAuth,
-  ConnectorApiError,
-  getChatGptOAuthStatus,
-  startChatGptOAuth,
-} from '../api';
+import { cancelChatGptOAuth, getChatGptOAuthStatus, startChatGptOAuth } from '../api';
 
 const POLL_INTERVAL_MS = 2_000;
 
@@ -29,7 +24,7 @@ interface UseChatGptOAuthOptions {
 }
 
 function isPortBusyError(error: unknown): boolean {
-  if (error instanceof ConnectorApiError && error.code === ERROR_CODES.PROVIDER_ERROR) {
+  if (error instanceof ApiError && error.code === ERROR_CODES.PROVIDER_ERROR) {
     return error.message.includes('1455');
   }
   return error instanceof Error && error.message.includes('1455');
@@ -37,7 +32,7 @@ function isPortBusyError(error: unknown): boolean {
 
 function mapErrorMessage(error: unknown, messages: Messages['settings']['connectors']): string {
   if (isPortBusyError(error)) return messages.chatgptPortBusyError;
-  if (error instanceof ConnectorApiError && error.code === ERROR_CODES.CHATGPT_REAUTH_REQUIRED) {
+  if (error instanceof ApiError && error.code === ERROR_CODES.CHATGPT_REAUTH_REQUIRED) {
     return messages.chatgptDeniedError;
   }
   return resolveApiErrorMessage(error, messages.chatgptFailedError);
@@ -58,6 +53,7 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
   const onSuccessRef = useRef(onSuccess);
   const activeSessionIdRef = useRef<string | null>(null);
   const cancelOnCleanupRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
     onSuccessRef.current = onSuccess;
@@ -109,6 +105,13 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
           name: trimmedName,
           ...(connectorId ? { connectorId } : {}),
         });
+        // Closed while the request was open: nobody is left to finish or cancel
+        // the session this just started.
+        if (!mountedRef.current) {
+          popup.close();
+          void cancelChatGptOAuth(nextSession.sessionId);
+          return;
+        }
         popup.location.href = nextSession.authorizeUrl;
         activeSessionIdRef.current = nextSession.sessionId;
         cancelOnCleanupRef.current = true;
@@ -153,12 +156,6 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
 
     const poll = async () => {
       if (stopped || settled) return;
-      if (Date.now() >= session.expiresAt) {
-        settled = true;
-        fail(messages.chatgptExpiredError, 'expired');
-        return;
-      }
-
       try {
         const status = await getChatGptOAuthStatus(session.sessionId);
         if (stopped || settled) return;
@@ -177,7 +174,11 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
           fail(messages.chatgptExpiredError, 'expired');
         }
       } catch (err) {
-        if (!stopped && !settled) fail(mapErrorMessage(err, messages));
+        // A poll that failed says nothing about the sign-in, which runs on the
+        // hub until it expires. Only the hub not knowing the session ends it: its
+        // clock, not this browser's, decides expiry.
+        const sessionGone = err instanceof ApiError && err.code === ERROR_CODES.NOT_FOUND;
+        if (sessionGone && !stopped && !settled) fail(mapErrorMessage(err, messages));
       }
     };
 
@@ -191,7 +192,9 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
   }, [fail, messages, phase, session]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       const sessionId = activeSessionIdRef.current;
       if (!cancelOnCleanupRef.current || !sessionId) return;
       void cancelChatGptOAuth(sessionId);

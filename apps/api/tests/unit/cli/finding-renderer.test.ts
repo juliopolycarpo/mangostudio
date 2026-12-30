@@ -1,18 +1,22 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { RuntimeFindingCode } from '@mangostudio/shared/environments';
-import { environmentFindingTemplatesEn } from '@mangostudio/shared/environments';
+import { findingSeverity } from '@mangostudio/shared/environments';
+import { environmentFindingTemplatesEn } from '@mangostudio/shared/environments/finding-messages';
 
-import type { CheckResult } from '../../../src/cli/doctor-checks';
 import {
-  checkResultToFinding,
+  displayName,
   findingParams,
-  findingSeverity,
-  hasUnfilledPlaceholders,
   renderFinding,
-  RUNTIME_FINDING_CODES,
   runtimeHealthToCheckStatus,
 } from '../../../src/cli/finding-renderer';
+
+const RUNTIME_FINDING_CODES = Object.keys(environmentFindingTemplatesEn) as RuntimeFindingCode[];
+
+/** True when a rendered line still contains `{placeholder}` tokens. */
+function hasUnfilledPlaceholders(line: string): boolean {
+  return /\{\w+\}/.test(line);
+}
 
 function placeholdersFromTemplate(template: string): string[] {
   return [...template.matchAll(/\{(\w+)\}/g)].map((match) => match[1] as string);
@@ -117,27 +121,17 @@ describe('findingParams', () => {
   });
 });
 
-describe('checkResultToFinding', () => {
-  it('round-trips legacy detail into a renderable finding', () => {
-    const check: CheckResult = {
-      label: 'Config',
-      status: 'ok',
-      detail: 'loaded from /data/config.toml',
-    };
-    const finding = checkResultToFinding(check);
-    expect(renderFinding(finding)).toBe(check.detail);
-  });
-
-  it('preserves failure detail verbatim', () => {
-    const check: CheckResult = { label: 'Database', status: 'fail', detail: 'file missing' };
-    expect(renderFinding(checkResultToFinding(check))).toBe('file missing');
+describe('displayName', () => {
+  it('names a known tool and falls back to the id', () => {
+    expect(displayName('node')).toBe('Node.js');
+    expect(displayName('unknown-tool')).toBe('unknown-tool');
   });
 });
 
 describe('findingSeverity', () => {
-  it('treats cli-not-installed as fail', () => {
+  it('treats an agent CLI that is not installed as detail, not a failure', () => {
     expect(findingSeverity({ code: 'cli-not-installed', params: { targetId: 'codex' } })).toBe(
-      'fail'
+      'warn'
     );
   });
 

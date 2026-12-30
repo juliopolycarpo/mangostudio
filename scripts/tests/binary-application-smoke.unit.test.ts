@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ChatSchema } from '@mangostudio/shared/chat';
@@ -8,7 +7,10 @@ import { Create } from 'typebox/value';
 
 import { assertSmokeSchema, smokeBinaryApplication } from '../lib/binary-application-smoke';
 import { type ApplicationFault, FakeBinaryApplication } from './support/fake-binary-application';
+import { useScratchDirs } from './support/scratch-dirs';
 import { discoverWindowsAliases, queryAliasPair, shortPath } from './support/windows-path-aliases';
+
+const makeDir = useScratchDirs();
 
 const windowsAliases = process.platform === 'win32' ? discoverWindowsAliases() : undefined;
 
@@ -99,41 +101,37 @@ describe('built hub application qualification', () => {
   );
 
   test('default resolver accepts the same entries and rejects same-content runtime and empty-home copies', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'application-path-identity-'));
-    try {
-      const runtime = join(directory, 'runtime');
-      const foreignRuntime = join(directory, 'same-content-runtime');
-      const firstHome = join(directory, 'first-home');
-      const secondHome = join(directory, 'second-home');
-      writeFileSync(runtime, 'same runtime bytes');
-      copyFileSync(runtime, foreignRuntime);
-      mkdirSync(firstHome);
-      mkdirSync(secondHome);
+    const directory = makeDir('application-path-identity-');
+    const runtime = join(directory, 'runtime');
+    const foreignRuntime = join(directory, 'same-content-runtime');
+    const firstHome = join(directory, 'first-home');
+    const secondHome = join(directory, 'second-home');
+    writeFileSync(runtime, 'same runtime bytes');
+    copyFileSync(runtime, foreignRuntime);
+    mkdirSync(firstHome);
+    mkdirSync(secondHome);
 
-      const sameEntries = new FakeBinaryApplication();
-      sameEntries.runtimePath = sameEntries.reportedRuntimePath = runtime;
-      sameEntries.home = sameEntries.reportedHome = firstHome;
-      await smokeBinaryApplication({ ...sameEntries.options(), canonicalPath: undefined });
-      expect(sameEntries.restarted).toBe(true);
+    const sameEntries = new FakeBinaryApplication();
+    sameEntries.runtimePath = sameEntries.reportedRuntimePath = runtime;
+    sameEntries.home = sameEntries.reportedHome = firstHome;
+    await smokeBinaryApplication({ ...sameEntries.options(), canonicalPath: undefined });
+    expect(sameEntries.restarted).toBe(true);
 
-      const wrongRuntime = new FakeBinaryApplication();
-      wrongRuntime.runtimePath = runtime;
-      wrongRuntime.reportedRuntimePath = foreignRuntime;
-      wrongRuntime.home = wrongRuntime.reportedHome = firstHome;
-      await expect(
-        smokeBinaryApplication({ ...wrongRuntime.options(), canonicalPath: undefined })
-      ).rejects.toThrow('expected fresh sibling runtime');
+    const wrongRuntime = new FakeBinaryApplication();
+    wrongRuntime.runtimePath = runtime;
+    wrongRuntime.reportedRuntimePath = foreignRuntime;
+    wrongRuntime.home = wrongRuntime.reportedHome = firstHome;
+    await expect(
+      smokeBinaryApplication({ ...wrongRuntime.options(), canonicalPath: undefined })
+    ).rejects.toThrow('expected fresh sibling runtime');
 
-      const wrongHome = new FakeBinaryApplication();
-      wrongHome.runtimePath = wrongHome.reportedRuntimePath = runtime;
-      wrongHome.home = firstHome;
-      wrongHome.reportedHome = secondHome;
-      await expect(
-        smokeBinaryApplication({ ...wrongHome.options(), canonicalPath: undefined })
-      ).rejects.toThrow('expected fresh sibling runtime');
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const wrongHome = new FakeBinaryApplication();
+    wrongHome.runtimePath = wrongHome.reportedRuntimePath = runtime;
+    wrongHome.home = firstHome;
+    wrongHome.reportedHome = secondHome;
+    await expect(
+      smokeBinaryApplication({ ...wrongHome.options(), canonicalPath: undefined })
+    ).rejects.toThrow('expected fresh sibling runtime');
   });
   test('schema countercontrol names the invalid title and its expected string shape', () => {
     const chat = Create(ChatSchema);
@@ -260,16 +258,12 @@ test('distinguishes unavailable aliases from failed discovery', () => {
 test.skipIf(process.platform !== 'win32')(
   'queries literal Windows paths without interpreting their characters',
   () => {
-    const directory = mkdtempSync(join(tmpdir(), 'windows-alias-hostile-'));
-    try {
-      const hostile = join(directory, 'spaces & (parentheses) ! %PATH% café');
-      mkdirSync(hostile);
-      const file = join(hostile, 'literal & (file) ! %PATH% café.txt');
-      writeFileSync(file, 'fixture');
-      expect(realpathSync.native(shortPath(hostile))).toBe(realpathSync.native(hostile));
-      expect(realpathSync.native(shortPath(file))).toBe(realpathSync.native(file));
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const directory = makeDir('windows-alias-hostile-');
+    const hostile = join(directory, 'spaces & (parentheses) ! %PATH% café');
+    mkdirSync(hostile);
+    const file = join(hostile, 'literal & (file) ! %PATH% café.txt');
+    writeFileSync(file, 'fixture');
+    expect(realpathSync.native(shortPath(hostile))).toBe(realpathSync.native(hostile));
+    expect(realpathSync.native(shortPath(file))).toBe(realpathSync.native(file));
   }
 );

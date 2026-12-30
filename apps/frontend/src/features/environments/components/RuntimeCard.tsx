@@ -12,7 +12,7 @@ import type {
   RuntimeStatus,
 } from '@mangostudio/shared/environments';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
-import type { CoreMessages, Messages } from '@mangostudio/shared/i18n';
+import type { LoadedMessages, Messages } from '@mangostudio/shared/i18n';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -114,6 +114,7 @@ export function RuntimeCard({ status, recipes, environmentId, children }: Runtim
     <ToolCard
       kind="runtime"
       id={status.id}
+      environmentId={environmentId}
       testId="runtime-card"
       dataAttributes={{ 'data-runtime-id': status.id }}
       subtitle={runtimeSubtitle(status, groups, e)}
@@ -138,7 +139,6 @@ export function RuntimeCard({ status, recipes, environmentId, children }: Runtim
               action="install"
               catalog={recipes}
               name={name}
-              environmentId={environmentId}
               {...(isNode && { followUpSteps: nodeInstallFollowUp(recipes, installStepValue) })}
             />
           ) : null
@@ -149,16 +149,9 @@ export function RuntimeCard({ status, recipes, environmentId, children }: Runtim
               action="update"
               catalog={recipes}
               name={name}
-              environmentId={environmentId}
               {...(nodeAffordance?.kind === 'steps' && { followUpSteps: nodeAffordance.followUp })}
             />
-            <RecipeAction
-              step={uninstallStep}
-              action="uninstall"
-              catalog={recipes}
-              name={name}
-              environmentId={environmentId}
-            />
+            <RecipeAction step={uninstallStep} action="uninstall" catalog={recipes} name={name} />
           </>
         ) : null
       }
@@ -238,7 +231,7 @@ export function RuntimeCard({ status, recipes, environmentId, children }: Runtim
         <section className="space-y-2">
           <MicroLabel as="p">{e.runtimes.otherInstallations}</MicroLabel>
           <InstallationList
-            groups={groups.filter((group) => !group.effective)}
+            groups={groups.filter((group) => group !== effectiveGroup)}
             toolchain={
               runtimeId
                 ? {
@@ -287,7 +280,7 @@ function runtimeSubtitle(
  */
 function renderManagedElsewhere(
   source: PathSource,
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   resolve: IdentityResolver
 ): React.ReactNode {
   // "Managed by {manager}" cannot carry a bare "the system" grammatically in

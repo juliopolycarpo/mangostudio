@@ -10,6 +10,11 @@ import { isDeprecatedProvider } from '@mangostudio/shared/provider-settings';
 
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
 import { invalidateProviderModelCache } from '../../../services/providers/core/provider-registry';
+import {
+  runExclusiveConfigFileWork,
+  runExclusiveEnvironmentKeyWork,
+} from '../../../services/providers/core/secret-service';
+import { publishModelCatalogInvalidation } from '../../../services/realtime/settings-invalidation';
 import { maskSecret } from '../../../utils/secrets';
 import { toConnector } from '../domain/connector';
 import {
@@ -17,7 +22,12 @@ import {
   upsertSecretMetadata,
 } from '../infrastructure/connector-repository';
 import { validateProviderKey } from '../infrastructure/provider-validation';
-import { persistSecret } from '../infrastructure/secret-persistence';
+import {
+  findTakenEnvironmentVariable,
+  isConfigFileKeyNameTaken,
+  persistSecret,
+  removeSecret,
+} from '../infrastructure/secret-persistence';
 
 export class ConnectorValidationError extends Error {
   constructor(
@@ -31,7 +41,11 @@ export class ConnectorValidationError extends Error {
   }
 }
 
-export async function addConnector(userId: string, body: AddConnectorBody): Promise<Connector> {
+export async function addConnector(
+  userId: string,
+  body: AddConnectorBody,
+  writerId?: string
+): Promise<Connector> {
   const provider = body.provider ?? 'gemini';
   const apiKey = body.apiKey.trim();
 
@@ -75,26 +89,65 @@ export async function addConnector(userId: string, body: AddConnectorBody): Prom
   const id = randomUUID();
   const timestamp = Date.now();
 
-  await persistSecret(id, body.name, provider, body.source, apiKey);
+  const store = async () => {
+    // One config file serves every user, so writing a used name replaces its key.
+    if (body.source === 'config-file' && (await isConfigFileKeyNameTaken(provider, body.name))) {
+      throw new ConnectorValidationError(
+        `The config file already has a key named "${body.name}" for ${provider}. Choose another name.`,
+        ERROR_CODES.CONFLICT,
+        409
+      );
+    }
 
-  await upsertSecretMetadata({
-    id,
-    name: body.name,
-    provider,
-    configured: true,
-    source: body.source,
-    maskedSuffix: maskSecret(apiKey),
-    updatedAt: timestamp,
-    lastValidatedAt: timestamp,
-    enabledModels: [],
-    userId,
-    baseUrl: provider === 'deepseek' ? body.baseUrl?.trim() || null : (body.baseUrl ?? null),
-    organizationId: provider === 'openai' ? (body.organizationId ?? null) : null,
-    projectId: provider === 'openai' ? (body.projectId ?? null) : null,
-  });
+    if (body.source === 'environment') {
+      const envVar = await findTakenEnvironmentVariable(provider, body.name);
+      if (envVar) {
+        throw new ConnectorValidationError(
+          `The name "${body.name}" stores its key as ${envVar}, which is already in use. Choose another name.`,
+          ERROR_CODES.CONFLICT,
+          409
+        );
+      }
+    }
+
+    await persistSecret(id, body.name, provider, body.source, apiKey);
+
+    try {
+      await upsertSecretMetadata({
+        id,
+        name: body.name,
+        provider,
+        configured: true,
+        source: body.source,
+        maskedSuffix: maskSecret(apiKey),
+        updatedAt: timestamp,
+        lastValidatedAt: timestamp,
+        enabledModels: [],
+        userId,
+        baseUrl: provider === 'deepseek' ? body.baseUrl?.trim() || null : (body.baseUrl ?? null),
+        organizationId: provider === 'openai' ? (body.organizationId ?? null) : null,
+        projectId: provider === 'openai' ? (body.projectId ?? null) : null,
+      });
+    } catch (error) {
+      // Without its row the name would stay taken.
+      if (body.source !== 'bun-secrets') {
+        await removeSecret(id, body.name, provider, body.source).catch((cleanupError: unknown) => {
+          console.error(
+            '[connectors] Failed to remove the key of an unsaved connector:',
+            cleanupError
+          );
+        });
+      }
+      throw error;
+    }
+  };
+  if (body.source === 'config-file') await runExclusiveConfigFileWork(provider, store);
+  else if (body.source === 'environment') await runExclusiveEnvironmentKeyWork(store);
+  else await store();
 
   invalidateProviderModelCache(provider, userId);
   invalidateUnifiedCatalog(userId);
+  publishModelCatalogInvalidation(userId, writerId);
 
   const meta = await getSecretMetadataById(id, userId);
   if (!meta) throw new Error(`Connector ${id} not found after upsert`);

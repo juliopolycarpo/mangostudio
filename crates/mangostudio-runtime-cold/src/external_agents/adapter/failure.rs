@@ -14,16 +14,6 @@ pub(super) fn dispatch(dispatch: mango_external_agents::Dispatch) -> Dispatch {
         _ => Dispatch::AcceptanceUnknown,
     }
 }
-fn observed_dispatch(error: &Error) -> Option<Dispatch> {
-    match error {
-        Error::Operation {
-            dispatch: certainty,
-            ..
-        } => Some(dispatch(*certainty)),
-        Error::CleanupRequired { source, .. } => observed_dispatch(source),
-        _ => None,
-    }
-}
 fn spent(error: &Error) -> bool {
     match error {
         Error::Cancelled { .. } | Error::Closed { .. } => true,
@@ -67,7 +57,7 @@ pub(super) fn facts(error: Error) -> AgentFailure {
         } else {
             RetryAdvice::DoNotRetry
         },
-        dispatch: observed_dispatch(&error),
+        dispatch: map::dispatch_of(&error).map(dispatch),
         session: if spent(&error) {
             SessionUsability::Spent
         } else {

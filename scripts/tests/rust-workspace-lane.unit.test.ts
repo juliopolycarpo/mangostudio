@@ -214,6 +214,7 @@ describe('rustCleanPaths', () => {
       'crates/mango-protocol/fuzz/target',
     ]);
     expect(rustCleanPaths(root, { CARGO_TARGET_DIR: join(root, 'out') })[0]).toBe('out');
+    expect(rustCleanPaths(root, { CARGO_TARGET_DIR: '..cargo' })[0]).toBe('..cargo');
   });
 
   test.each([

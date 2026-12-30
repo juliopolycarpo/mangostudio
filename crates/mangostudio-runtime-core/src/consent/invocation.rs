@@ -2,16 +2,13 @@
 //! starts directly — as opposed to [`crate::setup::run_non_interactive_setup`],
 //! which answers the question explicitly ahead of time.
 //!
-//! Mirrors the two functions `runtime-home.ts` and `cli.ts` build on top of
-//! `readRuntimeSlotState`:
-//!
-//! - [`consent_by_invocation`] — `consentByInvocation`, for `serve` and
+//! - [`consent_by_invocation`], for `serve` and
 //!   `connect`. A slot with genuinely no answer yet is answered *here*,
 //!   granted `full` and recorded, because somebody standing at this machine
 //!   with a pairing token is the consent; a slot an installer armed to
 //!   `pending` is refused like every other entry point until a person
 //!   answers it with `setup`.
-//! - [`stdio_consent`] — `stdioConsent`, for `stdio`. No auto-grant: the far
+//! - [`stdio_consent`], for `stdio`. No auto-grant: the far
 //!   end of a stdio pipe is a hub that reached this machine over SSH, not a
 //!   person standing at it, so a `pending` slot (armed by default or by an
 //!   installer) refuses exactly like `setup`'s own gate.
@@ -43,8 +40,6 @@ use crate::setup::SetupAuthority;
 /// takes no interactive input at all (see that module's doc comment) and a
 /// bare `mangostudio-runtime setup` only ever answers "setup needs
 /// --profile full|readonly|none", a dead end rather than a remedy.
-/// `cli.ts` gets away with the bare form because it prompts when `setup`
-/// runs with no flags; this crate has no equivalent to fall back on.
 ///
 /// Every message that tells an operator to run `setup` builds it through
 /// here, so a hand-typed copy elsewhere cannot drift back to the bare form
@@ -178,49 +173,33 @@ fn decide_and_record(
     }
     let stored = state.stored.as_ref();
 
-    if let Some(raw_state) = stored_setup_state(stored) {
-        let granted = raw_state == "configured";
-        let allow = if granted {
-            resolve_allow(slot, stored)
-        } else {
-            consent_preset(ManifestProfile::None)
-        };
-        return InvocationConsent {
-            granted,
-            recorded: false,
-            replaced_unusable: None,
-            reason: None,
-            allow,
-        };
+    if stored_setup_state(stored).is_none()
+        && default_setup_state_for_slot(slot) == DefaultSetupState::Pending
+    {
+        return record_launch_grant(slot, mango_home, runtime_version, wall_clock);
     }
-
-    match default_setup_state_for_slot(slot) {
-        DefaultSetupState::Configured => InvocationConsent {
-            granted: true,
-            recorded: false,
-            replaced_unusable: None,
-            reason: None,
-            allow: resolve_allow(slot, stored),
-        },
-        DefaultSetupState::Pending => {
-            record_launch_grant(slot, mango_home, runtime_version, wall_clock)
-        }
+    if !resolved_setup_is_configured(slot, stored) {
+        return refused(None);
+    }
+    InvocationConsent {
+        granted: true,
+        recorded: false,
+        replaced_unusable: None,
+        reason: None,
+        allow: resolve_allow(slot, stored),
     }
 }
 
 /// The "invocation is consent" branch: writes a `full` grant, attributed to
-/// [`SetupAuthority::Launch`], and reports it as granted and recorded.
+/// [`SetupAuthority::Launch`], and reports it as granted.
 ///
-/// Also records `version` and `source` at the document's top level,
-/// matching `consentByInvocation`'s own `mergeRuntimeSlotConfig` call in
-/// `runtime-home.ts` — previously dropped here (`runtime_version` arrived
-/// unused, and nothing computed `source` at all), leaving this the one
-/// grant path in the crate that recorded no provenance for what it wrote.
+/// Also records `version` and `source` at the document's top level, so a
+/// grant made by launching carries the provenance of the binary that wrote it.
 ///
 /// A write failure here still lets this launch serve with `full` for its
 /// own lifetime rather than refusing an invocation over a disk error on the
-/// record-keeping alone — matching `runtime-home.ts`, which does not
-/// surface `mergeRuntimeSlotConfig`'s own failure to the caller either.
+/// record-keeping alone. `recorded` is then `false`, so the caller does not
+/// claim a grant that is not on disk.
 fn record_launch_grant(
     slot: RuntimeSlot,
     mango_home: &Path,
@@ -255,19 +234,17 @@ fn record_launch_grant(
             )),
         ),
     ];
-    let replaced_unusable = merge_write(
+    let written = merge_write(
         &path,
         RuntimeHomeDocument::SlotConfig,
         &fixed,
         &update,
         None,
-    )
-    .ok()
-    .and_then(|outcome| outcome.replaced_unusable);
+    );
     InvocationConsent {
         granted: true,
-        recorded: true,
-        replaced_unusable,
+        recorded: written.is_ok(),
+        replaced_unusable: written.ok().and_then(|outcome| outcome.replaced_unusable),
         reason: None,
         allow,
     }
@@ -353,7 +330,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{consent_by_invocation, stdio_consent};
+    use super::{consent_by_invocation, record_launch_grant, stdio_consent};
     use crate::ports::wall_clock::{FixedWallClock, SystemWallClock};
     use crate::runtime_home::{RuntimeSlot, read_runtime_slot_config, write_runtime_slot_config};
     use crate::test_support::scratch_dir as scratch_home;
@@ -374,11 +351,24 @@ mod tests {
         assert_eq!(stored["profile"], "full");
     }
 
-    /// The regression this guards: `record_launch_grant` used to take
-    /// `runtime_version` as an unused parameter and computed no `source` at
-    /// all, leaving this the one grant path in the crate with no
-    /// provenance for what it wrote — the same gap `runtime-home.ts`'s own
-    /// `mergeRuntimeSlotConfig` call closes with `version`/`source` fields.
+    #[test]
+    fn a_launch_grant_that_cannot_be_written_serves_but_is_not_recorded() {
+        let home = scratch_home("grant-write-fails");
+        // A file where the slot's parent directory goes, so the write cannot land.
+        std::fs::write(home.join("runtime"), b"").unwrap();
+
+        let consent = record_launch_grant(RuntimeSlot::Remote, &home, "0.0.0", &SystemWallClock);
+
+        assert!(
+            consent.granted && consent.allow.shell,
+            "(launch grant): expected the launch to serve with full | received: {consent:?}"
+        );
+        assert!(
+            !consent.recorded,
+            "(launch grant): expected recorded: false after a failed write | received: true"
+        );
+    }
+
     #[test]
     fn the_launch_grant_records_its_own_version_and_source() {
         let home = scratch_home("remote-fresh-provenance");

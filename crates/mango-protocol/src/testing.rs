@@ -283,47 +283,6 @@ async fn settled() {
     tokio::time::sleep(Duration::from_millis(20)).await;
 }
 
-/// Every case name this suite runs, in the order `packages/protocol/src/
-/// testing/conformance.ts` declares them, before [`Fixture::chunked`] and
-/// [`Fixture::supports_raw`] gate the last three. `tests/it/conformance_drift.rs`
-/// asserts this list, not the runner's control flow, matches that file's own
-/// `it(...)` names verbatim; [`run_conformance_suite`] asserts its own control
-/// flow matches this list, so the two checks cannot silently drift apart.
-///
-/// # Example
-///
-/// ```
-/// use mango_protocol::testing::CONFORMANCE_CASES;
-///
-/// assert_eq!(CONFORMANCE_CASES.len(), 24);
-/// ```
-pub const CONFORMANCE_CASES: [&str; 24] = [
-    "completes the handshake in both directions and exposes the peers",
-    "negotiates the effective minor downward",
-    "refuses a different major with 4426 on both sides",
-    "round-trips a request and its result in both directions",
-    "serves concurrent requests in both directions",
-    "reports an unsupported method without ending the session",
-    "carries a handler-chosen error code and its details",
-    "refuses a request past the in-flight ceiling and stays open",
-    "refuses a reserved rpc. method before it reaches the wire",
-    "refuses rpc.discover below the minor that defines it",
-    "delivers an event stream and its end marker in order",
-    "numbers events per topic when no stream id is given",
-    "delivers the events a handler emits before its response",
-    "refuses one stream key past the local ceiling",
-    "answers a protocol ping with a pong in both directions",
-    "cancels an in-flight request and reports it as cancelled",
-    "times out a request locally and ignores the late answer",
-    "fails in-flight requests with UNAVAILABLE when the connection drops",
-    "propagates a close reason code to the peer",
-    "refuses a result past the frame limit without ending the session",
-    "honours the lower announced frame limit when sending",
-    "keeps two concurrent oversized results from interleaving",
-    "closes with 4426 when the peer sends a hello it cannot read",
-    "ignores unknown envelope members",
-];
-
 async fn completes_the_handshake_in_both_directions_and_exposes_the_peers<F: Fixture>(fixture: &F) {
     let mut pair = connect_default(fixture).await;
     let (from_a, from_b) = tokio::join!(pair.a().ready(), pair.b().ready());
@@ -941,128 +900,98 @@ async fn ignores_unknown_envelope_members<F: Fixture>(fixture: &F) {
 /// enough that a regression hangs for seconds, not a whole CI job.
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Runs every case `fixture` supports, in the order [`CONFORMANCE_CASES`]
-/// lists them; panics naming the first case that fails or hangs.
-///
-/// # Panics
-/// Panics (via `assert!`/`assert_eq!`, an unexpected `Err`, or exceeding the
-/// per-case timeout) on the first case that fails to behave as the
-/// specification requires, and if the cases this run actually executed do
-/// not match [`CONFORMANCE_CASES`] filtered by [`Fixture::chunked`]/
-/// [`Fixture::supports_raw`] — a self-check that keeps this function's own
-/// control flow from drifting away from the list `tests/it/conformance_drift.rs`
-/// checks against the TypeScript suite.
-pub async fn run_conformance_suite<F: Fixture>(fixture: &F) {
-    let mut ran: Vec<&'static str> = Vec::with_capacity(CONFORMANCE_CASES.len());
-    macro_rules! case {
-        ($index:expr, $call:expr) => {{
-            let name = CONFORMANCE_CASES[$index];
-            tokio::time::timeout(CASE_TIMEOUT, $call)
-                .await
-                .unwrap_or_else(|_| {
-                    panic!("conformance case {name:?} did not resolve within {CASE_TIMEOUT:?}")
-                });
-            ran.push(name);
-        }};
-    }
+/// Runs one case, bounded by [`CASE_TIMEOUT`].
+async fn run_case(name: &str, case: impl Future<Output = ()>) {
+    tokio::time::timeout(CASE_TIMEOUT, case)
+        .await
+        .unwrap_or_else(|_| {
+            panic!("conformance case {name:?} did not resolve within {CASE_TIMEOUT:?}")
+        });
+}
 
-    case!(
-        0,
-        completes_the_handshake_in_both_directions_and_exposes_the_peers(fixture)
-    );
-    case!(1, negotiates_the_effective_minor_downward(fixture));
-    case!(
-        2,
-        refuses_a_different_major_with_4426_on_both_sides(fixture)
-    );
-    case!(
-        3,
-        round_trips_a_request_and_its_result_in_both_directions(fixture)
-    );
-    case!(4, serves_concurrent_requests_in_both_directions(fixture));
-    case!(
-        5,
-        reports_an_unsupported_method_without_ending_the_session(fixture)
-    );
-    case!(
-        6,
-        carries_a_handler_chosen_error_code_and_its_details(fixture)
-    );
-    case!(
-        7,
-        refuses_a_request_past_the_in_flight_ceiling_and_stays_open(fixture)
-    );
-    case!(
-        8,
-        refuses_a_reserved_rpc_method_before_it_reaches_the_wire(fixture)
-    );
-    case!(
-        9,
-        refuses_rpc_discover_below_the_minor_that_defines_it(fixture)
-    );
-    case!(
-        10,
-        delivers_an_event_stream_and_its_end_marker_in_order(fixture)
-    );
-    case!(
-        11,
-        numbers_events_per_topic_when_no_stream_id_is_given(fixture)
-    );
-    case!(
-        12,
-        delivers_the_events_a_handler_emits_before_its_response(fixture)
-    );
-    case!(13, refuses_one_stream_key_past_the_local_ceiling(fixture));
-    case!(
-        14,
-        answers_a_protocol_ping_with_a_pong_in_both_directions(fixture)
-    );
-    case!(
-        15,
-        cancels_an_in_flight_request_and_reports_it_as_cancelled(fixture)
-    );
-    case!(
-        16,
-        times_out_a_request_locally_and_ignores_the_late_answer(fixture)
-    );
-    case!(
-        17,
-        fails_in_flight_requests_with_unavailable_when_the_connection_drops(fixture)
-    );
-    case!(18, propagates_a_close_reason_code_to_the_peer(fixture));
-    case!(
-        19,
-        refuses_a_result_past_the_frame_limit_without_ending_the_session(fixture)
-    );
-    case!(
-        20,
-        honours_the_lower_announced_frame_limit_when_sending(fixture)
-    );
+/// Declares the suite: one row per case, naming it, the function that runs it
+/// and the [`Fixture`] capability it needs, if any. The public list of names
+/// and the runner both come from these rows, so neither can miss a case.
+macro_rules! conformance_cases {
+    ($($name:literal => $case:ident $(if $capability:ident)?,)+) => {
+        /// Every case name this suite runs, in the order `packages/protocol/src/
+        /// testing/conformance.ts` declares them, before [`Fixture::chunked`] and
+        /// [`Fixture::supports_raw`] gate the last three. `tests/it/conformance_drift.rs`
+        /// asserts this list matches that file's own `it(...)` names verbatim.
+        ///
+        /// # Example
+        ///
+        /// ```
+        /// use mango_protocol::testing::CONFORMANCE_CASES;
+        ///
+        /// assert_eq!(CONFORMANCE_CASES.len(), 24);
+        /// ```
+        pub const CONFORMANCE_CASES: [&str; 24] = [$($name),+];
 
-    if fixture.chunked() {
-        case!(
-            21,
-            keeps_two_concurrent_oversized_results_from_interleaving(fixture)
-        );
-    }
-    if fixture.supports_raw() {
-        case!(
-            22,
-            closes_with_4426_when_the_peer_sends_a_hello_it_cannot_read(fixture)
-        );
-        case!(23, ignores_unknown_envelope_members(fixture));
-    }
+        /// Runs every case `fixture` supports, in the order [`CONFORMANCE_CASES`]
+        /// lists them; panics naming the first case that fails or hangs.
+        ///
+        /// # Panics
+        /// Panics (via `assert!`/`assert_eq!`, an unexpected `Err`, or exceeding the
+        /// per-case timeout) on the first case that fails to behave as the
+        /// specification requires.
+        pub async fn run_conformance_suite<F: Fixture>(fixture: &F) {
+            $(
+                if true $(&& fixture.$capability())? {
+                    run_case($name, $case(fixture)).await;
+                }
+            )+
+        }
+    };
+}
 
-    let mut expected: Vec<&'static str> = CONFORMANCE_CASES[..21].to_vec();
-    if fixture.chunked() {
-        expected.push(CONFORMANCE_CASES[21]);
-    }
-    if fixture.supports_raw() {
-        expected.push(CONFORMANCE_CASES[22]);
-        expected.push(CONFORMANCE_CASES[23]);
-    }
-    assert_eq!(
-        ran, expected,
-        "the cases this run actually executed must match CONFORMANCE_CASES, filtered by chunked()/supports_raw()"
-    );
+conformance_cases! {
+    "completes the handshake in both directions and exposes the peers" =>
+        completes_the_handshake_in_both_directions_and_exposes_the_peers,
+    "negotiates the effective minor downward" =>
+        negotiates_the_effective_minor_downward,
+    "refuses a different major with 4426 on both sides" =>
+        refuses_a_different_major_with_4426_on_both_sides,
+    "round-trips a request and its result in both directions" =>
+        round_trips_a_request_and_its_result_in_both_directions,
+    "serves concurrent requests in both directions" =>
+        serves_concurrent_requests_in_both_directions,
+    "reports an unsupported method without ending the session" =>
+        reports_an_unsupported_method_without_ending_the_session,
+    "carries a handler-chosen error code and its details" =>
+        carries_a_handler_chosen_error_code_and_its_details,
+    "refuses a request past the in-flight ceiling and stays open" =>
+        refuses_a_request_past_the_in_flight_ceiling_and_stays_open,
+    "refuses a reserved rpc. method before it reaches the wire" =>
+        refuses_a_reserved_rpc_method_before_it_reaches_the_wire,
+    "refuses rpc.discover below the minor that defines it" =>
+        refuses_rpc_discover_below_the_minor_that_defines_it,
+    "delivers an event stream and its end marker in order" =>
+        delivers_an_event_stream_and_its_end_marker_in_order,
+    "numbers events per topic when no stream id is given" =>
+        numbers_events_per_topic_when_no_stream_id_is_given,
+    "delivers the events a handler emits before its response" =>
+        delivers_the_events_a_handler_emits_before_its_response,
+    "refuses one stream key past the local ceiling" =>
+        refuses_one_stream_key_past_the_local_ceiling,
+    "answers a protocol ping with a pong in both directions" =>
+        answers_a_protocol_ping_with_a_pong_in_both_directions,
+    "cancels an in-flight request and reports it as cancelled" =>
+        cancels_an_in_flight_request_and_reports_it_as_cancelled,
+    "times out a request locally and ignores the late answer" =>
+        times_out_a_request_locally_and_ignores_the_late_answer,
+    "fails in-flight requests with UNAVAILABLE when the connection drops" =>
+        fails_in_flight_requests_with_unavailable_when_the_connection_drops,
+    "propagates a close reason code to the peer" =>
+        propagates_a_close_reason_code_to_the_peer,
+    "refuses a result past the frame limit without ending the session" =>
+        refuses_a_result_past_the_frame_limit_without_ending_the_session,
+    "honours the lower announced frame limit when sending" =>
+        honours_the_lower_announced_frame_limit_when_sending,
+    "keeps two concurrent oversized results from interleaving" =>
+        keeps_two_concurrent_oversized_results_from_interleaving if chunked,
+    "closes with 4426 when the peer sends a hello it cannot read" =>
+        closes_with_4426_when_the_peer_sends_a_hello_it_cannot_read if supports_raw,
+    "ignores unknown envelope members" =>
+        ignores_unknown_envelope_members if supports_raw,
 }

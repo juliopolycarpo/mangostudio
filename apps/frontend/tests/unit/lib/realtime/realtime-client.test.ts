@@ -523,6 +523,61 @@ describe('createRealtimeClient', () => {
     expect(socket.closedWith).toBeUndefined();
   });
 
+  describe('an event for a lingering topic nobody listens to', () => {
+    const CHAT_INVALIDATION = {
+      type: 'invalidate',
+      topic: 'git:chat-1',
+      event: 'git.state-changed',
+      changedAt: 1,
+    } as const;
+
+    /** Leaves `git:chat-1` after its ack, with `settings` keeping the socket up. */
+    function leaveChat() {
+      const client = createClient();
+      const left = collect();
+      const release = client.subscribe('git:chat-1', left.listener);
+      client.subscribe('settings', () => undefined);
+      const socket = makeReady();
+      socket.emit({ type: 'subscribed', topics: ['git:chat-1', 'settings'] });
+      release();
+      return { client, socket };
+    }
+
+    it('reaches the next subscriber as a possibly stale cache, once', async () => {
+      const { client, socket } = leaveChat();
+      socket.emit(CHAT_INVALIDATION);
+      await advanceTimersByTimeAsync(1_000);
+
+      const back = collect();
+      const release = client.subscribe('git:chat-1', back.listener);
+      await advanceTimersByTimeAsync(0);
+      expect(
+        back.signals,
+        `(return to a lingering topic): expected one subscribed signal | received: ${back.signals.length} signals`
+      ).toEqual([{ type: 'subscribed' }]);
+      expect(frames(socket)).toHaveLength(1);
+
+      release();
+      const again = collect();
+      client.subscribe('git:chat-1', again.listener);
+      await advanceTimersByTimeAsync(0);
+      expect(again.signals).toEqual([]);
+    });
+
+    it('is left to the ack when the topic was unsubscribed in between', async () => {
+      const { client, socket } = leaveChat();
+      socket.emit(CHAT_INVALIDATION);
+      await advanceTimersByTimeAsync(LINGER_MS);
+
+      const back = collect();
+      client.subscribe('git:chat-1', back.listener);
+      await advanceTimersByTimeAsync(0);
+      expect(back.signals).toEqual([]);
+      socket.emit({ type: 'subscribed', topics: ['git:chat-1'] });
+      expect(back.signals).toHaveLength(1);
+    });
+  });
+
   it('tears the socket down once nothing is wanted', async () => {
     const client = createClient();
     const release = client.subscribe('settings', () => undefined);
@@ -618,6 +673,51 @@ describe('createRealtimeClient', () => {
     expect(FakeWebSocket.instances).toHaveLength(2);
     await advanceTimersByTimeAsync(1);
     expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  describe('a hub that stops answering', () => {
+    function watch(): { client: RealtimeClient; reports: boolean[] } {
+      const reports: boolean[] = [];
+      const client = createClient({ onHubAwayChange: (isAway) => reports.push(isAway) });
+      client.subscribe('chats', () => undefined);
+      return { client, reports };
+    }
+
+    it('is reported once a retry has failed, and again when it is back', async () => {
+      const { reports } = watch();
+      makeReady().drop(1006);
+      expect(reports).toEqual([]);
+
+      await advanceTimersByTimeAsync(500);
+      lastSocket().drop(1006);
+      await advanceTimersByTimeAsync(1_000);
+      lastSocket().drop(1006);
+      expect(reports).toEqual([true]);
+
+      await advanceTimersByTimeAsync(2_000);
+      makeReady();
+      expect(reports).toEqual([true, false]);
+    });
+
+    it('is not reported to a page whose socket never opened', async () => {
+      const { reports } = watch();
+      lastSocket().drop(1006);
+      await advanceTimersByTimeAsync(500);
+      lastSocket().drop(1006);
+
+      expect(reports).toEqual([]);
+    });
+
+    it('is no longer reported once the session is rejected', async () => {
+      const { reports } = watch();
+      makeReady().drop(1006);
+      await advanceTimersByTimeAsync(500);
+      lastSocket().drop(1006);
+      await advanceTimersByTimeAsync(1_000);
+      lastSocket().drop(REALTIME_CLOSE_CODES.UNAUTHORIZED);
+
+      expect(reports).toEqual([true, false]);
+    });
   });
 
   it('starts at the delay ceiling for a 4429 close', async () => {

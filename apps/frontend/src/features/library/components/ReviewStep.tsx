@@ -17,12 +17,14 @@ import type {
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 
-import { hashPrefix } from '../format';
+import { hashPrefix, placeLabel } from '../format';
 import {
   applySummary,
   effectiveStrategy,
+  keepsEverything,
   operationKey,
   type PlannedWrite,
   plannedWrites,
@@ -36,6 +38,8 @@ import { InstanceDiff } from './InstanceDiff';
 interface ReviewStepProps {
   readonly preview: PropagationPreview;
   readonly draft: WizardDraft;
+  /** Set when the propagation spans several machines, so each write names its own. */
+  readonly environmentName?: (environmentId: string) => string;
   readonly onSelectStrategy: (
     resourceKey: string,
     environmentId: string,
@@ -65,10 +69,12 @@ const GROUP_ORDER: readonly ReviewGroup[] = ['overwrite', 'adapt', 'create', 'bl
 export function ReviewStep({
   preview,
   draft,
+  environmentName,
   onSelectStrategy,
   onToggleAcknowledged,
 }: ReviewStepProps) {
   const { t } = useI18n(libraryMessages);
+  const plural = usePlural();
   const l = t.library;
   const writes = plannedWrites(preview, draft);
   const summary = applySummary(writes);
@@ -88,10 +94,12 @@ export function ReviewStep({
   return (
     <div className="space-y-4" data-testid="review-step">
       <p className="text-fg text-sm" data-testid="review-summary">
-        {formatMessage(l.review.summary, {
-          files: String(summary.writes),
-          backups: String(summary.backups),
-        })}
+        {keepsEverything(preview, draft)
+          ? l.review.keptOnly
+          : plural({ one: l.review.summaryOne, other: l.review.summaryOther }, summary.writes, {
+              files: String(summary.writes),
+              backups: String(summary.backups),
+            })}
       </p>
 
       {GROUP_ORDER.map((group) => {
@@ -105,6 +113,7 @@ export function ReviewStep({
             rows={rows}
             preview={preview}
             draft={draft}
+            environmentName={environmentName}
             onSelectStrategy={onSelectStrategy}
             onToggleAcknowledged={onToggleAcknowledged}
           />
@@ -133,6 +142,7 @@ function ReviewGroupSection({
   rows,
   preview,
   draft,
+  environmentName,
   onSelectStrategy,
   onToggleAcknowledged,
 }: {
@@ -141,6 +151,7 @@ function ReviewGroupSection({
   readonly rows: readonly PlannedWrite[];
   readonly preview: PropagationPreview;
   readonly draft: WizardDraft;
+  readonly environmentName: ReviewStepProps['environmentName'];
   readonly onSelectStrategy: ReviewStepProps['onSelectStrategy'];
   readonly onToggleAcknowledged: ReviewStepProps['onToggleAcknowledged'];
 }) {
@@ -152,6 +163,7 @@ function ReviewGroupSection({
           write={write}
           preview={preview}
           draft={draft}
+          environmentName={environmentName}
           onSelectStrategy={onSelectStrategy}
           onToggleAcknowledged={onToggleAcknowledged}
         />
@@ -182,12 +194,14 @@ function ReviewRow({
   write,
   preview,
   draft,
+  environmentName,
   onSelectStrategy,
   onToggleAcknowledged,
 }: {
   readonly write: PlannedWrite;
   readonly preview: PropagationPreview;
   readonly draft: WizardDraft;
+  readonly environmentName: ReviewStepProps['environmentName'];
   readonly onSelectStrategy: ReviewStepProps['onSelectStrategy'];
   readonly onToggleAcknowledged: ReviewStepProps['onToggleAcknowledged'];
 }) {
@@ -214,7 +228,11 @@ function ReviewRow({
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="font-medium text-fg text-sm">{entry?.ref.slug ?? write.resourceKey}</span>
         <span className="min-w-0 break-all font-mono text-fg-muted text-micro">
-          {write.destination.path ?? write.locationId}
+          {placeLabel(
+            environmentName,
+            write.environmentId,
+            write.destination.path ?? write.locationId
+          )}
         </span>
       </div>
 
@@ -267,9 +285,12 @@ function ReviewRow({
         </div>
       )}
 
-      {write.operation === 'noop' && current && (
+      {/* It holds the winner's version, under another file hash when it is a converted copy. */}
+      {write.operation === 'noop' && winner && (
         <p className="text-fg-muted text-xs">
-          {formatMessage(l.destination.currentContent, { hash: `${hashPrefix(current)}…` })}
+          {formatMessage(l.destination.currentContent, {
+            hash: `${hashPrefix(winner.contentHash)}…`,
+          })}
         </p>
       )}
     </li>

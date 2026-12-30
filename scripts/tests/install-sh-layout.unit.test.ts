@@ -1,10 +1,11 @@
-import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
+  constants,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -12,8 +13,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+import { useScratchDirs } from './support/scratch-dirs';
 
 const INSTALL_SH = join(import.meta.dir, '..', 'install', 'install.sh');
 const IS_WINDOWS = process.platform === 'win32';
@@ -129,19 +131,12 @@ function shellPath(path: string): string {
     .replace(/^([A-Za-z]):\//, (_, drive: string) => `/${drive.toLowerCase()}/`);
 }
 
-let tempDirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of tempDirs) rmSync(dir, { force: true, recursive: true });
-  tempDirs = [];
-});
+const makeScratchDir = useScratchDirs();
 
 function tempDir(prefix: string): string {
   // The long form: under an 8.3 short temp path the Windows shell reads a link back as
   // /tmp/..., which no longer matches the install root the script was given.
-  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
-  tempDirs.push(dir);
-  return dir;
+  return realpathSync.native(makeScratchDir(prefix));
 }
 
 interface RunResult {
@@ -347,6 +342,15 @@ function originRecord(root: string): Record<string, unknown> {
   return JSON.parse(readFileSync(join(root, 'install-origin.json'), 'utf8'));
 }
 
+/** Above every kernel's highest process id, so no process has it. */
+const ENDED_PID = 99_999_999;
+
+/** A version directory the installer would take for its own. */
+function addVersion(root: string, version: string): void {
+  mkdirSync(join(root, version), { recursive: true });
+  writeFileSync(join(root, version, 'mangostudio'), 'not a real binary');
+}
+
 describe('install.sh layout', () => {
   test('current is a symlink to <version>, and the bin link points through it', () => {
     const { workDir, root, bin, env } = layout();
@@ -423,6 +427,66 @@ describe('install.sh layout', () => {
     expect(result.exitCode).toBe(0);
     expect(readlinkSync(join(root, 'current'))).toBe('2.0.0');
     expect(originRecord(root).previousVersion).toBe('1.0.0');
+  });
+
+  describe('after an upgrade that stopped between the pointer swap and the origin record', () => {
+    /** Each test runs the installer six times: 8 s on Windows, twice that on a busy runner. */
+    const INSTALLER_CHAIN_TIMEOUT_MS = 60_000;
+
+    /** 0.1.0 then 0.2.0 installed, then an upgrade to 0.3.0 that cannot create its bin link. */
+    function interruptedUpgrade() {
+      const fixture = layout();
+      const [first, second, third] = ['0.1.0', '0.2.0', '0.3.0'].map((version) =>
+        buildReleaseArchive(fixture.workDir, `mangostudio-${version}-${PLATFORM}.tar.gz`, version)
+      );
+      expect(run(['--local', first], fixture.env).exitCode).toBe(0);
+      expect(run(['--local', second], fixture.env).exitCode).toBe(0);
+      const blocked = join(fixture.workDir, 'not-a-directory');
+      writeFileSync(blocked, '');
+
+      const failed = run(['--local', third], { ...fixture.env, MANGOSTUDIO_BIN_DIR: blocked });
+
+      expect(failed.exitCode, JSON.stringify(failed)).not.toBe(0);
+      expect(readlinkSync(join(fixture.root, 'current'))).toBe('0.3.0');
+      expect(originRecord(fixture.root).version).toBe('0.2.0');
+      return { ...fixture, third };
+    }
+
+    test(
+      'the retry records the version that was current before, and --prune keeps it',
+      () => {
+        const { root, env, third } = interruptedUpgrade();
+
+        const retried = run(['--local', third], env);
+
+        expect(retried.exitCode, JSON.stringify(retried)).toBe(0);
+        expect(originRecord(root)).toMatchObject({ version: '0.3.0', previousVersion: '0.2.0' });
+        expect(run(['--prune'], env).exitCode).toBe(0);
+        expect(existsSync(join(root, '0.2.0')), 'expected 0.2.0 kept | received: pruned').toBe(
+          true
+        );
+        expect(run(['--rollback'], env).exitCode).toBe(0);
+        expect(readlinkSync(join(root, 'current'))).toBe('0.2.0');
+      },
+      INSTALLER_CHAIN_TIMEOUT_MS
+    );
+
+    test(
+      '--prune and --rollback return to that version without a retry',
+      () => {
+        const { root, env } = interruptedUpgrade();
+
+        expect(run(['--prune'], env).exitCode).toBe(0);
+        expect(existsSync(join(root, '0.2.0')), 'expected 0.2.0 kept | received: pruned').toBe(
+          true
+        );
+        const rolledBack = run(['--rollback'], env);
+
+        expect(rolledBack.exitCode, JSON.stringify(rolledBack)).toBe(0);
+        expect(readlinkSync(join(root, 'current'))).toBe('0.2.0');
+      },
+      INSTALLER_CHAIN_TIMEOUT_MS
+    );
   });
 
   test('--rollback returns to the version --use came from', () => {
@@ -539,7 +603,7 @@ describe('install.sh layout', () => {
     const second = buildReleaseArchive(workDir, `mangostudio-0.2.0-${PLATFORM}.tar.gz`, '0.2.0');
     run(['--local', first], env);
     run(['--local', second], env);
-    mkdirSync(join(root, '0.0.9'));
+    addVersion(root, '0.0.9');
     mkdirSync(join(root, 'not-a-version'));
     writeFileSync(join(root, 'random-file.txt'), 'keep-me');
 
@@ -553,6 +617,58 @@ describe('install.sh layout', () => {
     expect(existsSync(join(root, 'random-file.txt'))).toBe(true);
   });
 
+  test('--prune in a shared root keeps the version directories of other programs', () => {
+    const { workDir, root, env } = layout();
+    const foreign = addForeignEntries(root);
+    const archive = buildReleaseArchive(workDir, `mangostudio-0.1.0-${PLATFORM}.tar.gz`, '0.1.0');
+    expect(run(['--local', archive], env).exitCode).toBe(0);
+    addVersion(root, '0.0.9');
+
+    const result = run(['--prune'], env);
+
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    expect(
+      readdirSync(root)
+        .filter((name) => !name.startsWith('.launcher-'))
+        .sort()
+    ).toEqual(['0.1.0', 'current', 'install-origin.json', ...foreign].sort());
+    expect(readFileSync(join(root, '1.2.3', 'other-program'), 'utf8')).toBe('keep-me');
+  });
+
+  for (const action of ['--prune', '--uninstall']) {
+    test(`${action} removes a version an earlier prune left without its hub`, () => {
+      const { workDir, root, env } = layout();
+      const archive = buildReleaseArchive(workDir, `mangostudio-0.1.0-${PLATFORM}.tar.gz`, '0.1.0');
+      expect(run(['--local', archive], env).exitCode).toBe(0);
+      const foreign = addForeignEntries(root);
+      for (const version of ['0.0.8', '0.0.9']) {
+        mkdirSync(join(root, version));
+        writeFileSync(join(root, version, 'mangostudio-runtime'), 'left over');
+      }
+      const record = JSON.parse(readFileSync(join(root, 'install-origin.json'), 'utf8')) as object;
+      // 4.5.6 is a symlink to another program and other-app is not a version:
+      // a record that names them is still no reason to remove them.
+      writeFileSync(
+        join(root, 'install-origin.json'),
+        `${JSON.stringify(record, null, 2).replace(
+          /\n\}$/,
+          ',\n  "prunePending": ["0.0.8", "0.0.9", "4.5.6", "other-app"]\n}'
+        )}\n`
+      );
+
+      const result = run([action], env);
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(readdirSync(root)).not.toContain('0.0.8');
+      expect(readdirSync(root)).not.toContain('0.0.9');
+      expect(readdirSync(root)).toEqual(expect.arrayContaining(foreign));
+      expect(existsSync(join(root, 'other-app', 'mangostudio'))).toBe(true);
+      if (action === '--prune') {
+        expect(originRecord(root)).not.toHaveProperty('prunePending');
+      }
+    });
+  }
+
   test('--prune sweeps leftover .install-*/.staging-*/.rollback-* scratch directories', () => {
     // Left behind by an install/upgrade that failed before the swap
     // (extract_archive) or was interrupted mid-flight. None of them match
@@ -561,17 +677,221 @@ describe('install.sh layout', () => {
     const { workDir, root, env } = layout();
     const archive = buildReleaseArchive(workDir, `mangostudio-0.1.0-${PLATFORM}.tar.gz`, '0.1.0');
     run(['--local', archive], env);
-    mkdirSync(join(root, '.install-0.2.0.1234'), { recursive: true });
-    mkdirSync(join(root, '.staging-0.2.0-1234'), { recursive: true });
-    mkdirSync(join(root, '.rollback-0.0.9-1234'), { recursive: true });
+    mkdirSync(join(root, `.install-0.2.0.${ENDED_PID}`), { recursive: true });
+    mkdirSync(join(root, `.staging-0.2.0-${ENDED_PID}`), { recursive: true });
+    mkdirSync(join(root, `.rollback-0.0.9-${ENDED_PID}`), { recursive: true });
 
     const result = run(['--prune'], env);
 
     expect(result.exitCode).toBe(0);
-    expect(existsSync(join(root, '.install-0.2.0.1234'))).toBe(false);
-    expect(existsSync(join(root, '.staging-0.2.0-1234'))).toBe(false);
-    expect(existsSync(join(root, '.rollback-0.0.9-1234'))).toBe(false);
+    expect(existsSync(join(root, `.install-0.2.0.${ENDED_PID}`))).toBe(false);
+    expect(existsSync(join(root, `.staging-0.2.0-${ENDED_PID}`))).toBe(false);
+    expect(existsSync(join(root, `.rollback-0.0.9-${ENDED_PID}`))).toBe(false);
     expect(existsSync(join(root, '0.1.0'))).toBe(true);
+  });
+
+  describe('the prune at the end of an upgrade', () => {
+    /** Installs 0.<n>.0 the way `mangostudio upgrade` does. */
+    function upgrade(l: Layout, minor: number): RunResult {
+      const version = `0.${minor}.0`;
+      const name = `mangostudio-${version}-${PLATFORM}.tar.gz`;
+      return run(['--local', buildReleaseArchive(l.workDir, name, version)], {
+        ...l.env,
+        MANGOSTUDIO_INSTALL_ORIGIN: 'upgrade',
+      });
+    }
+
+    const versionsIn = (root: string): string[] =>
+      readdirSync(root)
+        .filter((name) => /^\d/.test(name))
+        .sort();
+
+    test('three upgrades leave the current and the previous version', () => {
+      const l = layout();
+      for (const minor of [1, 2, 3]) {
+        const result = upgrade(l, minor);
+        expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      }
+
+      const versions = versionsIn(l.root);
+      expect(
+        versions,
+        `expected version directories: 0.2.0, 0.3.0 | received: ${versions.join(', ')}`
+      ).toEqual(['0.2.0', '0.3.0']);
+      expect(originRecord(l.root)).toMatchObject({ version: '0.3.0', previousVersion: '0.2.0' });
+    });
+
+    test('an install the user runs removes nothing', () => {
+      const l = layout();
+      for (const minor of [1, 2]) upgrade(l, minor);
+      const archive = buildReleaseArchive(
+        l.workDir,
+        `mangostudio-0.3.0-${PLATFORM}.tar.gz`,
+        '0.3.0'
+      );
+
+      expect(run(['--local', archive], l.env).exitCode).toBe(0);
+
+      expect(versionsIn(l.root)).toEqual(['0.1.0', '0.2.0', '0.3.0']);
+    });
+
+    // Git Bash cannot start a native fixture through a POSIX link; install.ps1 has its own case.
+    test.skipIf(IS_WINDOWS)(
+      'two upgrades without a restart keep the running version and its runtime',
+      async () => {
+        const l = layout();
+        expect(upgrade(l, 1).exitCode).toBe(0);
+        const runningDir = join(l.root, '0.1.0');
+        // A real executable: a script would run as its interpreter.
+        copyFileSync(process.execPath, join(runningDir, 'mangostudio'), constants.COPYFILE_FICLONE);
+        writeFileSync(join(runningDir, 'mangostudio-runtime'), 'started on demand');
+        const hub = Bun.spawn({
+          cmd: [join(l.bin, 'mangostudio'), '-e', 'console.log("up"); setInterval(() => {}, 1000)'],
+          stdout: 'pipe',
+        });
+        try {
+          await hub.stdout.getReader().read();
+          for (const minor of [2, 3]) {
+            const result = upgrade(l, minor);
+            expect(result.exitCode, JSON.stringify(result)).toBe(0);
+            if (minor === 3) expect(result.stdout).toContain('Kept 0.1.0, which is still running');
+          }
+
+          expect(versionsIn(l.root)).toEqual(['0.1.0', '0.2.0', '0.3.0']);
+          expect(readdirSync(runningDir).sort()).toEqual(['mangostudio', 'mangostudio-runtime']);
+        } finally {
+          hub.kill();
+          await hub.exited;
+        }
+
+        expect(upgrade(l, 4).exitCode).toBe(0);
+        expect(versionsIn(l.root)).toEqual(['0.3.0', '0.4.0']);
+      },
+      30000
+    );
+
+    test('a failing prune does not fail the upgrade', () => {
+      const l = layout();
+      const archive = buildReleaseArchive(
+        l.workDir,
+        `mangostudio-0.1.0-${PLATFORM}.tar.gz`,
+        '0.1.0'
+      );
+
+      const result = shell(
+        [
+          '-c',
+          `${IS_WINDOWS ? FIXTURE_LINUX_UNAME : ''}
+source "$1"
+do_prune() { false; echo 'errexit is off'; }
+main --local "$2"`,
+          'failing-prune-fixture',
+          shellPath(INSTALL_SH),
+          shellPath(archive),
+        ],
+        { ...l.env, MANGOSTUDIO_INSTALL_ORIGIN: 'upgrade' }
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).toContain('Old versions were not all removed');
+      expect(result.stdout).toContain('Run: mangostudio serve');
+      expect(result.stdout, 'expected the prune to stop at its first error').not.toContain(
+        'errexit is off'
+      );
+      expect(originRecord(l.root).version).toBe('0.1.0');
+    });
+
+    test('a version another installer made current meanwhile is kept', () => {
+      const l = layout();
+      for (const minor of [1, 2]) upgrade(l, minor);
+      addVersion(l.root, '0.3.0');
+
+      const result = shell(
+        [
+          '-c',
+          `${IS_WINDOWS ? FIXTURE_LINUX_UNAME : ''}
+source "$1"
+acquire_version_lock() { swap_current "$1" "$2"; }
+main --prune`,
+          'concurrent-install-fixture',
+          shellPath(INSTALL_SH),
+        ],
+        l.env
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(versionsIn(l.root), 'expected 0.3.0 kept | received: pruned').toContain('0.3.0');
+    });
+
+    test('the version stays locked until the record names it', () => {
+      const l = layout();
+      const archive = buildReleaseArchive(
+        l.workDir,
+        `mangostudio-0.1.0-${PLATFORM}.tar.gz`,
+        '0.1.0'
+      );
+
+      const result = shell(
+        [
+          '-c',
+          `${IS_WINDOWS ? FIXTURE_LINUX_UNAME : ''}
+source "$1"
+record_origin() (
+  exec 200>&-
+  exec 200>>"$1/.launcher-$3.lock"
+  if try_lock_fd; then echo 'lock=free'; else echo 'lock=held'; fi
+)
+main --local "$2"`,
+          'install-lock-fixture',
+          shellPath(INSTALL_SH),
+          shellPath(archive),
+        ],
+        l.env
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).toContain('lock=held');
+    });
+
+    test('the staging directory of a live upgrade is not swept', () => {
+      const l = layout();
+      upgrade(l, 1);
+      const live = join(l.root, `.staging-0.2.0-${process.pid}`);
+      mkdirSync(live);
+
+      const result = sourceAndCall(`is_scratch_in_use "$1"`, [`.staging-0.2.0-${process.pid}`]);
+      expect(run(['--prune'], l.env).exitCode).toBe(0);
+
+      // Git Bash numbers its own processes; there the owner is always another script.
+      if (!IS_WINDOWS) {
+        expect(result.exitCode, JSON.stringify(result)).toBe(0);
+        expect(existsSync(live), `expected ${live} kept | received: swept`).toBe(true);
+      }
+    });
+
+    test.skipIf(Bun.which('lsof') === null || IS_WINDOWS)(
+      'lsof names a running hub, for the host without /proc',
+      async () => {
+        const root = join(tempDir('mango-install-lsof-'), 'José');
+        mkdirSync(root);
+        const executable = join(root, 'mangostudio');
+        copyFileSync(process.execPath, executable, constants.COPYFILE_FICLONE);
+        const hub = Bun.spawn({
+          cmd: [executable, '-e', 'console.log("up"); setInterval(() => {}, 1000)'],
+          stdout: 'pipe',
+        });
+        try {
+          await hub.stdout.getReader().read();
+          const result = sourceAndCall('export LC_ALL=C; lsof_install_executables');
+          expect(result.exitCode, JSON.stringify(result)).toBe(0);
+          expect(result.stdout.split('\n')).toContain(executable);
+        } finally {
+          hub.kill();
+          await hub.exited;
+        }
+      },
+      30000
+    );
   });
 
   test('unknown lines in install-origin.json survive a rewrite', () => {
@@ -803,6 +1123,78 @@ describe('install.sh layout', () => {
     run(['--uninstall'], env);
 
     expect(existsSync(join(bin, 'mangostudio'))).toBe(true);
+  });
+
+  /** What another program keeps in a root like /opt, some of it named like an entry of ours. */
+  function addForeignEntries(root: string): string[] {
+    mkdirSync(join(root, '1.2.3'), { recursive: true });
+    writeFileSync(join(root, '1.2.3', 'other-program'), 'keep-me');
+    mkdirSync(join(root, '.staging-other'));
+    mkdirSync(join(root, 'other-app', 'mangostudio'), { recursive: true });
+    fixtureSymlink('other-app', join(root, '4.5.6'));
+    writeFileSync(join(root, 'notes.txt'), 'keep-me');
+    return ['.staging-other', '1.2.3', '4.5.6', 'notes.txt', 'other-app'];
+  }
+
+  test('--uninstall in a shared root removes only what the installer put there', () => {
+    const { workDir, root, bin, env } = layout();
+    const foreign = addForeignEntries(root);
+    for (const version of ['0.1.0', '0.2.0']) {
+      const archive = buildReleaseArchive(
+        workDir,
+        `mangostudio-${version}-${PLATFORM}.tar.gz`,
+        version
+      );
+      expect(run(['--local', archive], env).exitCode).toBe(0);
+    }
+
+    const result = run(['--uninstall'], env);
+
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    expect(existsSync(root), `expected ${root} kept | received: removed`).toBe(true);
+    expect(readdirSync(root).sort()).toEqual(foreign);
+    expect(readFileSync(join(root, '1.2.3', 'other-program'), 'utf8')).toBe('keep-me');
+    expect(existsSync(join(bin, 'mangostudio'))).toBe(false);
+    expect(result.stdout).toContain('kept the directory');
+  });
+
+  test('--uninstall leaves a root that never held an install alone and says so', () => {
+    const { root, env } = layout();
+    const foreign = addForeignEntries(root);
+    fixtureSymlink('1.2.3', join(root, 'current'));
+    mkdirSync(join(root, '.staging-1.2.3-77'));
+
+    const result = run(['--uninstall'], env);
+
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    expect(result.stdout).toContain('No MangoStudio install found in');
+    expect(existsSync(root), `expected ${root} kept | received: removed`).toBe(true);
+    expect(readdirSync(root).sort()).toEqual(['.staging-1.2.3-77', 'current', ...foreign].sort());
+  });
+
+  test('--uninstall removes the locks, scratch entries and bin directory it finds in its own root', () => {
+    const { workDir, root, env } = layout();
+    const inRoot = { ...env, MANGOSTUDIO_BIN_DIR: join(root, 'bin') };
+    const archive = buildReleaseArchive(workDir, `mangostudio-0.1.0-${PLATFORM}.tar.gz`, '0.1.0');
+    expect(run(['--local', archive], inRoot).exitCode).toBe(0);
+    for (const scratch of [
+      `.install-0.2.0.${ENDED_PID}`,
+      `.staging-0.2.0-${ENDED_PID}`,
+      '.rollback-0.1.0-1234',
+      '.launcher-staging-0.2.0.12-1',
+      '.launcher-trash-0.2.0.12-1',
+    ]) {
+      mkdirSync(join(root, scratch));
+    }
+    writeFileSync(join(root, '.launcher-0.2.0-canary.abc1234.lock'), '');
+    writeFileSync(join(root, 'install-origin.json.tmp.1234'), '{}');
+    fixtureSymlink('0.1.0', join(root, '.current.1234'));
+
+    const result = run(['--uninstall'], inRoot);
+
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    expect(existsSync(root) ? readdirSync(root) : []).toEqual([]);
+    expect(existsSync(root), `expected ${root} removed once empty`).toBe(false);
   });
 });
 
@@ -1074,7 +1466,7 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
     const { workDir, root, env } = installedWithMarker();
     const second = buildReleaseArchive(workDir, `mangostudio-0.2.0-${PLATFORM}.tar.gz`, '0.2.0');
     expect(run(['--local', second], env).exitCode).toBe(0);
-    mkdirSync(join(root, '0.0.9'));
+    addVersion(root, '0.0.9');
     const lock = await holdLauncherLock(root, '0.0.9');
     try {
       const held = run(['--prune'], {

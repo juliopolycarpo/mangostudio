@@ -3,9 +3,9 @@
 //!
 //! The SDK owns vendor protocols, harness lifecycle and the normalised types.
 //! This module owns what the SDK deliberately leaves to a host: the machine
-//! and session resources behind an authorised launch, the private scratch a
-//! child can see, consent and isolation cleanup, aggregate budgets, and the
-//! one mapping between SDK types and the product wire.
+//! and session resources behind an authorised launch, consent and isolation
+//! cleanup, aggregate budgets, and the one mapping between SDK types and the
+//! product wire.
 //!
 //! - [`port`] defines the small owned backend, session and stream operations.
 //! - The private `adapter/` owns all SDK imports, harness construction, mapping and launcher glue.

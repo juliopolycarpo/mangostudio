@@ -1,6 +1,7 @@
 import Type, { type Static } from 'typebox';
 
 import { ChatAttachmentSchema } from '../chat/schemas';
+import { StoredSecretsLeftSchema } from '../secrets/schemas';
 
 /** Per-user unique server identifier; becomes the tool namespace prefix. */
 export const MCP_SERVER_SLUG_PATTERN = '^[a-z0-9]+(?:-[a-z0-9]+)*$';
@@ -50,6 +51,8 @@ export const McpServerSchema = Type.Object({
   statusError: Type.Optional(Type.String()),
   createdAt: Type.Number(),
   updatedAt: Type.Number(),
+  /** Opaque entity tag of the stored server; send unchanged as If-Match. */
+  revision: Type.String({ minLength: 1 }),
 });
 
 const addCommonFields = {
@@ -285,6 +288,16 @@ export const McpPortabilityConflictCandidateSchema = Type.Object({
   slug: Type.String({ minLength: 1 }),
   keys: Type.Array(McpPortabilityConflictKeySchema, { minItems: 1 }),
   exact: Type.Boolean(),
+  /** Where this server runs; a replacement stays there. */
+  environmentId: Type.String({ minLength: 1 }),
+  /** Whether it is switched on; a replacement keeps this unless the source states its own. */
+  enabled: Type.Boolean(),
+  /**
+   * Names of the secret environment variables and headers of this server that a replacement
+   * deletes, because the source does not carry them. Names only; values are write-only.
+   */
+  removedSecretEnvNames: Type.Array(Type.String()),
+  removedHeaderNames: Type.Array(Type.String()),
   replaceBlockedBySlug: Type.Optional(
     Type.Object({
       slug: Type.String({ minLength: 1 }),
@@ -308,7 +321,11 @@ export const McpPortabilityPreviewEntrySchema = Type.Object({
   slug: Type.String(),
   transport: Type.Optional(McpTransportSchema),
   command: Type.Optional(Type.String()),
+  /** Present with `command` on a `ready` entry. A word that holds a credential is replaced. */
+  args: Type.Optional(Type.Array(Type.String())),
   url: Type.Optional(Type.String()),
+  /** On or off as the source states it; absent when it does not say. */
+  enabled: Type.Optional(Type.Boolean()),
   fingerprint: Type.Optional(McpNormalizedFingerprintSchema),
   status: Type.Union([Type.Literal('ready'), Type.Literal('invalid')]),
   reason: Type.Optional(McpPortabilityInvalidReasonSchema),
@@ -356,6 +373,8 @@ export const McpPortabilityApplyResponseSchema = Type.Object({
   skipped: Type.Number({ minimum: 0 }),
   invalid: Type.Number({ minimum: 0 }),
   results: Type.Array(McpPortabilityApplyResultSchema),
+  /** Credentials of replaced servers that may still be stored. */
+  secretsLeft: Type.Optional(StoredSecretsLeftSchema),
 });
 
 export const McpToolDescriptorSchema = Type.Object({
@@ -370,7 +389,13 @@ export const McpServerListResponseSchema = Type.Object({
 });
 
 export const McpServerToolsResponseSchema = Type.Object({
-  tools: Type.Array(McpToolDescriptorSchema),
+  tools: Type.Array(
+    Type.Object({
+      ...McpToolDescriptorSchema.properties,
+      /** The user's saved switch for this tool, also while the server is off. */
+      enabled: Type.Boolean(),
+    })
+  ),
 });
 
 export const TestMcpServerResponseSchema = Type.Object({
@@ -382,6 +407,7 @@ export const TestMcpServerResponseSchema = Type.Object({
 
 export const DeleteMcpServerResponseSchema = Type.Object({
   ok: Type.Boolean(),
+  secretsLeft: Type.Optional(StoredSecretsLeftSchema),
 });
 
 /** One resource advertised by a server's `resources/list`. */

@@ -16,6 +16,8 @@ import {
 } from '@/features/chat/transcript-read-ahead';
 import type { ContextInfo } from '@/features/generation/types';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 interface UseChatPageMessagesParams {
   readonly chatId: string | null;
@@ -213,16 +215,26 @@ interface UseChatContextControlsParams {
   readonly chatId: string | null;
   readonly contextInfo?: ContextInfo | null;
   readonly contextSettings: ContextSettings;
-  readonly isContextActionPending: boolean;
+  /** This page is streaming a reply of this chat right now. Arms the automatic action. */
+  readonly isReplyInProgress: boolean;
+  readonly chatTitle?: string;
+  /** The last reply in the transcript, whoever started it. Another one disarms the action. */
+  readonly newestReplyId: string | undefined;
+  /** Holds the automatic action; it runs once this clears. */
+  readonly isContextActionBlocked: boolean;
   readonly onCompactCurrentChat: () => Promise<void>;
-  readonly onStartSummarizedChat: () => Promise<void>;
+  /** Resolves to the summarized chat's title when the user had already left it. */
+  readonly onStartSummarizedChat: () => Promise<string | undefined>;
 }
 
 export function useChatContextControls({
   chatId,
+  chatTitle,
   contextInfo,
   contextSettings,
-  isContextActionPending,
+  isReplyInProgress,
+  newestReplyId,
+  isContextActionBlocked,
   onCompactCurrentChat,
   onStartSummarizedChat,
 }: UseChatContextControlsParams) {
@@ -230,6 +242,17 @@ export function useChatContextControls({
   const { toast } = useToast();
   const [continuedWarningKey, setContinuedWarningKey] = useState<string | null>(null);
   const handledAutoWarningKeyRef = useRef<string | null>(null);
+  // The reply this page streamed, until another chat opens or another reply follows
+  // it: the chat's id while it streams, then the reply's key. The automatic action
+  // answers such a reply only. A chat that was already full when it was opened is
+  // there to be read, and a later reply belongs to the page that streamed it: every
+  // page that ever streamed one here would otherwise summarize the chat.
+  const [streamedReply, setStreamedReply] = useState<string | null>(null);
+  const newestReply = `${chatId}:${newestReplyId}`;
+  const isNewestStreamedHere = streamedReply === chatId || streamedReply === newestReply;
+  const settledReply = streamedReply !== null && isNewestStreamedHere ? newestReply : null;
+  const nextStreamedReply = isReplyInProgress ? chatId : settledReply;
+  if (nextStreamedReply !== streamedReply) setStreamedReply(nextStreamedReply);
 
   const warningKey = useMemo(() => {
     if (!chatId || !contextInfo) return null;
@@ -245,9 +268,15 @@ export function useChatContextControls({
   const isAutoBehavior =
     contextSettings.compactionBehavior === 'auto_compact_current_chat' ||
     contextSettings.compactionBehavior === 'continue_with_summary_new_chat';
+  // A summary that alone fills the context would be summarized again without end.
+  const isAutoActionWanted =
+    isAutoBehavior && hasContextWarning && warningKey !== null && contextInfo.mode !== 'compacted';
+  const isAutoActionDue = isAutoActionWanted && nextStreamedReply !== null;
+  // A full chat that was only opened gets the question instead, so its next turn
+  // does not run into the model's limit.
   const requiresDecision =
     hasContextWarning &&
-    contextSettings.compactionBehavior === 'ask' &&
+    (contextSettings.compactionBehavior === 'ask' || (isAutoActionWanted && !isAutoActionDue)) &&
     warningKey !== null &&
     warningKey !== continuedWarningKey;
   const warningMessage = isCritical
@@ -256,74 +285,64 @@ export function useChatContextControls({
       ? t.chat.context.danger
       : t.chat.context.warning;
 
-  useEffect(() => {
-    if (!hasContextWarning || !warningKey || isContextActionPending) return;
-    if (handledAutoWarningKeyRef.current === warningKey) return;
+  // Each action binds the title it started with: the user may be elsewhere when it ends.
+  const nameChat = useCallback(
+    (message: string) =>
+      chatTitle
+        ? formatMessage(t.chat.context.namedNotice, { title: chatTitle, message })
+        : message,
+    [chatTitle, t]
+  );
 
-    const runAutoAction = async () => {
-      try {
-        if (contextSettings.compactionBehavior === 'auto_compact_current_chat') {
-          await onCompactCurrentChat();
-          toast(t.chat.context.compactedSuccess, 'success');
-        }
-        if (contextSettings.compactionBehavior === 'continue_with_summary_new_chat') {
-          await onStartSummarizedChat();
-          toast(t.chat.context.summarizedChatSuccess, 'success');
-        }
-      } catch {
-        const message =
-          contextSettings.compactionBehavior === 'continue_with_summary_new_chat'
-            ? t.chat.context.summarizedChatFailed
-            : t.chat.context.compactFailed;
-        toast(message, 'error');
-      }
-    };
-
-    if (isAutoBehavior) {
-      handledAutoWarningKeyRef.current = warningKey;
-      void runAutoAction();
-    }
-  }, [
-    contextSettings.compactionBehavior,
-    isAutoBehavior,
-    hasContextWarning,
-    isContextActionPending,
-    onCompactCurrentChat,
-    onStartSummarizedChat,
-    t.chat.context.compactFailed,
-    t.chat.context.compactedSuccess,
-    t.chat.context.summarizedChatFailed,
-    t.chat.context.summarizedChatSuccess,
-    toast,
-    warningKey,
-  ]);
-
-  const handleCompactClick = async () => {
+  const handleCompactClick = useCallback(async () => {
     try {
       await onCompactCurrentChat();
-      toast(t.chat.context.compactedSuccess, 'success');
-    } catch {
-      toast(t.chat.context.compactFailed, 'error');
+      toast(nameChat(t.chat.context.compactedSuccess), 'success');
+    } catch (error) {
+      toast(nameChat(resolveApiErrorMessage(error, t.chat.context.compactFailed)), 'error');
     }
-  };
+  }, [onCompactCurrentChat, nameChat, t, toast]);
 
-  const handleSummarizedChatClick = async () => {
+  const handleSummarizedChatClick = useCallback(async () => {
     try {
-      await onStartSummarizedChat();
-      toast(t.chat.context.summarizedChatSuccess, 'success');
-    } catch {
-      toast(t.chat.context.summarizedChatFailed, 'error');
+      const leftChatTitle = await onStartSummarizedChat();
+      toast(
+        leftChatTitle
+          ? formatMessage(t.chat.context.summarizedChatReady, { title: leftChatTitle })
+          : t.chat.context.summarizedChatSuccess,
+        'success'
+      );
+    } catch (error) {
+      toast(nameChat(resolveApiErrorMessage(error, t.chat.context.summarizedChatFailed)), 'error');
     }
-  };
+  }, [onStartSummarizedChat, nameChat, t, toast]);
+
+  useEffect(() => {
+    if (!isAutoActionDue || isContextActionBlocked) return;
+    if (handledAutoWarningKeyRef.current === warningKey) return;
+
+    handledAutoWarningKeyRef.current = warningKey;
+    void (contextSettings.compactionBehavior === 'auto_compact_current_chat'
+      ? handleCompactClick()
+      : handleSummarizedChatClick());
+  }, [
+    contextSettings.compactionBehavior,
+    isAutoActionDue,
+    isContextActionBlocked,
+    handleCompactClick,
+    handleSummarizedChatClick,
+    warningKey,
+  ]);
 
   return {
     requiresDecision,
     /**
-     * The context warning is up and the settings answer it automatically. A
-     * caller holding the automatic action back (see `isContextActionPending`)
-     * reads this to hold turns too, so none starts before the action has run.
+     * The context warning is up after a reply this page streamed, and the settings
+     * answer it automatically. A caller holding the automatic action back (see
+     * `isContextActionBlocked`) reads this to hold turns too, so none starts
+     * before the action has run.
      */
-    isAutoActionDue: hasContextWarning && warningKey !== null && isAutoBehavior,
+    isAutoActionDue,
     warningMessage,
     handleCompactClick,
     handleSummarizedChatClick,

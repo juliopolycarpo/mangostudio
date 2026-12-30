@@ -7,7 +7,6 @@ import {
   AppSettingsPutHeadersSchema,
   AppSettingsResponseSchema,
   AppSettingsSchema,
-  clampMaxToolIterations,
   DEFAULT_APP_SETTINGS,
   DEFAULT_CHAT_DISPLAY_SETTINGS,
   DEFAULT_CHAT_TITLE_SETTINGS,
@@ -19,14 +18,11 @@ import {
   DEFAULT_PROFILE_SETTINGS,
   DEFAULT_PROMPT_SETTINGS,
   DEFAULT_WORKSPACE_SETTINGS,
-  IMAGE_QUALITY_OPTIONS,
   type LibraryLocationSettings,
   libraryLocationsFor,
   MAX_SUBAGENT_CALLS_MAX,
   MAX_SUBAGENT_CALLS_MIN,
-  MAX_TOOL_ITERATIONS_DEFAULT,
   MAX_TOOL_ITERATIONS_MAX,
-  MAX_TOOL_ITERATIONS_MIN,
   normalizeAppSettings,
   normalizeChatDisplaySettings,
   normalizeChatTitleSettings,
@@ -39,17 +35,11 @@ import {
   onboardingFor,
   SUBAGENT_MAX_TURNS_MAX,
   SUBAGENT_MAX_TURNS_MIN,
-  withLibraryLocations,
-  withOnboarding,
 } from '../../src/app-settings';
-import {
-  DEFAULT_EXTERNAL_AGENT_SETTINGS,
-  EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH,
-  externalCapabilitiesFingerprint,
-  NO_EXTERNAL_AGENT_CAPABILITIES,
-} from '../../src/external-agents';
+import { DEFAULT_EXTERNAL_AGENT_SETTINGS } from '../../src/external-agents';
 import { DEFAULT_ONBOARDING_STATE } from '../../src/onboarding';
 import { DEFAULT_PROFILE_ID } from '../../src/profiles';
+import { withLibraryLocations, withOnboarding } from '../../src/test-utils';
 import { CHAT_SIDEBAR_WIDTH_MAX, WORKSPACE_PANEL_WIDTH_MAX } from '../../src/workspaces';
 
 describe('normalizeGitSettings', () => {
@@ -270,30 +260,6 @@ describe('normalizeChatDisplaySettings', () => {
   });
 });
 
-describe('clampMaxToolIterations', () => {
-  it('returns default for non-finite values', () => {
-    expect(clampMaxToolIterations(Number.NaN)).toBe(MAX_TOOL_ITERATIONS_DEFAULT);
-    expect(clampMaxToolIterations(Number.POSITIVE_INFINITY)).toBe(MAX_TOOL_ITERATIONS_DEFAULT);
-    expect(clampMaxToolIterations(Number.NEGATIVE_INFINITY)).toBe(MAX_TOOL_ITERATIONS_DEFAULT);
-  });
-
-  it('clamps to minimum', () => {
-    expect(clampMaxToolIterations(0)).toBe(MAX_TOOL_ITERATIONS_MIN);
-    expect(clampMaxToolIterations(-5)).toBe(MAX_TOOL_ITERATIONS_MIN);
-  });
-
-  it('clamps to maximum', () => {
-    expect(clampMaxToolIterations(MAX_TOOL_ITERATIONS_MAX + 100)).toBe(MAX_TOOL_ITERATIONS_MAX);
-    expect(clampMaxToolIterations(MAX_TOOL_ITERATIONS_MAX + 1)).toBe(MAX_TOOL_ITERATIONS_MAX);
-  });
-
-  it('rounds and keeps values inside range', () => {
-    expect(clampMaxToolIterations(5.7)).toBe(6);
-    expect(clampMaxToolIterations(MAX_TOOL_ITERATIONS_MIN)).toBe(MAX_TOOL_ITERATIONS_MIN);
-    expect(clampMaxToolIterations(MAX_TOOL_ITERATIONS_MAX)).toBe(MAX_TOOL_ITERATIONS_MAX);
-  });
-});
-
 describe('normalizeContextSettings', () => {
   it('falls back to defaults when input is not an object', () => {
     expect(normalizeContextSettings(undefined)).toEqual(DEFAULT_CONTEXT_SETTINGS);
@@ -308,7 +274,6 @@ describe('normalizeContextSettings', () => {
       dangerThreshold: 0.8,
       hardStopThreshold: 0.9,
       preferredSummaryModel: 'gpt-4o',
-      providerCompactionEnabled: false,
     };
     expect(normalizeContextSettings(input)).toEqual({
       ...input,
@@ -326,6 +291,7 @@ describe('normalizeContextSettings', () => {
         dangerThreshold: 'high',
         hardStopThreshold: 'high',
         preferredSummaryModel: 123,
+        // Retired: stored by an older release, dropped on read.
         providerCompactionEnabled: 'yes',
       })
     ).toEqual(DEFAULT_CONTEXT_SETTINGS);
@@ -383,7 +349,7 @@ describe('normalizeMultiAgentSettings', () => {
     expect(
       normalizeMultiAgentSettings({
         enabled: false,
-        traceVisibility: 'full',
+        traceVisibility: 'off',
         maxDepth: 9,
         maxSubagentCalls: -1,
         timeoutMs: 99_999_999,
@@ -391,12 +357,22 @@ describe('normalizeMultiAgentSettings', () => {
       })
     ).toEqual({
       enabled: false,
-      traceVisibility: 'full',
+      traceVisibility: 'off',
       maxDepth: 3,
       maxSubagentCalls: MAX_SUBAGENT_CALLS_MIN,
       timeoutMs: 3_600_000,
       defaultMaxTurns: SUBAGENT_MAX_TURNS_MIN,
     });
+  });
+
+  it.each([
+    ['compact', 'on'],
+    ['full', 'on'],
+    ['off', 'off'],
+    ['on', 'on'],
+    [undefined, 'on'],
+  ] as const)('reads a stored trace visibility of %p as %p', (stored, expected) => {
+    expect(normalizeMultiAgentSettings({ traceVisibility: stored }).traceVisibility).toBe(expected);
   });
 
   it('supports high multi-agent exploration limits', () => {
@@ -571,47 +547,32 @@ describe('normalizeAppSettings', () => {
     );
   });
 
-  it('keeps a well-formed disclosure and drops every shape the schema rejects', () => {
-    const wellFormed = {
-      version: 1,
-      acceptedAt: 0,
-      capabilitiesFingerprint: externalCapabilitiesFingerprint(NO_EXTERNAL_AGENT_CAPABILITIES),
+  // Settings stored before the hub kept acknowledgements in their own table
+  // carry a `disclosures` key, and a tab opened back then still sends it.
+  it.each([
+    [
+      'an acknowledgement',
+      { codex: { version: 1, acceptedAt: 1, capabilitiesFingerprint: 'fingerprint' } },
+    ],
+    ['an empty record', {}],
+    ['a malformed value', 7],
+  ])('accepts and drops retired disclosures holding %s', (_label, disclosures) => {
+    const older = {
+      externalAgentSettings: { disclosures, defaults: { codex: { model: 'gpt-5-codex' } } },
     };
 
-    // Each of these is a value the old `typeof === 'number'` check let through
-    // and `AppSettingsPutBodySchema` then refused on the next save.
-    const rejected: Record<string, unknown> = {
-      zeroVersion: { ...wellFormed, version: 0 },
-      fractionalVersion: { ...wellFormed, version: 1.5 },
-      notANumberVersion: { ...wellFormed, version: Number.NaN },
-      negativeAcceptedAt: { ...wellFormed, acceptedAt: -1 },
-      fractionalAcceptedAt: { ...wellFormed, acceptedAt: 1.5 },
-      emptyFingerprint: { ...wellFormed, capabilitiesFingerprint: '' },
-      overLongFingerprint: {
-        ...wellFormed,
-        capabilitiesFingerprint: 'x'.repeat(EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH + 1),
-      },
-    };
-
-    for (const [label, disclosure] of Object.entries(rejected)) {
-      const normalized = normalizeAppSettings({
-        externalAgentSettings: { disclosures: { codex: disclosure, cursor: wellFormed } },
-      });
-      expect(normalized.externalAgentSettings.disclosures.codex, label).toBeUndefined();
-      // The malformed neighbour must not take the valid one down with it.
-      expect(normalized.externalAgentSettings.disclosures.cursor, label).toEqual(wellFormed);
-      expect(Value.Check(AppSettingsPutBodySchema, normalized), label).toBe(true);
-    }
+    expect(Value.Check(AppSettingsPutBodySchema, older)).toBe(true);
+    expect(normalizeAppSettings(older).externalAgentSettings).toEqual({
+      workspaceTrust: [],
+      defaults: { codex: { model: 'gpt-5-codex' } },
+    });
   });
 
-  it('normalizes malformed external agent settings to no acknowledgement at all', () => {
+  it('normalizes malformed external agent settings to the defaults', () => {
     expect(normalizeAppSettings({}).externalAgentSettings).toEqual(DEFAULT_EXTERNAL_AGENT_SETTINGS);
     expect(normalizeAppSettings({ externalAgentSettings: 'nope' }).externalAgentSettings).toEqual(
       DEFAULT_EXTERNAL_AGENT_SETTINGS
     );
-    expect(
-      normalizeAppSettings({ externalAgentSettings: { disclosures: 7 } }).externalAgentSettings
-    ).toEqual(DEFAULT_EXTERNAL_AGENT_SETTINGS);
   });
 
   it('keeps a per-target model default', () => {
@@ -627,17 +588,15 @@ describe('normalizeAppSettings', () => {
   });
 
   /**
-   * The three fields answer three unrelated questions, so one being unreadable
-   * is never a reason to forget the others. Before the defaults existed the
-   * normaliser could return early on a malformed `disclosures`; doing that now
-   * would silently discard a model the user chose.
+   * The fields answer unrelated questions, so one being unreadable is never a
+   * reason to forget the other: that would discard a model the user chose.
    */
   it('keeps the defaults when a neighbouring field is malformed', () => {
     const normalized = normalizeAppSettings({
-      externalAgentSettings: { disclosures: 7, defaults: { codex: { model: 'gpt-5-codex' } } },
+      externalAgentSettings: { workspaceTrust: 7, defaults: { codex: { model: 'gpt-5-codex' } } },
     });
 
-    expect(normalized.externalAgentSettings.disclosures).toEqual({});
+    expect(normalized.externalAgentSettings.workspaceTrust).toEqual([]);
     expect(normalized.externalAgentSettings.defaults?.codex).toEqual({ model: 'gpt-5-codex' });
   });
 
@@ -710,28 +669,24 @@ describe('normalizeAppSettings', () => {
 
   it('falls back individual top-level fields when types are invalid', () => {
     const result = normalizeAppSettings({
-      globalImageQuality: 'invalid',
-      thinkingEnabled: 'yes',
-      reasoningEffort: 'invalid',
-      maxToolIterations: 'many',
+      externalApiSettings: 'invalid',
     });
-    expect(result.globalImageQuality).toBe(DEFAULT_APP_SETTINGS.globalImageQuality);
-    expect(result.thinkingEnabled).toBe(DEFAULT_APP_SETTINGS.thinkingEnabled);
-    expect(result.reasoningEffort).toBe(DEFAULT_APP_SETTINGS.reasoningEffort);
-    expect(result.maxToolIterations).toBe(DEFAULT_APP_SETTINGS.maxToolIterations);
+    expect(result.externalApiSettings).toEqual(DEFAULT_APP_SETTINGS.externalApiSettings);
   });
 
-  it('accepts valid top-level fields', () => {
+  it('loads settings an older release stored, without the retired turn settings', () => {
     const result = normalizeAppSettings({
-      globalImageQuality: IMAGE_QUALITY_OPTIONS[2],
+      externalApiSettings: { enabled: true },
+      globalImageQuality: '2K',
       thinkingEnabled: true,
       reasoningEffort: 'high',
       maxToolIterations: MAX_TOOL_ITERATIONS_MAX,
     });
-    expect(result.globalImageQuality).toBe('2K');
-    expect(result.thinkingEnabled).toBe(true);
-    expect(result.reasoningEffort).toBe('high');
-    expect(result.maxToolIterations).toBe(MAX_TOOL_ITERATIONS_MAX);
+    expect(result.externalApiSettings).toEqual({ enabled: true });
+    expect(result).not.toHaveProperty('globalImageQuality');
+    expect(result).not.toHaveProperty('thinkingEnabled');
+    expect(result).not.toHaveProperty('reasoningEffort');
+    expect(result).not.toHaveProperty('maxToolIterations');
   });
 
   it('normalizes nested prompt and context settings', () => {

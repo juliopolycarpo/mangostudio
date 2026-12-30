@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use mango_agent_acp::testing::FakeAcpAgent;
 use mango_external_agents::testing::{FakeLauncher, FakeProcess};
 use serde_json::{Value, json};
 
@@ -53,7 +52,11 @@ impl RefusingFirstPromptAgent {
                 },
                 "authMethods": [],
             }))],
-            "session/new" => vec![result(json!({"sessionId": "sess_refusing"}))],
+            "session/new" => vec![result(json!({
+                "sessionId": "sess_refusing",
+                "modes": fixtures::cursor_mode_state(),
+            }))],
+            "session/set_mode" => vec![result(json!({}))],
             "session/prompt" if self.prompts.fetch_add(1, Ordering::SeqCst) == 0 => vec![
                 json!({"jsonrpc":"2.0","id":id,"error":{
                     "code": Self::REFUSAL_CODE,
@@ -165,7 +168,7 @@ async fn a_prompt_refused_for_authentication_ends_the_turn_with_the_sign_in_hint
  {
     let launcher = Arc::new(FakeLauncher::new());
     launcher.push(
-        FakeAcpAgent::new()
+        fixtures::cursor_agent()
             .refusing_prompt(-32_000, format!("token expired: {AGENT_SECRET}"))
             .process(),
     );
@@ -226,7 +229,7 @@ async fn a_prompt_refused_for_authentication_ends_the_turn_with_the_sign_in_hint
 async fn a_cursor_agent_that_wants_a_sign_in_at_open_is_refused_with_the_signed_out_kind() {
     let launcher = Arc::new(FakeLauncher::new());
     launcher.push(
-        FakeAcpAgent::new()
+        fixtures::cursor_agent()
             .refusing_new_session(-32_000, "token expired")
             .process(),
     );
@@ -285,7 +288,7 @@ const ANTIGRAVITY_SIGN_IN_HINT: &str = "agy acp --login";
 async fn an_antigravity_open_the_agent_answers_with_authentication_required_is_signed_out() {
     let launcher = Arc::new(FakeLauncher::new());
     launcher.push(
-        FakeAcpAgent::new()
+        fixtures::cursor_agent()
             .refusing_new_session(-32_000, "Authentication required")
             .process(),
     );
@@ -340,7 +343,7 @@ async fn an_antigravity_open_the_agent_answers_with_authentication_required_is_s
 async fn an_antigravity_prompt_refused_for_authentication_names_agy_acp_login() {
     let launcher = Arc::new(FakeLauncher::new());
     launcher.push(
-        FakeAcpAgent::new()
+        fixtures::cursor_agent()
             .refusing_prompt(-32_000, format!("token expired: {AGENT_SECRET}"))
             .process(),
     );
@@ -381,7 +384,7 @@ async fn an_antigravity_prompt_refused_for_authentication_names_agy_acp_login() 
 async fn an_antigravity_turn_launches_agy_acp_and_streams_the_captured_update_order() {
     let launcher = Arc::new(FakeLauncher::new());
     launcher.push(
-        FakeAcpAgent::new()
+        fixtures::cursor_agent()
             .with_updates(vec![
                 json!({"sessionUpdate":"available_commands_update","availableCommands":[
                     {"name":"synthetic-skill","description":"A user skill"}
@@ -431,7 +434,7 @@ async fn an_antigravity_turn_launches_agy_acp_and_streams_the_captured_update_or
 #[tokio::test]
 async fn a_turn_on_a_closed_session_was_not_submitted_and_the_hub_may_resend_it() {
     let launcher = Arc::new(FakeLauncher::new());
-    launcher.push(FakeAcpAgent::new().process());
+    launcher.push(fixtures::cursor_agent().process());
     let backend = Backend::new(
         launcher.clone(),
         Arc::new(ProductHarnesses),
@@ -496,7 +499,7 @@ async fn a_turn_on_a_closed_session_was_not_submitted_and_the_hub_may_resend_it(
 async fn an_acp_tool_call_is_named_by_the_agent_when_it_sends_a_name_and_by_its_title_otherwise() {
     let launcher = Arc::new(FakeLauncher::new());
     launcher.push(
-        FakeAcpAgent::new()
+        fixtures::cursor_agent()
             .with_updates(vec![
                 json!({"sessionUpdate":"tool_call","toolCallId":"named","title":"Read the file","kind":"read","status":"completed","name":"read_file"}),
                 json!({"sessionUpdate":"tool_call","toolCallId":"unnamed","title":"Run tests","kind":"execute","status":"completed"}),
@@ -532,7 +535,7 @@ async fn an_acp_tool_call_is_named_by_the_agent_when_it_sends_a_name_and_by_its_
 #[tokio::test]
 async fn frames_to_an_acp_agent_keep_jsonrpc_id_method_params_order() {
     let launcher = Arc::new(FakeLauncher::new());
-    launcher.push(FakeAcpAgent::new().process());
+    launcher.push(fixtures::cursor_agent().process());
     let mut rig = Rig::new(launcher.clone(), wire::TargetId::Cursor, fixtures::limits()).await;
     rig.open().await;
     rig.turn("order").await.expect("the turn starts");

@@ -15,11 +15,10 @@ import {
   sshPreflightCommands,
 } from '@mangostudio/shared/environments/values';
 import { Terminal } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
-import { Input } from '@/components/ui/Input';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
@@ -30,6 +29,7 @@ import { useUpdateEnvironmentMutation } from '../queries';
 import { type SshFormFields, sshFormToConfig, validateSshForm } from '../ssh-form';
 import { CopyLine } from './CopyLine';
 import { CommandGroup, EntityPanel } from './EntityPanel';
+import { SshField } from './SshField';
 
 interface SshPanelProps {
   readonly environment: Environment;
@@ -51,32 +51,30 @@ export function SshPanel({ environment }: SshPanelProps) {
   const labels = t.environments.entities.ssh;
   const update = useUpdateEnvironmentMutation();
   const stored = formStateOf(environment);
-  const [form, setForm] = useState<SshFormFields>(stored);
-  const [edited, setEdited] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   // Realtime keeps environment rows fresh; an untouched form follows them, and
   // one someone is typing into does not get overwritten mid-edit.
-  const storedKey = JSON.stringify(stored);
-  useEffect(() => {
-    if (!edited) setForm(JSON.parse(storedKey) as SshFormFields);
-  }, [edited, storedKey]);
+  const [draft, setDraft] = useState<SshFormFields | null>(null);
+  const form = draft ?? stored;
+  const [error, setError] = useState<string | null>(null);
 
   const config = sshFormToConfig(form);
   const invalid = validateSshForm(form);
   const changed = JSON.stringify(config) !== JSON.stringify(sshFormToConfig(stored));
 
-  const set = (patch: Partial<SshFormFields>): void => {
-    setEdited(true);
-    setForm((current) => ({ ...current, ...patch }));
+  const fieldProps = {
+    idPrefix: `ssh-${environment.id}`,
+    form,
+    onChange: (patch: Partial<SshFormFields>): void =>
+      setDraft((current) => ({ ...(current ?? stored), ...patch })),
   };
 
   const save = async (): Promise<void> => {
-    if (!changed || invalid) return;
+    if (!changed || invalid.length > 0) return;
     setError(null);
     try {
       await update.mutateAsync({ id: environment.id, updates: { config } });
-      setEdited(false);
+      // Anything typed while this was in flight is a newer draft, and is kept.
+      setDraft((current) => (current === draft ? null : current));
     } catch (caught) {
       setError(resolveApiErrorMessage(caught, labels.saveFailed));
     }
@@ -95,48 +93,20 @@ export function SshPanel({ environment }: SshPanelProps) {
         </Callout>
       ) : null}
 
+      <SshField
+        field="host"
+        {...fieldProps}
+        error={invalid.includes('host') ? labels.hostInvalid : undefined}
+      />
+      {/* Only the two short values share a line: half of a card cuts a host name or a path. */}
       <div className="grid gap-2 sm:grid-cols-2">
-        <Input
-          id={`ssh-host-${environment.id}`}
-          label={labels.hostLabel}
-          value={form.host}
-          error={invalid === 'host' ? labels.hostInvalid : undefined}
-          onChange={(event) => set({ host: event.target.value })}
-        />
-        <Input
-          id={`ssh-user-${environment.id}`}
-          label={`${labels.userLabel} · ${t.environments.entities.add.optional}`}
-          value={form.user}
-          error={invalid === 'user' ? labels.dashInvalid : undefined}
-          onChange={(event) => set({ user: event.target.value })}
-        />
-        <Input
-          id={`ssh-port-${environment.id}`}
-          label={`${labels.portLabel} · ${t.environments.entities.add.optional}`}
-          inputMode="numeric"
-          placeholder="22"
-          value={form.port}
-          error={invalid === 'port' ? labels.portInvalid : undefined}
-          onChange={(event) => set({ port: event.target.value })}
-        />
-        <Input
-          id={`ssh-identity-${environment.id}`}
-          label={`${labels.identityFileLabel} · ${t.environments.entities.add.optional}`}
-          value={form.identityFile}
-          error={invalid === 'identityFile' ? labels.dashInvalid : undefined}
-          onChange={(event) => set({ identityFile: event.target.value })}
-        />
+        <SshField field="user" {...fieldProps} markOptional />
+        <SshField field="port" {...fieldProps} markOptional />
       </div>
+      <SshField field="identityFile" {...fieldProps} markOptional />
 
       <div className="space-y-1">
-        <Input
-          id={`ssh-runtime-path-${environment.id}`}
-          label={`${labels.runtimePathLabel} · ${t.environments.entities.add.optional}`}
-          placeholder={DEFAULT_SSH_RUNTIME_PATH}
-          value={form.remoteRuntimePath}
-          error={invalid === 'remoteRuntimePath' ? labels.dashInvalid : undefined}
-          onChange={(event) => set({ remoteRuntimePath: event.target.value })}
-        />
+        <SshField field="remoteRuntimePath" {...fieldProps} markOptional />
         <p className="text-xs text-fg-muted">
           {formatMessage(labels.runtimePathHint, { path: DEFAULT_SSH_RUNTIME_PATH })}
         </p>
@@ -150,7 +120,7 @@ export function SshPanel({ environment }: SshPanelProps) {
 
       <Button
         variant="secondary"
-        disabled={!changed || invalid !== null}
+        disabled={!changed || invalid.length > 0}
         loading={update.isPending}
         onClick={() => void save()}
       >

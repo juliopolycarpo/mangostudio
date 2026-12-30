@@ -5,6 +5,7 @@
 //! requested path, opens it once, then checks the opened object's final host
 //! path before giving that object to an operation.
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use mango_protocol::error::RemoteError;
 
-use super::io::{io_error, not_directory_parent_error, open_read, path_error};
+use super::io::{detail_flag, io_error, not_directory_parent_error, open_read, path_error};
 use super::policy::{CompiledPolicy, absolute};
 use crate::workspace::lexically_normalize;
 
@@ -164,7 +165,7 @@ pub(super) fn open_existing_file(
     policy: &CompiledPolicy,
     path: &Path,
 ) -> Result<File, RemoteError> {
-    open_existing_file_with_hook(policy, path, &NoopOpenHook)
+    open_existing_file_with_hook(policy, path, || {})
 }
 
 /// Opens a directory once and returns a relative directory capability only
@@ -180,7 +181,7 @@ pub(super) fn open_directory(
     policy: &CompiledPolicy,
     path: &Path,
 ) -> Result<BoundDir, RemoteError> {
-    open_directory_with_hook(policy, path, &NoopOpenHook)
+    open_directory_with_hook(policy, path, || {})
 }
 
 /// Opens and checks an optional directory, returning `None` when the target or
@@ -227,7 +228,7 @@ pub(super) fn verified_parent(
     path: &Path,
     create_missing: bool,
 ) -> Result<VerifiedParent, RemoteError> {
-    verified_parent_with_hook(policy, path, create_missing, &NoopOpenHook)
+    verified_parent_with_hook(policy, path, create_missing, || {})
 }
 
 /// Returns a checked parent capability when every parent component currently
@@ -245,30 +246,22 @@ pub(super) fn verified_parent_if_present(
     path: &Path,
 ) -> Result<Option<VerifiedParent>, RemoteError> {
     policy.check(path)?;
-    let target = absolute_normalized(path)?;
+    let target = absolute_normalized(&with_host_name_rules(policy, path)?)?;
     let (ancestor, missing, leaf) = existing_parent_and_missing(&target)?;
     let opened = Dir::open_ambient_dir(&ancestor, ambient_authority())
         .map_err(|error| open_error(&ancestor, error))?;
     bind_verified_parent(policy, path, opened, &missing, leaf, false)
 }
 
-trait OpenHook {
-    fn after_resolution(&self);
-}
-
-struct NoopOpenHook;
-
-impl OpenHook for NoopOpenHook {
-    fn after_resolution(&self) {}
-}
-
+/// [`open_existing_file`], with a step between the policy check and the open
+/// so a test can swap the path there.
 fn open_existing_file_with_hook(
     policy: &CompiledPolicy,
     path: &Path,
-    hook: &dyn OpenHook,
+    after_resolution: impl FnOnce(),
 ) -> Result<File, RemoteError> {
     policy.check(path)?;
-    hook.after_resolution();
+    after_resolution();
     let file = open_read(path).map_err(|error| open_error(path, error))?;
     check_file_handle(policy, path, &file)?;
     Ok(file)
@@ -277,10 +270,10 @@ fn open_existing_file_with_hook(
 fn open_directory_with_hook(
     policy: &CompiledPolicy,
     path: &Path,
-    hook: &dyn OpenHook,
+    after_resolution: impl FnOnce(),
 ) -> Result<BoundDir, RemoteError> {
     policy.check(path)?;
-    hook.after_resolution();
+    after_resolution();
     let dir = Dir::open_ambient_dir(path, ambient_authority())
         .map_err(|error| open_error(path, error))?;
     bind_opened_directory(policy, path, dir)
@@ -290,12 +283,12 @@ fn verified_parent_with_hook(
     policy: &CompiledPolicy,
     path: &Path,
     create_missing: bool,
-    hook: &dyn OpenHook,
+    after_resolution: impl FnOnce(),
 ) -> Result<VerifiedParent, RemoteError> {
     policy.check(path)?;
-    let target = absolute_normalized(path)?;
+    let target = absolute_normalized(&with_host_name_rules(policy, path)?)?;
     let (ancestor, missing, leaf) = existing_parent_and_missing(&target)?;
-    hook.after_resolution();
+    after_resolution();
 
     let opened = Dir::open_ambient_dir(&ancestor, ambient_authority())
         .map_err(|error| open_error(&ancestor, error))?;
@@ -360,6 +353,9 @@ pub(super) fn open_checked_child(
     let dir = match parent.open_dir_nofollow(name) {
         Ok(dir) => dir,
         Err(error) if is_vanished_or_replaced_directory(&error) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(io_error(error).with_detail("unreadable", true));
+        }
         Err(error) => return Err(io_error(error)),
     };
     let final_path = directory_final_path(&dir)?;
@@ -372,12 +368,13 @@ pub(super) fn open_checked_child(
 /// Whether `error` came from [`open_checked_child`] refusing a directory that
 /// resolves outside the policy, as opposed to failing to read its path.
 pub(super) fn is_outside_policy_error(error: &RemoteError) -> bool {
-    error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("outsidePolicy"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
+    detail_flag(error, "outsidePolicy") == Some(true)
+}
+
+/// Whether [`open_checked_child`] failed because this process may not open the
+/// directory.
+pub(super) fn is_unreadable_error(error: &RemoteError) -> bool {
+    detail_flag(error, "unreadable") == Some(true)
 }
 
 /// Whether a no-follow directory open failed because the name is gone, is not
@@ -524,6 +521,75 @@ fn directory_final_path(dir: &Dir) -> Result<PathBuf, RemoteError> {
     final_path_from_handle(dir).map_err(handle_error)
 }
 
+/// Renames a direct child of `dir` over another name in it.
+///
+/// On Windows cap-std builds both paths from the directory handle, as this
+/// does, but cuts `\\?\UNC\server\share` down to the relative `UNC\server\share`
+/// and so fails on every network drive.
+#[cfg(not(windows))]
+pub(super) fn rename_child(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
+    dir.rename(from, dir, to)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn rename_child(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
+    let parent = final_path_from_handle(dir)?;
+    fs::rename(parent.join(from), parent.join(to))
+}
+
+/// Gives a direct child of `from_dir` a second name, as a direct child of
+/// `to_dir`, refusing a taken one. Windows paths are handled as in
+/// [`rename_child`].
+#[cfg(not(windows))]
+pub(super) fn link_child(
+    from_dir: &Dir,
+    from: &Path,
+    to_dir: &Dir,
+    to: &Path,
+) -> std::io::Result<()> {
+    from_dir.hard_link(from, to_dir, to)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn link_child(
+    from_dir: &Dir,
+    from: &Path,
+    to_dir: &Dir,
+    to: &Path,
+) -> std::io::Result<()> {
+    let from_parent = final_path_from_handle(from_dir)?;
+    let to_parent = final_path_from_handle(to_dir)?;
+    fs::hard_link(from_parent.join(from), to_parent.join(to))
+}
+
+/// Removes a file that is a direct child of `dir`, with the Windows path
+/// handling of [`rename_child`].
+#[cfg(not(windows))]
+pub(super) fn remove_child(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    dir.remove_file(name)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn remove_child(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    fs::remove_file(final_path_from_handle(dir)?.join(name))
+}
+
+/// Removes an empty directory that is a direct child of `dir`, with the Windows
+/// path handling of [`rename_child`].
+#[cfg(not(windows))]
+pub(super) fn remove_empty_child_directory(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    dir.remove_dir(name)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn remove_empty_child_directory(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    fs::remove_dir(final_path_from_handle(dir)?.join(name))
+}
+
 fn check_file_handle(
     policy: &CompiledPolicy,
     requested: &Path,
@@ -548,12 +614,10 @@ pub(super) fn verify_opened_file(
 fn existing_parent_and_missing(
     target: &Path,
 ) -> Result<(PathBuf, Vec<OsString>, OsString), RemoteError> {
-    let leaf = target.file_name().map(OsString::from).ok_or_else(|| {
-        path_error(format!(
-            "Cannot use \"{}\" as a filesystem target: it has no filename.",
-            target.display()
-        ))
-    })?;
+    let leaf = target
+        .file_name()
+        .map(OsString::from)
+        .ok_or_else(|| missing_filename_error(target))?;
     let parent = target.parent().ok_or_else(|| {
         path_error(format!(
             "Cannot use \"{}\" as a filesystem target: it has no parent directory.",
@@ -599,26 +663,43 @@ fn existing_parent_and_missing(
     }
 }
 
+pub(super) fn missing_filename_error(target: &Path) -> RemoteError {
+    path_error(format!(
+        "Cannot use \"{}\" as a filesystem target: it has no filename.",
+        target.display()
+    ))
+}
+
 fn open_or_create_child(
     dir: Dir,
     component: &OsString,
     create_missing: bool,
     requested: &Path,
 ) -> Result<Dir, RemoteError> {
+    open_or_create_child_with_hook(dir, component, create_missing, requested, || {})
+}
+
+/// [`open_or_create_child`], with a step between finding the child missing and
+/// creating it so a test can act as another writer there.
+fn open_or_create_child_with_hook(
+    dir: Dir,
+    component: &OsString,
+    create_missing: bool,
+    requested: &Path,
+    before_create: impl FnOnce(),
+) -> Result<Dir, RemoteError> {
     match dir.open_dir_nofollow(component) {
         Ok(child) => Ok(child),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && create_missing => {
-            dir.create_dir(component).map_err(|create_error| {
-                if create_error.kind() == std::io::ErrorKind::AlreadyExists {
-                    path_error(format!(
-                        "Cannot create parent for \"{}\": \"{}\" changed while it was being created.",
-                        requested.display(),
-                        Path::new(component).display()
-                    ))
-                } else {
-                    open_error(requested, create_error)
-                }
-            })?;
+            before_create();
+            match dir.create_dir(component) {
+                Ok(()) => {}
+                // Another writer took the name first, most often a parallel
+                // write below the same new directory. The no-follow open below
+                // accepts a directory and refuses anything else.
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(open_error(requested, error)),
+            }
             dir.open_dir_nofollow(component).map_err(|open_error| {
                 path_error(format!(
                     "Cannot create parent for \"{}\": \"{}\" was not a directory after creation. Cause: {open_error}",
@@ -629,6 +710,21 @@ fn open_or_create_child(
         }
         Err(error) => Err(open_error(requested, error)),
     }
+}
+
+/// Applies the rules `std::fs` has for names to a path without a policy.
+///
+/// On Windows it drops the dots and spaces that end a name. Names used below an
+/// open directory skip that, so "notes." would become a file that no normal
+/// path reaches. A policy sees the path as it was asked for.
+pub(super) fn with_host_name_rules<'a>(
+    policy: &CompiledPolicy,
+    path: &'a Path,
+) -> Result<Cow<'a, Path>, RemoteError> {
+    if cfg!(windows) && policy.is_unrestricted() {
+        return std::path::absolute(path).map(Cow::Owned).map_err(io_error);
+    }
+    Ok(Cow::Borrowed(path))
 }
 
 fn absolute_normalized(path: &Path) -> Result<PathBuf, RemoteError> {
@@ -772,20 +868,6 @@ mod tests {
     use crate::test_support::scratch_dir;
 
     #[cfg(unix)]
-    struct SwapAncestor {
-        link: PathBuf,
-        replacement: PathBuf,
-    }
-
-    #[cfg(unix)]
-    impl OpenHook for SwapAncestor {
-        fn after_resolution(&self) {
-            std::fs::remove_file(&self.link).unwrap();
-            std::os::unix::fs::symlink(&self.replacement, &self.link).unwrap();
-        }
-    }
-
-    #[cfg(unix)]
     struct RenameAfterBind {
         from: PathBuf,
         to: PathBuf,
@@ -806,7 +888,7 @@ mod tests {
         CompiledPolicy,
         PathBuf,
         PathBuf,
-        SwapAncestor,
+        impl FnOnce(),
     ) {
         let scratch = scratch_dir(name);
         let root = scratch.join("root");
@@ -825,20 +907,21 @@ mod tests {
         .compile()
         .unwrap();
         let requested = link.join("secret.txt");
-        let hook = SwapAncestor {
-            link,
-            replacement: outside.clone(),
+        let replacement = outside.clone();
+        let swap_ancestor = move || {
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(&replacement, &link).unwrap();
         };
-        (scratch, policy, requested, outside, hook)
+        (scratch, policy, requested, outside, swap_ancestor)
     }
 
     #[cfg(unix)]
     #[test]
     fn rejects_file_open_when_a_checked_ancestor_swaps_outside() {
-        let (_scratch, policy, requested, _outside, hook) =
+        let (_scratch, policy, requested, _outside, swap_ancestor) =
             swapped_policy_fixture("filesystem-capability-file-swap");
 
-        let error = open_existing_file_with_hook(&policy, &requested, &hook).unwrap_err();
+        let error = open_existing_file_with_hook(&policy, &requested, swap_ancestor).unwrap_err();
 
         assert_eq!(error.details.unwrap()["kind"], "path_access");
     }
@@ -846,11 +929,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn rejects_directory_open_when_a_checked_ancestor_swaps_outside() {
-        let (_scratch, policy, requested, _outside, hook) =
+        let (_scratch, policy, requested, _outside, swap_ancestor) =
             swapped_policy_fixture("filesystem-capability-directory-swap");
         let directory = requested.parent().unwrap();
 
-        let error = match open_directory_with_hook(&policy, directory, &hook) {
+        let error = match open_directory_with_hook(&policy, directory, swap_ancestor) {
             Ok(_) => panic!("the swapped directory must be rejected"),
             Err(error) => error,
         };
@@ -861,17 +944,84 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn refuses_to_create_below_an_ancestor_that_swaps_outside() {
-        let (_scratch, policy, requested, outside, hook) =
+        let (_scratch, policy, requested, outside, swap_ancestor) =
             swapped_policy_fixture("filesystem-capability-parent-swap");
         let missing = requested.parent().unwrap().join("new/note.txt");
 
-        let error = match verified_parent_with_hook(&policy, &missing, true, &hook) {
+        let error = match verified_parent_with_hook(&policy, &missing, true, swap_ancestor) {
             Ok(_) => panic!("the swapped parent must be rejected"),
             Err(error) => error,
         };
 
         assert_eq!(error.details.unwrap()["kind"], "path_access");
         assert!(!outside.join("new/note.txt").exists());
+    }
+
+    /// Runs [`open_or_create_child`] for the missing child `new` of a fresh
+    /// `root` while `other_writer` takes that name first.
+    fn create_child_after(
+        name: &str,
+        other_writer: impl FnOnce(&Path),
+    ) -> (crate::test_support::ScratchDir, Result<Dir, RemoteError>) {
+        let scratch = scratch_dir(name);
+        let root = scratch.join("root");
+        std::fs::create_dir(&root).unwrap();
+        let child = root.join("new");
+        let outcome = open_or_create_child_with_hook(
+            Dir::open_ambient_dir(&root, ambient_authority()).unwrap(),
+            &OsString::from("new"),
+            true,
+            &child.join("note.txt"),
+            || other_writer(&child),
+        );
+        (scratch, outcome)
+    }
+
+    #[test]
+    fn a_missing_parent_another_writer_creates_first_is_used() {
+        let (scratch, outcome) = create_child_after("filesystem-capability-parent-race", |child| {
+            std::fs::create_dir(child).unwrap();
+        });
+
+        let dir = outcome.unwrap_or_else(|error| {
+            panic!("expected the other writer's directory to be used | received {error:?}")
+        });
+        dir.write("note.txt", b"ours").unwrap();
+        assert_eq!(
+            std::fs::read(scratch.join("root/new/note.txt")).unwrap(),
+            b"ours"
+        );
+    }
+
+    #[test]
+    fn a_file_planted_where_a_missing_parent_goes_is_refused() {
+        let (scratch, outcome) = create_child_after("filesystem-capability-parent-file", |child| {
+            std::fs::write(child, b"theirs").unwrap();
+        });
+
+        let error = outcome.expect_err("a planted file must be refused");
+        assert_eq!(error.details.unwrap()["kind"], "path_access");
+        assert_eq!(std::fs::read(scratch.join("root/new")).unwrap(), b"theirs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_planted_where_a_missing_parent_goes_is_not_followed() {
+        for (name, target) in [("existing", "outside"), ("dangling", "absent")] {
+            let (_scratch, outcome) = create_child_after(
+                &format!("filesystem-capability-parent-symlink-{name}"),
+                |child| {
+                    let scratch = child.ancestors().nth(2).unwrap();
+                    std::fs::create_dir(scratch.join("outside")).unwrap();
+                    std::os::unix::fs::symlink(scratch.join(target), child).unwrap();
+                },
+            );
+
+            let error = outcome
+                .err()
+                .unwrap_or_else(|| panic!("a symlink to an {name} target must be refused"));
+            assert_eq!(error.details.unwrap()["kind"], "path_access", "{name}");
+        }
     }
 
     #[test]

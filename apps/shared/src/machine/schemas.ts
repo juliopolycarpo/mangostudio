@@ -106,6 +106,8 @@ export const MachineCheckSchema = Type.Object({
       maxProperties: MACHINE_CHECK_PARAMS_MAX,
     })
   ),
+  /** A `warn` row that is detail, not a problem: it is not counted among the warnings. */
+  quiet: Type.Optional(Type.Boolean()),
 });
 export type MachineCheck = Static<typeof MachineCheckSchema>;
 
@@ -172,6 +174,8 @@ export const MachineActionReasonSchema = Type.Union([
   Type.Literal('install-failed'),
   /** The service manager refused to remove the unit; same, from the other verb. */
   Type.Literal('uninstall-failed'),
+  /** config.toml cannot be loaded, so a hub started from it would refuse to start. */
+  Type.Literal('config-unreadable'),
 ]);
 export type MachineActionReason = Static<typeof MachineActionReasonSchema>;
 

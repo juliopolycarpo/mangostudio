@@ -7,28 +7,23 @@
 
 import {
   PathAccessError,
+  type RuntimeMutationResult,
   type RuntimePathFilter,
   type RuntimePathPolicyParams,
 } from '@mangostudio/shared/runtime-contract';
-import type { ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
+import type { PathListItem, ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
 
-import type { TargetPaths } from '../../runtime-client';
-import { normalizePathList, normalizeStringList, type PathListItem } from '../list-normalization';
-import type { WorkdirPolicy } from '../types';
+import { getRuntimeClient, type RuntimeClient, type TargetPaths } from '../../runtime-client';
+import { expandHome } from '../../runtime-client/target-paths';
+import {
+  type CapturedBefore,
+  snapshotCaptureParams,
+  withMutationPersistence,
+} from '../file-mutation-snapshot';
+import { normalizePathList, normalizeStringList } from '../list-normalization';
+import type { RegisteredTool, ToolContext, WorkdirPolicy } from '../types';
 
 export { normalizePathList, normalizeStringList, PathAccessError };
-
-/**
- * Expands a leading `~` against the *target's* home directory. The hub's own
- * `HOME` describes the wrong machine, and on Windows hubs it is usually not
- * even set, which used to leave the tilde in place as a literal directory name.
- */
-export function expandHome(path: string, paths: TargetPaths): string {
-  const bare = path === '~';
-  const prefixed = path.startsWith('~/') || (paths.sep === '\\' && path.startsWith('~\\'));
-  if ((!bare && !prefixed) || !paths.homeDir) return path;
-  return bare ? paths.canonical(paths.homeDir) : paths.join(paths.homeDir, path.slice(2));
-}
 
 export interface PathValidationSettings {
   allowedPaths: readonly PathListItem[];
@@ -42,6 +37,21 @@ export function normalizePathValidationSettings(
     allowedPaths: normalizePathList(parameters.allowedPaths),
     deniedPaths: normalizePathList(parameters.deniedPaths),
   };
+}
+
+/**
+ * The retry and consent policy of a filesystem builtin. Fresh arrays per call,
+ * so no two registrations share one.
+ */
+export function fileToolPolicy(
+  access: 'read' | 'write'
+): Pick<RegisteredTool['settings'], 'retrySafety' | 'requiredCapabilities'> {
+  return access === 'read'
+    ? { retrySafety: 'safe_read', requiredCapabilities: ['fsRead'] }
+    : {
+        retrySafety: 'confirmation_required',
+        requiredCapabilities: ['fsWrite'],
+      };
 }
 
 export function pathPolicyParameterDescriptors(
@@ -231,4 +241,75 @@ function enabledRoots(paths: readonly PathListItem[], options: WorkdirResolution
   return paths
     .filter((item) => item.enabled)
     .map((item) => resolveWorkdirRelativePath(item.path, options));
+}
+
+type RuntimeFs = RuntimeClient['fs'];
+type RuntimeFsCallOptions = { signal: AbortSignal } | undefined;
+
+export interface FsCall {
+  readonly fs: RuntimeFs;
+  /** Path policy of the chat, for {@link resolveAndValidatePath} and {@link runtimePathPolicy}. */
+  readonly options: ResolvePathOptions;
+  readonly callOptions: RuntimeFsCallOptions;
+}
+
+/**
+ * Opens a filesystem call for a tool: the runtime that owns the files, and the
+ * path policy to resolve against it. The runtime comes first because its
+ * manifest says how paths resolve on the target: `~` is its home directory, and
+ * its separator joins relative input.
+ *
+ * // Usage: const { fs, options, callOptions } = await openFsCall(context);
+ */
+export async function openFsCall(
+  context: ToolContext,
+  settings: PathValidationSettings = normalizePathValidationSettings(context.parameters)
+): Promise<FsCall> {
+  const runtime = await getRuntimeClient(context.userId, context.environmentId, context.signal);
+  return {
+    fs: runtime.fs,
+    options: {
+      settings,
+      workdir: context.workdir,
+      workdirPolicy: context.workdirPolicy,
+      paths: runtime.paths,
+    },
+    callOptions: context.signal ? { signal: context.signal } : undefined,
+  };
+}
+
+/** Request fields every single-path mutation sends. */
+type SinglePathMutationParams = {
+  chatId: string;
+  inputPath: string;
+  resolvedPath: string;
+} & Awaited<ReturnType<typeof snapshotCaptureParams>> &
+  RuntimePathPolicyParams;
+
+/**
+ * Runs a mutation of one path: validates the path, then has `mutate` send the
+ * runtime request built on `params`, and persists the checkpoint.
+ *
+ * // Usage: mutateSinglePath(context, path, (fs, params, opts) => fs.deleteFile(params, opts))
+ */
+export async function mutateSinglePath<T>(
+  context: ToolContext,
+  inputPath: string,
+  mutate: (
+    fs: RuntimeFs,
+    params: SinglePathMutationParams,
+    callOptions: RuntimeFsCallOptions
+  ) => Promise<RuntimeMutationResult<T>>
+): Promise<{ result: T; captured: readonly CapturedBefore[] }> {
+  const { fs, options, callOptions } = await openFsCall(context);
+  // Validated before the snapshot limits are read, so a refused path costs no query.
+  const resolvedPath = resolveAndValidatePath(inputPath, options);
+  const params = {
+    chatId: context.chatId,
+    inputPath,
+    resolvedPath,
+    ...(await snapshotCaptureParams(context)),
+    ...runtimePathPolicy(options),
+  };
+  return withMutationPersistence(context, [resolvedPath], () => mutate(fs, params, callOptions));
 }

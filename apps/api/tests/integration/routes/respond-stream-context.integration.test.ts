@@ -41,20 +41,11 @@ afterEach(() => {
 
 describe('POST /respond/stream — context and continuation', () => {
   it('returns 503 when model catalog is not configured', async () => {
-    await mockModule('../../../src/services/gemini', () => ({
-      getGeminiModelCatalog: () =>
-        Promise.resolve({
-          configured: false,
-          status: 'idle',
-          allModels: [],
-          textModels: [],
-          imageModels: [],
-          discoveredTextModels: [],
-          discoveredImageModels: [],
-        }),
-      getDefaultTextModel: () => null,
-      hasTextModel: () => false,
-      clearGeminiModelCatalog: () => undefined as undefined,
+    await mockModule('../../../src/services/providers/gemini/model-catalog', () => ({
+      listModelsWithCache: Object.assign(() => Promise.resolve([]), {
+        invalidate: () => undefined,
+        isIncomplete: () => false,
+      }),
     }));
 
     await mockModule('../../../src/db/database', mockPassThroughDb(TEST_USER.id));
@@ -316,18 +307,14 @@ describe('POST /respond/stream — context and continuation', () => {
       chatOverrides: { id: 'test-chat' },
       selectFrom: (table: string) => {
         if (table === 'messages') {
+          const columns = { select: () => ({ execute: () => Promise.resolve(messageRows) }) };
           return {
-            select: () => ({
+            where: () => ({
               where: () => ({
-                where: () => ({
-                  // timestamp DESC, then rowid DESC (tie-break).
+                // timestamp DESC, then rowid DESC (tie-break).
+                orderBy: () => ({
                   orderBy: () => ({
-                    orderBy: () => ({
-                      limit: () => ({
-                        where: () => ({ execute: () => Promise.resolve(messageRows) }),
-                        execute: () => Promise.resolve(messageRows),
-                      }),
-                    }),
+                    limit: () => ({ where: () => columns, ...columns }),
                   }),
                 }),
               }),

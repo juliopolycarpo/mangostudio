@@ -1,11 +1,8 @@
-import type { Chat } from '@mangostudio/shared/chat';
+import type { Chat, ChatActivityState } from '@mangostudio/shared/chat';
 import type { GitSummary } from '@mangostudio/shared/git';
+import { CHAT_SIDEBAR_WIDTH_MAX, CHAT_SIDEBAR_WIDTH_MIN } from '@mangostudio/shared/workspaces';
 import {
-  CHAT_SIDEBAR_WIDTH_DEFAULT,
-  CHAT_SIDEBAR_WIDTH_MAX,
-  CHAT_SIDEBAR_WIDTH_MIN,
-} from '@mangostudio/shared/workspaces';
-import {
+  Hand,
   House,
   Image,
   LayoutGrid,
@@ -23,7 +20,6 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
 import { EdgeResizeHandle } from '@/components/layout/EdgeResizeHandle';
 import { Button } from '@/components/ui/Button';
-import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ContextRing } from '@/components/ui/ContextRing';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FIELD_CLASS } from '@/components/ui/Input';
@@ -38,11 +34,13 @@ import { chatTitleLabel } from '@/features/chat/lib/chat-title';
 import type { ChatSearchResult } from '@/features/chat/queries';
 import type { ContextInfo } from '@/features/generation/types';
 import type { AppPage } from '@/hooks/use-chat-route-actions';
+import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
-import { newChatShortcutHint } from '@/lib/keyboard';
+import { type Activation, activationOf, isComposingKey, newChatShortcutHint } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 
 import { LIST_END_ATTRIBUTE, useLoadMoreOnVisible } from '../hooks/use-load-more-on-visible';
@@ -51,6 +49,7 @@ import { ROW_IN_VIEW_ATTRIBUTE, useRowsInView } from '../hooks/use-rows-in-view'
 import { filterChats } from '../lib/filter-chats';
 import { chatGroupLabel, groupChatsByDate } from '../lib/group-chats';
 import { runnerBadge } from '../lib/runner-badge';
+import { DeleteChatDialog } from './DeleteChatDialog';
 import { GitSummaryBadge } from './GitSummaryBadge';
 import { NavItem } from './NavItem';
 
@@ -64,7 +63,10 @@ import { NavItem } from './NavItem';
  */
 const GIT_DETAIL_MIN_WIDTH = 320;
 
-interface Props {
+/** Tailwind's `md`: from here up the sidebar is part of the page, below it a drawer over the page. */
+const DOCKED_SIDEBAR_QUERY = '(min-width: 768px)';
+
+export interface SidebarProps {
   currentPage: AppPage;
   onNavigate: (page: AppPage) => void;
   /** The chats loaded so far, newest first; the list may continue past them (`chatPaging`). */
@@ -88,7 +90,7 @@ interface Props {
    */
   pinnedChat?: Chat | null | undefined;
   currentChatId: string | null;
-  onSelectChat: (chatId: string) => void;
+  onSelectChat: (chatId: string, activation?: Activation) => void;
   onUpdateChatTitle: (chatId: string, title: string) => void;
   /**
    * Settles when the chat is gone and rejects when it could not be deleted, so
@@ -97,6 +99,8 @@ interface Props {
   onDeleteChat: (chatId: string) => Promise<void>;
   onNewChat: () => void;
   contextCache?: Map<string, ContextInfo>;
+  /** The chats with a live turn, by id; see `useChatActivity`. */
+  chatActivity?: ReadonlyMap<string, ChatActivityState> | undefined;
   /**
    * Batched git badges keyed by chat id, fetched by the shell so this list
    * stays presentational. A missing key is still loading; `null` is a chat
@@ -118,10 +122,10 @@ interface Props {
   environmentAlertCount?: number;
   isMobileOpen?: boolean;
   onMobileClose?: () => void;
-  width?: number;
-  /** Fires on every drag/keyboard step so the layout can reserve the new space live. */
-  onWidthPreview?: (width: number) => void;
-  onWidthChange?: (width: number) => void;
+  width: number;
+  /** Every drag or keyboard step: the layout holds the width and reserves its space live. */
+  onResize: (width: number) => void;
+  onResizeEnd: () => void;
 }
 
 export function Sidebar({
@@ -138,15 +142,16 @@ export function Sidebar({
   onDeleteChat,
   onNewChat,
   contextCache,
+  chatActivity,
   gitSummaries,
   onGitRowsInViewChange,
   environmentAlertCount = 0,
   isMobileOpen = false,
   onMobileClose,
-  width = CHAT_SIDEBAR_WIDTH_DEFAULT,
-  onWidthPreview,
-  onWidthChange,
-}: Props) {
+  width,
+  onResize,
+  onResizeEnd,
+}: SidebarProps) {
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [query, setQueryState] = useState('');
@@ -157,18 +162,16 @@ export function Sidebar({
   const deferredQuery = useDeferredValue(query);
   const [pendingDelete, setPendingDelete] = useState<Chat | null>(null);
   const [isDeleting, setDeleting] = useState(false);
-  const [liveWidth, setLiveWidth] = useState(width);
-  const widthRef = useRef(width);
   const editInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
   const { t, locale } = useI18n();
   const plural = usePlural();
-
-  useEffect(() => {
-    setLiveWidth(width);
-    widthRef.current = width;
-  }, [width]);
+  const isDocked = useMediaQuery(DOCKED_SIDEBAR_QUERY);
+  // The open drawer covers the page, so it takes the keyboard the way a dialog does. The trap
+  // sits on an element that is always mounted: it engages when the ref is handed over.
+  const isDrawerOpen = isMobileOpen && !isDocked;
+  const drawerRef = useFocusTrap(() => onMobileClose?.());
 
   useEffect(() => {
     const field = editInputRef.current;
@@ -227,9 +230,12 @@ export function Sidebar({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent, chatId: string) => {
+    if (isComposingKey(e.nativeEvent)) return;
     if (e.key === 'Enter') {
       handleSaveEdit(chatId);
     } else if (e.key === 'Escape') {
+      // Taken here, or the open drawer would close with the field.
+      e.preventDefault();
       handleCancelEdit();
     }
   };
@@ -237,16 +243,6 @@ export function Sidebar({
   const handleMobileNav = (page: AppPage) => {
     onNavigate(page);
     onMobileClose?.();
-  };
-
-  const resize = (nextWidth: number) => {
-    widthRef.current = nextWidth;
-    setLiveWidth(nextWidth);
-    onWidthPreview?.(nextWidth);
-  };
-
-  const commitWidth = () => {
-    onWidthChange?.(widthRef.current);
   };
 
   const navPages = [
@@ -335,12 +331,11 @@ export function Sidebar({
 
   // A failed page is not retried on its own, or a hub that refuses it would be
   // asked again by every effect run: the reader retries with the button below.
-  const canLoadMore = listPaging.hasMore && !listPaging.isLoadingMore && !listPaging.loadFailed;
   const listEndRef = useRef<HTMLDivElement>(null);
   useLoadMoreOnVisible({
     rootRef: listRef,
     sentinelRef: listEndRef,
-    enabled: canLoadMore,
+    enabled: listPaging.canLoadMore,
     loadedKey: source.length,
     onVisible: () => void listPaging.loadMore(),
   });
@@ -359,8 +354,17 @@ export function Sidebar({
           screen instead (`85vw`, capped at `max-w-sm`), so a phone's chat titles
           get the room the 256px preference would have taken from them. */}
       <aside
-        style={{ ['--chat-sidebar-width' as string]: `${liveWidth}px` }}
-        className={`bg-sidebar flex-col h-full w-[85vw] max-w-sm md:w-(--chat-sidebar-width) md:max-w-none border-r border-stroke fixed left-0 top-0 z-50 transition-transform duration-(--duration-slow) ease-standard
+        {...(isDrawerOpen
+          ? {
+              ref: drawerRef,
+              role: 'dialog',
+              'aria-modal': true,
+              'aria-label': t.common.appName,
+              tabIndex: -1,
+            }
+          : {})}
+        style={{ ['--chat-sidebar-width' as string]: `${width}px` }}
+        className={`bg-sidebar outline-none flex-col h-full w-[85vw] max-w-sm md:w-(--chat-sidebar-width) md:max-w-none border-r border-stroke fixed left-0 top-0 z-50 transition-transform duration-(--duration-slow) ease-standard
           ${isMobileOpen ? 'flex translate-x-0' : 'hidden -translate-x-full'} md:flex md:translate-x-0
         `}
       >
@@ -414,7 +418,7 @@ export function Sidebar({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && query.length > 0) {
+              if (e.key === 'Escape' && query.length > 0 && !isComposingKey(e.nativeEvent)) {
                 e.stopPropagation();
                 setQuery('');
               }
@@ -487,6 +491,9 @@ export function Sidebar({
                   const isCurrent = currentPage === 'chat' && currentChatId === chat.id;
                   const editing = editingChatId === chat.id;
                   const title = chatTitleLabel(chat.title, t.chat.untitled);
+                  // The open chat shows its reply and its cards itself.
+                  const activity = isCurrent ? undefined : chatActivity?.get(chat.id);
+                  const activityLabel = activity && t.sidebar.activity[activity];
                   // Hidden from assistive tech so the select button's accessible
                   // name stays the chat title: a button flattens its descendants
                   // into that name, and the ring contributes both an SVG <title>
@@ -495,13 +502,21 @@ export function Sidebar({
                   // One 20px slot for both occupants (the 20px ring, the 16px
                   // icon), centred in it: sized to its content the column would
                   // step 4px between a chat with a ring and one without, and
-                  // every title below would start at a different x.
+                  // every title below would start at a different x. A live turn takes
+                  // the slot for the same reason: nothing in the row moves. Its two
+                  // states differ in shape, and the button says which in words.
                   const leadingIcon = (
                     <span
                       aria-hidden="true"
+                      title={activityLabel}
+                      data-activity={activity}
                       className="flex size-5 shrink-0 items-center justify-center"
                     >
-                      {ctx ? (
+                      {activity === 'waiting' ? (
+                        <Hand size={ICON_MD} className="text-warning" />
+                      ) : activity === 'answering' ? (
+                        <StatusDot tone="accent" pulse />
+                      ) : ctx ? (
                         <ContextRing ratio={ctx.estimatedUsageRatio} severity={ctx.severity} />
                       ) : (
                         <MessageSquare size={ICON_MD} />
@@ -548,8 +563,8 @@ export function Sidebar({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => {
-                            onSelectChat(chat.id);
+                          onClick={(event) => {
+                            onSelectChat(chat.id, activationOf(event));
                             handleMobileNav('chat');
                           }}
                           aria-current={isCurrent ? 'page' : undefined}
@@ -559,6 +574,9 @@ export function Sidebar({
                           <span className="truncate text-sm" title={title}>
                             {title}
                           </span>
+                          {activityLabel ? (
+                            <span className="sr-only">, {activityLabel}</span>
+                          ) : null}
                         </button>
                       )}
 
@@ -596,7 +614,7 @@ export function Sidebar({
                               <span className="flex min-w-0 pointer-coarse:hidden">
                                 <GitSummaryBadge
                                   summary={gitSummary}
-                                  expanded={liveWidth >= GIT_DETAIL_MIN_WIDTH}
+                                  expanded={width >= GIT_DETAIL_MIN_WIDTH}
                                 />
                               </span>
                             ) : null}
@@ -604,7 +622,7 @@ export function Sidebar({
                             <span
                               className={cn(
                                 'shrink-0 pointer-coarse:sr-only',
-                                liveWidth < GIT_DETAIL_MIN_WIDTH && 'sr-only'
+                                width < GIT_DETAIL_MIN_WIDTH && 'sr-only'
                               )}
                             >
                               {badge.label}
@@ -688,31 +706,26 @@ export function Sidebar({
           ))}
         </div>
 
-        {onWidthChange ? (
-          <div className="absolute inset-y-0 right-0 hidden md:block">
-            <EdgeResizeHandle
-              edge="right"
-              width={liveWidth}
-              min={CHAT_SIDEBAR_WIDTH_MIN}
-              max={CHAT_SIDEBAR_WIDTH_MAX}
-              label={t.workspace.chatSidebarResize}
-              onResize={resize}
-              onResizeEnd={commitWidth}
-            />
-          </div>
-        ) : null}
+        <div className="absolute inset-y-0 right-0 hidden md:block">
+          <EdgeResizeHandle
+            edge="right"
+            width={width}
+            min={CHAT_SIDEBAR_WIDTH_MIN}
+            max={CHAT_SIDEBAR_WIDTH_MAX}
+            label={t.workspace.chatSidebarResize}
+            onResize={onResize}
+            onResizeEnd={onResizeEnd}
+          />
+        </div>
       </aside>
 
       {/* Outside the `aside`: its slide transform makes it the containing block
           for anything `fixed` inside it, and the dialog would be laid out as a
           sliver of the sidebar instead of over the window. */}
       {pendingDelete ? (
-        <ConfirmDialog
-          title={t.chat.deleteConfirmTitle}
-          description={t.chat.deleteConfirmDescription}
-          entityName={chatTitleLabel(pendingDelete.title, t.chat.untitled)}
-          confirmLabel={t.chat.deleteTitle}
-          cancelLabel={t.chat.deleteCancel}
+        <DeleteChatDialog
+          chatId={pendingDelete.id}
+          title={chatTitleLabel(pendingDelete.title, t.chat.untitled)}
           isPending={isDeleting}
           onConfirm={() => void handleConfirmDelete()}
           onCancel={() => setPendingDelete(null)}

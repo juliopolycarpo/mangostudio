@@ -48,9 +48,10 @@ const formatSuiteBreakdown = (
 };
 
 const outcomeBits = (
-  counts: Pick<LaneTally, 'failed' | 'skipped' | 'todo' | 'recovered'>
+  counts: Pick<LaneTally, 'failed' | 'skipped' | 'todo' | 'recovered'> & Pick<LaneResult, 'errors'>
 ): string[] => {
   const bits: string[] = [];
+  if (counts.errors) bits.push(`${formatNumber(counts.errors)} unhandled errors`);
   if (counts.failed > 0) bits.push(`${formatNumber(counts.failed)} failed`);
   if (counts.skipped > 0) bits.push(`${formatNumber(counts.skipped)} skipped`);
   if (counts.todo > 0) bits.push(`${formatNumber(counts.todo)} todo`);
@@ -151,12 +152,9 @@ const totalRowLine = (
 };
 
 /** Rows grouped by component, in document order. */
-const groupByComponent = (rows: readonly LaneRow[]): LaneRow[][] => {
-  const groups = new Map<string, LaneRow[]>();
-  for (const row of rows)
-    groups.set(row.component.id, [...(groups.get(row.component.id) ?? []), row]);
-  return [...groups.values()];
-};
+const groupByComponent = (rows: readonly LaneRow[]): LaneRow[][] => [
+  ...Map.groupBy(rows, (row) => row.component.id).values(),
+];
 
 const renderLaneTable = (base: Metrics | null, head: Metrics | null): string[] => {
   const rows = rowsFor(base, head);

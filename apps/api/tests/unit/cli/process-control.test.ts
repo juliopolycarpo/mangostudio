@@ -111,6 +111,26 @@ describe('terminateHub and stopPidOrThrow', () => {
     };
   };
 
+  it('on POSIX waits longer than the hub stop budget, as restart, install and upgrade rely on', async () => {
+    const controller = new FakeProcessController([42]);
+
+    const stopped = await terminateHub(
+      {
+        controller,
+        platform: 'linux',
+        ...clock((elapsed) => {
+          if (elapsed >= SHUTDOWN_BUDGET_MS) controller.die(42);
+        }),
+      },
+      STATE
+    );
+
+    expect(
+      stopped,
+      `expected a hub that exits at its ${SHUTDOWN_BUDGET_MS}ms budget to count as stopped`
+    ).toBe(true);
+  });
+
   it('on win32 stops a hub through its own request and sends no terminate', async () => {
     const controller = new FakeProcessController([42]);
     const hub = new FakeHubShutdown({ accepted: true });

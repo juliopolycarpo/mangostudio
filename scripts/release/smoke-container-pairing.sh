@@ -7,7 +7,7 @@
 # Usage, from apps/api:
 #   CONTAINER_CLI=docker \
 #   BASE_IMAGE=alpine:3 \
-#   PACKAGES="bash libstdc++" \
+#   PACKAGES="bash" \
 #   MANGO_CONTAINER_E2E_IMAGE=mango-container-smoke:musl \
 #   MANGO_CONTAINER_E2E_RUNTIME=/abs/.mango/out/linux-x64-musl/mangostudio-runtime \
 #     ../../scripts/release/smoke-container-pairing.sh

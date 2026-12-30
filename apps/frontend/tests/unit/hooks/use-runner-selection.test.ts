@@ -1,15 +1,25 @@
-import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
+import type { UpdateChatBody } from '@mangostudio/shared/chat';
+import { en } from '@mangostudio/shared/i18n';
 import { createMockChat } from '@mangostudio/shared/test-utils';
 
 import type { ChatWithContext } from '../../../src/features/chat/queries';
-import { act, renderHook, waitFor } from '../../support/harness/render';
+import { ApiError } from '../../../src/lib/utils';
+import { act, renderHook, screen, waitFor } from '../../support/harness/render';
+
+const BUILT_IN_AGENTS = [
+  { id: 'default', name: 'Default' },
+  { id: 'explore', name: 'Explore' },
+];
+/** What the faked agent list answers. */
+let listedAgents = BUILT_IN_AGENTS;
 
 void mock.module('../../../src/features/settings/agents/queries', () => ({
   agentSettingsKeys: { all: ['agent-settings'] },
   agentSettingsListQueryOptions: () => ({
     queryKey: ['agent-settings', 'test'],
-    queryFn: () => Promise.resolve({ agents: [] }),
+    queryFn: () => Promise.resolve({ agents: listedAgents }),
   }),
 }));
 
@@ -24,6 +34,35 @@ const CHAT: ChatWithContext = createMockChat({
   updatedAt: 1,
   workdir: null,
 });
+
+type FieldWrite = (chatId: string, value: unknown) => Promise<void>;
+
+/**
+ * Stands in for `updateChat`, handing each write to the fake of the one field it
+ * carries. This hook never writes two fields together, so any other body fails.
+ */
+function fakeUpdateChat(writes: {
+  updateChatRunner: FieldWrite;
+  updateChatRunnerPermissions: FieldWrite;
+  updateChatWorkdir: FieldWrite;
+}) {
+  return (chatId: string, updates: UpdateChatBody): Promise<void> => {
+    const fields = Object.keys(updates);
+    const [field] = fields;
+    if (fields.length === 1 && field === 'runner') {
+      return writes.updateChatRunner(chatId, updates.runner);
+    }
+    if (fields.length === 1 && field === 'runnerPermissions') {
+      return writes.updateChatRunnerPermissions(chatId, updates.runnerPermissions);
+    }
+    if (fields.length === 1 && field === 'workdir') {
+      return writes.updateChatWorkdir(chatId, updates.workdir);
+    }
+    throw new Error(
+      `(updateChat): expected one of: runner, runnerPermissions, workdir | received: ${fields.join(', ')}`
+    );
+  };
+}
 
 describe('useRunnerSelection workdir binding', () => {
   const updateChatRunner = jest.fn(() => Promise.resolve());
@@ -40,10 +79,13 @@ describe('useRunnerSelection workdir binding', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: CHAT,
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -59,15 +101,59 @@ describe('useRunnerSelection workdir binding', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: CHAT,
+        currentChatHasTurns: false,
         defaultWorkdir: '',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
 
     await waitFor(() => expect(result.current.isWorkdirPickerOpen).toBe(true));
+  });
+
+  // Every chat of a version without folders, after the update: opening one to read
+  // it asked for a folder on each load, or stored the default in it.
+  it.each([
+    { defaultWorkdir: '', instead: 'opening the picker' },
+    { defaultWorkdir: '/srv/projects/default', instead: 'storing the default' },
+  ])('leaves a chat with messages alone, without $instead', async ({ defaultWorkdir }) => {
+    const { result, rerender } = renderHook(
+      ({ currentChatHasTurns }: { currentChatHasTurns: boolean }) =>
+        useRunnerSelection({
+          currentChatId: CHAT.id,
+          currentChat: CHAT,
+          currentChatHasTurns,
+          defaultWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
+          addRecentWorkdir,
+        }),
+      { initialProps: { currentChatHasTurns: true } }
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect({
+      picker: result.current.isWorkdirPickerOpen,
+      writes: updateChatWorkdir.mock.calls.length,
+    }).toEqual({ picker: false, writes: 0 });
+
+    // An unloaded transcript counts as having turns. Once it says it is empty, the
+    // chat gets what a new chat gets.
+    rerender({ currentChatHasTurns: false });
+    await waitFor(() =>
+      expect(result.current.isWorkdirPickerOpen || updateChatWorkdir.mock.calls.length === 1).toBe(
+        true
+      )
+    );
   });
 
   /**
@@ -83,10 +169,13 @@ describe('useRunnerSelection workdir binding', () => {
       useRunnerSelection({
         currentChatId: remote.id,
         currentChat: remote,
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -102,10 +191,13 @@ describe('useRunnerSelection workdir binding', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: CHAT,
+        currentChatHasTurns: false,
         defaultWorkdir: '',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -116,6 +208,32 @@ describe('useRunnerSelection workdir binding', () => {
 
     expect(updateChatWorkdir).toHaveBeenCalledWith(CHAT.id, '/srv/projects/mango');
     expect(addRecentWorkdir).toHaveBeenCalledWith('/srv/projects/mango');
+    expect(result.current.isWorkdirPickerOpen).toBe(false);
+  });
+
+  it('keeps a folder picked for a chat on another machine out of the recent list', async () => {
+    const remote = { ...CHAT, environmentId: 'ubuntu-box' };
+    const { result } = renderHook(() =>
+      useRunnerSelection({
+        currentChatId: remote.id,
+        currentChat: remote,
+        currentChatHasTurns: false,
+        defaultWorkdir: '',
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
+        addRecentWorkdir,
+      })
+    );
+
+    await act(async () => {
+      await result.current.selectWorkdir('/srv/projects/mango');
+    });
+
+    expect(updateChatWorkdir).toHaveBeenCalledWith(remote.id, '/srv/projects/mango');
+    expect(addRecentWorkdir).not.toHaveBeenCalled();
     expect(result.current.isWorkdirPickerOpen).toBe(false);
   });
 
@@ -135,10 +253,13 @@ describe('useRunnerSelection workdir binding', () => {
         useRunnerSelection({
           currentChatId: CHAT.id,
           currentChat: props.currentChat,
+          currentChatHasTurns: false,
           defaultWorkdir: '/srv/projects/default',
-          updateChatRunner,
-          updateChatRunnerPermissions,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: { currentChat: null as ChatWithContext | null } }
@@ -176,10 +297,13 @@ describe('useRunnerSelection workdir binding', () => {
         useRunnerSelection({
           currentChatId: CHAT.id,
           currentChat: props.currentChat,
+          currentChatHasTurns: false,
           defaultWorkdir: '/srv/projects/default',
-          updateChatRunner,
-          updateChatRunnerPermissions,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: { currentChat: null as ChatWithContext | null } }
@@ -217,10 +341,13 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
       (props: SelectionProps) =>
         useRunnerSelection({
           ...props,
+          currentChatHasTurns: false,
           defaultWorkdir,
-          updateChatRunner,
-          updateChatRunnerPermissions,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: EMPTY_STATE }
@@ -242,27 +369,37 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
       agentId: 'explore',
     });
 
-    // `createChat` selects the new id, and the retargeted override has to
-    // survive that — otherwise the picker snaps back to the server's `default`
-    // as soon as the new chat renders, and so does every later turn.
+    // `createChat` selects the new id, and the chat cache holds the runner by
+    // the time its write resolves.
     rerender({
       currentChatId: 'chat-new',
-      currentChat: { ...CHAT, id: 'chat-new', workdir: '/srv/projects/default' },
+      currentChat: {
+        ...CHAT,
+        id: 'chat-new',
+        workdir: '/srv/projects/default',
+        runner: { kind: 'mangostudio', agentId: 'explore' },
+      },
     });
 
     expect(result.current.selectedAgentId).toBe('explore');
   });
 
-  it('returns the effective agent selection, falling back after a rejected persist', async () => {
-    const rejectingUpdateChatRunner = jest.fn(() => Promise.reject(new Error('nope')));
+  it('returns no selection to run on after a rejected persist, and says why it was not saved', async () => {
+    const reason = 'That agent profile was deleted.';
+    const rejectingUpdateChatRunner = jest.fn(() =>
+      Promise.reject(new ApiError({ error: reason }))
+    );
     const { result } = renderHook(
       (props: SelectionProps) =>
         useRunnerSelection({
           ...props,
+          currentChatHasTurns: false,
           defaultWorkdir: '/srv/projects/default',
-          updateChatRunner: rejectingUpdateChatRunner,
-          updateChatRunnerPermissions,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner: rejectingUpdateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: EMPTY_STATE }
@@ -270,15 +407,16 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
 
     act(() => result.current.setRunnerAgentId('explore'));
 
-    let selection: { agentId: string; agentName?: string } | undefined;
+    let selection: Awaited<ReturnType<typeof result.current.bindNewChat>> | undefined;
     await act(async () => {
       selection = await result.current.bindNewChat('chat-new');
     });
 
-    // The persist failed, so the turn must run as the agent the chat actually
-    // stores — not the optimistic pick `getAgentSelection` would otherwise
-    // have kept reading from a stale closure.
-    expect(selection).toEqual({ agentId: 'default', agentName: undefined });
+    // The chat holds the default agent, which is not the one the user chose, so
+    // the caller gets nothing to start a turn on.
+    expect(selection).toBeNull();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(updateChatWorkdir).toHaveBeenCalledWith('chat-new', '/srv/projects/default');
   });
 
   it('persists the permissions picked before any chat existed', async () => {
@@ -304,7 +442,12 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
 
     rerender({
       currentChatId: 'chat-new',
-      currentChat: { ...CHAT, id: 'chat-new', workdir: '/srv/projects/default' },
+      currentChat: {
+        ...CHAT,
+        id: 'chat-new',
+        workdir: '/srv/projects/default',
+        runnerPermissions: { level: 'full-access', routing: 'auto-review' },
+      },
     });
 
     expect(result.current.runnerPermissions).toEqual({
@@ -319,10 +462,13 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
       (props: SelectionProps) =>
         useRunnerSelection({
           ...props,
+          currentChatHasTurns: false,
           defaultWorkdir: '/srv/projects/default',
-          updateChatRunner,
-          updateChatRunnerPermissions: rejecting,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions: rejecting,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: EMPTY_STATE }
@@ -332,10 +478,11 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
       result.current.setRunnerPermissions({ level: 'full-access', routing: 'auto-review' })
     );
     await act(async () => {
-      await result.current.bindNewChat('chat-new');
+      expect(await result.current.bindNewChat('chat-new')).toBeNull();
     });
 
     expect(rejecting).toHaveBeenCalled();
+    expect(screen.getByText(en.chat.permissionsChangeFailed)).toBeInTheDocument();
     expect(result.current.runnerPermissions).not.toEqual({
       level: 'full-access',
       routing: 'auto-review',
@@ -399,10 +546,13 @@ describe('useRunnerSelection agent selection', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: { ...CHAT, workdir: '/srv/projects/bound' },
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -423,10 +573,13 @@ describe('useRunnerSelection agent selection', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: { ...CHAT, workdir: '/srv/projects/bound' },
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -453,10 +606,13 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
       useRunnerSelection({
         currentChatId: CHAT.id,
         currentChat: { ...CHAT, workdir: '/srv/projects/bound' },
+        currentChatHasTurns: false,
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -477,7 +633,7 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
     act(() => result.current.setRunnerTarget('codex'));
 
     let waited = false;
-    const pending = result.current.whenRunnerPersisted().then(() => {
+    const pending = result.current.whenRunnerPersisted(CHAT.id).then(() => {
       waited = true;
     });
     await Promise.resolve();
@@ -497,7 +653,7 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
     const updateChatRunner = jest.fn(() => Promise.resolve());
     const { result } = renderSelection(updateChatRunner);
 
-    await expect(result.current.whenRunnerPersisted()).resolves.toBeUndefined();
+    await expect(result.current.whenRunnerPersisted(CHAT.id)).resolves.toBe(true);
     expect(updateChatRunner).not.toHaveBeenCalled();
   });
 
@@ -511,7 +667,7 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
     // The rejection's `.catch` handler updates state, so the wait for it has
     // to sit inside `act`, not around it.
     await act(async () => {
-      await expect(result.current.whenRunnerPersisted()).resolves.toBeUndefined();
+      await expect(result.current.whenRunnerPersisted(CHAT.id)).resolves.toBe(false);
     });
     await waitFor(() =>
       expect(result.current.runner).toEqual({
@@ -519,5 +675,189 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
         agentId: 'default',
       })
     );
+    // The refusal belonged to the send that waited for it.
+    await expect(result.current.whenRunnerPersisted(CHAT.id)).resolves.toBe(true);
+    expect(screen.getAllByText(en.chat.runnerChangeFailed)).toHaveLength(1);
+  });
+});
+
+/**
+ * One chat as the hub stores it, answering each write only when the test says
+ * so. `updateChat` patches the record before it resolves, as the chat cache does.
+ */
+class FakeStoredChat {
+  record: ChatWithContext = { ...CHAT, workdir: '/srv/projects/bound' };
+  readonly received: UpdateChatBody[] = [];
+  private readonly answers: Array<(refused: boolean) => void> = [];
+
+  readonly updateChat = (_chatId: string, updates: UpdateChatBody): Promise<void> => {
+    this.received.push(updates);
+    return new Promise((resolve, reject) => {
+      this.answers.push((refused) => {
+        if (refused) {
+          reject(new Error('refused'));
+          return;
+        }
+        this.record = { ...this.record, ...updates };
+        resolve();
+      });
+    });
+  };
+
+  /** Answers the oldest open write and lets its settling reach the hook. */
+  async answerNext({ refused = false } = {}): Promise<void> {
+    const answer = this.answers.shift();
+    if (!answer) throw new Error('(chat write): expected an open write | received: none');
+    await act(async () => {
+      answer(refused);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
+describe('useRunnerSelection stored selection', () => {
+  const READ_ONLY = { level: 'read-only' } as const;
+  const FULL_ACCESS = { level: 'full-access' } as const;
+
+  function renderStored(stored: FakeStoredChat) {
+    return renderHook(() =>
+      useRunnerSelection({
+        currentChatId: CHAT.id,
+        currentChat: stored.record,
+        currentChatHasTurns: false,
+        defaultWorkdir: '',
+        updateChat: stored.updateChat,
+        addRecentWorkdir: () => undefined,
+      })
+    );
+  }
+
+  it('shows what another tab stores after its own write succeeded', async () => {
+    const stored = new FakeStoredChat();
+    const { result, rerender } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    act(() => result.current.setRunnerTarget('codex'));
+    await stored.answerNext();
+    await stored.answerNext();
+    expect(result.current.runnerPermissions).toEqual(READ_ONLY);
+    expect(result.current.runner).toEqual({ kind: 'external', targetId: 'codex' });
+
+    stored.record = {
+      ...stored.record,
+      runnerPermissions: FULL_ACCESS,
+      runner: { kind: 'mangostudio', agentId: 'explore' },
+    };
+    rerender();
+
+    expect(result.current.runnerPermissions).toEqual(FULL_ACCESS);
+    expect(result.current.runner).toEqual({ kind: 'mangostudio', agentId: 'explore' });
+  });
+
+  it('keeps the newest choice while an older write settles, and stores it last', async () => {
+    const stored = new FakeStoredChat();
+    const { result } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    act(() => result.current.setRunnerPermissions(FULL_ACCESS));
+    expect(stored.received).toEqual([{ runnerPermissions: READ_ONLY }]);
+
+    await stored.answerNext();
+    expect(result.current.runnerPermissions).toEqual(FULL_ACCESS);
+
+    await stored.answerNext();
+    expect(result.current.runnerPermissions).toEqual(FULL_ACCESS);
+    expect(stored.record.runnerPermissions).toEqual(FULL_ACCESS);
+  });
+
+  it('holds a send until a permission change is stored', async () => {
+    const stored = new FakeStoredChat();
+    const { result } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    let permissionsAtSend: unknown = 'not sent';
+    const send = result.current.whenRunnerPersisted(CHAT.id).then(() => {
+      permissionsAtSend = stored.record.runnerPermissions;
+    });
+    // Room for a send that does not wait to go out first.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(permissionsAtSend).toBe('not sent');
+
+    await stored.answerNext();
+    await send;
+    expect(permissionsAtSend).toEqual(READ_ONLY);
+  });
+
+  // Stricter permissions, then another runner: the last write alone would say "stored".
+  it('stops a send for a refused permission change although a later runner change was stored', async () => {
+    const stored = new FakeStoredChat();
+    const { result } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    act(() => result.current.setRunnerTarget('codex'));
+    const mayRun = result.current.whenRunnerPersisted(CHAT.id);
+    const otherChatMayRun = result.current.whenRunnerPersisted('chat-elsewhere');
+    await stored.answerNext({ refused: true });
+    await stored.answerNext();
+
+    expect(await mayRun).toBe(false);
+    expect(await otherChatMayRun).toBe(true);
+    expect(screen.getByText(en.chat.permissionsChangeFailed)).toBeInTheDocument();
+  });
+
+  it('lets a send go when the choice after a refused one was stored', async () => {
+    const stored = new FakeStoredChat();
+    const { result } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(FULL_ACCESS));
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    const mayRun = result.current.whenRunnerPersisted(CHAT.id);
+    await stored.answerNext({ refused: true });
+    await stored.answerNext();
+
+    expect(await mayRun).toBe(true);
+    expect(stored.record.runnerPermissions).toEqual(READ_ONLY);
+  });
+});
+
+describe('useRunnerSelection with a deleted agent', () => {
+  const chat: ChatWithContext = {
+    ...CHAT,
+    runner: { kind: 'mangostudio', agentId: 'user:writer' },
+  };
+  const write = jest.fn(() => Promise.resolve());
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    listedAgents = BUILT_IN_AGENTS.filter((agent) => agent.id === 'default');
+  });
+
+  afterEach(() => {
+    listedAgents = BUILT_IN_AGENTS;
+  });
+
+  it('shows Default, names the stored agent to the hub and writes nothing', async () => {
+    const { result } = renderHook(() =>
+      useRunnerSelection({
+        currentChatId: chat.id,
+        currentChat: chat,
+        currentChatHasTurns: true,
+        defaultWorkdir: '',
+        updateChat: fakeUpdateChat({
+          updateChatRunner: write,
+          updateChatRunnerPermissions: write,
+          updateChatWorkdir: write,
+        }),
+        addRecentWorkdir: jest.fn(),
+      })
+    );
+
+    // Until the list answers, nothing says the agent is gone.
+    expect(result.current.selectedAgentId).toBe('user:writer');
+    await waitFor(() => expect(result.current.selectedAgentId).toBe('default'));
+    expect(result.current.runner).toEqual({ kind: 'mangostudio', agentId: 'default' });
+    expect(result.current.selectedAgent?.name).toBe('Default');
+    expect(result.current.turnAgentId).toBe('user:writer');
+    expect(write).not.toHaveBeenCalled();
   });
 });

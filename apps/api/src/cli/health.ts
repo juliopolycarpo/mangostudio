@@ -4,7 +4,8 @@
 
 import type { HubHealth } from '@mangostudio/shared/machine';
 
-import { formatHostForUrl, isLoopback } from '../lib/ip-address';
+import { formatHostForUrl, isAllAddresses, isLoopback } from '../lib/ip-address';
+import { LOOPBACK_FETCH_OPTIONS } from './loopback-fetch-options';
 
 const DEFAULT_TIMEOUT_MS = 1000;
 
@@ -25,6 +26,7 @@ export async function probeHealth(
 
   try {
     const response = await fetch(`http://${target}:${port}/api/health`, {
+      ...LOOPBACK_FETCH_OPTIONS,
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
@@ -97,7 +99,6 @@ export function canProbeHealth(host: string): boolean {
 export function resolveLocalTarget(host: string): string | null {
   const target = formatHostForUrl(host);
 
-  if (target === '0.0.0.0') return '127.0.0.1';
-  if (target === '[::]') return '[::1]';
+  if (isAllAddresses(host)) return target.startsWith('[') ? '[::1]' : '127.0.0.1';
   return isLoopback(host) ? target : null;
 }

@@ -1,9 +1,11 @@
+import { externalActivityStatusForTerminal } from '@mangostudio/shared/external-agents';
 import { ASK_USER_QUESTION_TOOL_NAME } from '@mangostudio/shared/questions';
 import { TODO_WRITE_TOOL_NAME } from '@mangostudio/shared/todos';
-import type { MessagePart } from '@mangostudio/shared/types';
-import { useMemo } from 'react';
+import type { ExternalActivityPart, MessagePart } from '@mangostudio/shared/types';
+import { type ComponentProps, useMemo } from 'react';
 
 import type { ToolIdentityResolver } from '@/features/environments/identity/use-tool-identities';
+import { useSubagentCardsVisible } from '@/hooks/use-chat-display-settings';
 
 import type { TurnStatus } from '../lib/turn-status';
 import { ContinuationEventMarker } from './ContinuationEventMarker';
@@ -76,6 +78,30 @@ interface MessagePartsProps {
   latestFileChangeId?: string | null;
 }
 
+/**
+ * An activity stored as running under a turn that ended takes the turn's outcome.
+ * Hubs before this one settled the turn after a restart but not its activities,
+ * and those rows would read "Running" for good.
+ */
+function settledActivity(
+  part: ExternalActivityPart,
+  turn: MessagePart | undefined
+): ExternalActivityPart {
+  if (part.status !== 'running' || turn?.type !== 'external_turn') return part;
+  if (turn.status !== 'terminal' || turn.terminalReason === undefined) return part;
+  return { ...part, status: externalActivityStatusForTerminal(turn.terminalReason) };
+}
+
+/** Reads the setting here, so a message without sub-agents does not wait on it. */
+function SubagentTraceItem({ part }: ComponentProps<typeof SubagentTracePart>) {
+  if (!useSubagentCardsVisible()) return null;
+  return (
+    <TimelineItem variant="block">
+      <SubagentTracePart part={part} />
+    </TimelineItem>
+  );
+}
+
 export function MessageParts({
   parts,
   messageId,
@@ -120,7 +146,7 @@ export function MessageParts({
               return (
                 <ExternalActivityBlock
                   key={`${part.callId}-activity`}
-                  part={part}
+                  part={settledActivity(part, externalTurn)}
                   toolIdentities={toolIdentities}
                 />
               );
@@ -199,15 +225,25 @@ export function MessageParts({
                   <McpMediaPartBlock part={part} />
                 </TimelineItem>
               );
-            case 'question':
+            case 'question': {
+              const onSubmit = isStreaming ? undefined : onQuestionSubmit;
               return (
-                <TimelineItem key={`${part.toolCallId}-question`} variant="card" tone="active">
-                  <QuestionCard part={part} onSubmit={isStreaming ? undefined : onQuestionSubmit} />
+                <TimelineItem
+                  key={`${part.toolCallId}-question`}
+                  variant="card"
+                  tone={onSubmit ? 'active' : 'muted'}
+                >
+                  <QuestionCard messageId={messageId} part={part} onSubmit={onSubmit} />
                 </TimelineItem>
               );
+            }
             case 'mcp_elicitation':
               return (
-                <TimelineItem key={part.elicitationId} variant="card" tone="active">
+                <TimelineItem
+                  key={part.elicitationId}
+                  variant="card"
+                  tone={part.status === 'pending' ? 'active' : 'muted'}
+                >
                   <ElicitationCard part={part} />
                 </TimelineItem>
               );
@@ -223,13 +259,11 @@ export function MessageParts({
               return null;
             case 'subagent_trace':
               return (
-                <TimelineItem
+                <SubagentTraceItem
                   // eslint-disable-next-line react/no-array-index-key -- message parts do not expose stable ids
                   key={`${messageId}-subagent-${idx}`}
-                  variant="block"
-                >
-                  <SubagentTracePart part={part} />
-                </TimelineItem>
+                  part={part}
+                />
               );
             case 'text':
               return (

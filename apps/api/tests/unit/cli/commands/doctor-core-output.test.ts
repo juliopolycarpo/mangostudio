@@ -7,9 +7,8 @@
  * when the rows were still built from English prose.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { MachineCheck } from '@mangostudio/shared/machine';
@@ -20,19 +19,15 @@ import { runDoctor } from '../../../../src/cli/commands/doctor';
 import type { FsProbe } from '../../../../src/cli/doctor-checks';
 import { probeRuntimeSlots } from '../../../../src/cli/runtime-slot-probe';
 import type { BuildInfo } from '../../../../src/lib/build-info';
-import { getHomeMangoDir, getVersion, type MangoConfig } from '../../../../src/lib/config';
+import { getHomeMangoDir, getVersion } from '../../../../src/lib/config';
 import { getLogsDir, getRunDir } from '../../../../src/lib/mango-paths';
 import { isStandaloneExecutable } from '../../../../src/lib/runtime-paths';
 import type { ServerState } from '../../../../src/lib/server-state';
+import { makeMangoConfig } from '../../../support/mango-config-fixture';
 import { FakeProcessController } from '../../../support/mocks/fake-process-controller';
-import { removeFixtureDir } from '../../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../../support/remove-fixture-dir';
 
-const homes: string[] = [];
-
-afterEach(async () => {
-  for (const home of homes.splice(0))
-    await removeFixtureDir({ role: 'doctor-core-output', path: home });
-});
+const makeFixtureDir = useFixtureDirs('doctor-core-output');
 
 const ALL_OK: FsProbe = { exists: () => true, isWritable: () => true };
 const NOTHING: FsProbe = { exists: () => false, isWritable: () => false };
@@ -45,44 +40,9 @@ const SERVER_BUILD: BuildInfo = {
 };
 const SERVER_BUILD_TEXT = 'abc123 (built 2026-07-04T12:00:00.000Z, clean, production)';
 
-function makeConfig(overrides: Partial<MangoConfig> = {}): MangoConfig {
-  return {
-    server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-    frontend: { host: 'localhost', port: 5173 },
-    database: { path: '/data/db.sqlite' },
-    uploads: { dir: '/data/uploads' },
-    images: { dir: '/data/images' },
-    toolImages: { dir: '/data/tool-images' },
-    agents: { dir: '/data/agents' },
-    skills: { dir: '/data/skills' },
-    library: {
-      backupDir: '/data/library-backups',
-      backupRetentionCount: 10,
-      backupRetentionBytes: 1024,
-    },
-    checkpoints: { dir: '/data/checkpoints', maxFileBytes: 1024 },
-    auth: { secret: 'x'.repeat(32), url: 'http://localhost:3001' },
-    security: { trustProxy: false, allowDirectLoopback: true },
-    updates: { check: true, channel: null },
-    environments: {
-      ltsRefresh: false,
-      installsEnabled: false,
-      container: false,
-      wslExecutable: '',
-    },
-    terminal: { enabled: true, idleTimeoutMinutes: 30, maxSessionsPerUser: 8, scrollbackKib: 256 },
-    chatgpt: { authBaseUrl: 'https://auth.openai.com', apiBaseUrl: 'https://api.openai.com' },
-    secretStore: { unsafeFileFallbackDir: '' },
-    corsOrigins: [],
-    configFilePath: '/data/config.toml',
-    ...overrides,
-  };
-}
-
 /** Two slots on a temporary runtime home: a narrowed host and a remote one awaiting consent. */
 async function slotHome(): Promise<string> {
-  const home = await mkdtemp(join(tmpdir(), 'mango-doctor-output-'));
-  homes.push(home);
+  const home = makeFixtureDir();
   const hostDir = join(home, 'runtime', 'host');
   await mkdir(hostDir, { recursive: true });
   await writeFile(
@@ -106,12 +66,12 @@ async function slotHome(): Promise<string> {
 async function printCoreRows(
   overrides: Record<string, unknown>,
   args: Partial<typeof DEFAULT_DOCTOR_ARGS> = {}
-): Promise<{ lines: string[]; raw: string[]; exitCodes: number[] }> {
+): Promise<{ home: string; lines: string[]; raw: string[]; exitCodes: number[] }> {
   const lines: string[] = [];
   const exitCodes: number[] = [];
   const home = await slotHome();
   await runDoctor({ ...DEFAULT_DOCTOR_ARGS, ...args }, {
-    loadConfig: () => makeConfig(),
+    loadConfig: () => makeMangoConfig(),
     env: {},
     fs: ALL_OK,
     frontendDir: () => '/app',
@@ -153,7 +113,7 @@ async function printCoreRows(
         !line.includes('Installed via') &&
         !/^\[\w+\]\s+Update\b/.test(line)
     );
-  return { lines: kept, raw: lines, exitCodes };
+  return { home, lines: kept, raw: lines, exitCodes };
 }
 
 function row(badge: '[ok]  ' | '[warn]' | '[fail]', label: string, detail: string): string {
@@ -162,8 +122,7 @@ function row(badge: '[ok]  ' | '[warn]' | '[fail]', label: string, detail: strin
 
 describe('mangostudio doctor core rows', () => {
   it('prints the healthy install exactly as before the rows were keyed', async () => {
-    const { lines, exitCodes } = await printCoreRows({});
-    const home = homes[0] as string;
+    const { home, lines, exitCodes } = await printCoreRows({});
     const [hostProbe] = await probeRuntimeSlots(home);
     const hostConfigDenied = deniedCapabilities(
       (hostProbe as NonNullable<typeof hostProbe>).config.allow
@@ -222,7 +181,7 @@ describe('mangostudio doctor core rows on a degraded install', () => {
     const checkoutBuild: BuildInfo = { ...SERVER_BUILD, gitSha: 'def456' };
     const { lines, exitCodes } = await printCoreRows({
       loadConfig: () =>
-        makeConfig({
+        makeMangoConfig({
           auth: { secret: 'short', url: '' },
           configFilePath: '',
           database: { path: ':memory:' },

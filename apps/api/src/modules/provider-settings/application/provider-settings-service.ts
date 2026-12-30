@@ -69,8 +69,11 @@ export async function updateProviderSettingsDescriptor(
 ): Promise<ProviderSettingsDescriptor> {
   assertRegisteredProvider(provider);
   const savedSettings = await getProviderSettings(db, userId, provider);
+  const { maxOutputTokens, ...fields } = updates;
   const nextSettings = mergeProviderRuntimeSettings(provider, savedSettings, {
-    ...updates,
+    ...fields,
+    // Null removes the stored limit; an absent key keeps it.
+    ...(maxOutputTokens !== undefined && { maxOutputTokens: maxOutputTokens ?? undefined }),
     provider,
   } satisfies Partial<ProviderRuntimeSettings>);
   const persistedSettings = await upsertProviderSettings(db, userId, provider, nextSettings);

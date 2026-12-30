@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 
 import type { StatusDotTone } from '@/components/ui/StatusDot';
+import { chatTitleLabel } from '@/features/chat/lib/chat-title';
 import { formatList, formatMessage } from '@/lib/i18n-format';
 
 export interface ActivityDescription {
@@ -70,7 +71,9 @@ export function describeActivity(
   switch (event.kind) {
     case 'chat_created':
       return {
-        text: formatMessage(labels.chatCreated, { title: event.payload.title }),
+        text: formatMessage(labels.chatCreated, {
+          title: chatTitleLabel(event.payload.title, t.chat.untitled),
+        }),
         icon: MessageSquarePlus,
         tone: 'accent',
       };
@@ -84,7 +87,10 @@ export function describeActivity(
           ? targetName(t, event.payload.runner.targetId)
           : t.library.targets.mangostudio;
       return {
-        text: formatMessage(labels.turnCompleted, { runner, title: event.payload.title }),
+        text: formatMessage(labels.turnCompleted, {
+          runner,
+          title: chatTitleLabel(event.payload.title, t.chat.untitled),
+        }),
         icon: CheckCircle2,
         tone: 'success',
       };

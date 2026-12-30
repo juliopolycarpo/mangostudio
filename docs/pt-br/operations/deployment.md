@@ -8,15 +8,53 @@ Imagens de release são publicadas no GitHub Container Registry. A imagem padrã
 usa Debian Bookworm; imagens Alpine usam o sufixo `-alpine`:
 
 ```bash
-docker run -p 3001:3001 \
+# Uma vez só. Guarde este arquivo: o container não inicia sem o segredo, e um segredo novo
+# desconecta todos.
+(umask 077 && echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" > mangostudio.env)
+
+docker run -d --name mangostudio \
+  -p 3001:3001 \
   -v mango-data:/data \
-  -e BETTER_AUTH_SECRET="$(openssl rand -base64 32)" \
+  --env-file mangostudio.env \
   -e GEMINI_API_KEY="sua-chave" \
   ghcr.io/juliopolycarpo/mangostudio:0.1.0
+
+# Parar. Os segundos a mais deixam uma resposta em andamento terminar.
+docker stop -t 20 mangostudio
 ```
 
+Com Compose:
+
+```yaml
+services:
+  mangostudio:
+    image: ghcr.io/juliopolycarpo/mangostudio:0.1.0
+    stop_grace_period: 20s
+    ports:
+      - "3001:3001"
+    volumes:
+      - mango-data:/data
+    environment:
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?coloque no .env ao lado deste arquivo}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+
+volumes:
+  mango-data:
+```
+
+O Compose lê o `.env` ao lado do arquivo. Escreva ali `BETTER_AUTH_SECRET=<valor>` uma vez e guarde.
+
+Para atualizar, baixe a imagem nova, pare e remova o container e execute-o de novo com o mesmo
+volume e o mesmo segredo (`docker pull`, `docker stop -t 20 mangostudio`, `docker rm mangostudio`).
+Com Compose, troque a tag e execute `docker compose up -d`. Uma versão nova pode alterar o banco ao
+iniciar, e uma versão antiga não abre o banco alterado. Voltar para uma tag antiga exige então
+repor a cópia que o hub salvou antes da alteração, em `/data/.mango/database-copies`. Veja
+[as cópias do banco feitas antes de uma atualização](backup.md#cópias-do-banco-feitas-antes-de-uma-atualização).
+
 A imagem define `HOME=/data`, então os arquivos de runtime padrão ficam no volume
-montado (`/data/.mango/…`). Após o primeiro push no GHCR, pode ser necessário
+montado (`/data/.mango/…`). O container escuta em todas as interfaces, e a primeira
+conta é de quem abrir o hub primeiro: abra-o e crie a sua logo após o `docker run`.
+Para aceitar mais contas, use `-e ALLOW_SIGN_UP=true` (veja [Contas](#contas)). Após o primeiro push no GHCR, pode ser necessário
 alterar a visibilidade do pacote para **public** nas configurações do GitHub.
 
 ## Deploy manual de binário
@@ -122,6 +160,117 @@ como cada alvo é construído e verificado.
 
 ## Configuração
 
+### Um arquivo que o hub não consegue usar
+
+O hub não inicia com um `config.toml` que não consegue ler ou interpretar, e o mesmo vale para um
+`.env` ao lado dele que não consegue ler. O erro informa o arquivo, a linha e o motivo. Um arquivo
+ausente não é problema. Um tipo errado também impede o início nas chaves que decidem quem entra,
+onde o hub escuta e qual banco ele abre: tudo em `[security]`, `server.host`, `server.port`,
+`database.path`, `auth.secret`, `auth.url` e `terminal.enabled`. Nas demais chaves o hub usa o
+padrão e avisa na saída de início e no `mangostudio doctor`. Chaves desconhecidas são aceitas.
+
+Enquanto o arquivo não puder ser carregado:
+
+- `serve`, `restart`, `upgrade`, `setup`, `backup`, `env`, `library`, `service install`, `start` e
+  `restart`, e `reset-password` sem um hub em execução, recusam.
+- `doctor`, `status`, `logs`, `stop`, `killserver`, `open`, `version`, `help`, `service status`,
+  `stop` e `uninstall` continuam funcionando.
+- `upgrade --rollback` instala a versão anterior e não reinicia o hub.
+- Um hub já em execução mantém os valores que carregou. Ele não grava no arquivo e se recusa a
+  reiniciar ou instalar o serviço pela página da máquina.
+
+### Caminhos
+
+`~` é a pasta pessoal do usuário que executa o hub. O binário standalone resolve um caminho relativo
+a partir da pasta do `config.toml`; um checkout do código resolve a partir da raiz do repositório.
+Versões anteriores resolviam a partir de `/` no binário e não expandiam `~`. Quando só o local
+antigo tem os dados, o hub continua usando esse local e avisa no início.
+
+### Contas
+
+Uma conta pode rodar comandos na máquina do hub como o usuário de sistema do hub, então um hub
+não aceita contas novas de qualquer um que o alcance. A primeira conta sempre pode ser criada.
+Depois dela, o cadastro fica fechado: a página de login diz isso e a API responde 403 com o código
+`SIGN_UP_CLOSED`. As contas que já existem não são afetadas.
+
+**Mudança de padrão incompatível:** versões anteriores aceitavam qualquer pessoa. Para permitir
+mais contas, abra o cadastro com `ALLOW_SIGN_UP=true` (ambiente ou `.env`) ou no config.toml, e
+reinicie o hub:
+
+```toml
+[security]
+allowSignUp = true
+```
+
+Desligue de novo depois que elas se cadastrarem.
+
+Quem esqueceu a senha volta a entrar com
+[`mangostudio reset-password`](../reference/cli.md#reset-password) na máquina do hub.
+
+Um hub que escuta além do loopback e não tem nenhuma conta mostra um aviso ao iniciar, porque quem
+o abrir primeiro fica com a primeira conta. Crie a sua antes de expor o hub: inicie-o uma vez em
+`localhost`, cadastre-se e reinicie-o com o host público.
+
+#### Excluir um chat ou uma conta
+
+Uma exclusão apaga primeiro as linhas e depois os arquivos que só elas nomeavam: anexos, imagens
+geradas que nada mais referencia e as cópias guardadas para desfazer alterações. O hub grava esses
+nomes junto com a exclusão, então um hub que para no meio remove os arquivos ao iniciar. Um arquivo
+que ele não consegue remover, como um aberto por outro programa, é tentado de novo na próxima
+exclusão ou início, e o log mostra `not_removed_yet`.
+
+#### Excluir uma conta
+
+Configurações > Conta exclui a conta depois de pedir a senha dela. O hub para o que a conta tem em
+execução e remove chats, imagens geradas, anexos, checkpoints, configurações, sessões, chaves de
+API, chaves de provedores guardadas (chaveiro, config.toml e `.env`) e máquinas com seus
+pareamentos. Enquanto isso nada novo começa para a conta, e o hub espera as requisições que já
+estava atendendo, como um conector sendo adicionado; se uma não terminar em 20 segundos, a conta
+fica e você pode excluí-la de novo.
+
+Quando uma chave guardada não pode ser removida, por exemplo porque o chaveiro está bloqueado, o hub
+avisa e mantém a conta; exclua de novo depois de resolver isso. Os conectores removidos antes disso
+continuam removidos. O hub não registra se um servidor MCP tem segredos no chaveiro. Se o chaveiro
+não responde, como em uma máquina que não tem um, a conta é excluída, e o hub guarda os nomes dessas
+entradas e tenta removê-las cada vez que inicia.
+
+Depois de uma queda, ou a conta ainda existe e pode ser excluída de novo, ou já se foi e o hub
+remove ao iniciar o que sobrou.
+
+O texto de uma linha excluída fica no arquivo do banco até que algo seja gravado por cima. Por isso,
+depois da exclusão, o hub grava por cima dele e do que chats excluídos antes deixaram ali. Com até
+128 MB de dados isso é um passo só, e ninguém é atendido enquanto ele dura: cerca de 1,3 segundo com
+100 MB em um SSD. Em um banco maior, o hub grava por cima do espaço livre, um megabyte por vez, e
+atende requisições nos intervalos: menos de 2 segundos para uma conta de 100 MB em um banco de 1 GB.
+Nesse caso podem restar fragmentos de mensagens excluídas entre as linhas de outras contas. Para
+remover também esses, pare o hub e rode `sqlite3 ~/.mango/database.sqlite VACUUM`: cerca de 12
+segundos por GB, com tanto espaço livre em disco quanto o banco ocupa. Se o hub parar antes de
+terminar, ele continua ao iniciar.
+
+Ficam:
+
+- Repositórios, worktrees e arquivos da biblioteca, com os backups que o hub fez deles.
+- O runtime em outras máquinas. Ele é recusado quando se conecta de novo. Para removê-lo, exclua o
+  ambiente com a opção de remover o runtime antes de excluir a conta.
+- Conectores compartilhados pelo hub inteiro: chaves no config.toml ou no `.env` que ninguém
+  adicionou pelo navegador.
+- Imagens enviadas pelo antigo `POST /upload`, porque o hub não registra quem as enviou.
+- Logins de CLIs de fornecedores, que pertencem à conta do sistema operacional.
+- Backups feitos antes e qualquer outra cópia do arquivo do banco, como um snapshot do disco. O hub
+  também não grava por cima dos blocos de disco dos arquivos que remove.
+- Os arquivos de log do hub.
+- As cópias em `database-copies`, salvas antes de atualizações, enquanto o hub tem outras contas:
+  elas precisam dessas cópias para voltar a uma versão anterior. Atualizações seguintes as
+  substituem. Excluir a última conta apaga as cópias.
+
+Quando a última conta é excluída, o cadastro abre de novo apenas em um hub que só a própria máquina
+alcança. Ele fica fechado quando o hub escuta além do loopback, quando `auth.url`, `publicUrl` ou
+uma origem permitida não é um endereço de loopback, quando `trustProxy` está ligado, e para qualquer
+requisição que traga um cabeçalho de proxy ou peça outro nome de host. A próxima conta poderia rodar
+comandos na máquina sem ninguém por perto. Inicie o hub com `ALLOW_SIGN_UP=true` para criar uma conta
+ali. O hub não enxerga um proxy que não está configurado em lugar nenhum e não adiciona cabeçalho,
+então defina `auth.url` atrás de um proxy.
+
 ### Aviso de atualização do bind padrão
 
 **Mudança de padrão incompatível:** um hub sem host configurado agora escuta em
@@ -172,7 +321,8 @@ dir = "/var/lib/mangostudio/images"
 dir = "/var/lib/mangostudio/agents"
 
 [auth]
-secret = "your-64-char-random-secret"
+# A saída de: openssl rand -base64 32
+secret = "<segredo aleatório>"
 url = "https://your-domain.com"
 ```
 
@@ -180,7 +330,10 @@ url = "https://your-domain.com"
 
 - Defina `auth.secret` como uma string aleatória forte com 32 ou mais caracteres.
 - Defina `auth.url` com a URL pública da aplicação.
+- Dê ao hub um nome de host próprio. Ele não pode ser servido sob um caminho como
+  `https://example.com/mango`, e se recusa a iniciar com um `auth.url` assim.
 - Use um reverse proxy para terminação TLS.
+- Crie a sua conta antes que outros alcancem o hub ([Contas](#contas)).
 
 ### Deploy dividido
 
@@ -197,6 +350,11 @@ qualquer valor embutido em tempo de build. Deixe `apiUrl` vazio (o padrão distr
 usar a origem que serviu a página, que é o que tanto uma instalação de origem única quanto o
 binário standalone querem. `MANGO_API_URL` define o mesmo valor em tempo de build, para quem
 compila o bundle por conta própria. Veja `docs/architecture/frontend-build.md`.
+
+Os dois nomes precisam pertencer ao mesmo site, como `studio.example.com` e `api.example.com`: o
+cookie de sessão é `SameSite=Lax`, então o navegador não o envia a partir de outro site. O host
+estático precisa responder `index.html` para um caminho que não é um arquivo, ou recarregar uma
+página falha.
 
 ## Banco De Dados
 
@@ -258,11 +416,39 @@ As migrações rodam em `FULL`, antes de a conexão ser rebaixada, então mantê
 desta mudança, e a janela em que uma queda de energia pode interromper uma atualização não é maior do que
 era.
 
+### Quem pode ler os dados
+
+No Linux e no macOS, o hub cria `~/.mango` e as pastas de uploads, imagens e cópias para desfazer com
+modo 0700, e os arquivos nelas, o banco, `config.toml` e `.env` com 0600. Só a conta que roda o hub
+pode lê-los. No Windows vale a lista de acesso da pasta do perfil.
+
+Versões antigas deixavam qualquer conta da máquina lê-los. A cada início, o hub remove o acesso de
+outros dessas pastas, também quando estão configuradas fora de `~/.mango`, e do banco, de
+`config.toml` e de `.env`. Ele não toca em links nem em arquivos de outra conta. O acesso do grupo
+fica, caso você o tenha dado a uma conta de backup. Mesmo assim, arquivos novos são fechados ao
+grupo: faça essa conta executar `mangostudio backup` como o usuário do hub, ou copie os dados como
+root.
+
+Com uma pasta do host montada em `/data`, os dados pertencem ao usuário do contêiner. Leia-os no host
+como root ou por `docker exec`.
+
+Um disco sem permissões, como exFAT e alguns compartilhamentos de rede, mantém o acesso definido
+pelas opções de montagem. O hub inicia assim mesmo. Quando o disco recusa a mudança, o log tem uma
+linha `still_open_to_other_accounts` com os caminhos.
+
+O runtime trata `audit.log` e os logs de instalações do mesmo modo em cada máquina.
+
 ## Reverse Proxy
 
 ### nginx
 
 ```nginx
+# Fora do bloco server, no contexto http. Um arquivo em conf.d/ já está nele.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl;
     server_name your-domain.com;
@@ -276,15 +462,23 @@ server {
     gzip_vary on;
     gzip_types text/css text/javascript application/javascript application/json image/svg+xml;
 
+    # O nginx recusa mais que 1 MB por padrão. Anexos vão até 20 MB.
+    client_max_body_size 25m;
+
     location / {
         proxy_pass http://127.0.0.1:3001;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
+
+        # A aplicação, os terminais e os runtimes pareados usam WebSockets.
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # Necessário para streaming SSE
+        # Necessário para streaming SSE. O timeout também cobre um WebSocket parado.
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 3600s;
@@ -346,9 +540,8 @@ compressão. Para conferir o caminho zstd do Caddy, envie `Accept-Encoding: zstd
 Atrás de um reverse proxy (incluindo Docker atrás de nginx/Caddy/load balancer),
 o peer do socket é o proxy, não o cliente, então por padrão todos os chamadores
 caem em um único contador de rate limit. Defina `TRUST_PROXY=true` (env) ou
-`trustProxy = true` em `[security]` no `config.toml` para que o limiter resolva o
-IP real do cliente a partir dos headers `X-Forwarded-For` / `X-Real-IP` /
-`CF-Connecting-IP` que o proxy define.
+`trustProxy = true` em `[security]` no `config.toml` para que o hub use o
+endereço do cliente que vem no header `X-Forwarded-For` definido pelo proxy.
 
 A mesma configuração decide o guard de superfície local que protege as
 instalações de ambiente e as ações de máquina (`/api/machine/restart`,
@@ -357,20 +550,64 @@ está no teclado desta máquina, e o peer do socket não responde isso atrás de
 proxy — todo chamador chega de loopback. Com `TRUST_PROXY=true` quem responde é o
 cliente encaminhado, então uma sessão remota autenticada é corretamente recusada.
 
-Os dois leem hops diferentes do `X-Forwarded-For`, porque as perguntas são
-diferentes. O header é uma lista, e um proxy _acrescenta_ o endereço que viu em
-vez de substituir a lista — tanto o `$proxy_add_x_forwarded_for` acima quanto o
-`reverse_proxy` do Caddy fazem isso. O limiter usa o **primeiro** hop, o cliente
-de origem, que é a chave certa para um contador. O guard usa o **último**, o que
-o seu proxy escreveu, porque toda entrada anterior é o que o chamador mandou —
-um browser remoto pode pôr `X-Forwarded-For: 127.0.0.1` numa requisição de mesma
-origem, e o guard não pode ler isso como o seu teclado.
+O hub lê a **última** entrada do `X-Forwarded-For`, no guard e em todos os limites. O
+`$proxy_add_x_forwarded_for` do nginx _acrescenta_ o endereço que viu ao que o chamador
+mandou, então a última entrada é a que o seu proxy escreveu. As anteriores são o que o
+próprio chamador diz: um browser remoto pode pôr `X-Forwarded-For: 127.0.0.1` numa
+requisição, e um cliente que escolhesse o próprio endereço nunca chegaria a um limite. O
+Caddy descarta a lista do chamador e envia uma única entrada, a menos que o chamador
+esteja em `trusted_proxies`. O hub não lê `X-Real-IP` nem `CF-Connecting-IP`, porque um
+chamador também pode mandá-los.
+
+Todo limite conta um cliente IPv6 pela rede /64 dele, porque um só cliente costuma ter
+todos os endereços dela. Login e cadastro aceitam três tentativas em dez segundos. Quando o hub vê um único endereço para todos, todos dividem essas
+tentativas, e qualquer um pode bloquear os outros enquanto continuar tentando.
+Isso acontece atrás de um proxy sem `TRUST_PROXY=true`, atrás de um proxy que não
+define `X-Forwarded-For` e em um container cuja rede reescreve o endereço de
+origem (Docker Desktop e Docker rootless).
 
 > **Só habilite isso atrás de um proxy que de fato define esses headers.** Com
 > exposição direta à internet, ou atrás de algo que repassa o `X-Forwarded-For`
 > do chamador sem acrescentar nada, um header confiável permite que qualquer
 > cliente forje seu IP — burlando o rate limiting e passando pelo guard de
 > superfície local.
+
+#### Quando há um CDN na frente do proxy
+
+Nesse caso a última entrada é o endereço do servidor do CDN, então todos que passam pelo
+mesmo servidor dividem os limites dele. Diga ao seu proxy quais endereços são do CDN, e
+ele repassa o do cliente. Liste só as faixas que o CDN publica: quem se conecta de uma
+faixa confiável escolhe o endereço que o hub vê.
+
+No nginx, o `$proxy_add_x_forwarded_for` já acrescenta o endereço corrigido:
+
+```nginx
+# No bloco server, uma linha por faixa do CDN.
+set_real_ip_from 203.0.113.0/24;
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+```
+
+No Caddy, só o `trusted_proxies` ainda deixa o endereço do CDN no fim da lista, então
+substitua também o header:
+
+```caddyfile
+{
+    servers {
+        trusted_proxies static 203.0.113.0/24
+        trusted_proxies_strict
+    }
+}
+
+chat.example.com {
+    reverse_proxy 127.0.0.1:3001 {
+        header_up X-Forwarded-For {client_ip}
+    }
+}
+```
+
+O mesmo vale para dois proxies seus em sequência: o interno, que fala com o hub, precisa do
+endereço do externo.
 
 #### Quando o proxy não define header encaminhado
 
@@ -402,6 +639,26 @@ diretas à porta do hub são recusadas junto, e a CLI (`mangostudio restart`,
 
 ## Serviço systemd
 
+Uma unit de sistema para um servidor, com os binários do
+[deploy manual](#deploy-manual-de-binário) em `/opt/mangostudio`. Para um hub na sua própria conta,
+`mangostudio service install` cria uma unit de usuário. Crie a conta que executa o hub:
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/mangostudio --shell /usr/sbin/nologin mangostudio
+sudo install -d -o mangostudio -g mangostudio -m 0700 /var/lib/mangostudio/.mango
+```
+
+Dê a ele um segredo de autenticação, uma vez só. Uma unit não tem terminal onde gerar um, então sem
+ele o hub encerra na hora:
+
+```bash
+echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)" |
+  sudo -u mangostudio tee /var/lib/mangostudio/.mango/.env > /dev/null
+```
+
+O hub lê `/var/lib/mangostudio/.mango/config.toml` e `.env`. Salve a unit em
+`/etc/systemd/system/mangostudio.service`:
+
 ```ini
 [Unit]
 Description=MangoStudio
@@ -420,6 +677,25 @@ Environment="HOME=/var/lib/mangostudio"
 WantedBy=multi-user.target
 ```
 
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now mangostudio
+```
+
+### Atualizar uma instalação manual
+
+`mangostudio upgrade` não substitui binários extraídos à mão. Verifique o arquivo novo como acima e:
+
+```bash
+sudo systemctl stop mangostudio
+sudo tar -xzf "mangostudio-${VERSION}-${PLATFORM}.tar.gz" -C /opt/mangostudio
+sudo systemctl start mangostudio
+```
+
+Para voltar, faça o mesmo com o arquivo da versão anterior. Uma versão nova pode alterar o banco ao
+iniciar, e uma versão antiga não abre o banco alterado: reponha antes a cópia anterior à alteração,
+como em [cópias do banco feitas antes de uma atualização](backup.md#cópias-do-banco-feitas-antes-de-uma-atualização).
+
 ## Smoke Testing
 
 Valide o binário antes do deploy:
@@ -437,7 +713,7 @@ Para alvos executáveis, isso verifica:
 
 - se o binário existe e é executável
 - se os assets do frontend estão presentes, como `index.html`, JS e CSS
-- se o endpoint de health responde com `GET /health`
+- se o endpoint de health responde com `GET /api/health`
 - se o fallback da SPA serve `index.html` para rotas não API
 - se as rotas da API não estão sendo interceptadas pelo fallback da SPA
 - se as rotas de auth retornam as respostas esperadas

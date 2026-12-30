@@ -170,11 +170,11 @@ degradation model, and topic-extension workflow.
 
 Subagent delegation is executed through the `delegate_to_agent` tool. The orchestrator enforces a response contract so the parent agent always receives a usable final result, even when a provider ends a subagent run after tool calls without emitting assistant text.
 
+- **What the model is told**: a turn that has the tool lists the id and description of each subagent its agent allows in an `<available-subagents>` section of the system prompt, next to the skills (at most 32, 512 characters per description). A refused delegation names the allowed ids.
 - **Response contract**: the delegation tool result must be a non-empty `SubagentRunResult` with a non-empty `summary`, `trace.lastMessage`, and at least one assistant message in `trace.messages`.
 - **Tool-only runs**: if a subagent executes tools but produces no assistant text, the runtime synthesizes a summary (including the tool names executed) and emits a `subagent_text` event for UI consistency.
-- **Main-agent verification**: the orchestrator validates that the delegation result satisfies the response contract; if it is missing or invalid, it retries up to 3 times with exponential backoff and stricter output requirements, then falls back to a standardized failure result.
-- **Response persistence**: subagent text deltas and final results are stored in an in-memory cache keyed by tool call id so the orchestrator can recover a usable result if the final payload is missing or invalid.
-- **Debug logging**: structured lifecycle logs are emitted with `[subagent]` and delegation enforcement logs with `[subagent-delegation]`, including call ids, tool counts, and summary lengths (without logging tool result contents).
+- **Failures**: a run that fails, is stopped or exceeds its time limit still returns a `SubagentRunResult`, with that status and the reason as its summary. A delegation refused before the run starts (an agent that was deleted or is not allowed, or a call limit reached) is an error tool result with the reason. The hub does not retry a delegation: the parent model decides.
+- **Debug logging**: structured lifecycle logs are emitted with `[subagent]`, including call ids, tool counts, and summary lengths (without logging tool result contents).
 
 ## Cross-Cutting Concerns
 
@@ -186,6 +186,11 @@ the session and injects the user context. External automation uses scoped API
 keys: callers send `x-api-key`, `apiKeyGuard` enforces the per-user toggle and
 scope, and Better Auth resolves the key into the same session path so
 `requireAuth` stays unchanged. See [`reference/external-api.md`](./../reference/external-api.md).
+
+In the browser, one page load serves one account. When a different user signs in,
+`AccountGate` reloads the page before any route renders, and `lib/tab-account.ts`
+empties `sessionStorage`, so module-level stores need no sign-out handling. The same
+user signing in again keeps the query cache and unsent drafts.
 
 ### Rate Limiting
 
@@ -202,8 +207,8 @@ verification per request (`api-key-verification.ts`), and a key that does not
 verify keeps the IP counter, so rotating garbage `x-api-key` values cannot mint
 fresh counters. Limited requests return a `429` `ApiErrorResponse`
 (`code: RATE_LIMITED`) with a `Retry-After` header. Expired counters are cleaned
-up lazily. Proxy headers affect the client id only when `trustProxy` is
-explicitly enabled behind a trusted reverse proxy.
+up lazily. With `trustProxy` enabled, the caller IP is the last `X-Forwarded-For`
+entry, the one the reverse proxy wrote (`lib/client-ip.ts`).
 
 ### Error Handling
 
@@ -221,9 +226,11 @@ explicitly enabled behind a trusted reverse proxy.
 
 ### Environment Installs
 
-Environment installation is a guarded local-only execution surface built from code-owned recipes,
-bounded downloads and output, user-scoped audit records, and raw SSE logs. See
-[`environment-installs.md`](./environment-installs.md) for its threat model and opt-in controls.
+The hub can install supported runtimes and agent CLIs on its own machine and on other environments.
+A request selects a code-owned recipe, never a command. Downloads and output are bounded, each user's
+runs are recorded, and the log is a raw SSE stream. Installs are off by default. Another environment
+needs its own `allowInstalls` opt-in, and the checks for the hub's own machine do not apply to it. See
+[`environment-installs.md`](./environment-installs.md) for the threat model and the guards.
 
 ## Provider Architecture
 
@@ -300,7 +307,6 @@ The shared package is framework-agnostic and importable by both API and frontend
 
 ```
 shared/src/
-  contracts/           → Barrel export of all contract types
   <module>/            → Per-module contracts + TypeBox schemas
   realtime/            → WebSocket invalidation messages, topics, and close codes
   runtime-contract/    → Hub/runtime methods, capabilities, events, manifest, errors

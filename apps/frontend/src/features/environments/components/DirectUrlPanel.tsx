@@ -4,9 +4,12 @@
  */
 
 import type { Environment, HttpEnvironmentConfig } from '@mangostudio/shared/environments';
-import { shouldWarnPlaintextHttpRuntime } from '@mangostudio/shared/environments/values';
+import {
+  hasHttpScheme,
+  shouldWarnPlaintextHttpRuntime,
+} from '@mangostudio/shared/environments/values';
 import { KeyRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -17,19 +20,25 @@ import { ICON_MD } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useRuntimeLifecycleQuery, useUpdateEnvironmentMutation } from '../queries';
-import { CopyLine } from './CopyLine';
+import { runtimeShellCommands } from '../runtime-command';
 import { CommandGroup, EntityPanel } from './EntityPanel';
+import { ServiceInstallStep, ShellCommandLines } from './ShellCommandLines';
 
-function serveListenCommand(baseUrl: string): string {
-  const trimmed = baseUrl.trim();
-  if (!trimmed) return 'mangostudio-runtime serve --listen <host:port>';
+function parseUrl(address: string): URL | null {
   try {
-    const url = new URL(trimmed);
-    const port = url.port || (url.protocol === 'https:' ? '443' : '80');
-    return `mangostudio-runtime serve --listen ${url.hostname}:${port}`;
+    return new URL(address);
   } catch {
-    return 'mangostudio-runtime serve --listen <host:port>';
+    return null;
   }
+}
+
+function serveListenArgs(url: URL | null): string {
+  if (!url) return 'serve --listen <host:port>';
+  // The runtime does not serve TLS: the proxy that does already has the address's own port.
+  if (url.protocol === 'https:') {
+    return `serve --listen 127.0.0.1:${url.port === '8787' ? '8788' : '8787'}`;
+  }
+  return `serve --listen ${url.hostname}:${url.port || '80'}`;
 }
 
 interface DirectUrlPanelProps {
@@ -46,21 +55,22 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
   const labels = t.environments.entities.directUrl;
   const update = useUpdateEnvironmentMutation();
   const lifecycle = useRuntimeLifecycleQuery(environment.id, true);
-  const serviceInstall = lifecycle.data?.manualCommands?.serviceInstall;
+  const shells = runtimeShellCommands(lifecycle.data?.manualCommands);
   const initial = httpConfig(environment);
-  const [baseUrl, setBaseUrl] = useState(initial.baseUrl);
-  const [baseUrlEdited, setBaseUrlEdited] = useState(false);
+  // `null` until someone types: an untouched address follows the stored one.
+  const [baseUrlDraft, setBaseUrlDraft] = useState<string | null>(null);
+  const baseUrl = baseUrlDraft ?? initial.baseUrl;
+  const [baseUrlLeft, setBaseUrlLeft] = useState(false);
   const [token, setToken] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!baseUrlEdited) setBaseUrl(initial.baseUrl);
-  }, [baseUrlEdited, initial.baseUrl]);
-
   const trimmedBaseUrl = baseUrl.trim();
   const trimmedToken = token.trim();
-  const baseChanged = baseUrlEdited && trimmedBaseUrl !== initial.baseUrl;
-  const canSave = (baseChanged && trimmedBaseUrl.length > 0) || trimmedToken.length > 0;
+  const baseChanged = baseUrlDraft !== null && trimmedBaseUrl !== initial.baseUrl;
+  const schemeMissing = baseChanged && trimmedBaseUrl.length > 0 && !hasHttpScheme(trimmedBaseUrl);
+  const canSave =
+    !schemeMissing && ((baseChanged && trimmedBaseUrl.length > 0) || trimmedToken.length > 0);
+  const servedUrl = parseUrl(trimmedBaseUrl || initial.baseUrl);
   const warnPlaintext = shouldWarnPlaintextHttpRuntime(trimmedBaseUrl);
 
   const save = async () => {
@@ -74,8 +84,9 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
           ...(trimmedToken ? { token: trimmedToken } : {}),
         },
       });
-      setToken('');
-      setBaseUrlEdited(false);
+      // Anything typed while this was in flight has not been saved, and is kept.
+      setToken((current) => (current === token ? '' : current));
+      setBaseUrlDraft((current) => (current === baseUrlDraft ? null : current));
     } catch (caught) {
       setError(resolveApiErrorMessage(caught, labels.saveFailed));
     }
@@ -88,18 +99,16 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
       title={labels.title}
       description={labels.description}
     >
-      <div className="space-y-1">
-        <Input
-          id={`direct-url-base-${environment.id}`}
-          label={labels.baseUrlLabel}
-          value={baseUrl}
-          onChange={(event) => {
-            setBaseUrlEdited(true);
-            setBaseUrl(event.target.value);
-          }}
-        />
-        <p className="text-xs text-fg-muted">{labels.baseUrlHint}</p>
-      </div>
+      <Input
+        id={`direct-url-base-${environment.id}`}
+        label={labels.baseUrlLabel}
+        value={baseUrl}
+        // Not while the first address is still being typed: "h" is a start, not a mistake.
+        error={schemeMissing && baseUrlLeft ? labels.schemeMissing : undefined}
+        hint={labels.baseUrlHint}
+        onBlur={() => setBaseUrlLeft(true)}
+        onChange={(event) => setBaseUrlDraft(event.target.value)}
+      />
 
       {warnPlaintext ? <Callout tone="warning">{labels.plaintextWarning}</Callout> : null}
 
@@ -131,17 +140,24 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
         loading={update.isPending}
         onClick={() => void save()}
       >
-        {environment.hasRuntimeToken && trimmedToken ? labels.tokenRotate : labels.tokenSave}
+        {environment.hasRuntimeToken && trimmedToken ? labels.tokenReplace : labels.tokenSave}
       </Button>
 
-      <CommandGroup title={labels.stepServe}>
-        <CopyLine value={serveListenCommand(trimmedBaseUrl || initial.baseUrl)} />
-        {serviceInstall ? (
-          <>
-            <CopyLine label={labels.stepService} value={serviceInstall} />
-            <p className="text-xs text-fg-muted">{labels.serviceHint}</p>
-          </>
-        ) : null}
+      <CommandGroup
+        title={labels.stepServe}
+        hint={servedUrl?.protocol === 'https:' ? labels.serveBehindProxy : undefined}
+      >
+        <ShellCommandLines
+          powerShellLabel={labels.stepServePowerShell}
+          shells={shells}
+          command={({ runtime }) => `${runtime} ${serveListenArgs(servedUrl)}`}
+        />
+        <ServiceInstallStep
+          shells={shells}
+          label={labels.stepService}
+          powerShellLabel={labels.stepServePowerShell}
+          hint={labels.serviceHint}
+        />
       </CommandGroup>
     </EntityPanel>
   );

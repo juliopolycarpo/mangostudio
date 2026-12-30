@@ -6,6 +6,25 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::Deserialize;
 
+/// The proxy and the certificates a child needs to reach a server from this machine's network. Git,
+/// GitHub CLI and installers all get them.
+pub const NETWORK: &[&str] = &[
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
+
+/// What Git and GitHub CLI both need to run, besides [`NETWORK`].
+///
+/// Nothing here may name a command or another repository: `GIT_SSH_COMMAND`, `GIT_ASKPASS`,
+/// `GIT_PROXY_COMMAND`, `GIT_CONFIG_COUNT`, `GIT_DIR` and `GIT_WORK_TREE` stay out.
 const COMMON: &[&str] = &[
     "PATH",
     "HOME",
@@ -26,20 +45,16 @@ const GIT: &[&str] = &[
     "PROGRAMDATA",
     "GNUPGHOME",
     "GPG_TTY",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "GIT_PROXY_SSL_CAINFO",
+    // Credential helpers: the libsecret ones find the session bus at `$XDG_RUNTIME_DIR/bus`, and
+    // `git credential-cache` keeps its socket under `XDG_CACHE_HOME`. `DBUS_SESSION_BUS_ADDRESS`
+    // stays out: libdbus runs the program that a `unixexec:` address names.
+    "XDG_RUNTIME_DIR",
+    "XDG_CACHE_HOME",
 ];
-const GH: &[&str] = &[
-    "APPDATA",
-    "GH_CONFIG_DIR",
-    "GH_HOST",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-];
+const GH: &[&str] = &["APPDATA", "GH_CONFIG_DIR", "GH_HOST"];
 
 /// Exact-name shell overrides. An explicit deny always wins.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -139,7 +154,7 @@ fn selected_with_case(
     fold_case: bool,
 ) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
-    for key in COMMON.iter().chain(extra) {
+    for key in COMMON.iter().chain(NETWORK).chain(extra) {
         if let Some((name, value)) = allowlisted_entry(source, key, fold_case) {
             env.insert(name.clone(), value.clone());
         }
@@ -173,9 +188,60 @@ pub fn allowlisted_entry<'a>(
     })
 }
 
+/// Sets `entries` in a child environment, a later one winning.
+///
+/// With `fold_case`, for a Windows child, an entry also replaces every other
+/// spelling of its name (`Path` and `PATH`): Windows reads them as one
+/// variable, and the runtime refuses to start a child that is given both.
+///
+/// # Example
+///
+/// ```
+/// use std::collections::BTreeMap;
+/// use mangostudio_runtime_cold::commands::environment::overlay;
+/// let mut env = BTreeMap::from([("PATH".to_string(), "C:\\host".to_string())]);
+/// overlay(&mut env, [("Path".to_string(), "C:\\mine".to_string())], true);
+/// assert_eq!(env, BTreeMap::from([("Path".to_string(), "C:\\mine".to_string())]));
+/// ```
+pub fn overlay(
+    env: &mut BTreeMap<String, String>,
+    entries: impl IntoIterator<Item = (String, String)>,
+    fold_case: bool,
+) {
+    for (key, value) in entries {
+        if fold_case {
+            env.retain(|name, _| !name.eq_ignore_ascii_case(&key));
+        }
+        env.insert(key, value);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_replaces_other_spellings_only_when_asked_to_fold_case() {
+        let host = BTreeMap::from([("PATH".to_string(), "host".to_string())]);
+        let rows = [
+            ("Path".to_string(), "row".to_string()),
+            ("path".to_string(), "secret".to_string()),
+        ];
+        let mut folded = host.clone();
+        overlay(&mut folded, rows.clone(), true);
+        assert_eq!(
+            folded,
+            BTreeMap::from([("path".to_string(), "secret".to_string())]),
+            "expected one spelling, the last one set"
+        );
+        let mut exact = host;
+        overlay(&mut exact, rows, false);
+        assert_eq!(
+            exact.len(),
+            3,
+            "expected every spelling kept | received {exact:?}"
+        );
+    }
 
     #[test]
     fn shell_removes_credentials_and_applies_exact_overrides() {
@@ -286,6 +352,80 @@ mod tests {
         assert_eq!(git_env["GIT_CONFIG_GLOBAL"], "/home/.gitconfig");
         assert_eq!(git_env["GIT_CONFIG_NOSYSTEM"], "1");
         assert!(!gh(&source).contains_key("GIT_CONFIG_NOSYSTEM"));
+    }
+
+    #[test]
+    fn git_and_gh_get_the_same_proxy_and_certificates() {
+        let network = [
+            "ALL_PROXY",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "NO_PROXY",
+            "SSL_CERT_DIR",
+            "SSL_CERT_FILE",
+            "all_proxy",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+        ];
+        let source: BTreeMap<String, String> = network
+            .into_iter()
+            .map(|name| (name.to_owned(), format!("value of {name}")))
+            .collect();
+        for (program, env) in [("git", git(&source)), ("gh", gh(&source))] {
+            let received: Vec<_> = env
+                .iter()
+                .filter(|(name, value)| source.get(*name) == Some(value))
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert_eq!(received, network, "network variables {program} receives");
+        }
+    }
+
+    #[test]
+    fn git_gets_credential_helper_locations_but_nothing_that_runs_a_command_or_moves_the_repository()
+     {
+        let kept = [
+            "GIT_PROXY_SSL_CAINFO",
+            "GIT_SSL_CAINFO",
+            "GIT_SSL_CAPATH",
+            "XDG_CACHE_HOME",
+            "XDG_RUNTIME_DIR",
+        ];
+        let withheld = [
+            "DBUS_SESSION_BUS_ADDRESS",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_ASKPASS",
+            "GIT_COMMON_DIR",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_DIR",
+            "GIT_EDITOR",
+            "GIT_EXEC_PATH",
+            "GIT_EXTERNAL_DIFF",
+            "GIT_INDEX_FILE",
+            "GIT_NAMESPACE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_PAGER",
+            "GIT_PROXY_COMMAND",
+            "GIT_SSH",
+            "GIT_SSH_COMMAND",
+            "GIT_SSL_NO_VERIFY",
+            "GIT_WORK_TREE",
+            "SSH_ASKPASS",
+        ];
+        let source: BTreeMap<String, String> = kept
+            .into_iter()
+            .chain(withheld)
+            .map(|name| (name.to_owned(), "host value".to_owned()))
+            .collect();
+        let git_env = git(&source);
+        let received: Vec<_> = git_env
+            .iter()
+            .filter(|(_, value)| *value == "host value")
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(received, kept, "host variables git receives");
     }
 
     #[test]

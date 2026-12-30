@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   appendFile,
   type FileHandle,
@@ -26,6 +25,7 @@ import {
   nativeCompilerArtifacts,
   requireNativeBuildFeatures,
 } from './native-bun-qualification-source';
+import { isCommitSha, sha256OfBytes } from './script-guards';
 
 export interface NativeWindowsTool {
   readonly path: string;
@@ -417,6 +417,34 @@ function vctipRecord(
   );
 }
 
+/**
+ * A periodic poll may miss a sample while the Job's members change under it. A green receipt still
+ * needs a sample from the running command, and no miss further than the bound from the last one.
+ */
+function samplingProof(row: Row): void {
+  const sampling = object(row.sampling, 'the account of periodic membership samples');
+  requireValue(
+    sampling.maximumGapMs === NATIVE_WINDOWS_SAMPLE_GAP_MS,
+    sampling.maximumGapMs,
+    `the ${NATIVE_WINDOWS_SAMPLE_GAP_MS}ms bound between periodic samples`
+  );
+  integer(sampling.commandSamples, 1, 'at least one periodic sample while the command ran');
+  integer(sampling.observationSamples, 0, 'a nonnegative observation sample count');
+  for (const value of list(sampling.missed, 'missed periodic samples')) {
+    const miss = object(value, 'a missed periodic sample');
+    requireValue(
+      (miss.phase === 'command' || miss.phase === 'observation') &&
+        integer(miss.sinceSampleMs, 0, 'time since the last sample') <=
+          NATIVE_WINDOWS_SAMPLE_GAP_MS &&
+        text(miss.reason, 'why the sample was missed').includes('Unstable member identity') &&
+        date(miss.at, 'missed sample time') >= date(row.startedAt, 'start time') &&
+        date(miss.at, 'missed sample time') <= date(row.finishedAt, 'receipt finish time'),
+      miss,
+      'only an unstable membership list, missed within the bound and inside the attempt'
+    );
+  }
+}
+
 function cleanupProof(row: Row, request: NativeWindowsJobRequest, pre: Row): void {
   const actions = list(row.cleanupActions, 'explicit retained-member cleanup actions').map(
     (value) => object(value, 'a cleanup action')
@@ -564,6 +592,7 @@ export function parseNativeWindowsJobReceipt(
     row,
     'ordered start, root exit and completed receipt times'
   );
+  samplingProof(row);
   const root = member(row.rootIdentity);
   requireValue(
     samePath(root.Path, request.application),
@@ -734,6 +763,13 @@ export function parseNativeWindowsJobReceipt(
     },
   };
 }
+
+/**
+ * The longest `native-windows-job.ps1` may go without a periodic membership sample before a further
+ * miss fails the command. Its source is pinned to this value by
+ * `native-bun-qualification-powershell.unit.test.ts`.
+ */
+export const NATIVE_WINDOWS_SAMPLE_GAP_MS = 60_000;
 
 /**
  * The bounded work `native-windows-job.ps1` does outside its command stopwatch. Its source is
@@ -918,8 +954,8 @@ export async function runNativeWindowsJob(
     'separate sealed helper and private requests outside source and uploaded evidence, with evidence outside source'
   );
   requireValue(
-    /^[a-f0-9]{40}$/.test(context.sourceSha) &&
-      /^[a-f0-9]{40}$/.test(context.toolingSha) &&
+    isCommitSha(context.sourceSha) &&
+      isCommitSha(context.toolingSha) &&
       /^[a-f0-9]{64}$/.test(context.helperSha256),
     context,
     'sealed source/tooling commits and helper SHA256'
@@ -982,9 +1018,7 @@ export async function runNativeWindowsJob(
     attested,
     'independently attested installed Hostx64/x64 VCTIP paths; nonempty for compiler mode'
   );
-  const actualHash = createHash('sha256')
-    .update(await io.read(context.helperPath))
-    .digest('hex');
+  const actualHash = sha256OfBytes(await io.read(context.helperPath));
   requireValue(
     actualHash === context.helperSha256,
     actualHash,

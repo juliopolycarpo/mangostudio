@@ -206,6 +206,71 @@ async fn pty_hangup_delivers_pending_output_and_reports_the_exit_once() {
     );
 }
 
+/// A daemon the shell left in its own session (`setsid sleep 60 &`) keeps the terminal open after
+/// the shell is gone. Neither closing the terminal nor the shell's own exit may wait for it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_terminal_ends_while_a_setsid_daemon_still_holds_it_open() {
+    let _serial = REAL_PTY_TEST.lock().await;
+    let baseline = pty_descriptors_held();
+    for ending in ["close", "exit"] {
+        // The daemon prints its own pid, so seeing it proves `setsid` already ran.
+        let mut terminal = start_terminal(
+            r#"setsid sh -c 'echo "<daemon:$$>"; exec sleep 60' & read line; exit 3"#,
+            80,
+            24,
+        )
+        .await;
+        terminal.wait_for_output(">").await;
+        let text = terminal.text();
+        let daemon = text
+            .split_once("<daemon:")
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .and_then(|(pid, _)| pid.parse::<i32>().ok())
+            .unwrap_or_else(|| panic!("expected <daemon:PID> | received: {text:?}"));
+
+        if ending == "exit" {
+            terminal
+                .handle
+                .write(b"\n".to_vec())
+                .await
+                .expect("the shell is told to exit");
+        }
+        let closed = async {
+            if ending == "close" {
+                terminal.handle.close().await.expect("terminal closes");
+            }
+            (&mut terminal.exit).await.expect("the exit is reported")
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(5), closed).await;
+        let daemon_alive = std::path::Path::new(&format!("/proc/{daemon}")).exists();
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(daemon),
+            nix::sys::signal::Signal::SIGKILL,
+        )
+        .expect("the test ends its own daemon");
+
+        let exit = ended.unwrap_or_else(|_| {
+            panic!(
+                "(terminal {ending}): expected an exit report within 5s | received: none while \
+                 daemon {daemon} held the terminal open"
+            )
+        });
+        assert!(
+            daemon_alive,
+            "(terminal {ending}): expected daemon {daemon} to outlive it | received: gone"
+        );
+        if ending == "exit" {
+            assert_eq!(
+                exit.code,
+                Some(3),
+                "(terminal exit): expected the shell's own code 3 | received: {exit:?}"
+            );
+        }
+        assert_pty_descriptors_released(baseline, &format!("{ending} with a daemon")).await;
+    }
+}
+
 /// Counts the descriptors this process holds on any PTY, master (`/dev/ptmx`) or slave
 /// (`/dev/pts/N`), from `/proc/self/fd`.
 #[cfg(any(target_os = "linux", target_os = "android"))]

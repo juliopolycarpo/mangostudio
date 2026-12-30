@@ -17,11 +17,10 @@ use super::{environment, gh_policy, toolchain};
 use crate::probing::detection::path_env::PathEnv;
 use mangostudio_runtime_core::blocking::run_blocking;
 use mangostudio_runtime_core::consent::source::ConsentSource;
-use mangostudio_runtime_core::ports::authorization::consent_denial;
 use mangostudio_runtime_core::registry::Registry;
 use mangostudio_runtime_core::subprocess::{
-    DefaultProcessSpawner, LaunchCheck, ProcessBudget, ProcessRequest, ProcessSpawner,
-    ProcessStartError, ProcessTerminal, ProcessTerminalCause,
+    DefaultProcessSpawner, LaunchCheck, MAX_CONCURRENT_SHELL_COMMANDS, ProcessBudget, ProcessPool,
+    ProcessRequest, ProcessSpawner, ProcessStartError, ProcessTerminal, ProcessTerminalCause,
 };
 use mangostudio_runtime_core::tool_argument::invalid_argument;
 
@@ -107,7 +106,7 @@ impl Service {
         let prepared = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(execution_error(method, "Command aborted before launch.", None, "", &[], true)),
-            result = tokio::time::timeout(Duration::from_secs(15), preparation) => result.map_err(|_| execution_error(method, "Command preparation timed out.", None, "", &[], false))??,
+            result = tokio::time::timeout(Duration::from_secs(15), preparation) => result.map_err(|_| refusal(method, "Command preparation timed out."))??,
         };
         let check = Arc::new(FreshLaunch {
             consent: Arc::clone(&self.consent),
@@ -142,30 +141,13 @@ struct FreshLaunch {
 
 impl LaunchCheck for FreshLaunch {
     fn check(&self) -> Result<(), RemoteError> {
-        let allow = self.consent.refresh();
-        let missing: Vec<_> = mangostudio_runtime_contract::catalog::capabilities_of(self.method)
-            .expect("registered command belongs to the catalog")
-            .iter()
-            .filter(|capability| !allow.is_granted(capability))
-            .cloned()
-            .collect();
-        if !missing.is_empty() {
-            return Err(consent_denial(
-                self.method,
-                &missing,
-                self.consent.slot().as_str(),
-            ));
-        }
+        self.consent.require_declared(self.method)?;
         if let Some(cwd) = &self.cwd {
             let valid = std::fs::metadata(cwd).is_ok_and(|metadata| metadata.is_dir());
             if !valid {
-                return Err(execution_error(
+                return Err(refusal(
                     self.method,
                     &format!("Invalid cwd {:?}; expected an existing directory.", cwd),
-                    None,
-                    "",
-                    &[],
-                    false,
                 ));
             }
         }
@@ -284,16 +266,12 @@ fn prepare_shell(
             mangostudio_runtime_core::executable_path::which_in(name, OsStr::new(path))
         })
         .ok_or_else(|| {
-            execution_error(
+            refusal(
                 "shell.run",
                 &format!(
                     "The {:?} shell is not available on this system.",
                     params.kind
                 ),
-                None,
-                "",
-                &[],
-                false,
             )
         })?;
     let args = if params.kind == "powershell" {
@@ -302,6 +280,7 @@ fn prepare_shell(
         vec!["-c", &params.command]
     };
     let mut request = ProcessRequest::new(program, args);
+    request.pool = ProcessPool::Shell;
     request.cwd = shell_cwd(params.cwd.as_deref(), &host.home_dir)?;
     let env = toolchain::build(
         host,
@@ -341,16 +320,9 @@ fn shell_cwd(cwd: Option<&str>, home: &str) -> Result<Option<PathBuf>, RemoteErr
     } else {
         PathBuf::from(cwd)
     };
-    std::path::absolute(path).map(Some).map_err(|error| {
-        execution_error(
-            "shell.run",
-            &format!("Cannot resolve cwd: {error}"),
-            None,
-            "",
-            &[],
-            false,
-        )
-    })
+    std::path::absolute(path)
+        .map(Some)
+        .map_err(|error| refusal("shell.run", &format!("Cannot resolve cwd: {error}")))
 }
 
 fn duration(milliseconds: f64) -> Result<Duration, RemoteError> {
@@ -426,50 +398,32 @@ fn execution_error(
     }
 }
 
+/// An [`execution_error`] for a command that never ran: no exit, output or argv to report.
+fn refusal(method: &str, message: &str) -> RemoteError {
+    execution_error(method, message, None, "", &[], false)
+}
+
 fn start_error(method: &str, args: &[String], error: ProcessStartError) -> RemoteError {
-    match error {
-        ProcessStartError::LimitExceeded => execution_error(
-            method,
-            "Process admission limit exceeded.",
-            None,
-            "",
-            args,
+    let (message, aborted): (String, bool) = match error {
+        ProcessStartError::LaunchDenied(error) => return error,
+        ProcessStartError::LimitExceeded if method == "shell.run" => (
+            format!(
+                "The command did not run: {MAX_CONCURRENT_SHELL_COMMANDS} shell commands are \
+                 already running on this machine. Try again when one of them finishes."
+            ),
             false,
         ),
-        ProcessStartError::LaunchDenied(error) => error,
-        ProcessStartError::CancelledBeforeStart => execution_error(
-            method,
-            "Command aborted before launch.",
-            None,
-            "",
-            args,
-            true,
-        ),
-        ProcessStartError::TimedOutBeforeStart => execution_error(
-            method,
-            "Command timed out before launch.",
-            None,
-            "",
-            args,
-            false,
-        ),
-        ProcessStartError::SpawnFailed(error) => execution_error(
-            method,
-            &format!("Cannot start command: {error}"),
-            None,
-            "",
-            args,
-            false,
-        ),
-        ProcessStartError::SupervisorUnavailable => execution_error(
-            method,
-            "Process supervisor unavailable.",
-            None,
-            "",
-            args,
-            false,
-        ),
-    }
+        ProcessStartError::LimitExceeded => ("Process admission limit exceeded.".into(), false),
+        ProcessStartError::CancelledBeforeStart => ("Command aborted before launch.".into(), true),
+        ProcessStartError::TimedOutBeforeStart => {
+            ("Command timed out before launch.".into(), false)
+        }
+        ProcessStartError::SpawnFailed(error) => (format!("Cannot start command: {error}"), false),
+        ProcessStartError::SupervisorUnavailable => {
+            ("Process supervisor unavailable.".into(), false)
+        }
+    };
+    execution_error(method, &message, None, "", args, aborted)
 }
 
 fn shell_exit(terminal: &ProcessTerminal, windows: bool) -> (Option<i32>, Option<&'static str>) {
@@ -533,11 +487,13 @@ fn map_terminal(
                 |signal| json!({"kind":"signalled","signal":signal}),
             ),
         };
-        return Ok(
-            json!({"shell":kind,"command":command,"exitCode":exit,"signal":signal,"stdout":stdout,"stderr":stderr,
+        let mut result = json!({"shell":kind,"command":command,"exitCode":exit,"signal":signal,"stdout":stdout,"stderr":stderr,
             "truncated":terminal.stdout.truncated || terminal.stderr.truncated || terminal.stdout.incomplete || terminal.stderr.incomplete,
-            "termination":termination,"durationMs":terminal.elapsed.as_secs_f64()*1000.0}),
-        );
+            "termination":termination,"durationMs":terminal.elapsed.as_secs_f64()*1000.0});
+        if terminal.ended_leftovers {
+            result["endedBackgroundProcesses"] = json!(true);
+        }
+        return Ok(result);
     }
     let label = if method == "git.exec" {
         "Git"

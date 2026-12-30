@@ -7,32 +7,33 @@ import {
 } from '../../../../src/modules/chats/infrastructure/chat-repository';
 import { insertTestChat, insertTestUser } from '../../../support/factories';
 
-async function bindChat(chatId: string, environmentId: string, workdir: string | null) {
-  await getDb()
-    .updateTable('chats')
-    .set({ environmentId, workdir })
-    .where('id', '=', chatId)
-    .execute();
-}
-
 describe('listOtherChatWorkdirs', () => {
   it('returns the stored workdirs of one user on one machine, minus the excluded chat', async () => {
     const owner = await insertTestUser();
     const other = await insertTestUser();
 
-    const caller = await insertTestChat(owner.id);
-    const sibling = await insertTestChat(owner.id);
-    const subdir = await insertTestChat(owner.id);
-    const otherMachine = await insertTestChat(owner.id);
-    const unbound = await insertTestChat(owner.id);
-    const foreign = await insertTestChat(other.id);
-
-    await bindChat(caller.id, 'devbox', '/repo');
-    await bindChat(sibling.id, 'devbox', '/work/feature/');
-    await bindChat(subdir.id, 'devbox', '/work/feature/pkg');
-    await bindChat(otherMachine.id, 'laptop', '/work/other');
-    await bindChat(unbound.id, 'devbox', null);
-    await bindChat(foreign.id, 'devbox', '/work/foreign');
+    const caller = await insertTestChat(owner.id, { environmentId: 'devbox', workdir: '/repo' });
+    await insertTestChat(owner.id, {
+      title: 'sibling',
+      environmentId: 'devbox',
+      workdir: '/work/feature/',
+    });
+    await insertTestChat(owner.id, {
+      title: 'subdir',
+      environmentId: 'devbox',
+      workdir: '/work/feature/pkg',
+    });
+    await insertTestChat(owner.id, {
+      title: 'other machine',
+      environmentId: 'laptop',
+      workdir: '/work/other',
+    });
+    await insertTestChat(owner.id, { title: 'unbound', environmentId: 'devbox' });
+    await insertTestChat(other.id, {
+      title: 'foreign',
+      environmentId: 'devbox',
+      workdir: '/work/foreign',
+    });
 
     const workdirs = await listOtherChatWorkdirs(owner.id, 'devbox', caller.id, getDb());
 
@@ -46,19 +47,22 @@ describe('listOtherChatBindings', () => {
     const owner = await insertTestUser();
     const other = await insertTestUser();
 
-    const caller = await insertTestChat(owner.id);
-    const sibling = await insertTestChat(owner.id);
-    const subdir = await insertTestChat(owner.id);
-    const otherMachine = await insertTestChat(owner.id);
-    const unbound = await insertTestChat(owner.id);
-    const foreign = await insertTestChat(other.id);
-
-    await bindChat(caller.id, 'devbox', '/repo');
-    await bindChat(sibling.id, 'devbox', '/Repo-Alias/');
-    await bindChat(subdir.id, 'devbox', '/repo/pkg');
-    await bindChat(otherMachine.id, 'laptop', '/repo');
-    await bindChat(unbound.id, 'devbox', null);
-    await bindChat(foreign.id, 'devbox', '/repo');
+    const caller = await insertTestChat(owner.id, { environmentId: 'devbox', workdir: '/repo' });
+    const sibling = await insertTestChat(owner.id, {
+      environmentId: 'devbox',
+      workdir: '/Repo-Alias/',
+    });
+    const subdir = await insertTestChat(owner.id, {
+      environmentId: 'devbox',
+      workdir: '/repo/pkg',
+    });
+    await insertTestChat(owner.id, {
+      title: 'other machine',
+      environmentId: 'laptop',
+      workdir: '/repo',
+    });
+    await insertTestChat(owner.id, { title: 'unbound', environmentId: 'devbox' });
+    await insertTestChat(other.id, { title: 'foreign', environmentId: 'devbox', workdir: '/repo' });
 
     const bindings = await listOtherChatBindings(owner.id, 'devbox', caller.id, getDb());
 

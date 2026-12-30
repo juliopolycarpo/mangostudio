@@ -6,6 +6,8 @@ export type AgentEditorMode = 'friendly' | 'raw';
 
 export interface EditableAgentProfile extends AgentProfile {
   readonly slug?: string;
+  /** Entity tag of the stored agent. A new agent has none. */
+  readonly revision?: string;
 }
 
 /**
@@ -23,10 +25,20 @@ export interface AgentEditorProps {
   readonly isNew: boolean;
   readonly isSaving: boolean;
   readonly isPreviewing: boolean;
-  readonly onSave: (agent: EditableAgentProfile, body: AgentProfileUpsertBody) => void;
+  /**
+   * Resolves to the profile the hub stored, or null when it refused the save. `revision` is that
+   * of the agent the edit was made on. By then `agent` holds what the hub has now.
+   */
+  readonly onSave: (
+    agent: EditableAgentProfile,
+    body: AgentProfileUpsertBody,
+    revision: string | undefined
+  ) => Promise<AgentProfile | null>;
   readonly onPreviewMarkdown: (markdown: string, agentId: AgentId) => Promise<AgentProfile>;
   readonly onDelete: (agent: AgentProfile) => void;
   readonly onCancelNew: () => void;
+  /** Told whenever the editor starts or stops holding unsaved work. Must be stable. */
+  readonly onDirtyChange: (dirty: boolean) => void;
 }
 
 export interface ModelSelectOption {

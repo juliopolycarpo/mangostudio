@@ -24,6 +24,7 @@ function input(overrides: Partial<MachineActionsInput> = {}): MachineActionsInpu
     service: SERVICE,
     guard: { allowed: true, reasons: [] },
     secretPersisted: true,
+    configLoads: true,
     ...overrides,
   };
 }
@@ -70,6 +71,12 @@ describe('machineActions', () => {
     const installed = machineActions(input({ service: { ...SERVICE, installed: true } }));
     expect(installed.installService.reason).toBe('already-installed');
     expect(installed.uninstallService.available).toBe(true);
+  });
+
+  it('offers neither restart nor install while config.toml cannot be loaded', () => {
+    const actions = machineActions(input({ configLoads: false }));
+    expect(actions.restart.reason).toBe('config-unreadable');
+    expect(actions.installService.reason).toBe('config-unreadable');
   });
 
   it('refuses to install a unit that could not find the auth secret', () => {

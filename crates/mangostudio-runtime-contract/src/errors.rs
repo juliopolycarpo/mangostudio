@@ -28,8 +28,7 @@ pub const RESERVED_ERROR_CODES: [&str; 10] = codes::RESERVED;
 /// Every value `details.kind` can carry: `err.code` says what class of
 /// refusal a response is, `details.kind` says which one.
 ///
-/// The tuple is the source; [`narrow_runtime_error_code`] and every consumer
-/// downstream reads only this array, so a kind added to
+/// Every consumer reads only this array, so a kind added to
 /// `apps/shared/src/runtime-contract/errors.ts` and this array either match
 /// or a test in this module fails naming the mismatch.
 pub const RUNTIME_SERVICE_ERROR_KINDS: [&str; 31] = [
@@ -84,6 +83,22 @@ pub const EXTERNAL_AGENT_SESSION_STATES: [&str; 2] = [
     EXTERNAL_AGENT_SESSION_NONRESUMABLE,
 ];
 
+/// The `details` key an `external-agent.list-sessions` refusal uses to say what the request lacks.
+///
+/// Mirrors `EXTERNAL_AGENT_LISTING_DETAIL` in `apps/shared/src/runtime-contract/errors.ts`.
+pub const EXTERNAL_AGENT_LISTING_DETAIL: &str = "listing";
+
+/// The target lists the sessions of one workspace at a time and was asked without one.
+///
+/// Mirrors `EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED` in
+/// `apps/shared/src/runtime-contract/errors.ts`.
+pub const EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED: &str = "workspace-required";
+
+/// The target's installed CLI has no session listing.
+///
+/// Mirrors `EXTERNAL_AGENT_LISTING_UNSUPPORTED` in `apps/shared/src/runtime-contract/errors.ts`.
+pub const EXTERNAL_AGENT_LISTING_UNSUPPORTED: &str = "unsupported";
+
 /// The error codes a Claude turn ends with when the vendor itself finished it and reported a
 /// failure. Every other code on a failed turn may mean the child was killed under it.
 ///
@@ -106,64 +121,13 @@ pub const EXTERNAL_AGENT_FINISHED_TURN_ERROR_CODES: [&str; 5] = [
 /// whole discover result.
 pub const EXTERNAL_AGENT_DISCOVERY_LAUNCH_REFUSED_CODE: &str = "launch-refused";
 
-/// Maps a wire error code onto the known union, mirroring
-/// `narrowRuntimeErrorCode` in `apps/shared/src/runtime-contract/errors.ts`.
-///
-/// A code this build has never heard of is a policy refusal from a newer
-/// peer (or a typo), not a protocol violation — narrowing it to
-/// [`mango_protocol::error::codes::INTERNAL`] surfaces a state instead of
-/// dropping the connection.
-///
-/// # Example
-///
-/// ```
-/// use mangostudio_runtime_contract::errors::narrow_runtime_error_code;
-///
-/// assert_eq!(narrow_runtime_error_code("DENIED"), "DENIED");
-/// assert_eq!(narrow_runtime_error_code("WHAT_IS_THIS"), "INTERNAL");
-/// ```
-#[must_use]
-pub fn narrow_runtime_error_code(code: &str) -> &'static str {
-    if code == RUNTIME_UPDATE_REFUSED {
-        return RUNTIME_UPDATE_REFUSED;
-    }
-    codes::RESERVED
-        .into_iter()
-        .find(|&known| known == code)
-        .unwrap_or(codes::INTERNAL)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         CONSENT_DENIED_KIND, EXTERNAL_AGENT_SESSION_DETAIL, EXTERNAL_AGENT_SESSION_STATES,
         RESERVED_ERROR_CODES, RUNTIME_SERVICE_ERROR_KINDS, RUNTIME_UPDATE_REFUSED,
-        narrow_runtime_error_code,
     };
     use crate::strings::errors_document;
-
-    #[test]
-    fn narrows_a_reserved_code_to_itself() {
-        assert_eq!(narrow_runtime_error_code("DENIED"), "DENIED");
-        assert_eq!(
-            narrow_runtime_error_code("INVALID_PARAMS"),
-            "INVALID_PARAMS"
-        );
-    }
-
-    #[test]
-    fn narrows_the_application_code_to_itself() {
-        assert_eq!(
-            narrow_runtime_error_code(RUNTIME_UPDATE_REFUSED),
-            RUNTIME_UPDATE_REFUSED
-        );
-    }
-
-    #[test]
-    fn narrows_an_unknown_code_to_internal() {
-        assert_eq!(narrow_runtime_error_code("WHAT_IS_THIS"), "INTERNAL");
-        assert_eq!(narrow_runtime_error_code(""), "INTERNAL");
-    }
 
     #[test]
     fn the_consent_denied_kind_and_update_refused_code_mirror_strings_json() {
@@ -222,6 +186,25 @@ mod tests {
             errors_document()["externalAgentDiscoveryLaunchRefusedCode"]
                 .as_str()
                 .expect("the generated strings.json names the launch-refused discovery code")
+        );
+    }
+
+    /// The hub matches both spellings to ask for a folder instead of reporting a failed listing.
+    #[test]
+    fn the_listing_detail_and_value_mirror_strings_json() {
+        let document = errors_document();
+        assert_eq!(
+            (
+                Some(super::EXTERNAL_AGENT_LISTING_DETAIL),
+                Some(super::EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED),
+                Some(super::EXTERNAL_AGENT_LISTING_UNSUPPORTED)
+            ),
+            (
+                document["externalAgentListingDetail"].as_str(),
+                document["externalAgentListingWorkspaceRequired"].as_str(),
+                document["externalAgentListingUnsupported"].as_str()
+            ),
+            "expected the Rust listing detail key and value to match strings.json"
         );
     }
 

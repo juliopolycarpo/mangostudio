@@ -16,6 +16,7 @@ import {
   type LocaleDictionaryStore,
   preloadStartupLocale,
 } from '../../../src/lib/locale-dictionaries';
+import { blockBrowserStorage } from '../../support/mocks/fake-blocked-storage';
 import { createFakeDictionaryLoader } from '../../support/mocks/fake-locale-dictionaries';
 
 function Probe() {
@@ -183,6 +184,21 @@ describe('I18nProvider', () => {
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en');
   });
 
+  it('follows the language another tab chose', async () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+    const { store, ptLoader } = storeWithFakePtLoader();
+    renderProbe(store);
+
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'pt-BR');
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY }));
+    });
+    ptLoader.resolveNext(ptBR);
+    await settle();
+
+    expect(shown()).toEqual({ text: ptBR.auth.loginButton, locale: 'pt-BR' });
+  });
+
   it('applies only the latest switch when an earlier one resolves after it', async () => {
     localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
     const { store, ptLoader } = storeWithFakePtLoader();
@@ -270,5 +286,26 @@ describe('I18nProvider', () => {
     await settle();
 
     expectDocumentLanguage('en');
+  });
+});
+
+describe('I18nProvider with storage blocked', () => {
+  it('still switches locale', async () => {
+    const restore = blockBrowserStorage();
+    try {
+      const { store, ptLoader } = storeWithFakePtLoader();
+      renderProbe(store);
+      await screen.findByTestId('probe-text');
+
+      await act(async () => {
+        screen.getByText('to-pt').click();
+        ptLoader.resolveNext(ptBR);
+        await Promise.resolve();
+      });
+
+      expect((await screen.findByText(ptBR.auth.loginButton)).dataset.testid).toBe('probe-text');
+    } finally {
+      restore();
+    }
   });
 });

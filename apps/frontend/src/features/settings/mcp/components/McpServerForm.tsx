@@ -5,11 +5,17 @@
  */
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
-import type { McpServer, McpTransport } from '@mangostudio/shared/mcp';
-import { type FormEvent, useState } from 'react';
+import {
+  MCP_SERVER_SLUG_MAX_LENGTH,
+  type McpServer,
+  type McpTransport,
+} from '@mangostudio/shared/mcp';
+import { type FormEvent, useEffect, useState } from 'react';
 
+import { EditConflictNotice } from '@/components/settings/EditConflictNotice';
 import { SettingsField } from '@/components/settings/SettingsField';
 import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
+import { UnsavedChangesGuard } from '@/components/settings/UnsavedChangesGuard';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -18,7 +24,11 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Toggle } from '@/components/ui/Toggle';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
+import { rebaseDraft, sameValue } from '@/lib/rebase-draft';
+import { suggestSlug } from '@/lib/suggest-slug';
 
 import {
   createEmptyFormState,
@@ -31,12 +41,15 @@ import { EntryList } from './EntryList';
 import { KeyValueListField } from './KeyValueListField';
 
 interface McpServerFormProps {
-  /** Present when editing; absent when adding. */
+  /** Present when editing; absent when adding. The newest copy this tab knows, not the first. */
   server?: McpServer;
   isSaving: boolean;
   /** Error surfaced from the API after a failed save. */
   submitError: string | null;
-  onSubmit: (state: McpServerFormState) => void;
+  /** `revision` is that of the server the edit was made on. */
+  /** The user chose what to do about a newer version, so an earlier refusal is out of date. */
+  onConflictSettled: () => void;
+  onSubmit: (state: McpServerFormState, revision: string | undefined) => void;
   onClose: () => void;
 }
 
@@ -46,17 +59,36 @@ export function McpServerForm({
   server,
   isSaving,
   submitError,
+  onConflictSettled,
   onSubmit,
   onClose,
 }: McpServerFormProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp;
   const environments = useEnvironmentEntitiesQuery();
 
   const [state, setState] = useState<McpServerFormState>(() =>
     server ? formStateFromServer(server) : createEmptyFormState()
   );
+  /** The copy the edits were made on, which the save names so the hub can refuse an old one. */
+  const [base, setBase] = useState(server);
+  const isServerNewer =
+    server !== undefined && base !== undefined && server.revision !== base.revision;
+  const isEdited = base !== undefined && !sameValue(state, formStateFromServer(base));
+  /** A new server's form counts from empty. */
+  const hasUnsavedWork = base ? isEdited : !sameValue(state, createEmptyFormState());
+
+  // Nothing typed is at stake, so the form follows what another tab saved.
+  useEffect(() => {
+    if (!isServerNewer || isEdited || isSaving) return;
+    setBase(server);
+    setState(formStateFromServer(server));
+  }, [isEdited, isSaving, isServerNewer, server]);
+  const hasConflict = isServerNewer && isEdited && !isSaving;
+
   const [errors, setErrors] = useState<McpServerFormErrors>({});
+  /** A new server's slug follows its name until the user types one. */
+  const [isSlugTyped, setSlugTyped] = useState(false);
 
   const patch = (updates: Partial<McpServerFormState>) =>
     setState((prev) => ({ ...prev, ...updates }));
@@ -82,7 +114,7 @@ export function McpServerForm({
     const validationErrors = validateFormState(state, s);
     setErrors(validationErrors);
     if (Object.keys(validationErrors).length > 0) return;
-    onSubmit(state);
+    onSubmit(state, base?.revision);
   };
 
   const environmentLoading = environments.isPending && !environments.data;
@@ -91,12 +123,29 @@ export function McpServerForm({
     <Dialog
       title={server ? s.editServer : s.addServer}
       onSubmit={handleSubmit}
-      notice={submitError ? <Callout tone="danger">{submitError}</Callout> : undefined}
+      notice={
+        hasConflict ? (
+          <EditConflictNotice
+            onLoadSaved={() => {
+              setBase(server);
+              setState(formStateFromServer(server));
+              onConflictSettled();
+            }}
+            onKeepMine={() => {
+              setBase(server);
+              setState(rebaseDraft(formStateFromServer(base), state, formStateFromServer(server)));
+              onConflictSettled();
+            }}
+          />
+        ) : submitError ? (
+          <Callout tone="danger">{submitError}</Callout>
+        ) : undefined
+      }
       closeDisabled={isSaving}
       onClose={onClose}
       footer={
         <>
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={isSaving}>
             {s.cancelButton}
           </Button>
           <Button type="submit" variant="primary" loading={isSaving}>
@@ -105,11 +154,20 @@ export function McpServerForm({
         </>
       }
     >
+      {hasUnsavedWork && <UnsavedChangesGuard />}
+
       <Input
         id="mcp-server-name"
         label={s.nameLabel}
         value={state.name}
-        onChange={(e) => patch({ name: e.target.value })}
+        onChange={(e) => {
+          const name = e.target.value;
+          patch(
+            server || isSlugTyped
+              ? { name }
+              : { name, slug: suggestSlug(name, MCP_SERVER_SLUG_MAX_LENGTH) }
+          );
+        }}
         placeholder={s.namePlaceholder}
         error={errors.name}
       />
@@ -118,7 +176,10 @@ export function McpServerForm({
         <Input
           id="mcp-server-slug"
           value={state.slug}
-          onChange={(e) => patch({ slug: e.target.value })}
+          onChange={(e) => {
+            setSlugTyped(true);
+            patch({ slug: e.target.value });
+          }}
           placeholder={s.slugPlaceholder}
           error={errors.slug}
         />
@@ -168,7 +229,7 @@ export function McpServerForm({
       </SettingsField>
       {carriesSecrets ? (
         <Callout tone="warning" title={s.remoteSecretNoticeTitle}>
-          {s.remoteSecretNotice.replace('{environment}', selectedEnvironmentName)}
+          {formatMessage(s.remoteSecretNotice, { environment: selectedEnvironmentName })}
         </Callout>
       ) : null}
 
@@ -176,14 +237,22 @@ export function McpServerForm({
         <>
           <Callout tone="warning">{s.stdioTrustWarning}</Callout>
 
-          <Input
-            id="mcp-server-command"
+          {/* Not split into arguments here: whether a text with a space is a command
+              line or the path of one program is known only on the server's machine. */}
+          <SettingsField
             label={s.commandLabel}
-            value={state.command}
-            onChange={(e) => patch({ command: e.target.value })}
-            placeholder={s.commandPlaceholder}
-            error={errors.command}
-          />
+            htmlFor="mcp-server-command"
+            hint={<span id="mcp-server-command-hint">{s.commandHint}</span>}
+          >
+            <Input
+              id="mcp-server-command"
+              value={state.command}
+              onChange={(e) => patch({ command: e.target.value })}
+              placeholder={s.commandPlaceholder}
+              aria-describedby="mcp-server-command-hint"
+              error={errors.command}
+            />
+          </SettingsField>
 
           <EntryList
             label={s.argsLabel}

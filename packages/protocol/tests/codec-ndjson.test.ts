@@ -53,6 +53,77 @@ describe('encodeFrameBytes', () => {
   });
 });
 
+describe('a lone surrogate', () => {
+  const textOf = (value: string): string =>
+    encodeLine({ type: 'err', id: 'r-1', error: { code: 'DENIED', message: value } });
+
+  it('is encoded as U+FFFD wherever it stands in the frame', () => {
+    const frame: Frame = {
+      type: 'res',
+      id: 'r-1',
+      result: { 'key\ud800': ['high \ud83e', '\udd6d low', '\ud800\ud800', '\udfff\ud83e\udd6d'] },
+    };
+    expect(decodeLine(encodeFrameBytes(frame))).toEqual({
+      type: 'res',
+      id: 'r-1',
+      result: { 'key\ufffd': ['high \ufffd', '\ufffd low', '\ufffd\ufffd', '\ufffd\ud83e\udd6d'] },
+    });
+    expect(measureFrameBytes(frame)).toBe(encodeFrameBytes(frame).byteLength);
+  });
+
+  it('leaves no surrogate escape in an error message', () => {
+    expect(textOf('cut \ud83e')).not.toMatch(/\\ud[89a-f]/);
+  });
+
+  it('does not touch a whole pair or text that only looks like an escape', () => {
+    for (const text of ['mango \ud83e\udd6d', 'C:\\ud800', '\\\\ud800', '\n\\ud800"\\']) {
+      expect(decodeLine(textOf(text).trimEnd())).toMatchObject({ error: { message: text } });
+    }
+  });
+
+  it('is replaced next to text that only looks like an escape', () => {
+    expect(decodeLine(textOf('\\ud800 \\\ud800').trimEnd())).toMatchObject({
+      error: { message: '\\ud800 \\\ufffd' },
+    });
+  });
+});
+
+describe('a member JSON drops', () => {
+  const dropped: [string, unknown][] = [
+    ['undefined', undefined],
+    ['a function', () => 1],
+    ['a symbol', Symbol('token')],
+    ['a toJSON that returns nothing', { toJSON: () => undefined }],
+  ];
+  const frames: [string, (value: unknown) => Frame][] = [
+    ['req.params', (params) => ({ type: 'req', id: 'r-1', method: 'a.b', params })],
+    ['res.result', (result) => ({ type: 'res', id: 'r-1', result })],
+    ['evt.payload', (payload) => ({ type: 'evt', topic: 'a.b', seq: 0, payload })],
+  ];
+
+  for (const [member, frame] of frames) {
+    for (const [name, value] of dropped) {
+      it(`refuses ${name} as ${member} instead of sending the frame without it`, () => {
+        for (const encode of [encodeFrameBytes, encodeLine, measureFrameBytes]) {
+          const error = refusalOf(() => encode(frame(value)));
+          expect(error.kind).toBe('schema');
+          expect(error.message).toContain(`${member} is`);
+          expect(error.message).toContain('expected a JSON value');
+        }
+      });
+    }
+
+    it(`keeps null and a toJSON value as ${member}`, () => {
+      const key = member.split('.')[1] ?? '';
+      expect(decodeLine(encodeFrameBytes(frame(null)))).toHaveProperty(key, null);
+      expect(decodeLine(encodeFrameBytes(frame(new Date(0))))).toHaveProperty(
+        key,
+        '1970-01-01T00:00:00.000Z'
+      );
+    });
+  }
+});
+
 describe('encodeLine', () => {
   it('appends exactly one line feed', () => {
     expect(encodeLine(PING)).toBe('{"type":"ping"}\n');

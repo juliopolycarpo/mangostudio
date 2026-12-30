@@ -2,36 +2,37 @@ import type { AgentProfileListResponse } from '@mangostudio/shared/agents';
 import {
   AgentMarkdownPreviewBodySchema,
   AgentProfileUpsertBodySchema,
+  AgentProfileValidationError,
   CreateAgentProfileBodySchema,
 } from '@mangostudio/shared/agents';
-import { Elysia, status, t } from 'elysia';
+import {
+  REALTIME_WRITER_ID_HEADER,
+  RevisionedWriteHeadersSchema,
+} from '@mangostudio/shared/realtime';
+import { Elysia, t } from 'elysia';
 
 import { getDb } from '../../../db/database';
 import { apiErrorStatus } from '../../../lib/api-error-status';
-import { environmentUnavailableResponse } from '../../../lib/environment-unavailable';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import {
   createAgentProfile,
   deleteAgentProfile,
-  getAgentProfile,
+  getEditableAgentProfile,
   listAgentProfiles,
   previewAgentProfileMarkdown,
   updateAgentProfile,
 } from '../application/agent-settings-service';
 import { AgentSettingsError } from '../domain/agent-profile';
 
-function handleAgentSettingsError(
-  error: unknown,
-  set: { headers?: Record<string, string | number | string[]> }
-) {
+function handleAgentSettingsError(error: unknown) {
+  if (error instanceof AgentProfileValidationError) {
+    return apiErrorStatus(422, { error: error.message, code: 'VALIDATION' });
+  }
   if (error instanceof AgentSettingsError) {
     return apiErrorStatus(error.status, { error: error.message, code: error.code });
   }
 
-  const unavailable = environmentUnavailableResponse(error, set);
-  if (unavailable) return unavailable;
-
-  return status(500, { error: 'Unexpected agent settings error.', code: 'INTERNAL' });
+  throw error;
 }
 
 export const agentRoutes = new Elysia()
@@ -47,11 +48,11 @@ export const agentRoutes = new Elysia()
     {
       params: t.Object({ agentId: t.String() }),
     },
-    async ({ params, set, user }) => {
+    async ({ params, user }) => {
       try {
-        return await getAgentProfile(getDb(), user?.id ?? '', params.agentId);
+        return await getEditableAgentProfile(getDb(), user?.id ?? '', params.agentId);
       } catch (error) {
-        return handleAgentSettingsError(error, set);
+        return handleAgentSettingsError(error);
       }
     }
   )
@@ -61,12 +62,16 @@ export const agentRoutes = new Elysia()
     {
       params: t.Object({ agentId: t.String() }),
       body: AgentProfileUpsertBodySchema,
+      headers: RevisionedWriteHeadersSchema,
     },
-    async ({ body, params, set, user }) => {
+    async ({ body, headers, params, user }) => {
       try {
-        return await updateAgentProfile(getDb(), user?.id ?? '', params.agentId, body);
+        return await updateAgentProfile(getDb(), user?.id ?? '', params.agentId, body, {
+          expectedRevision: headers['if-match'],
+          writerId: headers[REALTIME_WRITER_ID_HEADER],
+        });
       } catch (error) {
-        return handleAgentSettingsError(error, set);
+        return handleAgentSettingsError(error);
       }
     }
   )
@@ -75,12 +80,13 @@ export const agentRoutes = new Elysia()
     '/agents',
     {
       body: CreateAgentProfileBodySchema,
+      headers: RevisionedWriteHeadersSchema,
     },
-    ({ body, set }) => {
+    ({ body, headers, user }) => {
       try {
-        return createAgentProfile(body);
+        return createAgentProfile(user?.id ?? '', body, headers[REALTIME_WRITER_ID_HEADER]);
       } catch (error) {
-        return handleAgentSettingsError(error, set);
+        return handleAgentSettingsError(error);
       }
     }
   )
@@ -89,12 +95,17 @@ export const agentRoutes = new Elysia()
     '/agents/:agentId',
     {
       params: t.Object({ agentId: t.String() }),
+      headers: RevisionedWriteHeadersSchema,
     },
-    ({ params, set }) => {
+    ({ headers, params, user }) => {
       try {
-        return deleteAgentProfile(params.agentId);
+        return deleteAgentProfile(
+          user?.id ?? '',
+          params.agentId,
+          headers[REALTIME_WRITER_ID_HEADER]
+        );
       } catch (error) {
-        return handleAgentSettingsError(error, set);
+        return handleAgentSettingsError(error);
       }
     }
   )
@@ -104,11 +115,11 @@ export const agentRoutes = new Elysia()
     {
       body: AgentMarkdownPreviewBodySchema,
     },
-    ({ body, set }) => {
+    ({ body }) => {
       try {
         return previewAgentProfileMarkdown(body.markdown, body.id);
       } catch (error) {
-        return handleAgentSettingsError(error, set);
+        return handleAgentSettingsError(error);
       }
     }
   );

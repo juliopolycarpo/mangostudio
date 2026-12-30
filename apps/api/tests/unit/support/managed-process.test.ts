@@ -8,6 +8,7 @@ import type { ProcessEntry } from '../../support/external-agents/process-tree';
 import {
   createManagedProcessFixture,
   type ManagedProcessFixture,
+  shellRemovalError,
 } from '../../support/fixtures/managed-process';
 import { createReleaseDiagnostics } from '../../support/fixtures/managed-process-diagnostics';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
@@ -52,7 +53,7 @@ describe('createManagedProcessFixture', () => {
 
   it('accepts storage already removed before cleanup starts', async () => {
     const fixture = await createFixture();
-    // An external deletion, not teardown: it must fail loudly if the storage is already gone.
+    // eslint-disable-next-line no-restricted-syntax -- an external deletion, not teardown: it must throw if the storage is already gone.
     await rm(fixture.tempDir, { recursive: true });
     await fixture.cleanup();
     await fixture.assertReleased();
@@ -253,6 +254,36 @@ describe('createManagedProcessFixture', () => {
     expect(existsSync(fixture.tempDir)).toBe(true);
   });
 
+  it('waits for a file that another program still holds', async () => {
+    let refusals = 0;
+    const fixture = await createFixture({
+      removeTempDir: async (path) => {
+        if (refusals++ === 0) {
+          throw shellRemovalError(`rm: ${join(path, 'device-id.tmp')}: Device or resource busy\n`);
+        }
+        await removeFixtureDir({ role: 'managed-process', path });
+      },
+    });
+
+    await fixture.cleanup();
+
+    await fixture.assertReleased();
+    expect(refusals, 'attempts').toBe(2);
+  });
+
+  it.each([
+    ['Device or resource busy', 'EBUSY'],
+    ['Operation not permitted', 'EPERM'],
+    ['Directory not empty', 'ENOTEMPTY'],
+    ['Permission denied', undefined],
+  ])('reads "%s" from the shell as %s', (text, code) => {
+    const error = shellRemovalError(`rm: a.tmp: ${text}\n`);
+    expect({ code: error.code, message: error.message }).toEqual({
+      code,
+      message: `rm: a.tmp: ${text}`,
+    });
+  });
+
   it('rejects a remover that resolves with the same empty root still present', async () => {
     const fixture = await createFixture({
       removeTempDir: async () => {
@@ -367,6 +398,21 @@ describe('createManagedProcessFixture', () => {
       expect(fixture.child?.exitCode).toBe(0);
     }
   );
+
+  it('leaves its port to others when it never started a child', async () => {
+    const fixture = await createFixture();
+    const other = createServer();
+    await new Promise<void>((resolve, reject) => {
+      other.once('error', reject);
+      other.listen(fixture.port, '127.0.0.1', resolve);
+    });
+    try {
+      await fixture.cleanup();
+      await fixture.assertReleased();
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
 
   it('preserves live-child and occupied-port release failures', async () => {
     const fixture = await createFixture();

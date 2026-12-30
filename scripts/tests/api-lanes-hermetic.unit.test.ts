@@ -14,7 +14,6 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -23,8 +22,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 
+import { isInside } from '../lib/path-containment';
 import { assertTemporaryHome } from '../lib/temp-home';
 import { REAL_HOME_ENV, TEST_HOME_KIND, TEST_HOME_PREFIX, testHomeEnv } from '../lib/test-home';
 import { laneById, type TestLaneId } from '../lib/test-lanes';
@@ -35,7 +35,10 @@ import {
   FIXTURE_STOP_TIMEOUT_MS,
   FixtureCommands,
 } from './support/fixture-command';
+import { createScratchDirs, useScratchDirs } from './support/scratch-dirs';
 import { runTurbo } from './support/turbo-run';
+
+const makeDir = useScratchDirs();
 
 const ROOT = join(import.meta.dir, '..', '..');
 const API_DIR = join(ROOT, 'apps', 'api');
@@ -63,11 +66,6 @@ function listFiles(dir: string, pattern: RegExp): string[] {
 
 /** The developer's real home: the one an outer launcher recorded, else this process's own. */
 const realHome = process.env[REAL_HOME_ENV]?.trim() || homedir();
-
-function isInside(parent: string, child: string): boolean {
-  const rel = relative(resolve(parent), resolve(child));
-  return rel === '' || !(rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel));
-}
 
 /** The worker runner's call in a lane script: the lane it splits and the serial command it is given. */
 function runnerCall(script: string): { laneId: TestLaneId; command: string[] } | null {
@@ -136,46 +134,30 @@ describe('API lane scripts start bun test through the temporary-home launcher', 
     }
   });
 
-  test('apps/api test:unit splits the lane across workers that each start through the launcher', () => {
-    const call = runnerCall(scripts['test:unit'] ?? '');
-    if (!call) {
-      throw new Error(
-        `apps/api test:unit must run through the worker runner | expected: ... bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test ... | received: ${scripts['test:unit']}`
-      );
-    }
-    const spec = laneSpec(laneById(call.laneId), call.command);
-    expect(
-      spec.launcher.at(-1)?.replaceAll('\\', '/'),
-      'the workers must start through the temporary-home launcher'
-    ).toEndWith(`/${LAUNCHER}`);
-
-    for (const plan of planWorkers(spec, 4, tmpdir())) {
+  test.each(['test:unit', 'test:integration'])(
+    'apps/api %s starts every process of the lane through the launcher',
+    (name) => {
+      const call = runnerCall(scripts[name] ?? '');
+      if (!call) {
+        throw new Error(
+          `apps/api ${name} must run through the worker runner | expected: ... bun ../../scripts/run-test-workers.ts --lane=<id> -- bun test ... | received: ${scripts[name]}`
+        );
+      }
+      const spec = laneSpec(laneById(call.laneId), call.command);
       expect(
-        plan.argv.slice(0, spec.launcher.length + 2),
-        `worker ${plan.index}/${plan.count} must start bun test through ${LAUNCHER}, which gives it a temporary HOME of its own | received: ${plan.argv.join(' ')}`
-      ).toEqual([...spec.launcher, 'bun', 'test']);
-    }
-  });
+        spec.launcher.at(-1)?.replaceAll('\\', '/'),
+        'the workers must start through the temporary-home launcher'
+      ).toEndWith(`/${LAUNCHER}`);
 
-  test('apps/api test:integration splits the lane across workers that each start through the launcher', () => {
-    const call = runnerCall(scripts['test:integration'] ?? '');
-    if (!call) {
-      throw new Error(
-        `apps/api test:integration must run through the worker runner | expected: ... bun ../../scripts/run-test-workers.ts --lane=api-integration -- bun test ... | received: ${scripts['test:integration']}`
-      );
+      const files = discoverTestFiles(spec.cwd, spec.testDir);
+      for (const plan of planWorkers(spec, 4, tmpdir(), files)) {
+        expect(
+          plan.argv.slice(0, spec.launcher.length + 2),
+          `worker ${plan.index}/${plan.count} must start bun test through ${LAUNCHER}, which gives it a temporary HOME | received: ${plan.argv.join(' ')}`
+        ).toEqual([...spec.launcher, 'bun', 'test']);
+      }
     }
-    const spec = laneSpec(laneById(call.laneId), call.command);
-    const files = discoverTestFiles(spec.cwd, spec.testDir);
-    for (const plan of planWorkers(spec, 4, tmpdir(), files)) {
-      expect(
-        plan.argv.slice(0, spec.launcher.length + 2),
-        `worker ${plan.index}/${plan.count} must start bun test through ${LAUNCHER} | received: ${plan.argv.join(' ')}`
-      ).toEqual([...spec.launcher, 'bun', 'test']);
-      expect(plan.argv, 'the integration lane stays out of isolate mode').not.toContain(
-        '--isolate'
-      );
-    }
-  });
+  );
 
   test('the coverage lane stays one process: partitioned LCOV was not reproducible', () => {
     expect(
@@ -199,21 +181,17 @@ describe('API lane scripts start bun test through the temporary-home launcher', 
 
 describe('what an API lane process sees as its home', () => {
   test('canonicalizes a removed test home through a temp directory alias', () => {
-    const sandbox = mkdtempSync(join(tmpdir(), 'api-home-alias-'));
-    try {
-      const physical = join(sandbox, 'physical');
-      const alias = join(sandbox, 'alias');
-      mkdirSync(physical);
-      symlinkSync(physical, alias, 'junction');
-      const home = mkdtempSync(join(alias, TEST_HOME_PREFIX));
-      const expected = realpathSync(home);
-      rmSync(home, { recursive: true });
-      expect(canonical(home)).toBe(expected);
-      expect(dirname(canonical(home))).toBe(canonical(physical));
-      expect(isInside(canonical(home), canonical(realHome))).toBe(false);
-    } finally {
-      rmSync(sandbox, { recursive: true, force: true });
-    }
+    const sandbox = makeDir('api-home-alias-');
+    const physical = join(sandbox, 'physical');
+    const alias = join(sandbox, 'alias');
+    mkdirSync(physical);
+    symlinkSync(physical, alias, 'junction');
+    const home = createScratchDirs(() => alias).make(TEST_HOME_PREFIX);
+    const expected = realpathSync(home);
+    rmSync(home, { recursive: true });
+    expect(canonical(home)).toBe(expected);
+    expect(dirname(canonical(home))).toBe(canonical(physical));
+    expect(isInside(canonical(home), canonical(realHome))).toBe(false);
   });
 
   for (const name of LANE_SCRIPTS) {
@@ -343,7 +321,7 @@ describe('Turbo task definitions of the API lanes', () => {
   afterEach(() => commands.settle(), COMMAND_BUDGET_MS + 5_000);
 
   async function dryRun(extraEnv: Record<string, string> = {}): Promise<Map<string, DryRunTask>> {
-    const configDir = realpathSync(mkdtempSync(join(tmpdir(), 'mango-api-turbo-config-')));
+    const configDir = realpathSync(makeDir('mango-api-turbo-config-'));
     try {
       const { stdout, stderr, exitCode } = await runTurbo(
         ROOT,
@@ -359,16 +337,16 @@ describe('Turbo task definitions of the API lanes', () => {
       return new Map(tasks.map((task) => [task.taskId.replace('@mangostudio/api#', ''), task]));
     } finally {
       await commands.settle();
-      rmSync(configDir, { recursive: true, force: true });
     }
   }
 
-  test('the test:unit closure is the fifteen files the cache key names', () => {
+  test('the test:unit closure is the sixteen files the cache key names', () => {
     expect(launcherFiles().sort()).toEqual([
       'scripts/lib/config.ts',
       'scripts/lib/junit-report.ts',
       'scripts/lib/log.ts',
       'scripts/lib/newline-splitter.ts',
+      'scripts/lib/path-containment.ts',
       'scripts/lib/remove-tree.ts',
       'scripts/lib/runner-guardian.ts',
       'scripts/lib/temp-home.ts',
@@ -411,7 +389,7 @@ describe('Turbo task definitions of the API lanes', () => {
   test(
     'the lane probe uses private global configuration instead of an inherited Turbo path',
     async () => {
-      const inheritedConfig = realpathSync(mkdtempSync(join(tmpdir(), 'mango-turbo-host-')));
+      const inheritedConfig = realpathSync(makeDir('mango-turbo-host-'));
       mkdirSync(join(inheritedConfig, 'turborepo'));
       writeFileSync(join(inheritedConfig, 'turborepo', 'config.json'), 'not-json\n');
       try {
@@ -419,7 +397,6 @@ describe('Turbo task definitions of the API lanes', () => {
         for (const lane of TURBO_LANES) expect(tasks.has(lane)).toBe(true);
       } finally {
         await commands.settle();
-        rmSync(inheritedConfig, { recursive: true, force: true });
       }
     },
     COMMAND_BUDGET_MS + 5_000

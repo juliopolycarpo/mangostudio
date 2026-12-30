@@ -9,7 +9,6 @@ import { PathAccessError } from '../../../../src/services/tools/builtin/_fs-util
 import {
   type DeleteFileToolResult,
   executeDeleteFile,
-  normalizeDeleteFileToolSettings,
   register as registerDeleteFileTool,
 } from '../../../../src/services/tools/builtin/delete-file';
 import {
@@ -37,24 +36,6 @@ afterEach(() => {
 function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
   return { userId: 'u1', chatId: 'c1', parameters };
 }
-
-describe('normalizeDeleteFileToolSettings', () => {
-  it('normalizes current and legacy path lists', () => {
-    expect(normalizeDeleteFileToolSettings({})).toEqual({
-      allowedPaths: [],
-      deniedPaths: [],
-    });
-    expect(
-      normalizeDeleteFileToolSettings({
-        allowedPaths: ['/home'],
-        deniedPaths: [{ path: '/etc', enabled: true }],
-      })
-    ).toEqual({
-      allowedPaths: [{ path: '/home', enabled: true }],
-      deniedPaths: [{ path: '/etc', enabled: true }],
-    });
-  });
-});
 
 describe('executeDeleteFile', () => {
   it('deletes a freshly read regular file', async () => {

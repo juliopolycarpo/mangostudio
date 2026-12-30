@@ -1,7 +1,6 @@
 //! Publishing a file with a temp write and a rename, so a reader never sees
 //! half of one.
 //!
-//! Mirrors `writeFileAtomically` in `apps/runtime/src/runtime-home.ts`.
 //! `std::fs::rename` is the only primitive this needs — no crate — because
 //! its own documentation already spells out the two platform behaviours
 //! that make this safe: a Unix `rename(2)` and a Windows `MoveFileExW` with
@@ -14,11 +13,12 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
+use super::lock::is_windows_access_denied;
+
 /// Where `std::fs::rename` runs, abstracted so a test can exercise the
-/// retry loop below with a fake that fails on demand — a real Windows
-/// sharing violation (an antivirus or a TypeScript process holding the
-/// target without `FILE_SHARE_DELETE`) cannot be reproduced on demand on
-/// any platform, including the Windows CI runs this crate's gate uses.
+/// retry loop below on every platform with a fake that fails on demand. The
+/// real failure is a virus scanner or another process holding a file open
+/// without `FILE_SHARE_DELETE`, which only Windows refuses.
 pub trait Rename {
     /// Attempts one `rename(from, to)`.
     ///
@@ -79,13 +79,10 @@ impl Create for StdCreate {
 }
 
 /// How many times to retry a rename that failed for a reason
-/// `is_transient_windows_sharing_violation` recognises, and how long to
+/// `is_transient_windows_hold` recognises, and how long to
 /// wait between attempts.
 ///
-/// Chosen for this crate, not mirrored from `runtime-home.ts`: Node's
-/// `rename()` can race the same Windows sharing violation, but nothing in
-/// scope here changes the TypeScript side, so its own retry behaviour (it
-/// has none) is not a constraint this has to match. Four retries at 20ms
+/// Not part of the on-disk protocol, so free to change. Four retries at 20ms
 /// (80ms total) is enough to ride out a transient antivirus scan or a
 /// concurrent writer's own temp-then-rename without turning a real,
 /// lasting conflict into a long hang — the slot lock around every caller of
@@ -107,18 +104,17 @@ impl Default for RenameRetryPolicy {
     }
 }
 
-/// Windows' `ERROR_SHARING_VIOLATION` (32): another handle on the same file
-/// has it open without `FILE_SHARE_DELETE`. Checked by raw OS error code
-/// rather than `io::ErrorKind` because that error kind is unstable across
-/// Rust versions for this specific code; it is never produced by a Unix
-/// `rename(2)`, so this predicate is a no-op there rather than needing a
-/// `cfg`.
-fn is_transient_windows_sharing_violation(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(32)
+/// Whether another handle, open without `FILE_SHARE_DELETE`, refused a Windows rename.
+///
+/// Held on the source it is `ERROR_SHARING_VIOLATION` (32), a code no Unix `rename(2)` reports.
+/// Held on the *target* it is `ERROR_ACCESS_DENIED` (5), which a read-only target also gives:
+/// that one costs the retries before it is reported.
+fn is_transient_windows_hold(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(32) || is_windows_access_denied(error)
 }
 
 /// Renames `from` to `to`, retrying while `rename` fails with something
-/// `is_transient_windows_sharing_violation` recognises.
+/// `is_transient_windows_hold` recognises.
 ///
 /// # Errors
 /// The last rename error, once `policy.attempts` is exhausted or the
@@ -133,7 +129,7 @@ pub fn rename_with_retry(
     for attempt in 1..=attempts {
         match rename.rename(from, to) {
             Ok(()) => return Ok(()),
-            Err(error) if attempt < attempts && is_transient_windows_sharing_violation(&error) => {
+            Err(error) if attempt < attempts && is_transient_windows_hold(&error) => {
                 std::thread::sleep(policy.backoff);
             }
             Err(error) => return Err(error),
@@ -153,7 +149,9 @@ pub fn rename_with_retry(
 ///
 /// # Errors
 /// Any I/O failure creating the temporary file, writing to it, or renaming
-/// it into place. The temporary file is removed on either kind of
+/// it into place, and, when `mode` is `Some`, a temporary file that cannot
+/// be restricted to its owner: nothing is published then. The temporary file
+/// is removed on either kind of
 /// failure — a create/write failure and a rename failure both clean up
 /// after themselves; only a process that never reaches either `remove_file`
 /// call at all (a `SIGKILL` mid-write) leaves one behind, and a reader or a
@@ -198,9 +196,9 @@ pub fn write_new_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Resul
 /// `create_empty_temp_file`'s own doc comment), so writing first would leave
 /// the bytes readable under the directory's inherited ACL until `restrict`
 /// caught up. Restricting only the *published* path afterward — which every
-/// caller still does, belt-and-braces, matching `runtime-home.ts` — would
-/// leave the file world-readable under its real name for however long the
-/// gap between rename and that later call lasts.
+/// caller still does, belt-and-braces — would leave the file world-readable
+/// under its real name for however long the gap between rename and that
+/// later call lasts.
 pub fn write_new_file_with(
     rename: &impl Rename,
     create: &impl Create,
@@ -293,9 +291,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Create, Rename, RenameRetryPolicy, StdCreate, StdRename,
-        is_transient_windows_sharing_violation, rename_with_retry, write_new_file,
-        write_new_file_with,
+        Create, Rename, RenameRetryPolicy, StdCreate, StdRename, is_transient_windows_hold,
+        rename_with_retry, write_new_file, write_new_file_with,
     };
     use crate::test_support::scratch_dir;
 
@@ -344,7 +341,7 @@ mod tests {
     fn a_stray_temp_file_from_an_interrupted_write_is_ignored_and_survives_untouched() {
         // What a SIGKILL, a lost machine, or a container torn down mid-write
         // leaves behind: a `.tmp` sibling nobody ever renamed into place.
-        // Neither this crate nor `runtime-home.ts` sweeps these — a reader
+        // Nothing sweeps these — a reader
         // must simply never be confused by one, and a later writer must
         // neither delete it (it is not this call's temp file) nor collide
         // with it (its own temp name is unique per call).
@@ -534,10 +531,7 @@ mod tests {
         );
     }
 
-    /// Always fails with `ERROR_ACCESS_DENIED` (5) — not a sharing
-    /// violation, so [`rename_with_retry`] must never retry it, and a
-    /// realistic stand-in for whatever unretryable reason a real rename can
-    /// fail for.
+    /// Always fails with `ERROR_ACCESS_DENIED` (5), as a rename over a read-only target does.
     struct AlwaysAccessDenied;
     impl Rename for AlwaysAccessDenied {
         fn rename(&self, _from: &Path, _to: &Path) -> io::Result<()> {
@@ -654,23 +648,82 @@ mod tests {
         );
     }
 
+    /// Raw error 5 is `EIO` on Unix, which no wait repairs.
     #[test]
-    fn is_transient_windows_sharing_violation_recognises_only_error_32() {
-        assert!(is_transient_windows_sharing_violation(
-            &io::Error::from_raw_os_error(32)
-        ));
-        assert!(!is_transient_windows_sharing_violation(
-            &io::Error::from_raw_os_error(5)
-        ));
-        assert!(!is_transient_windows_sharing_violation(&io::Error::other(
-            "x"
-        )));
+    fn a_hold_is_error_32_everywhere_and_error_5_on_windows_only() {
+        for (code, expected) in [(32, true), (5, cfg!(windows)), (3, false)] {
+            let received = is_transient_windows_hold(&io::Error::from_raw_os_error(code));
+            assert_eq!(
+                received, expected,
+                "expected raw OS error {code} to be a transient hold: {expected} | received: \
+                 {received}"
+            );
+        }
+    }
+
+    /// The real rename over a target that a reader opened without `FILE_SHARE_DELETE`, as a virus
+    /// scanner does. The reader lets go once the first attempt has failed.
+    #[cfg(windows)]
+    struct RenameOverHeldTarget {
+        reader: Mutex<Option<std::fs::File>>,
+        failures: Mutex<Vec<Option<i32>>>,
+    }
+
+    #[cfg(windows)]
+    impl Rename for RenameOverHeldTarget {
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            let result = StdRename.rename(from, to);
+            if let Err(error) = &result {
+                self.failures.lock().unwrap().push(error.raw_os_error());
+                self.reader.lock().unwrap().take();
+            }
+            result
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_target_held_open_by_a_reader_is_replaced_once_it_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let dir = scratch_dir("held-target");
+        let path = dir.join("runtime.json");
+        std::fs::write(&path, b"old").unwrap();
+        let rename = RenameOverHeldTarget {
+            reader: Mutex::new(Some(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                    .open(&path)
+                    .unwrap(),
+            )),
+            failures: Mutex::new(Vec::new()),
+        };
+
+        let result = write_new_file_with(
+            &rename,
+            &StdCreate,
+            &never_restricted,
+            &path,
+            b"new",
+            None,
+            &RenameRetryPolicy::default(),
+        );
+
+        let failures = rename.failures.into_inner().unwrap();
+        assert!(
+            result.is_ok() && failures == [Some(5)],
+            "expected one access denial, then success | received: {result:?} after {failures:?}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
     }
 
     /// Fails with a sharing violation `fail_times` times, then succeeds —
     /// standing in for a real Windows antivirus or TypeScript-process
     /// handle overlap that this test cannot reproduce on Linux CI.
     struct FlakyRename {
+        code: i32,
         remaining_failures: Mutex<u32>,
         renamed: Mutex<Option<(PathBuf, PathBuf)>>,
     }
@@ -678,6 +731,7 @@ mod tests {
     impl FlakyRename {
         fn failing(times: u32) -> Self {
             Self {
+                code: 32,
                 remaining_failures: Mutex::new(times),
                 renamed: Mutex::new(None),
             }
@@ -689,7 +743,7 @@ mod tests {
             let mut remaining = self.remaining_failures.lock().unwrap();
             if *remaining > 0 {
                 *remaining -= 1;
-                return Err(io::Error::from_raw_os_error(32));
+                return Err(io::Error::from_raw_os_error(self.code));
             }
             *self.renamed.lock().unwrap() = Some((from.to_path_buf(), to.to_path_buf()));
             Ok(())
@@ -728,18 +782,17 @@ mod tests {
 
     #[test]
     fn a_non_transient_error_is_never_retried() {
+        let rename = FlakyRename {
+            code: 3,
+            ..FlakyRename::failing(1)
+        };
         let policy = RenameRetryPolicy {
             attempts: 5,
             backoff: Duration::from_millis(1),
         };
-        let error = rename_with_retry(
-            &AlwaysAccessDenied,
-            Path::new("from"),
-            Path::new("to"),
-            &policy,
-        )
-        .expect_err("access denied is not a sharing violation and must fail on the first try");
-        assert_eq!(error.raw_os_error(), Some(5));
+        let error = rename_with_retry(&rename, Path::new("from"), Path::new("to"), &policy)
+            .expect_err("the first failure is final, though a second attempt would succeed");
+        assert_eq!(error.raw_os_error(), Some(3));
     }
 
     #[test]

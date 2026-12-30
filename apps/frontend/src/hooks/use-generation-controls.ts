@@ -1,12 +1,14 @@
+import type { ChatAttachment } from '@mangostudio/shared/chat';
 import type { ToolIntent } from '@mangostudio/shared/generation';
 import { useCallback, useState } from 'react';
 
 interface UseGenerationControlsParams {
+  /** Resolves to false when the message was given back to the composer. */
   readonly handleRespond: (
     prompt: string,
     toolIntent?: ToolIntent,
-    attachmentIds?: string[]
-  ) => Promise<void>;
+    attachments?: ChatAttachment[]
+  ) => Promise<boolean>;
   readonly stopGeneration: () => void;
 }
 
@@ -17,10 +19,13 @@ export function useGenerationControls({
   const [imageToolIntent, setImageToolIntent] = useState(false);
 
   const handleSubmit = useCallback(
-    (prompt: string, attachmentIds?: string[]) => {
+    async (prompt: string, attachments?: ChatAttachment[]) => {
       const intent = imageToolIntent ? ('image_generation_requested' as const) : undefined;
-      void handleRespond(prompt, intent, attachmentIds);
       setImageToolIntent(false);
+      const sent = await handleRespond(prompt, intent, attachments);
+      // The message is back in the composer, so what it asked for is too.
+      if (!sent && intent) setImageToolIntent(true);
+      return sent;
     },
     [handleRespond, imageToolIntent]
   );

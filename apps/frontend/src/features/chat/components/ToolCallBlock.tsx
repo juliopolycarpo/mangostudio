@@ -61,6 +61,8 @@ interface ToolCallBlockProps {
    * a reopened chat does not replay every historical failure as an open body.
    */
   isLiveTurn?: boolean;
+  /** Another card of the turn states this failure, so this one stays closed. */
+  failureShownByCard?: boolean;
 }
 
 export function ToolCallBlock({
@@ -73,8 +75,9 @@ export function ToolCallBlock({
   execution,
   isLatestFileChange = false,
   isLiveTurn = false,
+  failureShownByCard = false,
 }: ToolCallBlockProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { diffPreviewsEnabled, diffPreviewMode } = useChatDisplaySettings();
   const isError = status === 'failed' || status === 'timed_out';
 
@@ -87,7 +90,9 @@ export function ToolCallBlock({
     (diffPreviewMode === 'expanded' ||
       (diffPreviewMode === 'collapse_older' && isLatestFileChange));
 
-  const [expanded, setExpanded] = useState((isError && isLiveTurn) || autoExpandPreview);
+  const [expanded, setExpanded] = useState(
+    (isError && isLiveTurn && !failureShownByCard) || autoExpandPreview
+  );
   const [showRaw, setShowRaw] = useState(false);
 
   // The model's remediation advice sits in a failed call's body, so a failure
@@ -99,7 +104,9 @@ export function ToolCallBlock({
   const [seenStatus, setSeenStatus] = useState(status);
   if (seenStatus !== status) {
     setSeenStatus(status);
-    if (isError && isActiveToolExecutionStatus(seenStatus)) setExpanded(true);
+    if (isError && !failureShownByCard && isActiveToolExecutionStatus(seenStatus)) {
+      setExpanded(true);
+    }
   }
 
   const preview = useMemo(
@@ -133,9 +140,12 @@ export function ToolCallBlock({
   // The limit a timed-out call hit, read from the snapshot the call started
   // under: the tool setting may have changed since, and an MCP call's limit is
   // its server's, which no tool setting records.
+  // A call that waited on a form ran longer than its limit allows for, because
+  // the limit does not run while it waits, so naming the limit would mislead.
+  const limitMs = execution?.awaitingUserAt === undefined ? execution?.timeoutMs : undefined;
   const limitLabel =
-    status === 'timed_out' && execution?.timeoutMs !== undefined
-      ? formatMessage(t.tools.timeLimit, { limit: formatToolLimit(execution.timeoutMs) })
+    status === 'timed_out' && limitMs !== undefined
+      ? formatMessage(t.tools.timeLimit, { limit: formatToolLimit(limitMs) })
       : null;
   const statusDetail = [reasonLabel, limitLabel].filter(Boolean).join(' · ');
   const resultLabels: Record<ResultKind, string> = {
@@ -158,10 +168,10 @@ export function ToolCallBlock({
     ? formatToolElapsed(now - (execution?.startedAt ?? firstSeenRunningAt))
     : null;
   const liveClock =
-    liveElapsed !== null && execution?.timeoutMs !== undefined
+    liveElapsed !== null && limitMs !== undefined
       ? formatMessage(t.tools.elapsedOfLimit, {
           elapsed: liveElapsed,
-          limit: formatToolLimit(execution.timeoutMs),
+          limit: formatToolLimit(limitMs),
         })
       : liveElapsed;
   // Parsed once and shared: the outcome on the row and the raw body below it
@@ -203,7 +213,7 @@ export function ToolCallBlock({
         expanded={expanded}
         onToggle={() => setExpanded((v) => !v)}
         glyph={<StatusGlyph status={status} name={name} />}
-        summary={summary ? formatToolSummary(summary, t.tools.summary) : null}
+        summary={summary ? formatToolSummary(summary, t.tools.summary, locale) : null}
         duration={
           liveClock ?? (duration !== undefined && !isActive ? formatToolDuration(duration) : null)
         }

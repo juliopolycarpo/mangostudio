@@ -22,8 +22,13 @@ import type {
   ExternalApprovalAnswerRejected,
   ExternalSteerAcceptedResult,
   ExternalSteerDeliveryUnknownResult,
-  ExternalSteerRejectedResult,
+  ExternalSteerRefusedResponse,
 } from '@mangostudio/shared/external-agents';
+import type {
+  GitBranchesResponse,
+  GitStatus,
+  GitWorktreeListResponse,
+} from '@mangostudio/shared/git';
 
 import { client } from '../../../src/lib/api-client';
 
@@ -65,6 +70,7 @@ assertType<Equals<HealthResponse['data'], { status: string; timestamp: number } 
 assertType<
   Equals<
     HealthResponse['error'],
+    | { status: 415; value: ApiErrorResponse }
     | { status: 429; value: ApiErrorResponse }
     | { status: 500; value: ApiErrorResponse }
     | { status: 503; value: ApiErrorResponse }
@@ -110,10 +116,10 @@ assertType<
 //    that followed. Each route is pinned on two facts, because a widened
 //    channel breaks both: the exact set of statuses the route can answer, and
 //    the body shape of every status the route itself declares. The statuses
-//    outside that declaration (401, 403, 422, 429) come from the shared auth,
-//    API-key, validation and rate-limit hooks every route inherits. The 504 is
+//    outside that declaration (401, 403, 415, 422, 429) come from the shared auth,
+//    API-key, content-type, validation and rate-limit hooks every route inherits. The 504 is
 //    the shared error handler's answer to a model that ran out of time.
-type InheritedHookStatus = 401 | 403 | 422 | 429;
+type InheritedHookStatus = 401 | 403 | 415 | 422 | 429;
 type ChatScopedStatus = InheritedHookStatus | 404 | 409 | 500 | 503 | 504;
 type InboxStatus = InheritedHookStatus | 500 | 503 | 504;
 
@@ -172,6 +178,20 @@ assertType<ChatScopedErrorsExact<GithubCreatePrResponse>>();
 assertType<ChatScopedErrorsExact<GithubPrReadyResponse>>();
 assertType<ChatScopedErrorsExact<GithubPrCheckoutResponse>>();
 
+// The git routes share one error map the same way, with a 422 of their own for a
+// refused or failed Git command. A read, a write and a DELETE with a body stand
+// in for the rest of the group.
+type GitBranchesReadResponse = Awaited<ReturnType<typeof client.api.git.branches.get>>;
+type GitStageResponse = Awaited<ReturnType<typeof client.api.git.stage.post>>;
+type GitWorktreeRemoveResponse = Awaited<ReturnType<typeof client.api.git.worktrees.delete>>;
+
+assertType<ChatScopedErrorsExact<GitBranchesReadResponse>>();
+assertType<ChatScopedErrorsExact<GitStageResponse>>();
+assertType<ChatScopedErrorsExact<GitWorktreeRemoveResponse>>();
+assertType<SameShape<NonNullable<GitBranchesReadResponse['data']>, GitBranchesResponse>>();
+assertType<SameShape<NonNullable<GitStageResponse['data']>, GitStatus>>();
+assertType<SameShape<NonNullable<GitWorktreeRemoveResponse['data']>, GitWorktreeListResponse>>();
+
 // 9. Routes with no declared `response` map take their error channel from what
 //    the handler returns. A handler that assigns `set.status` and returns a bare
 //    `ApiErrorResponse` types that body into Eden's successful `data`, so a
@@ -214,10 +234,10 @@ assertType<Equals<Extract<ErrorStatuses<ConnectorAddResponse>, 502 | 503>, 502 |
 assertType<
   Equals<ErrorStatuses<SkillsListResponse>, InheritedHookStatus | 404 | 500 | 503 | 504>
 >();
-assertType<Equals<ErrorStatuses<AgentGetResponse>, 401 | 404 | 409 | 422 | 500 | 503>>();
+assertType<Equals<ErrorStatuses<AgentGetResponse>, 401 | 404 | 409 | 422 | 500>>();
 assertType<Equals<ErrorStatuses<RuleFilePreviewResponse>, 401 | 404 | 422 | 500>>();
 assertType<ErrorBodyIsApiError<SkillsListResponse, 403 | 404 | 422 | 500 | 503>>();
-assertType<ErrorBodyIsApiError<AgentGetResponse, 404 | 409 | 500 | 503>>();
+assertType<ErrorBodyIsApiError<AgentGetResponse, 404 | 409 | 500>>();
 // Its 422 is Elysia's own body validation, a `ValidationProblem`, so only the
 // handler's statuses are checked here.
 assertType<ErrorBodyIsApiError<RuleFilePreviewResponse, 404 | 500>>();
@@ -246,11 +266,11 @@ assertType<SameShape<NonNullable<MessageUpdateResponse['data']>, { success: true
 // the 401 and 422 (Elysia's body validation) the hooks add and the 500 of the
 // error handler. The chat update's 422 is also its own validation refusal.
 assertType<
-  Equals<ErrorStatuses<ChatCompactResponse>, 401 | 422 | 400 | 404 | 409 | 500 | 503 | 504>
+  Equals<ErrorStatuses<ChatCompactResponse>, 401 | 422 | 400 | 404 | 409 | 500 | 502 | 503 | 504>
 >();
 assertType<Equals<ErrorStatuses<ChatUpdateResponse>, 401 | 422 | 400 | 404 | 500>>();
 assertType<Equals<ErrorStatuses<MessageUpdateResponse>, 401 | 422 | 404 | 409 | 500>>();
-assertType<ErrorBodyIsApiError<ChatCompactResponse, 400 | 404 | 409 | 503>>();
+assertType<ErrorBodyIsApiError<ChatCompactResponse, 400 | 404 | 409 | 502 | 503>>();
 assertType<ErrorBodyIsApiError<ChatUpdateResponse, 400 | 404 | 422>>();
 assertType<ErrorBodyIsApiError<MessageUpdateResponse, 404 | 409>>();
 
@@ -287,11 +307,11 @@ assertType<
   >
 >();
 assertType<
-  Equals<[ExternalSteerRejectedResult] extends [SteerResponse['data']] ? true : false, false>
+  Equals<[ExternalSteerRefusedResponse] extends [SteerResponse['data']] ? true : false, false>
 >();
 assertType<Equals<Extract<SteerResponse['data'], { reasonCode: unknown }>, never>>();
 // The refusal is the 409 body, and only that status carries it.
-assertType<SameShape<ErrorBodyAt<SteerResponse, 409>, ExternalSteerRejectedResult>>();
+assertType<SameShape<ErrorBodyAt<SteerResponse, 409>, ExternalSteerRefusedResponse>>();
 
 // Respond: `data` is the accepted answer; 400, 404 and 409 are the rejection.
 assertType<SameShape<NonNullable<RespondResponse['data']>, ExternalApprovalAnswerAccepted>>();

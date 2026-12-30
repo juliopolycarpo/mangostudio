@@ -1,6 +1,7 @@
 import {
   ADVISORY_RETRY_POLICY,
   type GithubFetch,
+  githubRequestHeaders,
   GitHubRetry,
   parseJsonReply,
   sendGitHubRequest,
@@ -25,18 +26,16 @@ export const BYTES_PER_GB = 1_000_000_000;
  * bounds. Retries stop when the collector aborts the request's signal.
  */
 export class GithubCacheUsageApi implements CacheUsageApi {
+  private readonly headers: Readonly<Record<string, string>>;
   private readonly root: string;
 
   constructor(
     repository: string,
-    private readonly token: string,
+    token: string,
     private readonly request: GithubFetch = fetch,
     private readonly retry: GitHubRetry = new GitHubRetry(ADVISORY_RETRY_POLICY)
   ) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\/[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(repository)) {
-      throw new Error('Invalid GITHUB_REPOSITORY; expected owner/repo');
-    }
-    if (!token) throw new Error('GITHUB_TOKEN is required');
+    this.headers = githubRequestHeaders(repository, token, '2026-03-10');
     this.root = `https://api.github.com/repos/${repository}/actions`;
   }
 
@@ -53,11 +52,7 @@ export class GithubCacheUsageApi implements CacheUsageApi {
         method: 'GET',
         redirect: 'error',
         signal,
-        headers: {
-          accept: 'application/vnd.github+json',
-          authorization: `Bearer ${this.token}`,
-          'x-github-api-version': '2026-03-10',
-        },
+        headers: this.headers,
       }),
       idempotent: true,
       failure: (status) => `GET ${path} returned HTTP ${status}`,

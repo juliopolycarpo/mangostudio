@@ -29,6 +29,8 @@ import {
 } from '../../../src/server/embedded-frontend';
 import { clearFrontendFallback, frontendNotFound } from '../../../src/server/frontend-fallback';
 import { registerFrontend } from '../../../src/server/frontend-static';
+import { insertTestUser } from '../../support/factories';
+import { mockSignedInUser } from '../../support/harness/create-api-test-app';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 const INDEX_HTML = `<!doctype html><html><body>${'<p>embedded shell</p>'.repeat(40)}</body></html>`;
@@ -198,12 +200,16 @@ async function startServer(): Promise<EncodingServer> {
   };
 }
 
+let signOut: () => void;
+
 beforeEach(async () => {
+  signOut = mockSignedInUser(await insertTestUser());
   fixtureDir = mkdtempSync(join(tmpdir(), 'encoding-frontend-'));
   server = await startServer();
 });
 
 afterEach(async () => {
+  signOut();
   mock.restore();
   await server?.stop();
   server = null;

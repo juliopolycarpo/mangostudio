@@ -1,16 +1,12 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, expect, it } from 'bun:test';
 import { Writable } from 'node:stream';
 
 import { runNativeCommand } from '../lib/native-bun-qualification-process';
 import { FakeBenchmarkCancelBarrier } from './support/benchmark-cancel-barrier';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const scratch: string[] = [];
-afterEach(async () => {
-  await Promise.all(scratch.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
+
 class DiscardedBarrierOutput extends Writable {
   override _write(_chunk: Buffer, _encoding: BufferEncoding, done: () => void): void {
     done();
@@ -25,8 +21,7 @@ class FakeEarlyBenchmarkExit {
 }
 describe('benchmark cancellation barrier diagnostics', () => {
   it('reports early command exit and both output streams instead of implying a deadline', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'benchmark-early-exit-test-'));
-    scratch.push(root);
+    const root = makeScratchDir('benchmark-early-exit-test-');
     const fixture = new FakeEarlyBenchmarkExit();
     const pending = runNativeCommand({
       label: 'early-benchmark-exit',

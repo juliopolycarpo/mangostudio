@@ -10,21 +10,28 @@
 import { getConfig } from '../../../lib/config';
 import type { ChatGptTokenBundle } from '../../../modules/connectors/infrastructure/chatgpt/oauth-client';
 import { getModelContextLimit } from '../core/context-policy';
-import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
-import { recordProviderProbeTimeout } from '../core/provider-observability';
+import { withProviderProbe } from '../core/probe-timeout';
 import type { ModelInfo } from '../types';
 import { buildChatGptHeaders } from './client';
 
 /**
- * Baseline ChatGPT-plan model set (verified against the Codex model lineup at
- * implementation time). Plan-dependent entries the account cannot serve are
- * rejected by the backend at request time.
+ * Baseline ChatGPT-plan model set, in the order the Codex model picker uses:
+ * the entries with visibility `list` in openai/codex
+ * `codex-rs/models-manager/models.json` (2026-12-11), without the ones that
+ * https://learn.chatgpt.com/docs/models says are retired for ChatGPT sign-in
+ * (GPT-5.5, GPT-5.6 Sol and Terra). Plan-dependent entries the account cannot
+ * serve are rejected by the backend at request time.
  */
 export const CHATGPT_STATIC_MODEL_IDS = [
-  'gpt-5.5',
-  'gpt-5.4',
-  'gpt-5.4-mini',
-  'gpt-5.3-codex-spark',
+  'gpt-6.3-astra',
+  'gpt-6.2-sol',
+  'gpt-6.2-astra',
+  'gpt-6.1-terra',
+  'gpt-6.1-sol',
+  'gpt-6-astra',
+  'gpt-6-sol',
+  'gpt-6-luna',
+  'gpt-5.6-luna',
 ] as const;
 
 /**
@@ -34,25 +41,54 @@ export const CHATGPT_STATIC_MODEL_IDS = [
 const UNSERVABLE_MODEL_ID_PATTERN = /-pro$/;
 
 /**
- * Default context window of the ChatGPT-plan (Codex) backend. It serves 272k
- * for the GPT-5.x/6 families even where the public API documents ~1M, so the
- * shared per-model table over-reports here. Source: openai/codex
- * `codex-rs/models-manager/models.json` (`context_window`).
+ * Models that take no images; every model in the Codex list (`input_modalities`
+ * in `codex-rs/models-manager/models.json`) does.
+ * https://openai.com/index/introducing-gpt-5-3-codex-spark/
  */
-const CHATGPT_CONTEXT_WINDOW = 272_000;
+const TEXT_ONLY_MODEL_IDS: ReadonlySet<string> = new Set(['gpt-5.3-codex-spark']);
 
 /**
- * Input context limit for a model served by the ChatGPT-plan backend: the
- * smaller of the shared per-model limit and the backend window.
+ * Default context window of the ChatGPT-plan (Codex) backend. It serves 272k
+ * for most GPT-5.x/6 models even where the public API documents ~1M, so the
+ * shared per-model table over-reports here. Too low for a model only warns
+ * early; too high lets a chat run into the backend's limit.
+ */
+const CHATGPT_DEFAULT_CONTEXT_WINDOW = 272_000;
+
+/**
+ * Windows of the models that {@link getChatGptContextLimit} would otherwise get
+ * wrong. Source: `context_window` in openai/codex
+ * `codex-rs/models-manager/models.json` (2026-12-11), the window Codex itself
+ * uses. Its `max_context_window` is only a bound for a user's override.
+ */
+const CHATGPT_CONTEXT_WINDOWS: ReadonlyMap<string, number> = new Map([
+  ['gpt-6.2-sol', 500_000],
+  ['gpt-6.1-sol', 500_000],
+  ['gpt-6.1-terra', 500_000],
+  ['gpt-daybreak-red-latest', 372_000],
+  ['gpt-daybreak-blue-latest', 272_000],
+  ['codex-auto-review', 272_000],
+  // Not in that list: https://openai.com/index/introducing-gpt-5-3-codex-spark/
+  ['gpt-5.3-codex-spark', 128_000],
+]);
+
+/**
+ * Input context limit for a model served by the ChatGPT-plan backend: its own
+ * window, else the smaller of the shared per-model limit and the default one.
  *
  * @example
+ * getChatGptContextLimit('gpt-6.2-sol'); // 500000
  * getChatGptContextLimit('gpt-6-sol'); // 272000
  */
 export function getChatGptContextLimit(modelId: string): number {
-  return Math.min(getModelContextLimit(modelId), CHATGPT_CONTEXT_WINDOW);
+  return (
+    CHATGPT_CONTEXT_WINDOWS.get(modelId) ??
+    Math.min(getModelContextLimit(modelId), CHATGPT_DEFAULT_CONTEXT_WINDOW)
+  );
 }
 
-function toChatGptModelInfo(modelId: string): ModelInfo {
+/** What MangoStudio knows of a ChatGPT-plan model. // Usage: toChatGptModelInfo('gpt-6.2-sol') */
+export function toChatGptModelInfo(modelId: string): ModelInfo {
   return {
     modelId,
     displayName: modelId,
@@ -70,7 +106,7 @@ function toChatGptModelInfo(modelId: string): ModelInfo {
       reasoningWithTools: true,
       // Revisit after probing the backend's json_schema support.
       structuredOutput: false,
-      imageInput: true,
+      imageInput: !TEXT_ONLY_MODEL_IDS.has(modelId),
     },
   };
 }
@@ -103,7 +139,8 @@ export async function fetchChatGptModelIds(
   bundle: ChatGptTokenBundle,
   fetchImpl: FetchLike = fetch
 ): Promise<string[]> {
-  const response = await withAbortTimeout(
+  const response = await withProviderProbe(
+    { provider: 'chatgpt', operation: 'model-list', message: 'ChatGPT model discovery timed out.' },
     (signal) =>
       fetchImpl(`${getConfig().chatgpt.apiBaseUrl}/models`, {
         headers: {
@@ -111,14 +148,6 @@ export async function fetchChatGptModelIds(
           ...buildChatGptHeaders(bundle),
         },
         signal,
-      }),
-    'ChatGPT model discovery timed out.',
-    PROVIDER_PROBE_TIMEOUT_MS,
-    () =>
-      recordProviderProbeTimeout({
-        provider: 'chatgpt',
-        operation: 'model-list',
-        message: 'ChatGPT model discovery timed out.',
       })
   );
 

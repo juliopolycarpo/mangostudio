@@ -279,6 +279,16 @@
                     },
                     "stagedId": {
                       "type": "string"
+                    },
+                    "mode": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4095,
+                      "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -440,6 +450,16 @@
                     },
                     "stagedId": {
                       "type": "string"
+                    },
+                    "mode": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4095,
+                      "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -612,6 +632,16 @@
                     },
                     "stagedId": {
                       "type": "string"
+                    },
+                    "mode": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4095,
+                      "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -785,6 +815,16 @@
                     },
                     "stagedId": {
                       "type": "string"
+                    },
+                    "mode": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4095,
+                      "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -939,6 +979,16 @@
                     },
                     "stagedId": {
                       "type": "string"
+                    },
+                    "mode": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4095,
+                      "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -1105,6 +1155,16 @@
                     },
                     "stagedId": {
                       "type": "string"
+                    },
+                    "mode": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4095,
+                      "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -1286,6 +1346,12 @@
           },
           "truncated": {
             "type": "boolean"
+          },
+          "skippedNodeModules": {
+            "type": "number"
+          },
+          "skippedHidden": {
+            "type": "number"
           }
         }
       },
@@ -1407,6 +1473,21 @@
           },
           "truncated": {
             "type": "boolean"
+          },
+          "skippedNodeModules": {
+            "type": "number"
+          },
+          "skippedHidden": {
+            "type": "number"
+          },
+          "skippedLargeFiles": {
+            "type": "number"
+          },
+          "skippedBinaryFiles": {
+            "type": "number"
+          },
+          "skippedUnreadableFiles": {
+            "type": "number"
           }
         }
       },
@@ -1818,6 +1899,16 @@
                     },
                     "stagedId": {
                       "type": "string"
+                    },
+                    "mode": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4095,
+                      "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -2047,6 +2138,9 @@
           },
           "durationMs": {
             "type": "number"
+          },
+          "endedBackgroundProcesses": {
+            "type": "boolean"
           }
         }
       },
@@ -2261,6 +2355,16 @@
           },
           "stagedId": {
             "type": "string"
+          },
+          "mode": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4095,
+            "description": "POSIX permission bits of the file, 0 to 4095."
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner, group and access list of the file, opaque to the hub."
           }
         }
       },
@@ -2517,6 +2621,16 @@
                     },
                     "hash": {
                       "type": "string"
+                    },
+                    "mode": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4095,
+                      "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -2549,6 +2663,16 @@
                     },
                     "hash": {
                       "type": "string"
+                    },
+                    "mode": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4095,
+                      "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 }
@@ -7773,6 +7897,32 @@
               }
             },
             "additionalProperties": false
+          },
+          "script": {
+            "type": "object",
+            "required": [
+              "contentBase64",
+              "extension"
+            ],
+            "properties": {
+              "contentBase64": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2796204
+              },
+              "extension": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "sh"
+                  },
+                  {
+                    "type": "string",
+                    "const": "ps1"
+                  }
+                ]
+              }
+            }
           }
         }
       },
@@ -8449,6 +8599,9 @@
               }
             }
           },
+          "sharing": {
+            "type": "boolean"
+          },
           "pathEnv": {
             "type": "object",
             "properties": {
@@ -8795,6 +8948,101 @@
                 }
               }
             }
+          },
+          "sharing": {
+            "type": "object",
+            "required": [
+              "copies",
+              "folders",
+              "unreadable"
+            ],
+            "properties": {
+              "copies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "locationId",
+                    "slug",
+                    "link",
+                    "removes",
+                    "changes"
+                  ],
+                  "properties": {
+                    "locationId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "link": {
+                      "type": "boolean"
+                    },
+                    "removes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "locationId",
+                          "slug"
+                        ],
+                        "properties": {
+                          "locationId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "slug": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "locationId",
+                          "slug"
+                        ],
+                        "properties": {
+                          "locationId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "slug": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "folders": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              },
+              "unreadable": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            }
           }
         }
       },
@@ -8928,6 +9176,9 @@
                 },
                 "contentBase64": {
                   "type": "string"
+                },
+                "executable": {
+                  "type": "boolean"
                 }
               }
             }
@@ -9418,6 +9669,9 @@
                       },
                       "contentRef": {
                         "type": "string"
+                      },
+                      "executable": {
+                        "type": "boolean"
                       }
                     }
                   }
@@ -9623,6 +9877,32 @@
                       }
                     }
                   }
+                },
+                "alsoChanges": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "resourceKey",
+                      "locationId",
+                      "path"
+                    ],
+                    "properties": {
+                      "resourceKey": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "locationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -9665,6 +9945,10 @@
                     {
                       "type": "string",
                       "const": "divergence-acknowledged"
+                    },
+                    {
+                      "type": "string",
+                      "const": "not-attempted"
                     }
                   ]
                 }
@@ -10141,8 +10425,39 @@
                     {
                       "type": "string",
                       "const": "backup-missing"
+                    },
+                    {
+                      "type": "string",
+                      "const": "link-not-restored"
+                    },
+                    {
+                      "type": "string",
+                      "const": "shared-copy"
+                    },
+                    {
+                      "type": "string",
+                      "const": "location-unreadable"
+                    },
+                    {
+                      "type": "string",
+                      "const": "destination-moved"
+                    },
+                    {
+                      "type": "string",
+                      "const": "undo-failed"
                     }
                   ]
+                },
+                "reasonPaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1
                 }
               }
             }
@@ -12584,6 +12899,9 @@
         "type": "boolean"
       },
       "terminalLoginArgv": {
+        "type": "boolean"
+      },
+      "installScript": {
         "type": "boolean"
       },
       "enforcesPathPolicy": {

@@ -1,9 +1,8 @@
 /**
  * Product-level declarations about the external agents MangoStudio can host.
  *
- * Everything here is a MangoStudio decision: what a target is called, the order
- * it appears in, the command a signed-out user runs, and the copy explaining
- * what each permission level means. None of it is a claim about what a vendor
+ * Everything here is a MangoStudio decision: the order a target appears in and
+ * the command a signed-out user runs. None of it is a claim about what a vendor
  * can do.
  *
  * Who owns each vendor and where its terms live is in
@@ -19,17 +18,12 @@
  */
 
 import { externalAgentLoginCommand } from '@mangostudio/shared/external-agents';
-import type {
-  ExternalAgentTargetId,
-  ExternalPermissionLevel,
-} from '@mangostudio/shared/external-agents';
+import type { ExternalAgentTargetId } from '@mangostudio/shared/external-agents';
 
 export interface ExternalAgentProductDescriptor {
   readonly targetId: ExternalAgentTargetId;
   /** Position in the runner selector: Codex, Cursor, Claude Code, then the Antigravity CLI. */
   readonly order: number;
-  /** Reuses the library's target labels; a second name for the same tool would drift. */
-  readonly displayNameKey: `library.targets.${ExternalAgentTargetId}`;
   /**
    * The literal command that signs a user in, shown with a copy button.
    *
@@ -41,45 +35,25 @@ export interface ExternalAgentProductDescriptor {
   readonly loginCommand: string;
 }
 
-/**
- * i18n keys for what each permission level means, as product copy.
- *
- * One set for all vendors, because the level is product vocabulary rather than
- * a vendor setting — Codex reaches `read-only` through a sandbox flag, Cursor
- * through a session mode and Claude through `plan`, and the user is choosing
- * the same thing in all three.
- */
-export const EXTERNAL_PERMISSION_LEVEL_COPY_KEYS: Readonly<
-  Record<ExternalPermissionLevel, string>
-> = {
-  'read-only': 'externalAgents.permission.level.read-only',
-  default: 'externalAgents.permission.level.default',
-  'full-access': 'externalAgents.permission.level.full-access',
-};
-
 const DESCRIPTORS: readonly ExternalAgentProductDescriptor[] = [
   {
     targetId: 'codex',
     order: 0,
-    displayNameKey: 'library.targets.codex',
     loginCommand: externalAgentLoginCommand('codex'),
   },
   {
     targetId: 'cursor',
     order: 1,
-    displayNameKey: 'library.targets.cursor',
     loginCommand: externalAgentLoginCommand('cursor'),
   },
   {
     targetId: 'claude',
     order: 2,
-    displayNameKey: 'library.targets.claude',
     loginCommand: externalAgentLoginCommand('claude'),
   },
   {
     targetId: 'antigravity',
     order: 3,
-    displayNameKey: 'library.targets.antigravity',
     loginCommand: externalAgentLoginCommand('antigravity'),
   },
 ];

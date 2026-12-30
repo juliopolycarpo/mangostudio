@@ -7,7 +7,8 @@
  * rejected during connector setup.
  */
 
-import { isReasoningModel } from '../core/capability-detector';
+import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
+
 import { createProviderLifecycle } from '../core/provider-lifecycle';
 import type {
   AgentEvent,
@@ -22,17 +23,18 @@ import type {
 } from '../types';
 import { generateChatCompletionText, streamChatCompletionText } from './chat-completions';
 import { createOpenAIClient, type OpenAIAuthContext, validateOpenAIAuthContext } from './client';
-import {
-  createOpenAIClientRuntimeLoader,
-  createOpenAIProviderLifecycleHandlers,
-  type OpenAIClientRuntime,
-} from './client-runtime';
+import { createOpenAIClientRuntimeLoader, type OpenAIClientRuntime } from './client-runtime';
 import { generateImageWithOpenAIClient } from './image-generation';
-import { listModelsWithCache, resolveAuthContext, secretService } from './model-catalog';
+import {
+  describeUnlistedOpenAIModel,
+  listModelsWithCache,
+  resolveAuthContext,
+  secretService,
+} from './model-catalog';
 import { extractReasoningChunks, extractReasoningFromCompleted } from './normalizers';
+import { openAIPromptCacheParams } from './prompt-cache';
 import { streamAgentTurnWithResponsesAPI, streamWithResponsesAPI } from './responses-stream';
 
-export { OpenAIAuthError, OpenAIConfigError } from './client';
 export { streamWithResponsesAPI } from './responses-stream';
 // Re-export for backward compatibility with test imports and external consumers
 export {
@@ -50,7 +52,6 @@ const lifecycle = createProviderLifecycle<PreparedOpenAIRuntime>({
   provider: 'openai',
   loadPreparedRuntime,
   invalidateCachedModels: listModelsWithCache.invalidate,
-  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
 });
 
 const openAIProvider: AIProvider = {
@@ -67,7 +68,12 @@ const openAIProvider: AIProvider = {
     if (isReasoningModel(req.modelName) && req.generationConfig?.thinkingEnabled) {
       yield* streamWithResponsesAPI(client, req);
     } else {
-      yield* streamChatCompletionText(client, req);
+      yield* streamChatCompletionText(
+        client,
+        req,
+        'max_completion_tokens',
+        openAIPromptCacheParams(req.modelName, req.generationConfig?.promptCachePreference)
+      );
     }
   },
 
@@ -81,27 +87,19 @@ const openAIProvider: AIProvider = {
   },
 
   listModels: listModelsWithCache,
-  ...createOpenAIProviderLifecycleHandlers(lifecycle),
+  isModelListIncomplete: listModelsWithCache.isIncomplete,
+  describeUnlistedModel: describeUnlistedOpenAIModel,
+  invalidateModelCache: lifecycle.invalidateModelCache,
+  invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
+  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
+  warmup: lifecycle.warmup,
 
   async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
-    if (!req.apiKey?.trim()) {
-      throw new Error('openai healthcheck requires an API key.');
-    }
-
     await validateOpenAIAuthContext({
-      apiKey: req.apiKey.trim(),
+      apiKey: req.apiKey,
       organizationId: req.organizationId,
       projectId: req.projectId,
     });
-  },
-
-  async validateApiKey(apiKey: string): Promise<void> {
-    await validateOpenAIAuthContext({ apiKey });
-  },
-
-  async resolveApiKey(userId: string, modelName?: string): Promise<string> {
-    const { apiKey } = await resolveAuthContext(userId, modelName);
-    return apiKey;
   },
 };
 

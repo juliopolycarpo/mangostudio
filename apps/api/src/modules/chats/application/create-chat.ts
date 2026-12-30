@@ -62,17 +62,7 @@ export async function createChatUseCase(
     });
     if (created) {
       // A replayed operation wrote nothing, so only the first claim announces.
-      publishChatListInvalidation(input.userId);
-      void recordActivity(
-        {
-          userId: input.userId,
-          kind: 'chat_created',
-          chatId: chat.id,
-          environmentId: chat.environmentId,
-          payload: { title: chat.title },
-        },
-        { db }
-      );
+      announceCreatedChat(input.userId, chat, db);
     }
     return chat;
   }
@@ -81,12 +71,16 @@ export async function createChatUseCase(
     model: input.model,
     userId: input.userId,
   };
-  const chat = await createChat(data, db);
+  const chat = toPublicChat(await createChat(data, db));
+  announceCreatedChat(input.userId, chat, db);
+  return chat;
+}
 
-  publishChatListInvalidation(input.userId);
+function announceCreatedChat(userId: string, chat: Chat, db: Kysely<Database>): void {
+  publishChatListInvalidation(userId);
   void recordActivity(
     {
-      userId: input.userId,
+      userId,
       kind: 'chat_created',
       chatId: chat.id,
       environmentId: chat.environmentId,
@@ -96,6 +90,4 @@ export async function createChatUseCase(
     },
     { db }
   );
-
-  return toPublicChat(chat);
 }

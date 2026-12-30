@@ -15,6 +15,7 @@ const EXTERNAL_RECEIPT_STATE_BY_REASON = {
   'vendor-error': 'failed',
   'limit-exceeded': 'failed',
   'consent-revoked': 'failed',
+  'disclosure-withdrawn': 'failed',
   'runtime-disconnected': 'unresolved',
   'hub-restarted': 'unresolved',
   'sequence-gap': 'unresolved',

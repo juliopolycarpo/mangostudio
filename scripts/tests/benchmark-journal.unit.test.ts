@@ -1,16 +1,14 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Writable } from 'node:stream';
 
 import { appendBenchmarkJournal, writeBenchmarkProgress } from '../lib/benchmark-journal';
 import { runNativeCommand } from '../lib/native-bun-qualification-process';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const scratch: string[] = [];
-afterEach(async () => {
-  await Promise.all(scratch.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
+
 class DiscardedJournalOutput extends Writable {
   override _write(_chunk: Buffer, _encoding: BufferEncoding, done: () => void): void {
     done();
@@ -39,8 +37,7 @@ describe('durable benchmark records', () => {
   it.skipIf(process.platform === 'win32')(
     'retains a synced completed sample and interrupted start after uncatchable cancellation',
     async () => {
-      const root = await mkdtemp(join(tmpdir(), 'benchmark-abrupt-test-'));
-      scratch.push(root);
+      const root = makeScratchDir('benchmark-abrupt-test-');
       const script = await new FakeAbruptJournalProcess(root).create();
       const result = await runNativeCommand({
         label: 'abrupt-journal',
@@ -71,8 +68,7 @@ describe('durable benchmark records', () => {
   );
 
   it('appends complete independently parseable events', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'benchmark-journal-test-'));
-    scratch.push(root);
+    const root = makeScratchDir('benchmark-journal-test-');
     const path = join(root, 'journal/events.jsonl');
     await appendBenchmarkJournal(path, { kind: 'started', index: 1 });
     await appendBenchmarkJournal(path, { kind: 'finished', index: 1, status: 'success' });
@@ -87,8 +83,7 @@ describe('durable benchmark records', () => {
     ]);
   });
   it('replaces a previous checkpoint with complete JSON and permits disabled persistence', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'benchmark-progress-test-'));
-    scratch.push(root);
+    const root = makeScratchDir('benchmark-progress-test-');
     const path = join(root, 'receipt.json');
     await writeBenchmarkProgress(path, { complete: false, attempts: [] });
     await writeBenchmarkProgress(path, { complete: false, attempts: [1] });

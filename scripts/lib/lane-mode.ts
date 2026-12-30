@@ -11,6 +11,8 @@
 // Dependency-free (Node built-ins and sibling libs only): Preflight and the
 // sibling `changes` jobs run it before `bun install`.
 
+import { isGitHubRepository } from './script-guards';
+
 /** The author a pull request must have for light mode to be considered. */
 export const DEPENDABOT_LOGIN = 'dependabot[bot]';
 
@@ -187,8 +189,6 @@ export function parseLaneSet(raw: string | undefined): LaneSet {
   );
 }
 
-const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-
 export type FetchLike = (
   url: string,
   init: { headers: Record<string, string>; signal: AbortSignal }
@@ -207,7 +207,7 @@ export async function readPullRequestLabels(options: {
   readonly apiUrl?: string;
   readonly fetchImpl: FetchLike;
 }): Promise<readonly string[]> {
-  if (!REPOSITORY_PATTERN.test(options.repository) || !/^[1-9][0-9]*$/.test(options.pullNumber)) {
+  if (!isGitHubRepository(options.repository) || !/^[1-9][0-9]*$/.test(options.pullNumber)) {
     throw new Error(
       `expected repository owner/name and a positive pull number | received: ${JSON.stringify(options.repository)} #${JSON.stringify(options.pullNumber)}`
     );

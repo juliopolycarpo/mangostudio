@@ -36,6 +36,8 @@ Persistido na tabela `chats` após cada turno concluído. Carrega o `Continuatio
 }
 ```
 
+O cursor só pode continuar o chat enquanto a conversa guardada pelo provedor for igual à transcrição. Salvar ou editar uma mensagem de texto e repetir uma chamada de tool limpam o cursor. Só um turno que terminou salva um novo, na transação que finaliza a mensagem, e não se outra mensagem foi salva ou outro turno estava escrevendo nesse meio-tempo. Um turno parado, com falha, sem iterações de tool restantes ou interrompido pela queda do hub não deixa cursor, e o próximo turno faz replay.
+
 Somente envelopes **duráveis** com modos `responses` ou `interactions` e cursor válido são armazenados aqui. Envelopes `stateless-loop` são filtrados por `decideTurnPersistence` e nunca tocam o banco.
 
 `chats.lastProviderState` é a fonte **exclusiva** de continuação cross-turn. `providerState` no nível da mensagem nunca é lido para continuação.
@@ -107,7 +109,7 @@ Quando um cursor expira no meio do turno, entre iterações do loop de tools, a 
 - Se a iteração atual já possui `toolResults` em voo, o turno **aborta** com motivo `tool_result_cursor_loss`. Fazer replay a partir do histórico descartaria silenciosamente resultados de tools ainda não persistidos, produzindo resposta incorreta.
 - Se a iteração atual não possui resultados de tools, o provedor tenta novamente usando replay completo.
 
-Essa lógica fica em `responses-stream.ts` e `interactions-stream.ts`.
+Essa lógica fica em `core/responses-protocol/stream.ts` e `gemini/interactions-stream.ts`, em `apps/api/src/services/providers/`.
 
 ---
 
@@ -151,7 +153,7 @@ Provedores stateful como OpenAI e Gemini suportam compactação no servidor por 
 - OpenAI: parâmetro `context_management` com `compact_threshold`
 - Gemini: compactação de interações embutida
 
-A compactação fica habilitada por padrão e pode ser desativada por request via `contextSettings.providerCompactionEnabled`.
+A compactação fica habilitada por padrão e pode ser desligada por provedor em Settings → Providers (`providerCompactionEnabled`).
 
 ### Continuação específica do DeepSeek
 
@@ -160,21 +162,20 @@ O DeepSeek usa estratégia de continuação `turn-local`. Regras principais:
 1. **Sem cursor durável** — O DeepSeek não tem cursor server-side. Todo turno do usuário começa do zero com replay completo do histórico persistido.
 2. **`reasoning_content` em loops de tools** — Quando o DeepSeek emite tool calls durante um turno com thinking habilitado, o `reasoning_content` acumulado **precisa** ser incluído na mensagem do assistente enviada de volta ao provedor na iteração seguinte. Omissão causa erros HTTP 400.
 3. **Sem reasoning cross-turn** — `reasoning_content` é removido da mensagem final quando não há tool calls pendentes. Nunca persiste entre turnos do usuário, o que também preserva a estabilidade do prefixo para cache hits.
-4. **Métricas de cache** — `promptCacheHitTokens` e `promptCacheMissTokens` são extraídos da resposta de uso da API DeepSeek e armazenados nos metadados do provider state para observabilidade.
-5. **Prefixo estável** — Prompt de sistema, definições de tools em ordem determinística e histórico persistido mantêm um prefixo estável entre turnos para maximizar cache hits de contexto no DeepSeek.
+4. **Prefixo estável** — Prompt de sistema, definições de tools em ordem determinística e histórico persistido mantêm um prefixo estável entre turnos para maximizar cache hits de contexto no DeepSeek.
 
 ---
 
 ## Modos Comuns De Falha E Onde Depurar
 
-| Sintoma                                     | Causa provável                               | Onde olhar                                                                          |
-| ------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Todo turno começa com `degrade_to_replay`   | `chats.lastProviderState` é nulo ou inválido | Verifique a linha do chat no DB e logs `[continuation][clear]`                      |
-| `cursor_expired` no meio do turno com tools | Cursor expirou durante execução de tools     | Handler de erro de cursor em `responses-stream.ts` ou `interactions-stream.ts`      |
-| Mismatch de provedor em toda troca          | `lastProviderState` guarda provedor antigo   | Esperado: o primeiro turno após trocar sempre degrada                               |
-| Modelo errado foi chamado                   | `resolve-model.ts` escolheu outro modelo     | Verifique `modelId` no topo de `stream-text-turn.ts`                                |
-| Replay envia mensagens erradas              | `replay-builder.ts` formatou incorretamente  | Testes unitários em `apps/api/tests/unit/services/providers/replay-builder.test.ts` |
-| `stateless-loop` vazando entre turnos       | `loopMessages` persistido como durável       | Filtro `decideTurnPersistence`; deve retornar `null` para modos stateless           |
+| Sintoma                                     | Causa provável                               | Onde olhar                                                                              |
+| ------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Todo turno começa com `degrade_to_replay`   | `chats.lastProviderState` é nulo ou inválido | Verifique a linha do chat no DB; nulo é esperado após um turno que não terminou         |
+| `cursor_expired` no meio do turno com tools | Cursor expirou durante execução de tools     | Handler de erro de cursor em `responses-protocol/stream.ts` ou `interactions-stream.ts` |
+| Mismatch de provedor em toda troca          | `lastProviderState` guarda provedor antigo   | Esperado: o primeiro turno após trocar sempre degrada                                   |
+| Modelo errado foi chamado                   | `resolve-model.ts` escolheu outro modelo     | Verifique `modelId` no topo de `stream-text-turn.ts`                                    |
+| Replay envia mensagens erradas              | `replay-builder.ts` formatou incorretamente  | Testes unitários em `apps/api/tests/unit/services/providers/replay-builder.test.ts`     |
+| `stateless-loop` vazando entre turnos       | `loopMessages` persistido como durável       | Filtro `decideTurnPersistence`; deve retornar `null` para modos stateless               |
 
 ---
 

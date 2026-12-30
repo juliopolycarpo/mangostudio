@@ -15,6 +15,8 @@ import type { ToolAvatarSize } from '@/components/ui/ToolAvatar';
 import { cn } from '@/lib/utils';
 
 import { ToolIdentityHeader } from '../identity/ToolIdentityHeader';
+import { InstallPanel } from './InstallPanel';
+import { InstallScope } from './InstallScope';
 
 /**
  * The card surface itself: a flat `surface` fill and a hairline, no shadow.
@@ -41,6 +43,8 @@ interface ToolCardProps {
   readonly children?: ReactNode;
   /** The row of actions that closes the card, so every card ends the same way. */
   readonly footer?: ReactNode;
+  /** The machine the card's install buttons act on; omitted means the hub's own. */
+  readonly environmentId?: string;
   readonly density?: keyof typeof DENSITY_CLASS;
   readonly testId: string;
   /**
@@ -59,6 +63,7 @@ export function ToolCard({
   actions,
   children,
   footer,
+  environmentId,
   density = 'comfortable',
   testId,
   dataAttributes,
@@ -79,9 +84,16 @@ export function ToolCard({
         actions={actions}
       />
 
-      {children}
+      {/* The footer's buttons change with the tool's status, so the install they
+          start belongs to the card. */}
+      <InstallScope environmentId={environmentId}>
+        {children}
 
-      {footer ? <footer className="flex flex-wrap items-center gap-2">{footer}</footer> : null}
+        {footer ? (
+          <footer className="flex flex-wrap items-center gap-2 empty:hidden">{footer}</footer>
+        ) : null}
+        <InstallPanel />
+      </InstallScope>
     </article>
   );
 }

@@ -36,13 +36,6 @@ export const TERMINAL_SCROLLBACK_MAX_BYTES = 256 * 1024;
  * transport that cannot refuse them.
  */
 export const TERMINAL_INFLIGHT_WINDOW_BYTES = 256 * 1024;
-/**
- * Bytes the runtime parks for an attached viewer that is not acknowledging.
- * Past this the oldest bytes are discarded and one `dropped` marker is sent;
- * `Bun.Terminal` cannot stop reading the PTY, so the alternative is unbounded
- * memory on the machine the runtime runs on.
- */
-export const TERMINAL_PENDING_MAX_BYTES = 1024 * 1024;
 /** Bytes the hub queues per browser socket before it drops with a notice. */
 export const TERMINAL_HUB_QUEUE_MAX_BYTES = 1024 * 1024;
 /**
@@ -53,7 +46,7 @@ export const TERMINAL_HUB_QUEUE_MAX_BYTES = 1024 * 1024;
 export const TERMINAL_SOCKET_SEND_HIGH_WATER_BYTES =
   (HUB_WEBSOCKET_BACKPRESSURE_LIMIT_BYTES / 4) * 3;
 /**
- * Client frames the hub will hold un-dispatched per socket. Each one is a
+ * Input frames (`data`, `resize`) the hub will hold per socket. Each one is a
  * `terminal.*` round trip to the runtime and they are serialized, so without a
  * ceiling a client that sends faster than the runtime answers grows the hub's
  * promise chain — and up to `TERMINAL_CLIENT_MESSAGE_MAX_BYTES` per entry —
@@ -136,6 +129,20 @@ export const TerminalNoticeSchema = Type.Object(
   { additionalProperties: false }
 );
 export type TerminalNotice = Static<typeof TerminalNoticeSchema>;
+
+/**
+ * Announces that the next `bytes` of `data` are scrollback an earlier viewer already rendered.
+ *
+ * Programs ask the terminal questions (cursor position, colours, device attributes) inside their
+ * output. The earlier viewer answered these, so a browser must not send the answers again: the
+ * shell would read them as typed text. A browser that predates this frame ignores it, and a hub
+ * that predates it never sends one.
+ */
+export const TerminalReplaySchema = Type.Object(
+  { bytes: Type.Integer({ minimum: 1 }) },
+  { additionalProperties: false }
+);
+export type TerminalReplay = Static<typeof TerminalReplaySchema>;
 
 /**
  * Why the runtime refused a `data` frame the browser sent, so the keystrokes

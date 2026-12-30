@@ -125,23 +125,7 @@ describe('spawn launcher', () => {
     expect('startError' in peer).toBe(false);
   });
 
-  it('delivers a child frame after the stdout read callback has returned', async () => {
-    const recording = new RecordingSpawn();
-    const peer = spawnPort({ argv: ['runtime'] }, recording.spawn);
-    const types: string[] = [];
-    peer.port.onFrame((frame) => types.push(frame.type));
-
-    recording.child.stdout.emit('data', Buffer.from('{"type":"ping"}\n'));
-    const insideReadCallback = [...types];
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect({ insideReadCallback, afterwards: types }).toEqual({
-      insideReadCallback: [],
-      afterwards: ['ping'],
-    });
-  });
-
-  it('delivers a child frame that arrived before a child error ahead of the closure', async () => {
+  it('delivers a child frame that arrived before a child error ahead of the closure', () => {
     const recording = new RecordingSpawn();
     const peer = spawnPort({ argv: ['runtime'] }, recording.spawn);
     const order: string[] = [];
@@ -150,7 +134,6 @@ describe('spawn launcher', () => {
 
     recording.child.stdout.emit('data', Buffer.from('{"type":"ping"}\n'));
     recording.child.emit('error', new Error('kill EPERM'));
-    await new Promise((resolve) => setImmediate(resolve));
 
     expect(order).toEqual(['ping', 'closure:closed']);
   });
@@ -187,7 +170,7 @@ describe('spawn launcher', () => {
     expect(order).toEqual(['ping', 'closure:closed', 'exited']);
   });
 
-  it('still resolves exited when the port is closed while a frame waits', async () => {
+  it('still resolves exited when the port is closed right after it', async () => {
     const recording = new RecordingSpawn();
     const peer = spawnPort({ argv: ['runtime'] }, recording.spawn);
 
@@ -465,6 +448,74 @@ describe('spawn launcher', () => {
     ]);
 
     expect(outcome).toMatchObject({ exited: true });
+  });
+
+  it('terminates a child that sends close and then hangs', async () => {
+    const peer = spawnPort({
+      argv: [
+        BUN,
+        '-e',
+        'process.stdout.write(process.argv[1] + "\\n"); process.on("SIGTERM", () => undefined); setInterval(() => undefined, 1000)',
+        '{"type":"close","code":4000,"reason":"leaving"}',
+      ],
+      terminateGraceMs: 100,
+      killGraceMs: 250,
+    });
+    try {
+      const session = new Session(peer.port, { peer: CONFORMANCE_A, livenessIntervalMs: false });
+      const closure = await new Promise((resolve) => session.onClose(resolve));
+      expect(closure).toMatchObject({ code: CLOSE_CODES.RELEASED, reason: 'leaving' });
+
+      // `exited`, not `terminate`: nobody asks for the escalation here.
+      const outcome = await Promise.race([
+        peer.exited.then(() => 'exited'),
+        Bun.sleep(5_000).then(() => 'still running after 5000 ms'),
+      ]);
+      expect(outcome).toBe('exited');
+    } finally {
+      await peer.terminate();
+    }
+  }, 20_000);
+
+  it('delivers the reads queued behind a close frame before it closes the port', async () => {
+    const recording = new RecordingSpawn();
+    const peer = spawnPort({ argv: ['runtime'] }, recording.spawn);
+    const order: string[] = [];
+    peer.port.onFrame((frame) => order.push(frame.type));
+    peer.port.onClosed((closure) => order.push(`closure:${closure.kind}`));
+
+    recording.child.stdout.emit('data', Buffer.from('{"type":"close","code":4000}\n'));
+    recording.child.stdout.emit('data', Buffer.from('{"type":"ping"}\n'));
+    await waitFor(() => order.some((entry) => entry.startsWith('closure')), 1000);
+
+    expect(order).toEqual(['close', 'ping', 'closure:closed']);
+    expect(recording.child.stdin.writableEnded).toBe(true);
+    // The launcher ends stdin without a farewell: the peer has already said its own.
+    expect(recording.child.stdin.read()).toBeNull();
+    recording.child.emit('exit', 0, null);
+    await peer.terminate();
+  });
+
+  it('holds the hello, the close frame and the closure of a child nobody listens to yet', async () => {
+    const recording = new RecordingSpawn();
+    const peer = spawnPort({ argv: ['runtime'] }, recording.spawn);
+    recording.child.stdout.emit(
+      'data',
+      Buffer.from(
+        '{"type":"hello","protocol":{"major":1,"minor":0},"peer":{"name":"early","version":"0","role":"tool"},"capabilities":{}}\n{"type":"close","code":4000}\n'
+      )
+    );
+    // The launcher acts on the close frame by itself, owner or no owner.
+    await waitFor(() => recording.child.stdin.writableEnded, 1000);
+
+    const order: string[] = [];
+    peer.port.onFrame((frame) => order.push(frame.type));
+    peer.port.onClosed((closure) => order.push(`closure:${closure.kind}`));
+    await Promise.resolve();
+
+    expect(order).toEqual(['hello', 'close', 'closure:closed']);
+    recording.child.emit('exit', 0, null);
+    await peer.terminate();
   });
 
   it('resolves exited once, however often terminate is called', async () => {

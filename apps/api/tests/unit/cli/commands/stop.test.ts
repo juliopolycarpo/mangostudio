@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { runStop } from '../../../../src/cli/commands/stop';
 import { HUB_SHUTDOWN_WAIT_MS } from '../../../../src/cli/process-control';
 import type { ServerState } from '../../../../src/lib/server-state';
+import { SHUTDOWN_BUDGET_MS } from '../../../../src/server/shutdown-request';
 import { FakeHubShutdown } from '../../../support/mocks/fake-hub-shutdown';
 import { FakeProcessController } from '../../../support/mocks/fake-process-controller';
 import { FakeServerStateFile } from '../../../support/mocks/fake-server-state-file';
@@ -55,6 +56,31 @@ describe('runStop', () => {
 
     expect(controller.terminated).toContain(42);
     expect(lines.join('\n')).toContain('MangoStudio stopped (PID 42).');
+  });
+
+  it('waits out a hub that uses its whole stop budget', async () => {
+    const controller = new FakeProcessController([42]);
+    const lines: string[] = [];
+    const errors: string[] = [];
+    let now = 0;
+
+    await runStop({
+      platform: 'linux',
+      readState: () => Promise.resolve(STATE),
+      removeState: noop,
+      controller,
+      log: (msg) => lines.push(msg),
+      error: (msg) => errors.push(msg),
+      exit: () => undefined,
+      now: () => now,
+      sleep: (ms) => {
+        now += ms;
+        if (now >= SHUTDOWN_BUDGET_MS) controller.die(42);
+        return Promise.resolve();
+      },
+    });
+
+    expect({ lines, errors }).toEqual({ lines: ['MangoStudio stopped (PID 42).'], errors: [] });
   });
 
   it('reports failure and exits 1 when the process does not stop', async () => {

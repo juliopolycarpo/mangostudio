@@ -12,7 +12,6 @@ import {
   type McpDiagnosticsOptions,
   type McpServerDiagnostic,
 } from '../modules/mcp-servers/application/mcp-diagnostics';
-import { MCP_TOOL_NAME_MAX_LENGTH } from '../services/mcp/tool-naming';
 import { type CheckResult, keyedCheck } from './doctor-checks';
 
 /**
@@ -67,24 +66,6 @@ function renderServer(server: McpServerDiagnostic): CheckResult[] {
         ...slug,
         result: server.probe.detail,
       })
-    );
-  }
-
-  if (server.longToolNames.length > 0) {
-    const count = server.longToolNames.length;
-    const shared = {
-      ...slug,
-      max: MCP_TOOL_NAME_MAX_LENGTH,
-      names: server.longToolNames.join(', '),
-    };
-    // Singular and plural are separate sentences; only the plural one names the count.
-    results.push(
-      count === 1
-        ? keyedCheck('warn', 'mcp.label.tools', 'mcp.detail.longToolNamesOne', shared)
-        : keyedCheck('warn', 'mcp.label.tools', 'mcp.detail.longToolNamesMany', {
-            ...shared,
-            count,
-          })
     );
   }
 

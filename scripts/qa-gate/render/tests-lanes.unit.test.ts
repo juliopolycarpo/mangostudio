@@ -49,14 +49,14 @@ describe('renderTestsSection lane rows', () => {
   it('shows failed, skipped, todo and recovered counts on the lane that has them', () => {
     const head = withApi({
       'api-unit': measured(
-        makeLaneResult({ failed: 2, skipped: 3, todo: 1, recovered: 1, passed: 50 })
+        makeLaneResult({ failed: 2, errors: 4, skipped: 3, todo: 1, recovered: 1, passed: 50 })
       ),
     });
 
     const row = rowOf(renderTestsSection(base, head), '`api-unit`');
 
     expect(row).toContain('50 passed');
-    expect(row).toContain('2 failed');
+    expect(row).toContain('4 unhandled errors · 2 failed');
     expect(row).toContain('3 skipped');
     expect(row).toContain('1 todo');
     expect(row).toContain('1 recovered after failing');

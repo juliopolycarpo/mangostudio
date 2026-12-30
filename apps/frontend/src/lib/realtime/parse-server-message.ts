@@ -4,6 +4,7 @@ import type {
   RealtimeServerMessage,
   RealtimeSubscribedMessage,
 } from '@mangostudio/shared/realtime';
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 
 /**
  * Exhaustiveness table over the shared server-message union. Adding a variant to
@@ -17,10 +18,6 @@ const SERVER_MESSAGE_TYPES = {
   invalidate: true,
   error: true,
 } satisfies Record<RealtimeServerMessage['type'], true>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isNonEmptyStringArray(value: unknown): value is string[] {
   return (

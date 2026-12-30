@@ -9,13 +9,14 @@
  * since a removal's backup is the only remaining copy.
  */
 
-import { createHash } from 'node:crypto';
-
 import type {
   LibraryLocationId,
   LibraryLocationStatus,
   LibraryResource,
 } from '@mangostudio/shared/library';
+
+import { compareText } from '../../../lib/compare-text';
+import { hashJson } from '../../../utils/hash';
 
 /**
  * One machine's contribution to the observation: its resources and the state of
@@ -71,13 +72,10 @@ export function hashLibraryState(slices: readonly LibraryStateSlice[]): string {
   );
 }
 
-export function hashJson(value: unknown): string {
-  return createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex');
-}
-
-/** Locale-independent so a token computed here matches one computed anywhere. */
-export function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
+/**
+ * Identifies a copy or a destination: the machine and the location together,
+ * since neither names one alone.
+ */
+export function placementKey(environmentId: string, locationId: LibraryLocationId): string {
+  return `${environmentId}\u001f${locationId}`;
 }

@@ -6,7 +6,8 @@
  */
 
 import type Anthropic from '@anthropic-ai/sdk';
-import { APIError as AnthropicAPIError } from '@anthropic-ai/sdk';
+
+import { describeCutShortReply } from '../core/cut-short-reply';
 
 // ---------------------------------------------------------------------------
 // SDK boundary cast — Anthropic Messages API
@@ -23,18 +24,39 @@ export function toMessageCreateParams(
 }
 
 // ---------------------------------------------------------------------------
-// Error narrowing
+// Reply outcome — shared by the agentic, text and text streaming paths
 // ---------------------------------------------------------------------------
 
-/** Narrow a caught `unknown` into an object with an optional HTTP status. */
-export function narrowSdkError(err: unknown): { status?: number; message: string } {
-  if (err instanceof AnthropicAPIError) {
-    return { status: err.status as number | undefined, message: err.message };
+/** The parts of a reply, or of its `message_delta`, that say why it ended. */
+interface AnthropicReplyOutcome {
+  // Not the SDK union: the API adds reasons before the SDK lists them.
+  readonly stop_reason?: string | null;
+  readonly stop_details?: Partial<Anthropic.RefusalStopDetails> | null;
+}
+
+/**
+ * Throws when Claude refused or its reply was cut short. Both arrive as HTTP 200,
+ * a refusal often with no content, so nothing else would tell the user.
+ */
+export function assertCompleteAnthropicReply({
+  stop_reason: reason,
+  stop_details: details,
+}: AnthropicReplyOutcome): void {
+  switch (reason) {
+    case undefined:
+    case null:
+    case 'end_turn':
+    case 'stop_sequence':
+    case 'tool_use':
+      return;
+    case 'refusal': {
+      const category = details?.category ? ` (${details.category})` : '';
+      const explanation = details?.explanation ? ` ${details.explanation}` : '';
+      throw new Error(`Claude declined to answer this request${category}.${explanation}`);
+    }
+    default:
+      throw new Error(describeCutShortReply(reason) ?? `Generation stopped: ${reason}`);
   }
-  if (err instanceof Error) {
-    return { message: err.message };
-  }
-  return { message: String(err) };
 }
 
 // ---------------------------------------------------------------------------
@@ -42,6 +64,7 @@ export function narrowSdkError(err: unknown): { status?: number; message: string
 // ---------------------------------------------------------------------------
 
 export interface AnthropicCacheUsage {
+  /** All input tokens of the request, cached ones included. */
   inputTokens: number;
   cachedTokens: number;
   cacheCreationTokens: number;
@@ -49,10 +72,13 @@ export interface AnthropicCacheUsage {
 
 /** Extract prompt-cache stats from an Anthropic Message.usage object. */
 export function extractCacheUsage(usage: Anthropic.Usage): AnthropicCacheUsage {
+  const cachedTokens = usage.cache_read_input_tokens ?? 0;
+  const cacheCreationTokens = usage.cache_creation_input_tokens ?? 0;
   return {
-    inputTokens: usage.input_tokens,
-    cachedTokens: usage.cache_read_input_tokens ?? 0,
-    cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
+    // `input_tokens` counts only the tokens after the last cache breakpoint.
+    inputTokens: usage.input_tokens + cachedTokens + cacheCreationTokens,
+    cachedTokens,
+    cacheCreationTokens,
   };
 }
 

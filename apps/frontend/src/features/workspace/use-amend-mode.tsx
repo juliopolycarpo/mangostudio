@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { readBrowserStorage, writeBrowserStorage } from '@/lib/browser-storage';
 
 const AMEND_CONFIRMED_KEY = 'mangostudio.git.amend-confirmed';
 
@@ -52,7 +53,7 @@ export function useAmendMode(chatId: string): AmendMode {
 
   const request = () => {
     if (active) return;
-    if (sessionStorage.getItem(AMEND_CONFIRMED_KEY) === 'true') {
+    if (readBrowserStorage('sessionStorage', AMEND_CONFIRMED_KEY) === 'true') {
       setActive(true);
       return;
     }
@@ -75,7 +76,7 @@ export function useAmendMode(chatId: string): AmendMode {
           <Button
             type="button"
             onClick={() => {
-              sessionStorage.setItem(AMEND_CONFIRMED_KEY, 'true');
+              writeBrowserStorage('sessionStorage', AMEND_CONFIRMED_KEY, 'true');
               setConfirming(false);
               setActive(true);
             }}

@@ -5,17 +5,17 @@
  * runs, and that a built-in that cannot run is ordinary text.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import type { ModelOption } from '@mangostudio/shared/catalog';
 import type { ChatRunnerConfiguration } from '@mangostudio/shared/chat';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { InputBar } from '../../../src/features/chat/components/InputBar';
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { render } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const NATIVE: ChatRunnerConfiguration = { kind: 'mangostudio', agentId: 'default' };
 
@@ -43,10 +43,9 @@ const MODELS: ModelOption[] = [
   },
 ];
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 beforeEach(() => {
-  scenario.install();
   scenario.respondWithJson('GET', '/api/library/resources?kind=command', {
     body: { resources: [], unreadableEntries: [] },
   });
@@ -59,10 +58,6 @@ beforeEach(() => {
       },
     },
   });
-});
-
-afterEach(() => {
-  scenario.restore();
 });
 
 /** `chatId` varies per test: prompt history is a module-level store keyed by it. */
@@ -171,14 +166,7 @@ describe('composer built-in slash commands', () => {
   it('sends /clear as the vendor’s own text for an external runner', async () => {
     const { onSubmit, onNewChat, user } = renderComposer('builtin-external', {
       runner: { kind: 'external', targetId: 'codex' },
-      externalDescriptor: {
-        targetId: 'codex',
-        environmentId: 'local',
-        installed: true,
-        authState: 'signed-in',
-        capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-        supportedConfigurations: [],
-      },
+      externalDescriptor: externalAgentDescriptor(),
     });
     await user.type(screen.getByRole('textbox'), '/clear');
     await user.keyboard('{Enter}');

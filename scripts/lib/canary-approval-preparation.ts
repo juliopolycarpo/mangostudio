@@ -7,7 +7,7 @@ import {
   parseCanaryPromotionReceipt,
   sameApprovedArtifact,
 } from './canary-publication-evidence';
-import type { CanarySource } from './canary-source';
+import { type CanarySource, sameCanarySource } from './canary-source';
 import { writeCanarySourceSnapshot } from './canary-source-snapshot';
 import type { CanaryValidationReceipt } from './canary-validation';
 import { sha256OfBytes } from './script-guards';
@@ -148,7 +148,7 @@ export async function prepareCanaryApproval(
   };
   const currentQualification = await qualify(source);
   const receiptSource = acquisition.receipt?.selectedRun ?? source;
-  const originalQualification = sameSource(source, receiptSource)
+  const originalQualification = sameCanarySource(source, receiptSource)
     ? currentQualification
     : await qualify(receiptSource);
   if (originalQualification.builderAttempt !== acquisition.distribution.checksums.producerAttempt)
@@ -213,19 +213,4 @@ export async function prepareCanaryApproval(
     currentQualification,
     originalQualification,
   };
-}
-
-function sameSource(left: CanarySource, right: CanarySource): boolean {
-  return (
-    [
-      'repository',
-      'sourceSha',
-      'runId',
-      'runAttempt',
-      'runNumber',
-      'runUrl',
-      'workflowId',
-      'workflowPath',
-    ] as const
-  ).every((key) => left[key] === right[key]);
 }

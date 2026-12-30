@@ -8,6 +8,7 @@ import type { MachineUpdateStatus } from '@mangostudio/shared/updates';
 
 import { useI18n } from '@/hooks/use-i18n';
 
+import { environmentsMessages } from '../../environments-i18n';
 import { installedViaManagerLabel, updateLatestLabel } from '../format';
 import { MachineCard, MachineFact, MachineFacts } from './MachineCard';
 import { UpdateAction } from './UpdateAction';
@@ -19,7 +20,7 @@ interface UpdateCardProps {
 }
 
 export function UpdateCard({ status, onUpgraded }: UpdateCardProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const m = t.environments.machine.update;
 
   return (

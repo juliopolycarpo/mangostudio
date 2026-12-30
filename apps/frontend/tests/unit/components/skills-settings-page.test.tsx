@@ -2,19 +2,19 @@
  * Unit tests for SkillsSettingsPage component.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import userEvent from '@testing-library/user-event';
 
 import { SkillsSettingsPage } from '../../../src/features/settings/skills/components/SkillsSettingsPage';
 import { render, screen, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const SKILLS_RESPONSE = {
   skills: [
@@ -60,15 +60,7 @@ const SKILLS_RESPONSE = {
 };
 
 describe('SkillsSettingsPage', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('shows loading state', () => {
     render(<SkillsSettingsPage />);

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { useGitState } from '@/features/workspace/hooks/use-git-state';
+import { needsPush } from '@/features/workspace/needs-push';
 import { useI18n } from '@/hooks/use-i18n';
 
 import { useGithubInbox } from '../hooks/use-github-inbox';
@@ -92,14 +93,10 @@ export function GithubPanel({ chatId, workdir }: GithubPanelProps) {
           <GithubRepoSection
             chatId={chatId}
             workdir={workdir}
-            // No upstream, or an upstream that is behind local commits, is what
-            // makes the combined push-then-create action mandatory rather than a
-            // convenience: `gh pr create --head` skips pushing entirely, so a
-            // branch ahead of its already-published upstream would otherwise open
-            // a pull request missing the commits the user meant to submit, and a
-            // branch with none at all makes `gh` prompt for where to push —
-            // prompts are disabled, so that prompt is a hang.
-            needsPush={Boolean(branch?.name) && (!branch?.upstream || (branch?.ahead ?? 0) > 0)}
+            // This makes the combined push-then-create action mandatory rather
+            // than a convenience: `gh pr create` refuses a branch whose commits
+            // are not all on the remote, because it cannot ask where to push them.
+            needsPush={branch !== null && needsPush(branch)}
             branchName={branch?.name ?? null}
             branchLoading={gitState.isLoading}
             prefs={prefs}

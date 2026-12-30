@@ -23,8 +23,12 @@ import {
   type TerminalSocketRelayDeps,
 } from '../../../src/modules/terminals/application/terminal-socket-relay';
 import type { TerminalRuntimeClient } from '../../../src/modules/terminals/domain/terminal-runtime-client';
-import { createTerminalSocketRoutes } from '../../../src/modules/terminals/http/terminal-socket-routes';
+import {
+  createTerminalSocketRoutes,
+  type TerminalSocketRouteDependencies,
+} from '../../../src/modules/terminals/http/terminal-socket-routes';
 import { RuntimeRequestNoReplyError } from '../../../src/services/runtime-client/request-not-sent';
+import { fixtureBrowserSession } from '../../support/browser-session-fixture';
 import { insertTestUser } from '../../support/factories';
 import { listenOnEphemeralPort } from '../../support/listen-ephemeral';
 import {
@@ -55,9 +59,10 @@ afterEach(() => {
 interface StartHubOptions {
   readonly service?: TerminalSessionService;
   readonly createRelay?: typeof createTerminalSocketRelay;
-  readonly resolveUserId?: (headers: Headers) => Promise<string | null>;
+  readonly resolveSession?: TerminalSocketRouteDependencies['resolveSession'];
   readonly allowedOrigins?: readonly string[];
   readonly writeRetryDelayMs?: number;
+  readonly blockedInputMs?: number;
 }
 
 async function startHub(options: StartHubOptions = {}) {
@@ -67,10 +72,11 @@ async function startHub(options: StartHubOptions = {}) {
       createTerminalSocketRoutes({
         service,
         ...(options.createRelay ? { createRelay: options.createRelay } : {}),
-        ...(options.resolveUserId ? { resolveUserId: options.resolveUserId } : {}),
+        ...(options.resolveSession ? { resolveSession: options.resolveSession } : {}),
         ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
         // Short by default so a retry test does not wait out the production pause.
         writeRetryDelayMs: options.writeRetryDelayMs ?? 5,
+        ...(options.blockedInputMs === undefined ? {} : { blockedInputMs: options.blockedInputMs }),
       })
     )
   );
@@ -352,7 +358,9 @@ describe('terminal socket handshake', () => {
 
   it('never reveals whether an unknown session exists', async () => {
     const user = await insertTestUser();
-    const hub = await startHub({ resolveUserId: () => Promise.resolve(user.id) });
+    const hub = await startHub({
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+    });
 
     const client = connect(`${hub.url}/no-such-session`);
 
@@ -373,7 +381,10 @@ describe('terminal socket handshake', () => {
       isIdentityAttested: () => true,
     });
     const session = await service.open(owner.id, { environmentId: ENVIRONMENT_ID });
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(stranger.id) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(stranger.id)),
+    });
 
     const client = connect(`${hub.url}/${session.id}`);
 
@@ -383,7 +394,10 @@ describe('terminal socket handshake', () => {
 
 describe('terminal socket relay', () => {
   async function openViewer(service: TerminalSessionService, userId: string, sessionId: string) {
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(userId) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(userId)),
+    });
     const client = connect(`${hub.url}/${sessionId}`);
     await waitForOpen(client.socket);
     return client;
@@ -828,7 +842,10 @@ describe('terminal socket relay', () => {
     const runtime = new DelayedTerminalRuntime();
     const service = relayService(runtime);
     const session = await service.open(user.id, { environmentId: ENVIRONMENT_ID });
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+    });
     const viewer = connect(`${hub.url}/${session.id}`, {}, 5_000);
     await waitForOpen(viewer.socket);
     const delivered = runtime.deliverAfter(session.id, 'delayed hi', 2_200);
@@ -863,6 +880,37 @@ describe('terminal socket relay', () => {
     const exit = await viewer.nextMessage((message) => message.type === 'exit');
     expect(exit).toMatchObject({ type: 'exit', exit: { exitCode: 0, signal: null } });
     expect((await viewer.closed).code).toBe(TERMINAL_SOCKET_CLOSE_CODES.GONE);
+  });
+
+  it('announces a replay only once an earlier viewer has rendered the output', async () => {
+    const user = await insertTestUser();
+    const runtime = new FakeTerminalRuntimeClient({
+      attachResult: { scrollback: Buffer.from('welcome\u001b[6n').toString('base64') },
+    });
+    const service = relayService(runtime);
+    const session = await service.open(user.id, { environmentId: ENVIRONMENT_ID });
+    const isData = (message: TerminalServerMessage) => message.type === 'data';
+
+    // Nobody has answered the shell yet, and nothing says the first viewer ever drew this.
+    const first = await openViewer(service, user.id, session.id);
+    await first.nextMessage(isData);
+    const second = await openViewer(service, user.id, session.id);
+    await second.nextMessage(isData);
+    const acknowledged = runtime.waitForCall('ack');
+    second.socket.send(encodeTerminalClientMessage({ type: 'ack', bytes: 11 }));
+    await acknowledged;
+    const third = await openViewer(service, user.id, session.id);
+    await third.nextMessage(isData);
+
+    expect({
+      first: first.messages.map((message) => message.type),
+      second: second.messages.map((message) => message.type),
+      third: third.messages.slice(0, 1),
+    }).toEqual({
+      first: ['data'],
+      second: ['data'],
+      third: [{ type: 'replay', replay: { bytes: 11 } }],
+    });
   });
 
   it('sends one consent-revoked exit when shell access is withdrawn mid-session', async () => {
@@ -1177,7 +1225,10 @@ describe('terminal socket relay', () => {
       environmentId: ENVIRONMENT_ID,
       loginTarget: 'codex',
     });
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+    });
     const url = `${hub.url}/${session.id}`;
     const firstAttach = runtime.waitForCall('attach');
     const first = connect(url);
@@ -1241,7 +1292,10 @@ describe('terminal socket relay', () => {
       environmentId: ENVIRONMENT_ID,
       loginTarget: 'codex',
     });
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+    });
     const url = `${hub.url}/${session.id}`;
     const attached = runtime.waitForCall('attach');
     const first = connect(url);
@@ -1289,7 +1343,7 @@ describe('terminal socket relay', () => {
       });
       const hub = await startHub({
         service,
-        resolveUserId: () => Promise.resolve(user.id),
+        resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
         ...(droppedSend ? { createRelay: createRelayWithDroppedSend } : {}),
       });
       const firstAttach = runtime.waitForCall('attach');
@@ -1338,7 +1392,10 @@ describe('terminal socket relay', () => {
         environmentId: ENVIRONMENT_ID,
         loginTarget: 'codex',
       });
-      const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+      const hub = await startHub({
+        service,
+        resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+      });
       const url = `${hub.url}/${session.id}`;
       const firstAttach = runtime.waitForCall('attach');
       const first = connect(url);
@@ -1410,7 +1467,7 @@ describe('terminal socket relay', () => {
     const first = await openViewer(service, user.id, session.id);
 
     // The first message's terminal.write() blocks on the gate, so the second
-    // message sits queued in the socket's messageChain, not yet started, when
+    // message sits queued in the socket's input chain, not yet started, when
     // the takeover below closes this socket.
     first.socket.send(
       encodeTerminalClientMessage({ type: 'data', data: new TextEncoder().encode('a') })
@@ -1427,6 +1484,93 @@ describe('terminal socket relay', () => {
 
     expect(runtime.calls.write).toHaveLength(1);
     expect(second.socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  describe('a program that does not read its input', () => {
+    /** Attaches a viewer whose first write stays unanswered until `release` is called. */
+    async function blockedViewer(blockedInputMs: number) {
+      const user = await insertTestUser();
+      const gate = Promise.withResolvers<void>();
+      const runtime = new FakeTerminalRuntimeClient({ gateFirstWrite: () => gate.promise });
+      const service = relayService(runtime);
+      const session = await service.open(user.id, { environmentId: ENVIRONMENT_ID });
+      const hub = await startHub({
+        service,
+        blockedInputMs,
+        resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+      });
+      const attached = runtime.waitForCall('attach');
+      const viewer = connect(`${hub.url}/${session.id}`);
+      await waitForOpen(viewer.socket);
+      await attached;
+      const type = (text: string) =>
+        viewer.socket.send(
+          encodeTerminalClientMessage({ type: 'data', data: new TextEncoder().encode(text) })
+        );
+      const written = () =>
+        runtime.calls.write.map((call) => Buffer.from(call.data, 'base64').toString());
+      return { runtime, viewer, type, written, release: gate.resolve };
+    }
+
+    it('still acknowledges output and answers the heartbeat', async () => {
+      const { runtime, viewer, type, release } = await blockedViewer(60_000);
+      type('pasted');
+
+      viewer.socket.send(encodeTerminalClientMessage({ type: 'ack', bytes: 300 }));
+      viewer.socket.send(encodeTerminalClientMessage({ type: 'ack', bytes: 45 }));
+      viewer.socket.send(encodeTerminalClientMessage({ type: 'ping' }));
+
+      await viewer.nextMessage((message) => message.type === 'pong');
+      await Bun.sleep(20);
+      expect(runtime.calls.ack.reduce((total, call) => total + call.bytes, 0)).toBe(345);
+      release();
+    });
+
+    it('does not count acknowledgements against the input queue', async () => {
+      const { viewer, type, release } = await blockedViewer(60_000);
+      type('pasted');
+
+      const ack = encodeTerminalClientMessage({ type: 'ack', bytes: 1 });
+      for (let i = 0; i <= TERMINAL_SOCKET_MAX_PENDING_MESSAGES + 1; i += 1) {
+        viewer.socket.send(ack);
+      }
+      viewer.socket.send(encodeTerminalClientMessage({ type: 'ping' }));
+
+      await viewer.nextMessage((message) => message.type === 'pong');
+      expect(viewer.socket.readyState).toBe(WebSocket.OPEN);
+      release();
+    });
+
+    it('lets Ctrl+C past the write that waits, and drops the rest of the paste', async () => {
+      const { runtime, written, type, release } = await blockedViewer(500);
+      type('pasted 1');
+      type('pasted 2');
+      await Bun.sleep(20);
+      const overtaken = runtime.waitForCall('write');
+      type('\x03');
+
+      await Bun.sleep(20);
+      expect(written()).toEqual(['pasted 1']);
+      await overtaken;
+      expect(written()).toEqual(['pasted 1', '\x03']);
+
+      const typed = runtime.waitForCall('write');
+      release();
+      type('next');
+      await typed;
+      expect(written()).toEqual(['pasted 1', '\x03', 'next']);
+    });
+
+    it('keeps Ctrl+C in its place while writes are answered', async () => {
+      const { written, type, release } = await blockedViewer(60_000);
+      type('a');
+      type('b');
+      type('\x03');
+      release();
+
+      await Bun.sleep(50);
+      expect(written()).toEqual(['a', 'b', '\x03']);
+    });
   });
 
   it('closes a client that queues more frames than the runtime can answer', async () => {
@@ -1457,6 +1601,14 @@ describe('terminal socket relay', () => {
 
 const binary = resolveRustRuntimeBinary();
 
+/** All text the shell printed from `firstMessage` on. */
+function dataTextAfter(viewer: Connected, firstMessage: number): string {
+  return viewer.messages
+    .slice(firstMessage)
+    .flatMap((message) => (message.type === 'data' ? [Buffer.from(message.data).toString()] : []))
+    .join('');
+}
+
 /**
  * How long a real PowerShell may take to draw its first prompt. With the 5 s
  * output wait and the 6 s + 2 s silent-shell evidence windows, a failing run
@@ -1465,18 +1617,6 @@ const binary = resolveRustRuntimeBinary();
 const POWERSHELL_COLD_PROMPT_TIMEOUT_MS = 12_000;
 
 describe('terminal socket over a real Rust runtime', () => {
-  it.skipIf(skipWithoutRustBinary(binary, 'terminal-socket'))(
-    'exposes the runtime stderr tail that failure messages quote',
-    async () => {
-      const runtime = await spawnRustStdioRuntime(binary.path, { label: 'terminal-stderr' });
-      try {
-        expect(typeof runtime.stderrTail()).toBe('string');
-      } finally {
-        await runtime.close();
-      }
-    }
-  );
-
   it.skipIf(skipWithoutRustBinary(binary, 'terminal-socket'))(
     'opens, attaches, and relays real PTY output from the platform shell',
     async () => {
@@ -1504,7 +1644,10 @@ describe('terminal socket over a real Rust runtime', () => {
           cwd: fixtureHome,
         });
         expect(session.cwd).toBe(fixtureHome);
-        const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+        const hub = await startHub({
+          service,
+          resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+        });
         // Native PTY startup can exceed the fake runtime's two-second budget.
         // This observation remains bounded inside the case's 30-second budget.
         const viewer = connect(`${hub.url}/${session.id}`, {}, 5_000);
@@ -1569,5 +1712,66 @@ describe('terminal socket over a real Rust runtime', () => {
       }
     },
     30_000
+  );
+
+  it.skipIf(process.platform === 'win32' || skipWithoutRustBinary(binary, 'terminal-socket'))(
+    'keeps output flowing past a paste nobody reads, and Ctrl+C ends the program',
+    async () => {
+      const user = await insertTestUser();
+      const runtime = await spawnRustStdioRuntime(binary.path, { label: 'terminal-paste' });
+      try {
+        const service = createTerminalSessionService({
+          getRuntimeClient: () => Promise.resolve(runtime.client),
+          isIdentityAttested: () => true,
+        });
+        const session = await service.open(user.id, {
+          environmentId: 'rust-terminal',
+          shell: 'bash',
+          cwd: realpathSync.native(runtime.client.manifest.homeDir),
+        });
+        const hub = await startHub({
+          service,
+          resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+        });
+        const viewer = connect(`${hub.url}/${session.id}`, {}, 10_000);
+        let received = 0;
+        viewer.socket.addEventListener('message', (event) => {
+          const message = decodeTerminalServerMessage(new Uint8Array(event.data as ArrayBuffer));
+          if (message.type !== 'data') return;
+          received += message.data.length;
+          viewer.socket.send(
+            encodeTerminalClientMessage({ type: 'ack', bytes: message.data.length })
+          );
+        });
+        await waitForOpen(viewer.socket);
+        const type = (text: string) =>
+          viewer.socket.send(
+            encodeTerminalClientMessage({ type: 'data', data: new TextEncoder().encode(text) })
+          );
+
+        type('while :; do echo tick-tock-tick-tock-tick-tock-tick-tock; done\n');
+        while (received < 1024) await Bun.sleep(10);
+        for (let i = 0; i < 4; i += 1) type('echo LEAKED\n'.repeat(1_200));
+        await Bun.sleep(500);
+        const afterPaste = received;
+        // Twice the unacknowledged window: more than this cannot arrive without acks.
+        const target = afterPaste + 512 * 1024;
+        const deadline = performance.now() + 8_000;
+        while (received < target && performance.now() < deadline) await Bun.sleep(20);
+        expect(received).toBeGreaterThanOrEqual(target);
+
+        type('\x03');
+        await Bun.sleep(1_500);
+        const firstMessage = viewer.messages.length;
+        type('echo STILL_$((40+2))\n');
+        await waitForTerminalText(viewer, 'STILL_42', firstMessage, 'constructed-output');
+        expect(dataTextAfter(viewer, firstMessage)).not.toMatch(/^LEAKED/m);
+
+        await service.close(user.id, session.id);
+      } finally {
+        await runtime.close();
+      }
+    },
+    40_000
   );
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { ROOT_DIR } from '../lib/config';
 import { readText } from './support/read-text';
 import { extractJobBlock, extractStepBlocks } from './support/workflow-blocks';
 
@@ -51,6 +52,28 @@ function missingFrom(expected: string[], actual: string[]): string[] {
 }
 
 describe('labeler coverage', () => {
+  // A pull request that only touches an unmatched file fails the required label gate.
+  test('gives every tracked file at least one label', () => {
+    const config = Bun.YAML.parse(readText('.github/labeler.yml')) as Record<
+      string,
+      { 'changed-files': { 'any-glob-to-any-file': string | string[] }[] }[]
+    >;
+    const globs = Object.entries(config)
+      .filter(([label]) => /^(?:area|type): /.test(label))
+      .flatMap(([, rules]) => rules.flatMap((rule) => rule['changed-files']))
+      .flatMap((rule) => rule['any-glob-to-any-file'])
+      .map((glob) => new Bun.Glob(glob));
+    const listed = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: ROOT_DIR });
+    expect(listed.exitCode, listed.stderr.toString()).toBe(0);
+    const tracked = listed.stdout.toString().split('\0').filter(Boolean);
+    expect(tracked.length).toBeGreaterThan(0);
+
+    expect(
+      tracked.filter((file) => !globs.some((glob) => glob.match(file))),
+      'expected a glob in .github/labeler.yml for every tracked file'
+    ).toEqual([]);
+  });
+
   test('classifies scripts and test-only changes', () => {
     const labeler = readText('.github/labeler.yml');
 
@@ -71,7 +94,7 @@ describe('labeler coverage', () => {
     expect(labeler).toContain('- "package.json"');
     expect(labeler).toContain('- "bun.lock"');
     expect(labeler).toContain('- "Dockerfile*"');
-    expect(labeler).toContain('- "playwright.config.ts"');
+    expect(labeler).toContain('- "playwright*.config.ts"');
     expect(labeler).toContain('- "Cargo.toml"');
     expect(labeler).toContain('- "Cargo.lock"');
     expect(labeler).toContain('- "crates/**/*.md"');

@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -17,6 +16,9 @@ import {
 import { ALL_BINARY_TARGETS, runtimeBinaryName } from '../lib/release-targets';
 import { renderStandaloneReadme } from '../lib/standalone-readme';
 import { fakeElf, fakeMachO } from './support/executable-fixtures';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const record: HubBuildRecord = {
   schemaVersion: 1,
@@ -123,7 +125,7 @@ describe('validateNativeHubSet', () => {
 test('hub records bind actual bytes, reject changed binaries and discard stale completion evidence', () => {
   const target = ALL_BINARY_TARGETS.find((candidate) => candidate.arch === 'linux-x64');
   if (!target) throw new Error('expected linux-x64 release target');
-  const root = mkdtempSync(join(tmpdir(), 'hub-build-record-'));
+  const root = makeDir('hub-build-record-');
   const directory = join(root, '.mango/out', target.arch);
   mkdirSync(directory, { recursive: true });
   const bytes = fakeElf({
@@ -133,22 +135,18 @@ test('hub records bind actual bytes, reject changed binaries and discard stale c
   });
   writeFileSync(join(directory, target.name), bytes);
   writeFileSync(join(directory, runtimeBinaryName(target.name)), bytes);
-  try {
-    const written = writeHubBuildRecord(root, { ...record, target: target.arch });
-    expect(written.hubSha256).toBe(createHash('sha256').update(bytes).digest('hex'));
-    expect(readHubBuildRecords(root)).toEqual([written]);
-    writeFileSync(join(directory, target.name), fakeMachO('x64'));
-    expect(() => writeHubBuildRecord(root, { ...record, target: target.arch })).toThrow(
-      'expected elf x64 | received: macho x64'
-    );
-    writeFileSync(join(directory, target.name), 'wrong executable bytes');
-    expect(() => readHubBuildRecords(root)).toThrow(`expected ${target.arch}/${target.name}:`);
-    discardHubBuildRecord(root, target.arch);
-    expect(existsSync(join(root, '.mango/hub-builds', `${target.arch}.json`))).toBe(false);
-    expect(() => discardHubBuildRecord(root, target.arch)).not.toThrow();
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  const written = writeHubBuildRecord(root, { ...record, target: target.arch });
+  expect(written.hubSha256).toBe(createHash('sha256').update(bytes).digest('hex'));
+  expect(readHubBuildRecords(root)).toEqual([written]);
+  writeFileSync(join(directory, target.name), fakeMachO('x64'));
+  expect(() => writeHubBuildRecord(root, { ...record, target: target.arch })).toThrow(
+    'expected elf x64 | received: macho x64'
+  );
+  writeFileSync(join(directory, target.name), 'wrong executable bytes');
+  expect(() => readHubBuildRecords(root)).toThrow(`expected ${target.arch}/${target.name}:`);
+  discardHubBuildRecord(root, target.arch);
+  expect(existsSync(join(root, '.mango/hub-builds', `${target.arch}.json`))).toBe(false);
+  expect(() => discardHubBuildRecord(root, target.arch)).not.toThrow();
 });
 
 test('common distribution README lists all verified targets and build identity', () => {
@@ -162,37 +160,33 @@ test('common distribution README lists all verified targets and build identity',
 test('compiler receipts bind the native hub before a runtime exists', () => {
   const target = ALL_BINARY_TARGETS.find((candidate) => candidate.arch === 'linux-x64');
   if (!target) throw new Error('expected linux-x64 release target');
-  const root = mkdtempSync(join(tmpdir(), 'hub-compile-record-'));
-  try {
-    const directory = join(root, '.mango/out', target.arch);
-    mkdirSync(directory, { recursive: true });
-    const binary = join(directory, target.name);
-    const bytes = fakeElf({
-      arch: 'x64',
-      interpreter: '/lib64/ld-linux-x86-64.so.2',
-      strings: ['GLIBC_2.17'],
-    });
-    writeFileSync(binary, bytes);
-    const compiled = writeHubCompileRecord(root, {
-      target: target.arch,
-      compilerMode: 'native',
-      sourceSha: record.sourceSha,
-      gitDirty: false,
-      version: record.version,
-      buildType: 'production',
-      builtAt: record.builtAt,
-      aotOrderSha256: 'a1'.repeat(32),
-    });
-    // The order file is an input of the compile, so the receipt names it.
-    expect(compiled.aotOrderSha256).toBe('a1'.repeat(32));
-    expect(readHubCompileRecord(root, target)).toEqual(compiled);
-    expect(compiled).not.toHaveProperty('runtimeSha256');
-    expect(readHubBuildRecords(root)).toEqual([]);
-    writeFileSync(binary, fakeMachO('x64'));
-    expect(() => readHubCompileRecord(root, target)).toThrow('expected linux-x64/mangostudio:');
-    discardHubBuildRecord(root, target.arch);
-    expect(existsSync(join(root, '.mango/hub-compiles/linux-x64.json'))).toBe(false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  const root = makeDir('hub-compile-record-');
+  const directory = join(root, '.mango/out', target.arch);
+  mkdirSync(directory, { recursive: true });
+  const binary = join(directory, target.name);
+  const bytes = fakeElf({
+    arch: 'x64',
+    interpreter: '/lib64/ld-linux-x86-64.so.2',
+    strings: ['GLIBC_2.17'],
+  });
+  writeFileSync(binary, bytes);
+  const compiled = writeHubCompileRecord(root, {
+    target: target.arch,
+    compilerMode: 'native',
+    sourceSha: record.sourceSha,
+    gitDirty: false,
+    version: record.version,
+    buildType: 'production',
+    builtAt: record.builtAt,
+    aotOrderSha256: 'a1'.repeat(32),
+  });
+  // The order file is an input of the compile, so the receipt names it.
+  expect(compiled.aotOrderSha256).toBe('a1'.repeat(32));
+  expect(readHubCompileRecord(root, target)).toEqual(compiled);
+  expect(compiled).not.toHaveProperty('runtimeSha256');
+  expect(readHubBuildRecords(root)).toEqual([]);
+  writeFileSync(binary, fakeMachO('x64'));
+  expect(() => readHubCompileRecord(root, target)).toThrow('expected linux-x64/mangostudio:');
+  discardHubBuildRecord(root, target.arch);
+  expect(existsSync(join(root, '.mango/hub-compiles/linux-x64.json'))).toBe(false);
 });

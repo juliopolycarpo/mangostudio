@@ -8,24 +8,22 @@ interface NamedModel {
 
 /**
  * A model picker's option list: the "use whatever the chat is on" row first,
- * then every model in the order the caller lists them.
+ * then every model in the order the caller lists them. A selected model the
+ * catalog no longer carries gets a row of its own in front of the live ones,
+ * labelled with its raw id, so the field still shows what is saved.
  *
- * Three settings fields choose a model this way — the summary model, the chat
- * title model and the commit message model — and each carried its own copy of
- * the `modelId`/`displayName` mapping plus the spread that puts a
- * no-longer-catalogued model in front of the live ones. Three copies is three
- * places for a picker to start showing raw ids.
- *
- * // Usage: modelSelectOptions({ value: '', label: labels.modelCurrent }, missingModel, catalog.textModels)
+ * // Usage: modelSelectOptions({ value: '', label: labels.modelCurrent }, preferredModel, catalog.textModels)
  */
 export function modelSelectOptions(
   fallback: SelectOption,
-  ...modelLists: ReadonlyArray<readonly NamedModel[]>
+  selectedModelId: string,
+  models: readonly NamedModel[]
 ): SelectOption[] {
+  const isListed =
+    selectedModelId === fallback.value || models.some((model) => model.modelId === selectedModelId);
   return [
     fallback,
-    ...modelLists.flatMap((models) =>
-      models.map((model) => ({ value: model.modelId, label: model.displayName }))
-    ),
+    ...(isListed ? [] : [{ value: selectedModelId, label: selectedModelId }]),
+    ...models.map((model) => ({ value: model.modelId, label: model.displayName })),
   ];
 }

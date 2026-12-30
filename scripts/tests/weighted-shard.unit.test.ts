@@ -6,8 +6,7 @@
  * exactly one shard, and shard totals close to the mean.
  */
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -21,6 +20,9 @@ import {
 } from '../lib/test-workers';
 import { weightedShard } from '../lib/weighted-shard';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const apiScripts = (
   JSON.parse(readText('apps/api/package.json')) as {
@@ -145,16 +147,12 @@ describe('weightedShard on the api-integration lane', () => {
   it('splits the way the local worker runner does at the same width', () => {
     // `MANGO_TEST_WORKERS=2 bun run test:integration` and CI shards 1 and 2 of 2
     // put the same files together, so a cross-file leak reproduces locally.
-    const reportDir = mkdtempSync(join(tmpdir(), 'mangostudio-weighted-shard-'));
-    try {
-      const serial = (apiScripts['test:integration'] ?? '').split(' -- ')[1]?.split(/\s+/) ?? [];
-      const workers = planWorkers(laneSpec(lane, serial, undefined, 'linux'), 2, reportDir, census);
-      for (const worker of workers) {
-        const planned = weightedShard(spec, shardCommand(worker.index, 2), census);
-        expect(planned.files).toEqual(worker.files);
-      }
-    } finally {
-      rmSync(reportDir, { recursive: true, force: true });
+    const reportDir = makeDir('mangostudio-weighted-shard-');
+    const serial = (apiScripts['test:integration'] ?? '').split(' -- ')[1]?.split(/\s+/) ?? [];
+    const workers = planWorkers(laneSpec(lane, serial, undefined, 'linux'), 2, reportDir, census);
+    for (const worker of workers) {
+      const planned = weightedShard(spec, shardCommand(worker.index, 2), census);
+      expect(planned.files).toEqual(worker.files);
     }
   });
 
@@ -218,17 +216,13 @@ describe('run-weighted-shard', () => {
     exitCode: number,
     check: (fake: string) => Promise<void>
   ): Promise<void> => {
-    const dir = mkdtempSync(join(tmpdir(), 'mangostudio-weighted-shard-fake-'));
+    const dir = makeDir('mangostudio-weighted-shard-fake-');
     const fake = join(dir, 'fake-bun-test.ts');
     writeFileSync(
       fake,
       `console.log('FAKE-ARGS ' + JSON.stringify(process.argv.slice(2))); process.exit(${exitCode});`
     );
-    try {
-      await check(fake);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    await check(fake);
   };
 
   const invoke = async (command: readonly string[]) => {

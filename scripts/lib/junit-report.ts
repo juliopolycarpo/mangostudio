@@ -22,7 +22,8 @@ interface JunitHeadline {
 export const MAX_HEADLINES = 5;
 const MAX_HEADLINE_CHARS = 400;
 
-type CaseOutcome = 'passed' | 'failed' | 'skipped' | 'todo';
+/** `errored` is an error no test owns; see `isUnhandledError`. */
+type CaseOutcome = 'passed' | 'failed' | 'errored' | 'skipped' | 'todo';
 
 /** One `<testcase>` with the identity that lets a repeated run of it be recognised. */
 export interface JunitCase {
@@ -31,14 +32,17 @@ export interface JunitCase {
   readonly outcome: CaseOutcome;
   /** The owning file, when the report names one. */
   readonly file: string | null;
-  /** Present exactly for a failed case. */
+  /** Present exactly for a failed or errored case. */
   readonly headline: JunitHeadline | null;
 }
 
 export interface JunitCounts {
+  /** Every `<testcase>`, the errored ones included. */
   readonly tests: number;
   readonly passed: number;
   readonly failed: number;
+  /** Errors raised outside any test, or by a file that threw while loading. Never in `failed`. */
+  readonly errors: number;
   /** Skipped cases, excluding `todo`. */
   readonly skipped: number;
   /** Bun reports a todo as `<skipped message="TODO"/>`. */
@@ -146,8 +150,16 @@ const caseIdentity = (attributes: Readonly<Record<string, string>>): string =>
 
 const TODO_MARKER_RE = /<skipped[^>]*message="TODO"/;
 
-const outcomeOf = (body: string): CaseOutcome => {
-  if (body.includes('<failure')) return 'failed';
+/**
+ * Whether a failed case is one Bun (1.5.0 on) made up for an error raised between
+ * tests or by a file that threw while loading. It has no `line`; a real test of
+ * the same name does.
+ */
+const isUnhandledError = (attributes: Readonly<Record<string, string>>): boolean =>
+  attributes.name === '(unhandled error)' && attributes.line === undefined;
+
+const outcomeOf = (attributes: Readonly<Record<string, string>>, body: string): CaseOutcome => {
+  if (body.includes('<failure')) return isUnhandledError(attributes) ? 'errored' : 'failed';
   if (!body.includes('<skipped')) return 'passed';
   return TODO_MARKER_RE.test(body) ? 'todo' : 'skipped';
 };
@@ -204,14 +216,17 @@ export const parseJunitXml = (xml: string): JunitCounts => {
       cursor = close === -1 ? xml.length : close + TESTCASE_CLOSE.length;
     }
 
-    const outcome = outcomeOf(body);
+    const outcome = outcomeOf(attributes, body);
     // `file` is Bun's; the classic dialect puts the file in `classname`.
     const originatedIn = attributes.file ?? attributes.classname ?? null;
-    const headline = outcome === 'failed' ? failureHeadline(attributes, body, originatedIn) : null;
+    const headline =
+      outcome === 'failed' || outcome === 'errored'
+        ? failureHeadline(attributes, body, originatedIn)
+        : null;
     cases.push({ identity: caseIdentity(attributes), outcome, file: originatedIn, headline });
     if (!headline) continue;
 
-    if (originatedIn) failedFiles.add(originatedIn);
+    if (originatedIn && outcome === 'failed') failedFiles.add(originatedIn);
     const key = `${headline.message}\0${headline.originatedIn ?? ''}`;
     if (headlines.length < MAX_HEADLINES && !seen.has(key)) {
       seen.add(key);
@@ -226,6 +241,7 @@ export const parseJunitXml = (xml: string): JunitCounts => {
     tests: cases.length,
     passed: tally('passed'),
     failed: tally('failed'),
+    errors: tally('errored'),
     skipped: tally('skipped'),
     todo: tally('todo'),
     failedFiles: [...failedFiles],

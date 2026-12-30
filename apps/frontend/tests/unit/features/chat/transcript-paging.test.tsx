@@ -19,7 +19,7 @@ const { useChatPageMessages } =
   await import('../../../../src/features/chat/hooks/use-chat-page-state');
 const { useOptimisticMessages } =
   await import('../../../../src/features/generation/hooks/use-optimistic-messages');
-const { messageKeys, messagesQueryOptions } = await import('../../../../src/features/chat/queries');
+const { messageKeys } = await import('../../../../src/features/chat/queries');
 
 const CHAT_ID = 'chat-1';
 
@@ -80,16 +80,6 @@ async function loadOlder(transcript: Transcript) {
   });
   await waitFor(() => expect(transcript.current.messages.length).toBeGreaterThan(before));
 }
-
-describe('transcript query options', () => {
-  // Bounding the refetch uses TanStack's `persister`, which would otherwise
-  // switch the query to `offlineFirst`: an offline tab would fail instead of wait.
-  it('waits for the network like every other query', () => {
-    expect(`network mode: ${messagesQueryOptions(CHAT_ID).networkMode}`).toBe(
-      'network mode: online'
-    );
-  });
-});
 
 describe('transcript opening', () => {
   it('opens a 120-message chat on its newest 50 messages', async () => {
@@ -268,6 +258,30 @@ describe('the live end of the transcript', () => {
       expect(`requests to refresh: ${api.requests.length - requestsBefore}`).toBe(
         'requests to refresh: 1'
       );
+    } finally {
+      api.restore();
+    }
+  });
+
+  it('reads an unfinished row above the newest page until it settles', async () => {
+    const api = new FakeTranscriptApi({ chatId: CHAT_ID, total: 120 }).install();
+    try {
+      // What a retried tool call does to the old message that holds it.
+      api.updateMessage(30, { isGenerating: true });
+      const { result } = renderTranscript();
+      await opened(result);
+      await loadOlder(result);
+
+      api.updateMessage(30, { isGenerating: false });
+      await refetchTranscript(result);
+
+      await waitFor(() => {
+        const unfinished = result.current.messages.filter((message) => message.isGenerating);
+        expect(`unfinished rows: ${unfinished.map((row) => row.text).join(', ') || 'none'}`).toBe(
+          'unfinished rows: none'
+        );
+      });
+      expectTranscript(result.current.messages, 'msg-021 .. msg-120 (100)');
     } finally {
       api.restore();
     }

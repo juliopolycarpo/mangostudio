@@ -7,7 +7,6 @@ import { FileNotReadError, StaleFileError } from '@mangostudio/shared/runtime-co
 
 import {
   executeEditFile,
-  normalizeEditFileToolSettings,
   register as registerEditFileTool,
 } from '../../../../src/services/tools/builtin/edit-file';
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
@@ -38,27 +37,6 @@ async function seedAndRead(name: string, content: string): Promise<string> {
   await executeReadFile({ path: filePath }, makeContext());
   return filePath;
 }
-
-describe('normalizeEditFileToolSettings', () => {
-  it('normalizes current and legacy path lists', () => {
-    expect(normalizeEditFileToolSettings({})).toEqual({
-      allowedPaths: [],
-      deniedPaths: [],
-    });
-    expect(
-      normalizeEditFileToolSettings({
-        allowedPaths: [{ path: '/home', enabled: true }],
-        deniedPaths: '/etc\n/root',
-      })
-    ).toEqual({
-      allowedPaths: [{ path: '/home', enabled: true }],
-      deniedPaths: [
-        { path: '/etc', enabled: true },
-        { path: '/root', enabled: true },
-      ],
-    });
-  });
-});
 
 describe('executeEditFile', () => {
   it('replaces one exact occurrence and reports the resulting digest', async () => {

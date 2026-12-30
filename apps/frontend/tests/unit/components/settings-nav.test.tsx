@@ -36,6 +36,7 @@ const { settingsNavGroups } = await import('../../../src/components/settings/set
 /** Every settings page, as `[group heading, link label, href]`. */
 const PAGES: ReadonlyArray<readonly [string, string, string]> = [
   ['Preferences', 'General', '/settings/general'],
+  ['Preferences', 'Account', '/settings/account'],
   ['Preferences', 'Appearance', '/settings/appearance'],
   ['Models & providers', 'Providers', '/settings/providers'],
   ['Models & providers', 'Connectors', '/settings/connectors'],

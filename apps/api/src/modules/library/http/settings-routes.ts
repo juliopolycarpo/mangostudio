@@ -63,11 +63,11 @@ export function createSettingsRoutes(service: SettingsRouteService = defaultSett
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ query, set, user }) => {
+      async ({ query, user }) => {
         try {
           return await service.list(scopeFor(user?.id ?? '', query.environmentId));
         } catch (error) {
-          return handleLibraryError(error, set, '[library-settings]');
+          return handleLibraryError(error);
         }
       }
     )
@@ -82,11 +82,11 @@ export function createSettingsRoutes(service: SettingsRouteService = defaultSett
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ query, set, user }) => {
+      async ({ query, user }) => {
         try {
           return await service.compare(scopeFor(user?.id ?? '', query.environmentId));
         } catch (error) {
-          return handleLibraryError(error, set, '[library-settings]');
+          return handleLibraryError(error);
         }
       }
     )
@@ -102,11 +102,11 @@ export function createSettingsRoutes(service: SettingsRouteService = defaultSett
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ params, query, set, user }) => {
+      async ({ params, query, user }) => {
         try {
           return await service.get(scopeFor(user?.id ?? '', query.environmentId), params.targetId);
         } catch (error) {
-          return handleLibraryError(error, set, '[library-settings]');
+          return handleLibraryError(error);
         }
       }
     );

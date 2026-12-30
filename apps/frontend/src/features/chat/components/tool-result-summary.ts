@@ -1,4 +1,5 @@
 import type { Messages } from '@mangostudio/shared/i18n';
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 
 import { formatMessage } from '@/lib/i18n-format';
 
@@ -66,11 +67,13 @@ export function parseToolResult(result: string | null | undefined): unknown {
   }
 }
 
-/** The parsed payload as a plain object, or null for any other shape. */
-function asRecord(parsed: unknown): Record<string, unknown> | null {
-  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-    ? (parsed as Record<string, unknown>)
-    : null;
+/**
+ * The parsed payload as a plain object, or null for any other shape.
+ *
+ * Usage: asRecord(parseToolResult(result))?.before
+ */
+export function asRecord(parsed: unknown): Record<string, unknown> | null {
+  return isRecord(parsed) ? parsed : null;
 }
 
 /**
@@ -166,11 +169,12 @@ interface ShellStreams {
 }
 
 /**
- * The streams of a finished shell run, or null when the payload is not one.
+ * The streams of a shell run, or null when the payload has none. A run that
+ * timed out or was stopped leaves what it had printed beside its `error`.
  *
- * Null covers every shape this build does not recognise, including the
- * `{ error }` a run that timed out or was aborted leaves behind: a caller
- * falls back to showing the payload as it is rather than inventing streams.
+ * Null covers every shape this build does not recognise, including the bare
+ * `{ error }` of a run that had printed nothing: a caller falls back to showing
+ * the payload as it is rather than inventing streams.
  *
  * Usage: getShellStreams('bash', { stdout: 'ok\n', stderr: '', exitCode: 0 })
  */
@@ -191,8 +195,10 @@ export function getShellStreams(name: string, parsed: unknown): ShellStreams | n
  * The outcome for a collapsed run of same-name calls.
  *
  * Search and listing tools total their own units, because the sum is the answer
- * the run was asked for. Everything else counts the calls themselves — summing
- * the lines of four separate reads produces a number that describes no file.
+ * the run was asked for. File tools count the distinct files they named, so two
+ * edits of one file are one file. Everything else counts the calls themselves —
+ * summing the lines of four separate reads produces a number that describes no
+ * file.
  *
  * Usage: getToolGroupSummary('read_file', calls)
  */
@@ -216,7 +222,20 @@ export function getToolGroupSummary(
     }
   }
 
-  return count(FILE_TARGET_TOOLS.has(name) ? 'file' : 'call', calls.length);
+  return FILE_TARGET_TOOLS.has(name)
+    ? count('file', distinctFileCount(calls))
+    : count('call', calls.length);
+}
+
+/** A call that names no file (its arguments are still arriving, or are wrong) counts as its own. */
+function distinctFileCount(calls: ReadonlyArray<{ args: Record<string, unknown> }>): number {
+  const paths = new Set<unknown>();
+  for (const { args } of calls) {
+    // `move_file` names its file `from`.
+    const path = args.path ?? args.from;
+    paths.add(typeof path === 'string' && path !== '' ? path : args);
+  }
+  return paths.size;
 }
 
 const PLURAL_KEY: Record<ToolSummaryUnit, keyof SummaryLabels> = {
@@ -231,12 +250,16 @@ const PLURAL_KEY: Record<ToolSummaryUnit, keyof SummaryLabels> = {
 /**
  * Renders a summary into the active locale, picking the singular form at one.
  *
- * Usage: formatToolSummary({ kind: 'count', unit: 'line', count: 84 }, t.tools.summary)
+ * Usage: formatToolSummary({ kind: 'count', unit: 'line', count: 84 }, t.tools.summary, locale)
  */
-export function formatToolSummary(summary: ToolResultSummary, labels: SummaryLabels): string {
+export function formatToolSummary(
+  summary: ToolResultSummary,
+  labels: SummaryLabels,
+  locale: string
+): string {
   if (summary.kind === 'exit') {
     return formatMessage(labels.exitCode, { code: String(summary.code) });
   }
   const key = summary.count === 1 ? summary.unit : PLURAL_KEY[summary.unit];
-  return formatMessage(labels[key], { count: summary.count.toLocaleString() });
+  return formatMessage(labels[key], { count: summary.count.toLocaleString(locale) });
 }

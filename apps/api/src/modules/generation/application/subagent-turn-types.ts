@@ -5,7 +5,7 @@ import type { SubagentTracePart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import type { WorkdirPolicy } from '../../../services/tools/types';
+import type { GeneratedToolImage, WorkdirPolicy } from '../../../services/tools/types';
 
 export const SUBAGENT_TIMEOUT_CODE = 'TIMEOUT';
 export const SUBAGENT_ABORT_CODE = 'ABORTED';
@@ -29,6 +29,7 @@ export type SubagentProgressEvent =
   | { type: 'started'; agentId: AgentId; agentName: string; task: string }
   | { type: 'text'; agentId: AgentId; text: string }
   | { type: 'tool_call_started'; agentId: AgentId; toolCallId: string; name: string }
+  | { type: 'image_generated'; image: GeneratedToolImage }
   | {
       type: 'completed';
       agentId: AgentId;
@@ -50,6 +51,19 @@ export interface SubagentRunResult {
   readonly durationMs: number;
   readonly error?: { code: string; message: string };
   readonly trace: SubagentTracePart;
+}
+
+/** Tells a delegation's result from any other tool result, which can be any shape. */
+export function isSubagentRunResult(value: unknown): value is SubagentRunResult {
+  if (typeof value !== 'object' || value === null) return false;
+  const result = value as Partial<SubagentRunResult>;
+  return (
+    typeof result.agentId === 'string' &&
+    typeof result.agentName === 'string' &&
+    typeof result.summary === 'string' &&
+    Boolean(result.trace) &&
+    typeof result.trace === 'object'
+  );
 }
 
 export interface SubagentRuntimeInput {

@@ -47,6 +47,12 @@ O catálogo combina uma base estática de modelos ChatGPT com descoberta
 best-effort pela conta. A disponibilidade ainda depende do plano ChatGPT da
 conta conectada, e os limites de uso do plano são aplicados pelo ChatGPT.
 
+A base traz os modelos que o cliente Codex oferece, sem os que a
+[OpenAI aposentou](https://learn.chatgpt.com/docs/models) para o login com
+ChatGPT: GPT-5.3-Codex-Spark, GPT-5.4, GPT-5.5 e GPT-5.6 Sol e Terra. Um chat em
+um deles continua com ele enquanto o conector o mantiver habilitado. Quando o
+ChatGPT recusa o modelo, o erro diz para escolher outro.
+
 Se um modelo aparece mas a conta não pode usá-lo, o backend pode rejeitar a
 geração. Reautentique após mudanças de plano para o MangoStudio atualizar os
 metadados da conta e do plano.

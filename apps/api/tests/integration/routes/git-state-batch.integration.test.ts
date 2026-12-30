@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -10,72 +9,30 @@ import {
 } from '@mangostudio/shared/git';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
 let restoreAuth: (() => void) | null = null;
 
-async function createTempDir(): Promise<string> {
-  const path = await mkdtemp(join(tmpdir(), 'mango-git-batch-'));
-  tempDirs.push(path);
+function createTempDir(): Promise<string> {
   // `git rev-parse --show-toplevel` resolves symlinks, and the system temp dir
   // is one on macOS, so compare against the real path the routes will report.
-  return realpath(path);
-}
-
-async function bindWorkdir(chatId: string, workdir: string): Promise<void> {
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chatId).execute();
-}
-
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  const exitCode = await proc.exited;
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
-/** Identity and signing are forced per command so developer globals cannot fail it. */
-async function commitFixture(cwd: string, message: string): Promise<void> {
-  await runFixtureGit(cwd, ['add', '--all']);
-  await runFixtureGit(cwd, [
-    '-c',
-    'user.email=git-batch@mangostudio.test',
-    '-c',
-    'user.name=Git Batch Test',
-    '-c',
-    'commit.gpgSign=false',
-    'commit',
-    '-m',
-    message,
-  ]);
+  return realpath(makeFixtureDir());
 }
 
 async function createFixtureRepo(): Promise<string> {
   const workdir = await createTempDir();
-  await runFixtureGit(workdir, ['init', '--initial-branch=main']);
-  // Developer machines may set core.hooksPath globally; point at this repo's
-  // own hooks directory so global hooks cannot fail the fixture commit.
-  await runFixtureGit(workdir, ['config', 'core.hooksPath', join(workdir, '.git', 'hooks')]);
-  await writeFile(join(workdir, 'tracked.txt'), 'initial\n');
-  await commitFixture(workdir, 'initial');
+  await initFixtureRepository(workdir, {
+    branch: 'main',
+    files: { 'tracked.txt': 'initial\n' },
+  });
   return workdir;
 }
 
@@ -93,13 +50,12 @@ function postBatch(
   );
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-state-batch', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-state-batch');
 
 describe('POST /git/state/batch', () => {
   it.skipIf(!hasGit)(
@@ -112,17 +68,11 @@ describe('POST /git/state/batch', () => {
 
       const [user, otherUser] = await Promise.all([insertTestUser(), insertTestUser()]);
       const [inRepoA, inRepoB, notARepo, noWorkdir, foreign] = await Promise.all([
+        insertTestChat(user.id, { workdir: repo }),
+        insertTestChat(user.id, { workdir: repo }),
+        insertTestChat(user.id, { workdir: emptyDir }),
         insertTestChat(user.id),
-        insertTestChat(user.id),
-        insertTestChat(user.id),
-        insertTestChat(user.id),
-        insertTestChat(otherUser.id),
-      ]);
-      await Promise.all([
-        bindWorkdir(inRepoA.id, repo),
-        bindWorkdir(inRepoB.id, repo),
-        bindWorkdir(notARepo.id, emptyDir),
-        bindWorkdir(foreign.id, repo),
+        insertTestChat(otherUser.id, { workdir: repo }),
       ]);
       const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
       restoreAuth = restore;
@@ -158,8 +108,7 @@ describe('POST /git/state/batch', () => {
   it.skipIf(!hasGit)('reports a clean repository with a zero changed-file count', async () => {
     const repo = await createFixtureRepo();
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, repo);
+    const chat = await insertTestChat(user.id, { workdir: repo });
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
 
@@ -197,7 +146,7 @@ describe('POST /git/state/batch', () => {
     await runFixtureGit(tracking, ['config', 'branch.main.remote', 'origin']);
     await runFixtureGit(tracking, ['config', 'branch.main.merge', 'refs/heads/main']);
     await writeFile(join(tracking, 'tracked.txt'), 'second\n');
-    await commitFixture(tracking, 'second');
+    await runFixtureGit(tracking, ['commit', '-am', 'second']);
 
     const detached = await createFixtureRepo();
     const head = await runFixtureGit(detached, ['rev-parse', 'HEAD']);
@@ -205,10 +154,9 @@ describe('POST /git/state/batch', () => {
 
     const user = await insertTestUser();
     const [drifted, headless] = await Promise.all([
-      insertTestChat(user.id),
-      insertTestChat(user.id),
+      insertTestChat(user.id, { workdir: tracking }),
+      insertTestChat(user.id, { workdir: detached }),
     ]);
-    await Promise.all([bindWorkdir(drifted.id, tracking), bindWorkdir(headless.id, detached)]);
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
 

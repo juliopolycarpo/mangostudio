@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mango_agent_acp::SessionModeIds;
 use mango_agent_acp::deadlines::Deadlines as AcpDeadlines;
 use mango_agent_claude::deadlines::Deadlines as ClaudeDeadlines;
 use mango_agent_codex::account::{AccountFingerprintKey, CodexAccount};
@@ -86,6 +87,10 @@ pub(crate) struct TargetDiscovery {
 
 pub(crate) trait SdkHarnessFactory: Send + Sync {
     fn harness(&self, target: TargetId, executable: Option<PathBuf>) -> Arc<dyn Harness>;
+    /// The same harness for an agent that lists none of the modes [`map::session_modes`] names.
+    fn modeless_harness(&self, target: TargetId, executable: Option<PathBuf>) -> Arc<dyn Harness> {
+        self.harness(target, executable)
+    }
     fn discover<'a>(
         &'a self,
         target: TargetId,
@@ -99,6 +104,16 @@ pub(crate) struct ProductHarnesses;
 impl SdkHarnessFactory for ProductHarnesses {
     fn harness(&self, target: TargetId, executable: Option<PathBuf>) -> Arc<dyn Harness> {
         map::harness_for(target, executable)
+    }
+    fn modeless_harness(&self, target: TargetId, executable: Option<PathBuf>) -> Arc<dyn Harness> {
+        match target {
+            TargetId::Cursor | TargetId::Antigravity => Arc::new(map::acp_harness(
+                target,
+                executable,
+                SessionModeIds::UNKNOWN,
+            )),
+            TargetId::Claude | TargetId::Codex => self.harness(target, executable),
+        }
     }
     fn discover<'a>(
         &'a self,
@@ -173,18 +188,15 @@ impl Backend {
         Ok((cancel, sdk_cancel, context))
     }
     fn host(&self, host: Host, cancel: CancelToken) -> mango_external_agents::Result<HostContext> {
-        let mut builder = HostContext::builder()
+        HostContext::builder()
             .launcher(Arc::clone(&self.launcher))
             .cwd(host.cwd)
             .environment(EnvSource::from_pairs(host.environment))
             .client_info("mangostudio-runtime", host.runtime_version)
             .cancel(cancel)
             .limits(self.limits)
-            .outbound_buffer_bytes(ACP_OUTBOUND_BUFFER_BYTES);
-        if let Some(scratch) = host.scratch {
-            builder = builder.scratch(scratch);
-        }
-        builder.build()
+            .outbound_buffer_bytes(ACP_OUTBOUND_BUFFER_BYTES)
+            .build()
     }
 }
 
@@ -264,7 +276,7 @@ impl AgentBackend for Backend {
         params: &wire::OpenParams,
     ) -> AgentResult<Box<dyn port::AgentSession>> {
         let (cancel, sdk_cancel, host) = self.linked_host(host)?;
-        let harness = self.harnesses.harness(target, Some(executable));
+        let harness = self.harnesses.harness(target, Some(executable.clone()));
         let mut request = mango_external_agents::OpenSession::new(params.session_id.clone())
             .with_configuration(map::configuration_patch(&params.configuration));
         if let Some(native) = &params.resume_ref {
@@ -277,18 +289,38 @@ impl AgentBackend for Backend {
             );
         }
         cancellable(cancel, sdk_cancel, async {
-            let inner = failure::settled(
-                harness.open_session(&host, request).await,
-                self.cleanup_timeout,
-            )
-            .await?;
+            let mut modes = map::session_modes(target);
+            let mut opened = harness.open_session(&host, request.clone()).await;
+            // The default level only needs its mode to leave read-only again. An agent that lists
+            // no such mode was never put in read-only by the runtime, so it opens without one, and
+            // the session refuses read-only turns. Read-only itself has no such way out.
+            if params.configuration.level == wire::PermissionLevel::Default
+                && opened.as_ref().is_err_and(map::lacks_the_mode)
+            {
+                modes = SessionModeIds::UNKNOWN;
+                opened = self
+                    .harnesses
+                    .modeless_harness(target, Some(executable))
+                    .open_session(&host, request)
+                    .await;
+            }
+            let inner = failure::settled(opened, self.cleanup_timeout).await?;
             Ok(Box::new(session::SessionAdapter::new(
                 inner,
                 target,
+                modes,
                 self.cleanup_timeout,
             )) as Box<dyn port::AgentSession>)
         })
         .await
+    }
+    fn lists_one_workspace(&self, target: TargetId) -> bool {
+        match target {
+            // The SDK's ACP and Codex harnesses keep only the rows whose `cwd` is the host's
+            // workspace; Codex also asks `thread/list` for that directory alone.
+            TargetId::Cursor | TargetId::Antigravity | TargetId::Codex => true,
+            TargetId::Claude => false,
+        }
     }
     async fn list_sessions(
         &self,

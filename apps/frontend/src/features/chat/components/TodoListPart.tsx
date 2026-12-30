@@ -4,6 +4,7 @@ import { ListTodo } from 'lucide-react';
 
 import { Badge } from '@/components/ui/Badge';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 
 import { TodoItemRow } from './TodoItemRow';
@@ -26,9 +27,10 @@ export function TodoListPart({ part }: TodoListPartProps) {
         <Badge>
           {part.todos.length === 0
             ? labels.empty
-            : labels.summary
-                .replace('{completed}', String(summary.completed))
-                .replace('{total}', String(summary.total))}
+            : formatMessage(labels.summary, {
+                completed: String(summary.completed),
+                total: String(summary.total),
+              })}
         </Badge>
       </div>
       {part.todos.length > 0 && (

@@ -1,10 +1,10 @@
-import { ClipboardAddon } from '@xterm/addon-clipboard';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 
+import { allowClipboardWrites } from '../../src/features/terminal/terminal-clipboard';
 import { attachWebglRenderer } from '../../src/features/terminal/terminal-webgl';
 
 function createTerminal() {
@@ -22,7 +22,7 @@ function createTerminal() {
   });
   const search = new SearchAddon();
   term.loadAddon(search);
-  term.loadAddon(new ClipboardAddon());
+  allowClipboardWrites(term);
   term.loadAddon(new Unicode11Addon());
   term.unicode.activeVersion = '11';
   term.loadAddon(new WebLinksAddon());

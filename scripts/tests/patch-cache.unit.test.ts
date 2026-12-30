@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -10,11 +9,14 @@ import {
   FixtureCommands,
 } from './support/fixture-command';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { turboDryRun } from './support/turbo-run';
 
 const commands = new FixtureCommands();
 const COMMAND_BUDGET_MS = FIXTURE_COMMAND_TIMEOUT_MS + FIXTURE_STOP_TIMEOUT_MS;
 afterEach(() => commands.settle(), COMMAND_BUDGET_MS + 5_000);
+
+const makeDir = useScratchDirs();
 
 const PATCH_PATHS = Object.values(
   (JSON.parse(readText('package.json')) as { patchedDependencies: Record<string, string> })
@@ -26,7 +28,7 @@ const AFFECTED_TASKS = ['@mangostudio/api', '@mangostudio/frontend'].flatMap((wo
 
 /** Copies the shipped Turbo configuration and Bun dependency graph without executing tasks. */
 function createPatchFixture(): string {
-  const root = mkdtempSync(join(tmpdir(), 'mango-patch-cache-'));
+  const root = makeDir('mango-patch-cache-');
   const workspaceFiles = new Bun.Glob('{apps,packages}/*/{package.json,turbo.json}').scanSync({
     cwd: ROOT_DIR,
   });
@@ -66,7 +68,6 @@ describe('Bun patch inputs in Turbo cache keys', () => {
         expect(await affectedHashes(root)).toEqual(await affectedHashes(root));
       } finally {
         await commands.settle();
-        rmSync(root, { recursive: true, force: true });
       }
     },
     2 * COMMAND_BUDGET_MS + 5_000
@@ -99,7 +100,6 @@ describe('Bun patch inputs in Turbo cache keys', () => {
           expect(await affectedHashes(root)).toEqual(before);
         } finally {
           await commands.settle();
-          rmSync(root, { recursive: true, force: true });
         }
       },
       3 * COMMAND_BUDGET_MS + 5_000

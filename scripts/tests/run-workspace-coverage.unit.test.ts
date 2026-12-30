@@ -1,6 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
 import {
@@ -10,18 +8,10 @@ import {
   runWorkspaceCoverage,
   type WorkspaceCoverageOptions,
 } from '../ci/run-workspace-coverage';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const temps: string[] = [];
-
-const makeTemp = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'mango-workspace-coverage-'));
-  temps.push(dir);
-  return dir;
-};
-
-afterEach(async () => {
-  await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
+const makeTemp = (): string => makeScratchDir('mango-workspace-coverage-');
 
 const STAGED = 'coverage/staged/lcov.info';
 
@@ -51,7 +41,7 @@ interface LaneSpec {
 const workspaceWith = async (
   specs: readonly LaneSpec[]
 ): Promise<{ dir: string; options: WorkspaceCoverageOptions }> => {
-  const dir = await makeTemp();
+  const dir = makeTemp();
   await Bun.write(join(dir, 'lane.ts'), LANE_FIXTURE);
 
   const lanes: CoverageLane[] = specs.map((spec) => ({
@@ -216,7 +206,7 @@ describe('runWorkspaceCoverage', () => {
 
 describe('missingSlicesOfFailedLanes', () => {
   it('lists only failed lanes with no slice on disk', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     await Bun.write(join(dir, 'coverage/b/lcov.info'), 'x');
     const lanes: CoverageLane[] = ['a', 'b', 'c'].map((id) => ({
       id,

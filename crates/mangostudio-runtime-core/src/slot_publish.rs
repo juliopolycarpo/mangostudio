@@ -2,7 +2,8 @@
 //!
 //! Callers hold the slot update lock across publication, activation, and the
 //! matching `runtime.json` write. A failed config write can then restore the
-//! previous pointer. Unix uses `current`; Windows uses an atomic `.cmd` shim.
+//! previous pointer. Unix uses `current`; Windows uses an atomic `.cmd` shim, whose text
+//! `windows_shim` owns.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -14,6 +15,9 @@ use mangostudio_runtime_contract::strings::runtime_home::CURRENT_LINK_NAME;
 #[cfg(windows)]
 use crate::runtime_home::atomic::{RenameRetryPolicy, StdRename, rename_with_retry};
 use crate::runtime_home::binary_name;
+
+#[cfg(any(windows, test))]
+mod windows_shim;
 
 const WINDOWS_SHIM_NAME: &str = "mangostudio-runtime.cmd";
 
@@ -83,16 +87,7 @@ pub fn publish_slot_binary(
     require_directory(&version_dir)?;
     let destination = version_dir.join(binary_name());
     match fs::symlink_metadata(&destination) {
-        Ok(meta) if meta.file_type().is_file() => return compare_existing(source, &destination),
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "version binary {} must be a regular file",
-                    destination.display()
-                ),
-            ));
-        }
+        Ok(_) => return compare_existing(source, &destination),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
@@ -179,11 +174,6 @@ pub fn read_slot_current(slot_dir: &Path) -> io::Result<Option<String>> {
 }
 
 #[cfg(windows)]
-fn windows_shim_body(version: &str) -> Vec<u8> {
-    format!("@echo off\r\n\"%~dp0{version}\\{}\" %*\r\n", binary_name()).into_bytes()
-}
-
-#[cfg(windows)]
 fn read_windows_shim(slot_dir: &Path) -> io::Result<Option<String>> {
     retry_windows_sharing(|| read_windows_shim_once(slot_dir))
 }
@@ -196,23 +186,18 @@ fn read_windows_shim_once(slot_dir: &Path) -> io::Result<Option<String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    if !metadata.file_type().is_file() || metadata.len() > 256 {
+    if !metadata.file_type().is_file() || metadata.len() > windows_shim::MAX_LENGTH {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "invalid current shim at {}: expected a regular generated .cmd file of at most 256 bytes",
-                path.display()
+                "invalid current shim at {}: expected a regular generated .cmd file of at most {} bytes",
+                path.display(),
+                windows_shim::MAX_LENGTH
             ),
         ));
     }
     let body = fs::read(&path)?;
-    let prefix = b"@echo off\r\n\"%~dp0";
-    let suffix = format!("\\{}\" %*\r\n", binary_name());
-    let suffix = suffix.as_bytes();
-    let Some(raw_version) = body
-        .strip_prefix(prefix)
-        .and_then(|rest| rest.strip_suffix(suffix))
-    else {
+    let Some(raw_version) = windows_shim::version_in(&body) else {
         return Err(invalid_windows_shim(
             &path,
             "expected the generated slot-relative launcher format",
@@ -373,7 +358,9 @@ pub fn restore_slot_current(slot_dir: &Path, previous: Option<&str>) -> io::Resu
 /// Keeps the active and previous immutable versions, removing older versions and abandoned stages.
 ///
 /// Call while holding the slot update lock, after the pointer and config both commit. Individual
-/// deletion failures are harmless: the next publication tries again.
+/// deletion failures are harmless: the next publication tries again. Only a directory that holds
+/// a runtime binary counts as a version: a serving runtime keeps others in the slot, such as
+/// `external-agents`, whose name would pass [`validate_slot_version`].
 ///
 /// ```no_run
 /// use std::path::Path;
@@ -402,24 +389,17 @@ pub fn prune_slot_versions(
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
-            if is_abandoned_stage(name, &meta) {
-                let _ = fs::remove_file(path);
-            }
-            continue;
-        }
-        if is_abandoned_stage(name, &meta) {
-            let _ = fs::remove_file(path);
-            continue;
-        }
         if meta.file_type().is_dir()
             && name != current
             && Some(name) != previous
-            && validate_slot_version(name).is_ok()
+            && fs::symlink_metadata(path.join(binary_name())).is_ok()
         {
             let _ = fs::remove_dir_all(path);
         }
     }
+    // Runtimes up to 0.1.1 gave each agent session a directory in here that nothing read, and left
+    // it behind when they were killed.
+    let _ = fs::remove_dir_all(slot_dir.join("external-agents").join("scratch"));
     Ok(())
 }
 
@@ -476,35 +456,25 @@ fn is_abandoned_binary_stage(name: &str) -> bool {
     if name == format!("{}.incoming", binary_name()) {
         return true;
     }
-    let Some(suffix) = name.strip_prefix(&format!(".{}.", binary_name())) else {
-        return false;
-    };
-    let Some((pid, sequence)) = suffix.split_once('.') else {
-        return false;
-    };
-    !pid.is_empty()
-        && !sequence.is_empty()
-        && pid.bytes().all(|byte| byte.is_ascii_digit())
-        && sequence.bytes().all(|byte| byte.is_ascii_digit())
+    is_stage_of(name, &binary_name())
+}
+
+/// Whether `name` is one [`unique_stage_path`] gives `final_name`: `.<final_name>.<pid>.<sequence>`.
+///
+/// Usage: `is_stage_of(".current.41.0", "current")` is `true`.
+fn is_stage_of(name: &str, final_name: &str) -> bool {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    name.strip_prefix('.')
+        .and_then(|rest| rest.strip_prefix(final_name))
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|suffix| suffix.split_once('.'))
+        .is_some_and(|(pid, sequence)| is_number(pid) && is_number(sequence))
 }
 
 fn is_abandoned_stage(name: &str, meta: &fs::Metadata) -> bool {
     (meta.file_type().is_symlink() && name.starts_with(&format!(".{CURRENT_LINK_NAME}.")))
-        || (cfg!(windows) && meta.file_type().is_file() && is_windows_shim_stage(name))
+        || (cfg!(windows) && meta.file_type().is_file() && is_stage_of(name, WINDOWS_SHIM_NAME))
         || (meta.file_type().is_file() && name.starts_with(".mangostudio-runtime.incoming-"))
-}
-
-fn is_windows_shim_stage(name: &str) -> bool {
-    let Some(suffix) = name.strip_prefix(&format!(".{WINDOWS_SHIM_NAME}.")) else {
-        return false;
-    };
-    let Some((pid, sequence)) = suffix.split_once('.') else {
-        return false;
-    };
-    !pid.is_empty()
-        && !sequence.is_empty()
-        && pid.bytes().all(|byte| byte.is_ascii_digit())
-        && sequence.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn compare_existing(source: &Path, destination: &Path) -> io::Result<BinaryPublication> {
@@ -539,7 +509,6 @@ fn compare_existing(source: &Path, destination: &Path) -> io::Result<BinaryPubli
     }
 }
 
-#[cfg(unix)]
 fn write_pointer(slot_dir: &Path, version: &str) -> io::Result<()> {
     write_pointer_with_sync(slot_dir, version, sync_slot_dir)
 }
@@ -589,11 +558,6 @@ fn write_pointer_with_sync(
 }
 
 #[cfg(windows)]
-fn write_pointer(slot_dir: &Path, version: &str) -> io::Result<()> {
-    write_pointer_with_sync(slot_dir, version, sync_slot_dir)
-}
-
-#[cfg(windows)]
 fn write_pointer_with_sync(
     slot_dir: &Path,
     version: &str,
@@ -611,13 +575,19 @@ fn write_pointer_with_sync(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
+    let target = fs::read(slot_dir.join(version).join(binary_name()))?;
+    let body = if windows_shim::reads_guarded_form(&target) {
+        windows_shim::guarded_body(version)
+    } else {
+        windows_shim::legacy_body(version)
+    };
     let stage = unique_stage_path(slot_dir, WINDOWS_SHIM_NAME);
     let result = (|| {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&stage)?;
-        file.write_all(&windows_shim_body(version))?;
+        file.write_all(&body)?;
         file.flush()?;
         file.sync_all()?;
         drop(file);
@@ -664,6 +634,29 @@ mod prune_tests {
     use super::*;
     use crate::test_support::scratch_dir;
 
+    #[test]
+    fn stage_sweep_recognizes_only_generated_names() {
+        let generated = unique_stage_path(Path::new("slot"), WINDOWS_SHIM_NAME);
+        let generated = generated.file_name().unwrap().to_str().unwrap();
+        for (name, expected) in [
+            (generated, true),
+            (".mangostudio-runtime.cmd.42.7", true),
+            (".mangostudio-runtime.cmd.backup", false),
+            (".mangostudio-runtime.cmd.42.other", false),
+            (".mangostudio-runtime.cmd.42.", false),
+            (".mangostudio-runtime.cmd..7", false),
+            (".mangostudio-runtime.exe.42.7", false),
+            ("mangostudio-runtime.cmd.42.7", false),
+        ] {
+            assert_eq!(
+                is_stage_of(name, WINDOWS_SHIM_NAME),
+                expected,
+                "({name}): expected a stage of {WINDOWS_SHIM_NAME}: {expected} | received: {}",
+                !expected
+            );
+        }
+    }
+
     /// Another process weighing whether our update lock is abandoned holds
     /// `runtime-update.lock.reclaim` while it decides; pruning inside a
     /// commit must leave that guard (and the lock it guards) in place, or two
@@ -696,6 +689,41 @@ mod prune_tests {
             !stale.exists(),
             "expected the version two releases back pruned | received: {} present",
             stale.display()
+        );
+    }
+
+    /// Regression: `external-agents`, where a runtime starts its agent probes, reads as a version
+    /// name, so an update deleted it under a runtime that was still serving from the slot.
+    #[test]
+    fn pruning_keeps_a_directory_that_holds_no_runtime_binary() {
+        let dir = scratch_dir("slot-prune-foreign");
+        let source = dir.join("source");
+        fs::write(&source, b"runtime").unwrap();
+        for version in ["0.9.0", "1.0.0"] {
+            publish_slot_binary(&dir, version, &source).unwrap();
+        }
+        fs::create_dir_all(dir.join("external-agents/probe")).unwrap();
+        fs::create_dir_all(dir.join("external-agents/scratch/s-0011-22")).unwrap();
+
+        prune_slot_versions(&dir, "1.0.0", None).unwrap();
+
+        let left = [
+            "external-agents/probe",
+            "external-agents/scratch",
+            "1.0.0",
+            "0.9.0",
+        ]
+        .map(|name| (name, dir.join(name).exists()));
+        assert_eq!(
+            left,
+            [
+                ("external-agents/probe", true),
+                ("external-agents/scratch", false),
+                ("1.0.0", true),
+                ("0.9.0", false)
+            ],
+            "expected the unused version and an older runtime's session directories pruned | \
+             received the left (directory, present) list"
         );
     }
 }
@@ -937,6 +965,80 @@ mod windows_tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Publishes a copy of cmd.exe as `version`, marked as a runtime that reads the guarded shim.
+    fn publish_marked_cmd(dir: &Path, version: &str) {
+        // Asked of cmd.exe itself: a runtime source file reads no environment variable.
+        let comspec = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "echo %ComSpec%"])
+            .output()
+            .unwrap();
+        let comspec = String::from_utf8(comspec.stdout).unwrap();
+        let mut binary = fs::read(comspec.trim_end()).unwrap();
+        binary.extend_from_slice(b"mangostudio-runtime:reads-guarded-shim:v1");
+        let source = dir.join("source.exe");
+        fs::write(&source, binary).unwrap();
+        publish_slot_binary(dir, version, &source).unwrap();
+    }
+
+    /// Regression: cmd.exe goes on reading a replaced shim at the old byte offset, so an update
+    /// to a longer version name exited 1 instead of 75 and the Scheduled Task stopped there.
+    #[test]
+    fn a_shim_replaced_while_it_runs_keeps_the_exit_code() {
+        let (old, new) = ("0.2.0", "0.2.0-canary.abc1234");
+        for (from, running) in [
+            ("legacy", windows_shim::legacy_body(old)),
+            ("guarded", windows_shim::guarded_body(old)),
+        ] {
+            let dir = slot();
+            publish_marked_cmd(&dir, old);
+            publish_marked_cmd(&dir, new);
+            let shim = dir.join(WINDOWS_SHIM_NAME);
+            activate_slot_current(&dir, new).unwrap();
+            let replacement = dir.join("replacement.cmd");
+            fs::copy(&shim, &replacement).unwrap();
+            fs::write(&shim, running).unwrap();
+            fs::write(
+                dir.join("update.cmd"),
+                format!("@copy /y replacement.cmd {WINDOWS_SHIM_NAME} >nul\r\n@exit 75\r\n"),
+            )
+            .unwrap();
+
+            let output = std::process::Command::new(&shim)
+                .args(["/d", "/c", "update.cmd"])
+                .current_dir(&*dir)
+                .output()
+                .unwrap();
+
+            assert_eq!(
+                output.status.code(),
+                Some(75),
+                "({from} shim replaced while running): expected exit code 75 | received {:?}: {}",
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(fs::read(&shim).unwrap(), fs::read(&replacement).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_runtime_without_the_marker_gets_the_shim_it_can_read() {
+        let dir = slot();
+        let source = dir.join("source.exe");
+        fs::write(&source, b"an older runtime").unwrap();
+        publish_slot_binary(&dir, "0.1.0", &source).unwrap();
+        publish_marked_cmd(&dir, "0.2.0");
+        let shim = dir.join(WINDOWS_SHIM_NAME);
+
+        activate_slot_current(&dir, "0.2.0").unwrap();
+        assert_eq!(
+            fs::read(&shim).unwrap(),
+            windows_shim::guarded_body("0.2.0")
+        );
+        activate_slot_current(&dir, "0.1.0").unwrap();
+        assert_eq!(fs::read(&shim).unwrap(), windows_shim::legacy_body("0.1.0"));
+        assert_eq!(read_slot_current(&dir).unwrap().as_deref(), Some("0.1.0"));
+    }
+
     #[test]
     fn rejects_corrupt_or_stale_shim_without_following_it() {
         let dir = slot();
@@ -950,13 +1052,13 @@ mod windows_tests {
                 .contains("generated slot-relative launcher")
         );
 
-        fs::write(&shim, windows_shim_body("../elsewhere")).unwrap();
+        fs::write(&shim, windows_shim::guarded_body("../elsewhere")).unwrap();
         assert_eq!(
             read_slot_current(&dir).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
 
-        fs::write(&shim, windows_shim_body("1.0.0")).unwrap();
+        fs::write(&shim, windows_shim::guarded_body("1.0.0")).unwrap();
         let error = read_slot_current(&dir).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("target version"));
@@ -1125,12 +1227,5 @@ mod windows_tests {
         );
         assert_eq!(read_slot_current(&dir).unwrap().as_deref(), Some("1.0.0"));
         fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn stage_sweep_recognizes_only_generated_shim_names() {
-        assert!(is_windows_shim_stage(".mangostudio-runtime.cmd.42.7"));
-        assert!(!is_windows_shim_stage(".mangostudio-runtime.cmd.backup"));
-        assert!(!is_windows_shim_stage(".mangostudio-runtime.cmd.42.other"));
     }
 }

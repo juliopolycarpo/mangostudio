@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { registerTools } from '../../../../src/services/tools/register-tools';
-import { clearRegistry, getAllTools, getTool } from '../../../../src/services/tools/registry';
+import { getAllTools, getTool } from '../../../../src/services/tools/registry';
 import { expectedToolNames } from '../../../support/registration-expectations';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 function registeredToolNames(): string[] {
   return getAllTools()
@@ -10,19 +11,8 @@ function registeredToolNames(): string[] {
     .sort();
 }
 
-function restoreTools(): void {
-  clearRegistry();
-  registerTools();
-}
-
 describe('registerTools', () => {
-  beforeEach(() => {
-    clearRegistry();
-  });
-
-  afterEach(() => {
-    restoreTools();
-  });
+  useIsolatedToolRegistry();
 
   it('registers all built-in tools available on this host', () => {
     registerTools();

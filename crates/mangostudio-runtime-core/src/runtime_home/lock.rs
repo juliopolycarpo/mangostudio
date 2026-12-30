@@ -1,29 +1,32 @@
-//! The runtime-home lock protocol, reimplemented bit for bit from
-//! `apps/runtime/src/runtime-home.ts`'s `withSlotLock` — not an OS lock.
+//! The runtime-home lock protocol: a pid file, not an OS lock.
 //!
-//! A TypeScript runtime and a Rust runtime can run concurrently against the
-//! same `MANGO_HOME`, and neither an OS mandatory lock nor an OS advisory
-//! lock lets them serialise against each other:
+//! This process is not the only writer of a slot. The hub provisions a WSL
+//! distribution with a POSIX shell script that takes `runtime.lock`
+//! (`apps/api/src/modules/environments/domain/wsl-runtime-release.ts`), and
+//! an older install's TypeScript runtime can still run against the same
+//! `MANGO_HOME`. No OS lock serialises against either of them:
 //!
 //! - Windows' `LockFileEx` (what `std::fs::File::lock` calls) takes a
-//!   **mandatory** range lock. While this process held it, the TypeScript
-//!   side's `readFile()` of the lock body would fail with a sharing
-//!   violation — which breaks *its* reclaim path, since that path starts by
-//!   reading `{ pid, host }` back out of the file.
-//! - Unix `flock`/`fcntl` is advisory, and `runtime-home.ts` never calls it
-//!   (it opens the file with Node's `'wx'` flag instead). A Rust `flock`
-//!   would be invisible to it and would prevent nothing.
+//!   **mandatory** range lock. While this process held it, another waiter's
+//!   read of the lock body would fail with a sharing violation — which
+//!   breaks *its* reclaim path, since that path starts by reading
+//!   `{ pid, host }` back out of the file.
+//! - Unix `flock`/`fcntl` is advisory, and neither of them calls it. A
+//!   `flock` here would be invisible to them and would prevent nothing.
 //!
-//! So both sides speak the same on-disk protocol instead: create the lock
+//! So every writer speaks the same on-disk protocol instead: create the lock
 //! file with `O_EXCL`/`CREATE_NEW`, write a JSON body naming the holder,
-//! delete it when done, and poll/reclaim exactly as documented below. Every
-//! constant in [`LockPolicy::default`] and every reclaim rule in
-//! `reclaim_if_abandoned` is copied from `runtime-home.ts`, not chosen
-//! independently — a value picked separately here would make one side
-//! reclaim a lock the other still considers live.
+//! delete it when done, and poll/reclaim exactly as documented below. The
+//! constants in [`LockPolicy::default`] and the reclaim rules in
+//! `reclaim_if_abandoned` are the ones older installs use: changing one here
+//! would make one side reclaim a lock the other still considers live.
+//!
+//! The one OS lock here, `ReclaimGuard`, sits on a sidecar file: it only
+//! orders the waiters that reclaim, and no holder depends on it.
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -37,10 +40,8 @@ mod platform;
 
 /// Poll/timeout/stale tunables for [`with_slot_lock`].
 ///
-/// [`LockPolicy::default`] is the protocol every writer — Rust or
-/// TypeScript — must run with against a shared `MANGO_HOME`: 25ms poll,
-/// 5s timeout, 60s stale floor, taken verbatim from `runtime-home.ts`'s
-/// `SLOT_LOCK_POLL_MS`, `SLOT_LOCK_TIMEOUT_MS`, `SLOT_LOCK_STALE_MS`. A
+/// [`LockPolicy::default`] is the policy older installs run with against a
+/// shared `MANGO_HOME`: 25ms poll, 5s timeout, 60s stale floor. A
 /// caller may override it for a test; production code has no reason to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LockPolicy {
@@ -108,6 +109,38 @@ impl std::error::Error for LockError {
     }
 }
 
+/// The lock files this process holds, for both lock protocols.
+///
+/// A lock that names this process's pid and is not listed here was left by an earlier process
+/// that had the pid: a runtime with no init above it, as in a container, is pid 1 on every start.
+static HELD_LOCKS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// The held lock files. Nothing this process holds is released while the guard is alive.
+pub(crate) fn held_locks() -> MutexGuard<'static, Vec<PathBuf>> {
+    HELD_LOCKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `unlink` and forgets the held lock in one step, so no waiter in this process sees the
+/// file without its record.
+///
+/// Usage: `release_held_lock(&path, || drop(std::fs::remove_file(&path)))`.
+pub(crate) fn release_held_lock(lock_path: &Path, unlink: impl FnOnce()) {
+    let mut held = held_locks();
+    unlink();
+    if let Some(index) = held.iter().position(|path| path == lock_path) {
+        held.swap_remove(index);
+    }
+}
+
+/// Whether the same-host process a lock names no longer holds it.
+pub(crate) fn holder_is_gone(pid: u32, lock_path: &Path, held: &[PathBuf]) -> bool {
+    if pid == std::process::id() {
+        !held.iter().any(|path| path == lock_path)
+    } else {
+        !platform::is_process_alive(pid)
+    }
+}
+
 /// Runs `run` while holding the lock at `lock_path`, serialising every
 /// writer — Rust or TypeScript — that takes the same path.
 ///
@@ -151,6 +184,7 @@ pub fn with_slot_lock<T>(
     loop {
         match create_lock_file(lock_path) {
             Ok(file) => {
+                held_locks().push(lock_path.to_path_buf());
                 let mut guard = LockGuard {
                     path: lock_path,
                     file: Some(file),
@@ -333,7 +367,9 @@ impl Drop for LockGuard<'_> {
         // unlinking. Windows otherwise rejects the unlink while the owner
         // handle remains live.
         drop(self.file.take());
-        let _ = std::fs::remove_file(self.path);
+        release_held_lock(self.path, || {
+            let _ = std::fs::remove_file(self.path);
+        });
     }
 }
 
@@ -363,6 +399,69 @@ fn create_lock_file(path: &Path) -> io::Result<std::fs::File> {
     options.open(path)
 }
 
+/// The exclusive right to reclaim one lock file: an OS lock on a sidecar that is
+/// never deleted, since unlinking it would let two waiters lock two inodes.
+///
+/// The OS drops the lock with its holder, so a crash strands nothing. The
+/// sidecar's leading dot keeps it out of the hub's `<slot>/*` removal glob.
+///
+/// # Example
+/// ```ignore
+/// let Some(_guard) = ReclaimGuard::try_acquire(lock_path) else {
+///     return false; // another waiter is reclaiming: poll again
+/// };
+/// ```
+pub(crate) struct ReclaimGuard {
+    sidecar: std::fs::File,
+}
+
+impl ReclaimGuard {
+    /// `None` when another waiter holds it or the sidecar cannot be opened.
+    fn try_acquire(lock_path: &Path) -> Option<Self> {
+        Self::try_lock_sidecar(lock_path, true)
+    }
+
+    /// [`Self::try_acquire`] that is also `None` where the filesystem has no OS
+    /// locks, for a caller that would rather not act than act unguarded.
+    pub(crate) fn try_acquire_exclusive(lock_path: &Path) -> Option<Self> {
+        Self::try_lock_sidecar(lock_path, false)
+    }
+
+    fn try_lock_sidecar(lock_path: &Path, without_os_locks: bool) -> Option<Self> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let sidecar = options.open(reclaim_guard_path(lock_path)?).ok()?;
+        match sidecar.try_lock() {
+            // A filesystem with no OS locks (some network mounts) still has to
+            // recover from a crashed holder, so it reclaims unguarded.
+            Ok(()) => Some(Self { sidecar }),
+            Err(std::fs::TryLockError::Error(_)) => without_os_locks.then(|| Self { sidecar }),
+            Err(std::fs::TryLockError::WouldBlock) => None,
+        }
+    }
+}
+
+impl Drop for ReclaimGuard {
+    fn drop(&mut self) {
+        // Closing is not enough: Windows may release a closed handle's lock
+        // late, and a concurrent fork can briefly share the Unix descriptor.
+        let _ = self.sidecar.unlock();
+    }
+}
+
+/// `<dir>/runtime.lock` -> `<dir>/.runtime.lock.reclaim`.
+fn reclaim_guard_path(lock_path: &Path) -> Option<PathBuf> {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(lock_path.file_name()?);
+    name.push(".reclaim");
+    Some(lock_path.with_file_name(name))
+}
+
 /// Removes a lock whose owner is provably gone, and says whether it did.
 ///
 /// Two questions, because neither alone is sound. A dead pid is the fast
@@ -372,32 +471,66 @@ fn create_lock_file(path: &Path) -> io::Result<std::fs::File> {
 /// foreign host: every holder does one small write, so a lock that has
 /// survived far longer than any of them could is a leftover.
 ///
-/// Age is **not** consulted once a lock is `owned_here`, matching
-/// `reclaimAbandonedLock` in `runtime-home.ts` exactly (`ownedHere ?
-/// !isProcessAlive(pid) : age > SLOT_LOCK_STALE_MS`, not both). A same-host
+/// Age is **not** consulted once a lock is `owned_here`. A same-host
 /// lock whose recorded pid is recycled by an unrelated long-lived process
-/// stays wedged past `stale_after` on both sides — a known, shared gap in
-/// this protocol, not one this crate can close alone.
+/// stays wedged past `stale_after` — a known gap in this protocol. Older
+/// installs follow the same rule, so this crate cannot close it alone.
 ///
-/// Hostnames are compared case-insensitively, unlike `runtime-home.ts`'s
-/// exact `===`: this crate's own `GetComputerNameExW`/`gethostname` call is
-/// not guaranteed to agree on casing with Node's `os.hostname()` for the
-/// same machine, and only *this* side needs the extra care — a Rust holder
-/// reading its own lock back always matches itself exactly.
+/// Hostnames are compared case-insensitively: another writer records what
+/// Node's `os.hostname()` or `uname -n` answers, which is not guaranteed to
+/// agree on casing with this crate's own `GetComputerNameExW`/`gethostname`
+/// call for the same machine.
 ///
-/// Two waiters racing to reclaim are **not** safe from each other, and this
-/// is a real, unfixed hole in the shared protocol, not a Rust-only one:
-/// both `reclaim_if_abandoned` here and `reclaimAbandonedLock` in
-/// `runtime-home.ts` read the body, decide, then `unlink` by path with no
-/// identity check on what is actually there. If waiter A reclaims and
-/// recreates the lock between waiter B's read and B's `unlink`, B deletes
-/// A's fresh lock — both then believe they hold it. Fixing only the Rust
-/// side would not close the window, since a TypeScript waiter can still
-/// blind-unlink a Rust winner's fresh lock; closing it needs an
-/// identity-checked delete (e.g. compare-and-unlink by inode, or a rename
-/// into place) on *both* sides at once, which is out of scope for this
-/// module alone.
+/// A waiter that finds the owner gone takes [`ReclaimGuard`], asks again, and
+/// keeps the guard through the unlink. Without it, waiter B can read the dead
+/// owner's body, lose the CPU while waiter A reclaims and recreates the lock,
+/// and then unlink A's fresh lock by path, so both hold it. The first question
+/// is asked without the guard so that waiting for a live owner, the usual case,
+/// leaves no sidecar behind. The hub's WSL script takes the same lock but
+/// never reclaims, so it needs no guard. Waiters on different hosts of a
+/// shared mount are only as exclusive as that mount's OS locks.
 fn reclaim_if_abandoned(path: &Path, policy: &LockPolicy) -> bool {
+    reclaim_after(path, policy, || {})
+}
+
+/// [`reclaim_if_abandoned`] with a pause point between the decision and the
+/// unlink, so a test can run another waiter exactly there.
+fn reclaim_after(path: &Path, policy: &LockPolicy, before_unlink: impl FnOnce()) -> bool {
+    if !is_abandoned(path, policy, &held_locks()) {
+        return false;
+    }
+    let Some(_guard) = ReclaimGuard::try_acquire(path) else {
+        return false;
+    };
+    if !is_abandoned(path, policy, &held_locks()) {
+        return false;
+    }
+    before_unlink();
+    // Asked again with releases held off: a lock this process drops and takes anew between
+    // the answer and the unlink would otherwise be the one removed.
+    let held = held_locks();
+    if !is_abandoned(path, policy, &held) {
+        return false;
+    }
+    // `true` here is what tells `with_slot_lock` to retry `create_lock_file`
+    // immediately, with no deadline check and no sleep in between — correct
+    // only when the path really is clear. `NotFound` means another waiter's
+    // own reclaim already won the race, so the file is gone either way and a
+    // retry is exactly right. Any other error — a read-only directory, a
+    // Windows handle still open on the file — means the stale file is
+    // still sitting there: reporting `true` anyway would send the caller
+    // straight back into the same `AlreadyExists` with nothing changed,
+    // spinning instead of backing off to its poll interval and deadline.
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
+/// Whether the lock at `path` has an owner that is provably gone; see
+/// [`reclaim_if_abandoned`]. A lock that cannot be read is not.
+fn is_abandoned(path: &Path, policy: &LockPolicy, held: &[PathBuf]) -> bool {
     let Ok(raw) = std::fs::read(path) else {
         return false;
     };
@@ -425,28 +558,10 @@ fn reclaim_if_abandoned(path: &Path, policy: &LockPolicy) -> bool {
             .as_deref()
             .zip(platform::hostname().ok())
             .is_some_and(|(recorded, here)| recorded.eq_ignore_ascii_case(&here));
-    let abandoned = if owned_here {
-        !platform::is_process_alive(owner.pid.expect("checked by owned_here"))
+    if owned_here {
+        holder_is_gone(owner.pid.expect("checked by owned_here"), path, held)
     } else {
         age > policy.stale_after
-    };
-    if !abandoned {
-        return false;
-    }
-    // `true` here is what tells `with_slot_lock` to retry `create_lock_file`
-    // immediately, with no deadline check and no sleep in between — correct
-    // only when the path really is clear. `NotFound` means another waiter's
-    // own reclaim already won the race (mirroring `reclaimAbandonedLock`'s
-    // swallowed-`ENOENT` intent), so the file is gone either way and a
-    // retry is exactly right. Any other error — a read-only directory, a
-    // Windows handle still open on the file — means the stale file is
-    // still sitting there: reporting `true` anyway would send the caller
-    // straight back into the same `AlreadyExists` with nothing changed,
-    // spinning instead of backing off to its poll interval and deadline.
-    match std::fs::remove_file(path) {
-        Ok(()) => true,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-        Err(_) => false,
     }
 }
 
@@ -456,23 +571,16 @@ pub(crate) fn current_hostname() -> io::Result<String> {
     platform::hostname()
 }
 
-/// Whether a same-host lock holder still exists.
-pub(crate) fn is_process_alive(pid: u32) -> bool {
-    platform::is_process_alive(pid)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Barrier};
     use std::time::Duration;
 
-    #[cfg(unix)]
-    use super::reclaim_if_abandoned;
     use super::{
         CreateFailure, LockError, LockOwner, LockPolicy, MAX_CONSECUTIVE_ABSENT_RETRIES,
-        classify_access_denied, classify_create_failure, create_lock_file, platform,
-        with_slot_lock,
+        classify_access_denied, classify_create_failure, create_lock_file, platform, reclaim_after,
+        reclaim_guard_path, reclaim_if_abandoned, with_slot_lock,
     };
     use crate::test_support::scratch_dir;
 
@@ -537,9 +645,8 @@ mod tests {
 
     #[test]
     fn the_default_policy_matches_the_shared_protocol_constants() {
-        // The regression this test guards: a value changed here without
-        // changing `runtime-home.ts` (or vice versa) makes one side reclaim
-        // a lock the other still considers live.
+        // Older installs share the home with these exact values. A changed
+        // one makes one side reclaim a lock the other still considers live.
         let policy = LockPolicy::default();
         assert_eq!(policy.poll_interval, Duration::from_millis(25));
         assert_eq!(policy.timeout, Duration::from_secs(5));
@@ -769,12 +876,37 @@ mod tests {
     }
 
     #[test]
-    fn waits_for_a_lock_held_by_this_alive_process_instead_of_stealing_it() {
+    fn a_second_caller_in_this_process_waits_for_the_lock_it_already_holds() {
         let dir = scratch_dir("live-wait");
         let lock = dir.join("runtime.lock");
-        // Held by *this* process's own pid: `is_process_alive` reports true,
-        // so reclaim must refuse it no matter how long the wait runs.
-        create_lock_file(&lock).unwrap();
+        let policy = LockPolicy {
+            poll_interval: Duration::from_millis(5),
+            timeout: Duration::from_millis(60),
+            stale_after: Duration::from_secs(60),
+        };
+
+        let second = with_slot_lock(&lock, &policy, || {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| with_slot_lock(&lock, &policy, || ()))
+                    .join()
+                    .expect("the second caller does not panic")
+            })
+        })
+        .expect("uncontended lock");
+
+        assert!(
+            matches!(second, Err(LockError::TimedOut { .. })),
+            "(runtime.lock): expected the second caller to time out | received: {second:?}"
+        );
+    }
+
+    /// Regression: a lock left by a killed process whose pid this one now has, pid 1 in a
+    /// container without an init, looked alive for ever.
+    #[test]
+    fn a_lock_naming_this_pid_that_this_process_does_not_hold_is_reclaimed() {
+        let dir = scratch_dir("own-pid-leftover");
+        let lock = dir.join("runtime.lock");
         std::fs::write(
             &lock,
             serde_json::to_vec(&LockOwner {
@@ -784,16 +916,18 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-
         let policy = LockPolicy {
             poll_interval: Duration::from_millis(5),
-            timeout: Duration::from_millis(60),
+            timeout: Duration::from_millis(500),
             stale_after: Duration::from_secs(60),
         };
-        let error = with_slot_lock(&lock, &policy, || unreachable!("must never acquire"))
-            .expect_err("the lock is live for the whole timeout");
-        assert!(matches!(error, LockError::TimedOut { .. }));
-        std::fs::remove_file(&lock).ok();
+
+        let taken = with_slot_lock(&lock, &policy, || 99);
+
+        assert!(
+            matches!(taken, Ok(99)),
+            "(runtime.lock): expected the leftover lock reclaimed | received: {taken:?}"
+        );
     }
 
     #[cfg(unix)]
@@ -890,7 +1024,7 @@ mod tests {
 
         let policy = LockPolicy {
             poll_interval: Duration::from_millis(5),
-            timeout: Duration::from_millis(200),
+            timeout: Duration::from_secs(5),
             stale_after: Duration::from_secs(60),
         };
         let value = with_slot_lock(&lock, &policy, || 5)
@@ -903,8 +1037,8 @@ mod tests {
         let dir = scratch_dir("empty-body");
         let lock = dir.join("runtime.lock");
         create_lock_file(&lock).unwrap();
-        // No body written yet — the window `runtime-home.ts` calls out
-        // between `open()` and the holder's first write.
+        // No body written yet — the window between a holder's create and
+        // its first write.
 
         let policy = LockPolicy {
             poll_interval: Duration::from_millis(5),
@@ -945,6 +1079,8 @@ mod tests {
         )
         .unwrap();
         set_lock_age(&lock, Duration::from_secs(61));
+        // Already there, so the reclaim gets past its guard to the unlink.
+        std::fs::write(reclaim_guard_path(&lock).unwrap(), b"").unwrap();
 
         let original_mode = std::fs::metadata(&dir).unwrap().permissions().mode();
         // A directory without write permission refuses `unlink` on anything
@@ -968,6 +1104,80 @@ mod tests {
         assert!(
             lock.exists(),
             "the lock file must still be there, since the delete never actually happened"
+        );
+    }
+
+    /// A foreign-host lock past the default stale floor: abandoned on every platform.
+    fn write_abandoned_lock(lock: &std::path::Path) {
+        create_lock_file(lock).unwrap();
+        std::fs::write(
+            lock,
+            serde_json::to_vec(&LockOwner {
+                pid: Some(std::process::id()),
+                host: Some("definitely-not-this-host.invalid".to_string()),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        set_lock_age(lock, Duration::from_secs(61));
+    }
+
+    #[test]
+    fn two_waiters_that_saw_the_same_dead_owner_never_both_take_the_lock() {
+        let dir = scratch_dir("reclaim-race");
+        let lock = dir.join("runtime.lock");
+        write_abandoned_lock(&lock);
+        let policy = LockPolicy::default();
+        let take = |reclaimed: bool| reclaimed && create_lock_file(&lock).is_ok();
+
+        // The second waiter has decided and not yet unlinked when the first
+        // waiter makes its whole attempt.
+        let mut first_took = false;
+        let second_reclaimed = reclaim_after(&lock, &policy, || {
+            first_took = take(reclaim_if_abandoned(&lock, &policy));
+        });
+        let second_took = take(second_reclaimed);
+
+        assert!(
+            first_took != second_took,
+            "(runtime.lock): expected exactly one waiter to take the lock | received: first={first_took}, second={second_took}"
+        );
+        assert!(
+            !reclaim_if_abandoned(&lock, &policy),
+            "(runtime.lock): expected the winner's fresh lock to stay | received: reclaimed"
+        );
+    }
+
+    #[test]
+    fn waiting_for_a_live_owner_leaves_no_guard_file() {
+        let dir = scratch_dir("reclaim-live-owner");
+        let lock = dir.join("runtime.lock");
+        create_lock_file(&lock).unwrap();
+
+        assert!(
+            !reclaim_if_abandoned(&lock, &LockPolicy::default()),
+            "(runtime.lock): expected a live owner's lock to stay | received: reclaimed"
+        );
+        assert!(
+            !reclaim_guard_path(&lock).unwrap().exists(),
+            "(.runtime.lock.reclaim): expected no guard file without a reclaim | received: created"
+        );
+    }
+
+    #[test]
+    fn a_finished_reclaim_leaves_the_guard_free_for_the_next_one() {
+        let dir = scratch_dir("reclaim-again");
+        let lock = dir.join("runtime.lock");
+        for attempt in 1..=2 {
+            write_abandoned_lock(&lock);
+            assert!(
+                reclaim_if_abandoned(&lock, &LockPolicy::default()),
+                "(runtime.lock): expected reclaim {attempt} to remove the abandoned lock | received: refused"
+            );
+        }
+        assert!(
+            reclaim_guard_path(&lock).unwrap().exists(),
+            "(.runtime.lock.reclaim): expected the guard file to stay | received: missing"
         );
     }
 

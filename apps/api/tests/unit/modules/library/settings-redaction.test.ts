@@ -170,6 +170,96 @@ updated_at = 1979-05-27T07:32:00Z
     );
   });
 
+  it('redacts the tables that hold several keys, as the hub writes them to config.toml', () => {
+    const document = {
+      auth: { secret: 'auth-secret' },
+      openai_api_keys: { main: 'sk-1' },
+      gemini: { apiKeys: ['sk-2', 'sk-3'] },
+      keys: { work: 'sk-4' },
+      tokens: { access: 'tok-5' },
+      private_keys: ['pem-6'],
+      max_tokens: 4096,
+    };
+
+    const fields = redactSettingsDocument(document, { homeDir: '/home/ada' });
+
+    expect(JSON.stringify(fields)).not.toMatch(/auth-secret|sk-\d|tok-5|pem-6/);
+    expect(fields.filter((field) => field.presentation === 'value')).toEqual([
+      { path: 'max_tokens', presentation: 'value', value: '4096' },
+    ]);
+  });
+
+  it('shows only the names of environment variables and headers', () => {
+    const document = {
+      env: { GITHUB_PAT: 'PRIVATE', EDITOR: 'PRIVATE' },
+      mcp_servers: { docs: { env: { SLACK: 'PRIVATE' }, http_headers: { 'X-Custom': 'PRIVATE' } } },
+      mcpServers: { web: { headers: { 'X-Custom': 'PRIVATE' } } },
+      shell_environment_policy: { set: { CI: 'PRIVATE' }, inherit: 'core' },
+      environment: 'staging',
+    };
+
+    expect(redactSettingsDocument(document, { homeDir: '/home/ada' })).toEqual([
+      { path: 'env.GITHUB_PAT', presentation: 'redacted' },
+      { path: 'env.EDITOR', presentation: 'redacted' },
+      { path: 'mcp_servers.docs.env.SLACK', presentation: 'redacted' },
+      { path: 'mcp_servers.docs.http_headers.X-Custom', presentation: 'redacted' },
+      { path: 'mcpServers.web.headers.X-Custom', presentation: 'redacted' },
+      { path: 'shell_environment_policy.set.CI', presentation: 'redacted' },
+      { path: 'shell_environment_policy.inherit', presentation: 'value', value: 'core' },
+      { path: 'environment', presentation: 'value', value: 'staging' },
+    ]);
+  });
+
+  it('redacts only the arguments that hold a credential', () => {
+    const args = ['serve', '--api-key', 'PRIVATE', '--token=PRIVATE', '--port', '80'];
+    const fields = redactSettingsDocument({ args }, { homeDir: '/home/ada' });
+
+    expect(JSON.stringify(fields)).not.toContain('PRIVATE');
+    expect(fields.flatMap((field) => ('value' in field ? [field.value] : []))).toEqual([
+      'serve',
+      '--api-key',
+      '--port',
+      '80',
+    ]);
+  });
+
+  it.each([
+    'https://mcp.test/sse?api_key=PRIVATE',
+    'curl -H "Authorization: Bearer PRIVATE" https://api.test',
+    "curl -H 'X-Api-Key: PRIVATE' https://api.test",
+    'curl -H "Authorization: Basic UFJJVkFURQ=="',
+    'deploy --token="PRIVATE" now',
+    'TOKEN=PRIVATE ./run.sh',
+    'curl https://ada:PRIVATE@api.test/hook',
+    '["curl", "--token", "PRIVATE"]',
+    'Bash(export GITHUB_PAT=PRIVATE)',
+    '-----BEGIN OPENSSH PRIVATE KEY-----\nPRIVATE',
+    'Bash(API_KEY=PRIVATE curl https://x.test:*)',
+    'WebFetch(https://x.test/?token=PRIVATE)',
+    "bash -c 'export API_KEY=PRIVATE && node hook.js'",
+    'PGPASSWORD=PRIVATE psql',
+    'server --key PRIVATE',
+  ])('redacts the setting %j', (value) => {
+    expect(redactSettingsDocument({ command: value }, { homeDir: '/home/ada' })).toEqual([
+      { path: 'command', presentation: 'redacted' },
+    ]);
+  });
+
+  it.each([
+    'bunx biome check --max-tokens 4096',
+    'Bash(gh auth status:*)',
+    'https://mcp.test/sse?mode=auth',
+    'Start with the basic setup, then ask.',
+    '["git", ["status", "log"]]',
+    'Bash(API_KEY=$API_KEY curl https://x.test:*)',
+    'server --key server.pem',
+    'curl -H "Authorization: Bearer $' + '{TOKEN}" https://api.test',
+  ])('keeps the setting %j visible', (value) => {
+    expect(redactSettingsDocument({ command: value }, { homeDir: '/home/ada' })).toEqual([
+      { path: 'command', presentation: 'value', value },
+    ]);
+  });
+
   it('redacts every leaf below a credential-shaped key, not just scalar leaves', () => {
     expect(
       redactSettingsDocument(

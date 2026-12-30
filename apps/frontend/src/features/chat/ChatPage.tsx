@@ -1,15 +1,16 @@
 import type { AgentProfile } from '@mangostudio/shared/agents';
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
 import type { ContextSettings } from '@mangostudio/shared/chat';
+import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import type {
   ExternalAgentTargetId,
   ExternalThreadUsage,
 } from '@mangostudio/shared/external-agents';
 import type { ModelUnavailableDetails } from '@mangostudio/shared/generation';
-import type { ReasoningEffort } from '@mangostudio/shared/types';
 import type { WorkspaceSettings } from '@mangostudio/shared/workspaces';
 import { type ComponentProps, useCallback, useEffect, useMemo, useState } from 'react';
 
+import type { ComposerThinking } from '@/features/chat/hooks/use-composer-thinking';
 import type { ContextInfo, FallbackNotice } from '@/features/generation/types';
 import { lazyWorkdirPickerDialog } from '@/features/workspace/LazyWorkdirPickerDialog';
 import { WorkspaceRail } from '@/features/workspace/rail/WorkspaceRail';
@@ -25,19 +26,21 @@ import { PinnedTodoPanel } from './components/PinnedTodoPanel';
 import { useChatHasTurns } from './hooks/use-chat-has-turns';
 import { useChatContextControls, useChatPageMessages } from './hooks/use-chat-page-state';
 import { requestComposerFocus, setComposerDraft } from './lib/composer-draft-store';
-import { findLatestInterruptedTurn } from './lib/interrupted-turn';
+import { findInterruptedTurn } from './lib/interrupted-turn';
 
 interface ChatPageProps {
   chatId: string | null;
-  onSubmit: (prompt: string, attachmentIds?: string[]) => void;
+  onSubmit: ComponentProps<typeof InputBar>['onSubmit'];
   disabled: boolean;
   isGenerating: boolean;
+  /**
+   * This page is reading the open chat's reply as it is written. False for a reply
+   * it only follows, which another tab, or this one before a reload, started.
+   */
+  isReplyStreamedHere: boolean;
   onStop: () => void;
-  thinkingEnabled: boolean;
-  reasoningEffort: ReasoningEffort;
-  onThinkingToggle: (enabled: boolean) => void;
-  onReasoningEffortChange: (effort: ReasoningEffort) => void;
-  reasoningVisible: boolean;
+  /** Null when the active model has no thinking to configure. */
+  thinking: ComposerThinking | null;
   contextInfo?: ContextInfo | null;
   /** Vendor-reported thread usage for the active chat; absent until a turn reports it. */
   threadUsage?: ExternalThreadUsage | null;
@@ -45,8 +48,10 @@ interface ChatPageProps {
   seedContextInfo?: (chatId: string, info: ContextInfo) => void;
   contextSettings: ContextSettings;
   isContextActionPending: boolean;
+  /** Names the chat in the toasts of an action that can end after it was left. */
+  chatTitle?: string;
   onCompactCurrentChat: () => Promise<void>;
-  onStartSummarizedChat: () => Promise<void>;
+  onStartSummarizedChat: () => Promise<string | undefined>;
   imageToolIntent: boolean;
   onImageToolIntentChange: (active: boolean) => void;
   activeModel?: string | null;
@@ -124,12 +129,9 @@ export function ChatPage({
   onSubmit,
   disabled,
   isGenerating,
+  isReplyStreamedHere,
   onStop,
-  thinkingEnabled,
-  reasoningEffort,
-  onThinkingToggle,
-  onReasoningEffortChange,
-  reasoningVisible,
+  thinking,
   contextInfo,
   threadUsage = null,
   fallbackNotice,
@@ -138,6 +140,7 @@ export function ChatPage({
   isContextActionPending,
   onCompactCurrentChat,
   onStartSummarizedChat,
+  chatTitle,
   imageToolIntent,
   onImageToolIntentChange,
   activeModel = null,
@@ -180,7 +183,7 @@ export function ChatPage({
   // Reads the same query as `messages` above; this is the conservative framing
   // (an unloaded transcript locks) rather than a bare `messages.length > 0`.
   const hasTurns = useChatHasTurns(chatId);
-  const interruptedTurn = useMemo(() => findLatestInterruptedTurn(messages), [messages]);
+  const interruptedTurn = useMemo(() => findInterruptedTurn(messages), [messages]);
   const userName = useUserFirstName();
   // A starter fills the composer instead of sending: the point of a starter is
   // that you finish the sentence, and a one-click send spends a turn on a
@@ -196,12 +199,22 @@ export function ChatPage({
   const awaitingModel = isModelResolving && composer?.runner?.kind !== 'external';
   // A compaction names the current model whatever runs the turns, so it waits
   // either way — including the automatic one, which retries once this clears.
-  const contextActionBlocked = isContextActionPending || isModelResolving;
+  // It also waits for the reply: usage is reported after every step of a turn,
+  // and the hub refuses to summarize one that is still being written. The rows
+  // cover a reply that another tab, or this one before a reload, started.
+  const replyInTranscript = messages.some((message) => message.isGenerating);
+  const replyRunning = isGenerating || replyInTranscript;
+  const contextActionUnavailable = isModelResolving || replyRunning;
   const contextControls = useChatContextControls({
     chatId,
+    chatTitle,
     contextInfo,
     contextSettings,
-    isContextActionPending: contextActionBlocked,
+    // Not a reply this page only follows: every open page would then summarize
+    // the chat. Those ask instead, until the page that acts has done it.
+    isReplyInProgress: isReplyStreamedHere,
+    newestReplyId: messages.filter((message) => message.role === 'ai').at(-1)?.id,
+    isContextActionBlocked: isContextActionPending || contextActionUnavailable,
     onCompactCurrentChat,
     onStartSummarizedChat,
   });
@@ -218,6 +231,11 @@ export function ChatPage({
   // for a button floating over it. State rather than a ref: the rail must
   // re-render when the slot mounts.
   const [railTriggerSlot, setRailTriggerSlot] = useState<HTMLElement | null>(null);
+
+  // The default and the recent folders are paths on Local. The picker of a chat on
+  // another machine gets neither, and starts at that machine's home.
+  const localFolders =
+    (environmentId ?? LOCAL_ENVIRONMENT_ID) === LOCAL_ENVIRONMENT_ID ? workspaceSettings : null;
 
   return (
     <>
@@ -273,7 +291,7 @@ export function ChatPage({
                 <ChatContextDecisionNotice
                   warningMessage={contextControls.warningMessage}
                   isPending={isContextActionPending}
-                  isModelResolving={isModelResolving}
+                  summaryActionsDisabled={contextActionUnavailable}
                   onCompact={() => void contextControls.handleCompactClick()}
                   onStartSummarizedChat={() => void contextControls.handleSummarizedChatClick()}
                   onContinue={contextControls.handleContinue}
@@ -306,11 +324,7 @@ export function ChatPage({
               submitDisabled={contextControls.requiresDecision || turnsHeld}
               isGenerating={isGenerating}
               onStop={onStop}
-              thinkingEnabled={thinkingEnabled}
-              reasoningEffort={reasoningEffort}
-              onThinkingToggle={onThinkingToggle}
-              onReasoningEffortChange={onReasoningEffortChange}
-              reasoningVisible={reasoningVisible}
+              thinking={thinking}
               contextInfo={contextInfo}
               threadUsage={threadUsage}
               imageToolIntent={imageToolIntent}
@@ -343,9 +357,10 @@ export function ChatPage({
         <lazyWorkdirPickerDialog.Overlay
           open
           chatId={chatId ?? undefined}
-          initialPath={workdir || workspaceSettings.defaultWorkdir}
-          defaultWorkdir={workspaceSettings.defaultWorkdir}
-          recentWorkdirs={workspaceSettings.recentWorkdirs}
+          environmentId={chatId ? (environmentId ?? undefined) : undefined}
+          initialPath={workdir || localFolders?.defaultWorkdir}
+          defaultWorkdir={localFolders?.defaultWorkdir}
+          recentWorkdirs={localFolders?.recentWorkdirs}
           showRestrictToolsOverride={Boolean(chatId && onRestrictToolsToWorkdirOverrideChange)}
           globalRestrictToolsToWorkdir={workspaceSettings.restrictToolsToWorkdir}
           restrictToolsToWorkdirOverride={restrictToolsToWorkdirOverride}

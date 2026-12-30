@@ -24,9 +24,11 @@ import {
   markChatGptConnectorReauthRequired,
 } from '../../../modules/connectors/infrastructure/chatgpt/token-service';
 import { listSecretMetadata } from '../../secret-store/metadata';
+import { OPENAI_IMAGE_TYPES } from '../core/attachment-content';
 import { selectConnectorRowsForModel } from '../core/connector-model-rows';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
-import { withModelCache } from '../core/model-cache';
+import { listModelsFromSources, withModelCache } from '../core/model-cache';
+import { explainUnknownModel } from '../core/model-not-offered';
 import type { ResponsesRequestPolicy } from '../core/responses-protocol/request-builder';
 import { streamAgentTurnWithResponses, streamResponses } from '../core/responses-protocol/stream';
 import { ProviderApiKeyMissingError } from '../core/secret-service';
@@ -47,10 +49,15 @@ import {
   fetchChatGptModelIds,
   getChatGptContextLimit,
   listChatGptModels,
+  toChatGptModelInfo,
 } from './model-catalog';
 
 export const CHATGPT_RESPONSES_POLICY: ResponsesRequestPolicy = {
   provider: 'chatgpt',
+  // The Codex client, the only documented user of this backend, sends images
+  // but has no file input item. No size limit of the backend is documented, and
+  // the one in the client's source is its own guard, so none is checked here.
+  attachments: { kinds: ['image'], imageTypes: OPENAI_IMAGE_TYPES },
   store: false,
   continuation: 'stateless-replay',
   instructions: { pinned: CHATGPT_BASE_INSTRUCTIONS },
@@ -130,23 +137,32 @@ async function* streamWithAuthRetry<T>(
 const listModelsWithCache = withModelCache(
   async (userId: string): Promise<ModelInfo[]> => {
     const rows = await listSecretMetadata('chatgpt', userId);
-    const models = new Map<string, ModelInfo>();
-
-    for (const connector of rows.filter((row) => row.configured)) {
-      try {
-        const bundle = await getChatGptTokenService().ensureFreshTokens(connector);
-        for (const model of await listChatGptModels(bundle)) {
-          models.set(model.modelId, model);
-        }
-      } catch {
-        // A broken connector must not take down listing for the healthy ones.
+    return listModelsFromSources(
+      {
+        sources: rows
+          .filter((row) => row.configured)
+          .map((row) => ({ ...row, connectorIds: [row.id] })),
+      },
+      listConnectorModels,
+      // A broken connector must not take down listing for the healthy ones.
+      ({ name }, err) => {
+        console.warn(`[chatgpt] Failed to list models of connector "${name}":`, err);
+        return [];
       }
-    }
-
-    return Array.from(models.values()).sort((a, b) => a.displayName.localeCompare(b.displayName));
+    );
   },
   { ttl: 3_600_000, fallback: [] }
 );
+
+async function listConnectorModels(connector: SecretMetadataRow): Promise<ModelInfo[]> {
+  try {
+    return await listChatGptModels(await getChatGptTokenService().ensureFreshTokens(connector));
+  } catch (err) {
+    // The user has to sign in again, so an early retry would only repeat this.
+    if (err instanceof ChatGptReauthRequiredError || isAuthRejection(err)) return [];
+    throw err;
+  }
+}
 
 /**
  * Probes the backend with a bundle's access token. Auth rejections propagate;
@@ -209,7 +225,10 @@ const chatGptProvider: AIProvider = {
 
   async *generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent> {
     yield* streamWithAuthRetry(req.userId, req.modelName, (client) =>
-      streamAgentTurnWithResponses(client, req, CHATGPT_RESPONSES_POLICY)
+      explainUnknownModel(
+        req.modelName,
+        streamAgentTurnWithResponses(client, req, CHATGPT_RESPONSES_POLICY)
+      )
     );
   },
 
@@ -217,22 +236,18 @@ const chatGptProvider: AIProvider = {
     return listModelsWithCache(userId);
   },
 
+  isModelListIncomplete: listModelsWithCache.isIncomplete,
+  describeUnlistedModel: toChatGptModelInfo,
+
   invalidateModelCache: listModelsWithCache.invalidate,
 
-  async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
-    if (!req.apiKey?.trim()) {
-      throw new Error('chatgpt healthcheck requires a stored token bundle.');
-    }
-    await this.validateApiKey(req.apiKey);
-  },
-
   /**
-   * Validates a raw token bundle. Probes the backend with the current access
+   * Validates a raw token bundle, passed as the API key. Probes the backend with the current access
    * token when it is still valid; refreshing here would rotate the stored
    * refresh token without persisting it, so the refresh probe runs only for
    * expired bundles (creation-time validation, where nothing is stored yet).
    */
-  async validateApiKey(apiKey: string): Promise<void> {
+  async healthcheck({ apiKey }: ProviderHealthcheckRequest): Promise<void> {
     const bundle = parseChatGptTokenBundle(apiKey);
     if (bundle.expiresAt > Date.now()) {
       await probeBackend(bundle);
@@ -243,12 +258,6 @@ const chatGptProvider: AIProvider = {
       authBaseUrl: getConfig().chatgpt.authBaseUrl,
     });
     await probeBackend(refreshed);
-  },
-
-  /** Resolves a fresh access token for the connector serving the model. */
-  async resolveApiKey(userId: string, modelName?: string): Promise<string> {
-    const { bundle } = await resolveRuntime(userId, modelName);
-    return bundle.accessToken;
   },
 };
 

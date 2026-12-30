@@ -14,7 +14,14 @@ import { en } from '@mangostudio/shared/i18n';
 import type { MachineStatus } from '@mangostudio/shared/machine';
 
 import { buildSetupRows } from '../../../../src/features/environments/setup-checklist';
-import { agentCliStatus, installation, installRecipe, runtimeStatus } from './fixtures';
+import {
+  agentCliStatus,
+  installation,
+  installRecipe,
+  machineStatus,
+  mangostudioStatus,
+  runtimeStatus,
+} from './fixtures';
 
 const GIT_WIN_RECIPE = installRecipe({
   id: 'git.install.windows',
@@ -35,43 +42,15 @@ const NVM_NODE_SET_DEFAULT = installRecipe({
   inputKind: 'node-version',
 });
 
-function machineStatus(overrides: Partial<MachineStatus> = {}): MachineStatus {
-  return {
-    hub: { running: true },
-    service: {
-      schemaVersion: 1,
-      platform: 'linux',
-      unitName: 'mangostudio.service',
-      installed: false,
-      enabled: false,
-      running: false,
-    },
-    runtimeBinary: { path: null, present: false, version: null, versionMatches: null, error: null },
-    hostSlot: { present: false, profile: 'full', directory: '/tmp', error: null },
-    platform: 'linux',
-    standalone: true,
-    container: false,
-    homeDir: '/home/dev',
-    logsDir: '/home/dev/.mango/logs',
-    configFile: null,
-    actions: {
-      guard: { allowed: true, reasons: [] },
-      restart: { available: true, command: 'mangostudio restart' },
-      installService: { available: true, command: 'mangostudio service install' },
-      uninstallService: { available: false, command: 'mangostudio service uninstall' },
-    },
-    ...overrides,
-  };
-}
-
 function rowFor(
   id: string,
   runtimes: RuntimeStatus[] = [],
   agents: AgentCliStatus[] = [],
   recipes: InstallRecipePreview[] = [],
-  machine: MachineStatus | undefined = undefined
+  machine: MachineStatus | undefined = undefined,
+  hasModel: boolean | undefined = false
 ) {
-  const row = buildSetupRows(en, runtimes, agents, recipes, machine).find(
+  const row = buildSetupRows(en, runtimes, agents, recipes, machine, hasModel).find(
     (entry) => entry.id === id
   );
   if (!row) throw new Error(`expected a "${id}" row`);
@@ -128,7 +107,7 @@ describe('buildSetupRows — node', () => {
     expect(row.status).toBe('todo');
     if (row.remedy.kind !== 'install') throw new Error(`expected install, got ${row.remedy.kind}`);
     expect(row.remedy.step.recipe.id).toBe('nvm.node.install');
-    // nvm install never writes the default alias, so the chain must.
+    // nvm install keeps an existing default alias, so the chain must set it.
     expect(row.remedy.followUp?.map((step) => step.recipe.id)).toEqual(['nvm.node.set-default']);
   });
 
@@ -143,6 +122,51 @@ describe('buildSetupRows — node', () => {
     ];
 
     expect(rowFor('node', runtimes).status).toBe('done');
+  });
+
+  /** What the runtime answers after nvm installed Node: off the hub's PATH, first for processes. */
+  function nodeInstalledByNvmOffPath(findings: RuntimeStatus['findings'] = []): RuntimeStatus {
+    const path = '/home/dev/.nvm/versions/node/v24.1.0/bin/node';
+    return runtimeStatus({
+      id: 'node',
+      installations: [installation({ path, version: '24.1.0', pathSource: 'nvm' })],
+      autoSelection: {
+        reason: 'manager-default',
+        dir: '/home/dev/.nvm/versions/node/v24.1.0/bin',
+        installationPath: path,
+      },
+      findings,
+    });
+  }
+
+  it('is done for a Node that processes run although the hub has it on no PATH', () => {
+    const row = rowFor('node', [nodeInstalledByNvmOffPath()], [], [NVM_NODE_INSTALL]);
+
+    expect(
+      row.status,
+      `(setup checklist node row, manager default off PATH): expected status: done | received: ${row.status}`
+    ).toBe('done');
+    expect(row.remedy).toEqual({ kind: 'none' });
+  });
+
+  it('is todo, with the update chain, when that Node is too old', () => {
+    const tooOld = nodeInstalledByNvmOffPath([
+      {
+        code: 'version-below-minimum',
+        params: {
+          path: '/home/dev/.nvm/versions/node/v24.1.0/bin/node',
+          version: '24.1.0',
+          minimumVersion: '26.0',
+        },
+        // The runtime marks it so for every Node that is not on PATH.
+        severity: 'info',
+      },
+    ]);
+
+    const row = rowFor('node', [tooOld], [], [NVM_NODE_INSTALL, NVM_NODE_SET_DEFAULT]);
+
+    expect(row.status).toBe('todo');
+    expect(row.remedy.kind).toBe('install');
   });
 
   it('is todo, with the update chain, when the effective Node is flagged outdated', () => {
@@ -268,6 +292,36 @@ describe('buildSetupRows — agent', () => {
   });
 });
 
+describe('buildSetupRows — agent, answered by a model', () => {
+  const agentStatus = (agents: AgentCliStatus[] | undefined, hasModel: boolean | undefined) =>
+    buildSetupRows(en, [], agents, [], undefined, hasModel).find((row) => row.id === 'agent')
+      ?.status;
+
+  it('does not count MangoStudio itself as an agent CLI', () => {
+    const row = rowFor('agent', [], [mangostudioStatus()]);
+
+    expect(
+      row.status,
+      `(setup checklist agent row, only MangoStudio listed, no model): expected status: todo | received: ${row.status}`
+    ).toBe('todo');
+  });
+
+  it('is done with a model and no agent CLI, because a key is enough to chat', () => {
+    expect(agentStatus([mangostudioStatus()], true)).toBe('done');
+  });
+
+  it('is done as soon as one source says so, and unknown until both say no', () => {
+    const signedIn = agentCliStatus({
+      effective: installation({ path: '/usr/local/bin/claude', version: '2.1.220' }),
+      authenticated: true,
+    });
+    expect(agentStatus(undefined, true)).toBe('done');
+    expect(agentStatus([signedIn], undefined)).toBe('done');
+    expect(agentStatus(undefined, false)).toBe('unknown');
+    expect(agentStatus([mangostudioStatus()], undefined)).toBe('unknown');
+  });
+});
+
 describe('buildSetupRows — hub-service', () => {
   it('is done when the service is installed and running', () => {
     const machine = machineStatus({
@@ -295,7 +349,24 @@ describe('buildSetupRows — hub-service', () => {
     });
   });
 
-  it('defaults to todo when the machine query has not resolved yet', () => {
-    expect(rowFor('hub-service').status).toBe('todo');
+  it('is unknown, with nothing to do, until the machine query answers', () => {
+    expect(rowFor('hub-service')).toMatchObject({ status: 'unknown', remedy: { kind: 'none' } });
   });
+});
+
+describe('buildSetupRows — a check without an answer', () => {
+  for (const id of ['git', 'node', 'bun', 'agent', 'hub-service'] as const) {
+    // "To do" here would offer to install a tool the machine may already have.
+    it(`reports ${id} as unknown and offers no remedy`, () => {
+      const row = buildSetupRows(
+        en,
+        undefined,
+        undefined,
+        [NVM_NODE_INSTALL],
+        undefined,
+        undefined
+      ).find((candidate) => candidate.id === id);
+      expect(row).toMatchObject({ status: 'unknown', remedy: { kind: 'none' } });
+    });
+  }
 });

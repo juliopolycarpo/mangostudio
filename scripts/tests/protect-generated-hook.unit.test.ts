@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import {
@@ -11,19 +10,15 @@ import {
   runProtectGeneratedHook,
   toRepoPath,
 } from '../../.claude/hooks/protect-generated.mjs';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const repoRoot = join(import.meta.dir, '..', '..');
-const tempDirs: string[] = [];
 
-async function makeTempDir() {
-  const path = await mkdtemp(join(tmpdir(), 'mango-protect-generated-'));
-  tempDirs.push(path);
-  return path;
+const makeScratchDir = useScratchDirs();
+
+function makeTempDir(): string {
+  return makeScratchDir('mango-protect-generated-');
 }
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
 
 describe('protect-generated hook paths', () => {
   it('extracts touched files from Claude hook payloads', () => {
@@ -124,7 +119,7 @@ describe('Claude protect-generated hook', () => {
   });
 
   it('protects generated paths through directory aliases, including new files', async () => {
-    const physicalRoot = await makeTempDir();
+    const physicalRoot = makeTempDir();
     const generated = join(physicalRoot, 'apps', 'shared', 'src', 'runtime-contract', 'generated');
     const alias = join(physicalRoot, 'alias');
     await mkdir(generated, { recursive: true });
@@ -142,7 +137,7 @@ describe('Claude protect-generated hook', () => {
   it.skipIf(process.platform === 'win32')(
     'protects a lockfile through a symbolic link',
     async () => {
-      const physicalRoot = await makeTempDir();
+      const physicalRoot = makeTempDir();
       const alias = join(physicalRoot, 'alias.lock');
       await symlink('bun.lock', alias);
 
@@ -156,7 +151,7 @@ describe('Claude protect-generated hook', () => {
   );
 
   it.skipIf(process.platform === 'win32')('resolves symlinks before parent segments', async () => {
-    const physicalRoot = await makeTempDir();
+    const physicalRoot = makeTempDir();
     const generated = join(physicalRoot, 'apps', 'shared', 'src', 'runtime-contract', 'generated');
     const nested = join(generated, 'nested');
     await mkdir(nested, { recursive: true });

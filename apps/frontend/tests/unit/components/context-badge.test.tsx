@@ -38,7 +38,7 @@ describe('ContextBadge', () => {
   it('keeps the exact counts and the continuation mode in the panel', () => {
     const context = info({ mode: 'stateless-loop' });
     const { container } = render(<ContextBadge info={context} />);
-    const numbers = new Intl.NumberFormat();
+    const numbers = new Intl.NumberFormat('en');
     const counts = `${numbers.format(context.estimatedInputTokens)} / ${numbers.format(context.contextLimit)}`;
 
     expect(container.querySelector('[data-testid="context-badge-tokens"]')?.textContent).toContain(

@@ -1,13 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk';
 
-import { getOrCreateCachedClient } from '../core/client-cache';
-import { recordProviderCacheHit, recordProviderCacheMiss } from '../core/provider-observability';
+import { createClientCache } from '../core/client-cache';
 
-const clientCache = new Map<string, Anthropic>();
+const clientCache = createClientCache<Anthropic>('anthropic');
 
 export function createAnthropicClient(apiKey: string): Anthropic {
-  return getOrCreateCachedClient(clientCache, apiKey, () => new Anthropic({ apiKey }), {
-    onHit: () => recordProviderCacheHit('anthropic', 'sdk-client'),
-    onMiss: () => recordProviderCacheMiss('anthropic', 'sdk-client'),
-  });
+  return clientCache.getOrCreate(apiKey, () => new Anthropic({ apiKey }));
 }

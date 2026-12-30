@@ -14,31 +14,33 @@ DeepSeek is modeled as a first-class provider (not just an OpenAI-compatible con
 DeepSeek uses **turn-local** continuation (no durable cursor):
 
 1. **Every user turn starts fresh** — Full DB history replay on every request. No `previous_response_id` or `previous_interaction_id`.
-2. **In-turn loop state** — `DeepSeekTurNLoopState` accumulates `loopMessages` during tool-call iterations.
+2. **In-turn loop state** — `streamStatelessChatTurn` accumulates `loopMessages` during tool-call iterations.
 3. **No cross-turn state** — `loopMessages` are filtered out by `decideTurnPersistence` and never stored in `chats.lastProviderState`.
 4. **Stable prefix** — System prompt, tool definitions (deterministic sorted order), and persisted history maintain a stable request prefix across turns to maximize cache hits.
 
 ## Reasoning / Thinking
 
-DeepSeek supports thinking modes via the `deepseek-reasoner` and `deepseek-v4-*` models.
+DeepSeek supports thinking modes via the `deepseek-flash` and `deepseek-v4-*` models.
 
 ### `reasoning_content` Lifecycle
 
 1. **During streaming** — `reasoning_delta` events are yielded as the model thinks.
-2. **In tool loops** — Accumulated `reasoning_content` MUST be included in the assistant loop message sent back to the provider on the next iteration. Omitting it causes HTTP 400 errors. The `message-mapper.ts` explicitly passes `reasoning_content` when building loop messages.
+2. **In tool loops** — Accumulated `reasoning_content` MUST be included in the assistant loop message sent back to the provider on the next iteration. Omitting it causes HTTP 400 errors. The `openai/stateless-chat-turn.ts` explicitly passes `reasoning_content` when building loop messages.
 3. **After turn completion** — `reasoning_content` is stripped from the final message (when no pending tool calls remain). It is never persisted to `messages.content` or carried across user turns. This preserves prompt prefix stability for cache hits.
 
 ### Reasoning Effort Mapping
 
 | Mango Value | DeepSeek API Value |
 | ----------- | ------------------ |
-| `low`       | `high`             |
+| `low`       | `low`              |
 | `medium`    | `high`             |
 | `high`      | `high`             |
-| `xhigh`     | `max`              |
+| `xhigh`     | `high`             |
 | `max`       | `max`              |
 
-DeepSeek's API supports only two effort levels. Low/medium/high are all mapped to `high`.
+MangoStudio offers DeepSeek's three levels: `low`, `high` (the default) and `max`. `medium` and `xhigh` can still come from a saved agent or a request, and are mapped as DeepSeek maps them.
+
+DeepSeek [thinks by default](https://api-docs.deepseek.com/guides/thinking_mode). With thinking off, a request to `deepseek-flash` or a V4 model carries `thinking: { type: 'disabled' }`.
 
 ### System Prompt
 
@@ -50,16 +52,14 @@ Write reasoning in the same language as the user message.
 
 ## Prompt Caching
 
-DeepSeek supports automatic prompt caching. Cache behavior:
+DeepSeek [caches every request by itself](https://api-docs.deepseek.com/guides/kv_cache) and takes no option to change that. Cache behavior:
 
-- **All models** report `promptCaching: true` in the catalog.
-- Cache metrics (`promptCacheHitTokens`, `promptCacheMissTokens`) are captured from the `usage` object in the streaming response.
-- Metrics are stored in provider state metadata for observability.
+- **All models** report `promptCaching: true` in the catalog, and the provider settings report `promptCachingSupported: true` with no `promptCachePreferences`.
 - **Stable prefix** strategy: system prompt + tool definitions (sorted) + persisted history maintain a consistent prefix to maximize cache hit rates.
 
 ## Tool Calling
 
-Tool calling is supported on `deepseek-v4-flash` and `deepseek-v4-pro` models only.
+Tool calling is supported on the `deepseek-flash` and `deepseek-v4-*` models only.
 
 - Tools are mapped to `ChatCompletionTool[]` format.
 - Tool definitions include `tool_choice: 'auto'` when tools are provided.
@@ -71,21 +71,20 @@ Tool calling is supported on `deepseek-v4-flash` and `deepseek-v4-pro` models on
 
 **Fallback** (when API is unreachable):
 
-- `deepseek-v4-flash`
+- `deepseek-flash`
 - `deepseek-v4-pro`
-- `deepseek-chat` (legacy)
-- `deepseek-reasoner` (legacy)
 
 Models are filtered to exclude embeddings, TTS, and whisper models.
 
 ### Model Capabilities
 
-| Model               | Tools | Reasoning | Prompt Caching |
-| ------------------- | ----- | --------- | -------------- |
-| `deepseek-v4-flash` | Yes   | Yes       | Yes            |
-| `deepseek-v4-pro`   | Yes   | Yes       | Yes            |
-| `deepseek-chat`     | No    | No        | Yes            |
-| `deepseek-reasoner` | No    | Yes       | Yes            |
+| Model               | Tools | Reasoning | Prompt Caching | Context   |
+| ------------------- | ----- | --------- | -------------- | --------- |
+| `deepseek-flash`    | Yes   | Yes       | Yes            | 1,048,576 |
+| `deepseek-v4-pro`   | Yes   | Yes       | Yes            | 1,048,576 |
+| `deepseek-v4-flash` | Yes   | Yes       | Yes            | 1,048,576 |
+
+DeepSeek [still accepts](https://api-docs.deepseek.com/quick_start/pricing) `deepseek-v4-flash` and serves it with the `deepseek-flash` model. It [announced](https://api-docs.deepseek.com/updates/) the end of `deepseek-chat` and `deepseek-reasoner` for 2026-07-24. A chat on one of them keeps it; when DeepSeek refuses the request, the error says to choose another model.
 
 ## Base URL Validation
 
@@ -97,7 +96,7 @@ Before any API call, the base URL is validated against private/loopback addresse
 | ---------------- | ------------------------- | --------------------------- |
 | Provider type    | First-class `deepseek`    | Generic `openai-compatible` |
 | Reasoning tokens | `reasoning_content` field | Depends on endpoint         |
-| Prompt caching   | Native, metrics captured  | Depends on endpoint         |
+| Prompt caching   | Native, automatic         | Depends on endpoint         |
 | Continuation     | Turn-local                | Turn-local                  |
 | Model catalog    | DeepSeek API              | Per-endpoint                |
-| Tool support     | v4 models only            | Depends on endpoint         |
+| Tool support     | Flash and v4 models only  | Depends on endpoint         |

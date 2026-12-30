@@ -9,11 +9,16 @@
 import { describe, expect, it, jest } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
-import type { PropagationApply, PropagationUndo } from '@mangostudio/shared/library';
+import type {
+  LibraryLocationId,
+  PropagationApply,
+  PropagationUndo,
+} from '@mangostudio/shared/library';
 import userEvent from '@testing-library/user-event';
 
 import { ResultPanel } from '../../../../src/features/library/components/ResultPanel';
 import { render, screen } from '../../../support/harness/render';
+import { backupUndoIn, byPosition } from './fixtures';
 
 const applied: PropagationApply = {
   backupId: 'backup-2026-07-27',
@@ -47,10 +52,7 @@ describe('ResultPanel', () => {
       <ResultPanel
         environmentName={(id: string) => id}
         result={applied}
-        undoResult={undefined}
-        isUndoing={false}
-        undoError={null}
-        onUndo={onUndo}
+        backupUndo={{ ...backupUndoIn(), undo: onUndo }}
       />
     );
 
@@ -58,6 +60,7 @@ describe('ResultPanel', () => {
     await userEvent.click(screen.getByTestId('undo-button'));
 
     expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(onUndo).toHaveBeenCalledWith({ environmentId: 'local', backupId: 'backup-2026-07-27' });
   });
 
   it('reports what the undo restored and what it left alone', () => {
@@ -79,10 +82,7 @@ describe('ResultPanel', () => {
       <ResultPanel
         environmentName={(id: string) => id}
         result={applied}
-        undoResult={undone}
-        isUndoing={false}
-        undoError={null}
-        onUndo={() => undefined}
+        backupUndo={backupUndoIn({ local: { status: 'done', result: undone } })}
       />
     );
 
@@ -112,10 +112,7 @@ describe('ResultPanel', () => {
             },
           ],
         }}
-        undoResult={undefined}
-        isUndoing={false}
-        undoError={null}
-        onUndo={() => undefined}
+        backupUndo={backupUndoIn()}
       />
     );
 
@@ -123,6 +120,9 @@ describe('ResultPanel', () => {
     expect(screen.getByTestId('failed-row')).toHaveTextContent(
       en.library.failureReason['write-failed']
     );
+    // The machine names what it could not put back, such as the folder that
+    // still holds the previous copy.
+    expect(screen.getByTestId('failed-row')).toHaveTextContent('EACCES');
   });
 
   it('says nothing was written when a failure rolled back cleanly', () => {
@@ -144,10 +144,7 @@ describe('ResultPanel', () => {
             },
           ],
         }}
-        undoResult={undefined}
-        isUndoing={false}
-        undoError={null}
-        onUndo={() => undefined}
+        backupUndo={backupUndoIn()}
       />
     );
 
@@ -160,15 +157,105 @@ describe('ResultPanel', () => {
       <ResultPanel
         environmentName={(id: string) => id}
         result={applied}
-        undoResult={undefined}
-        isUndoing={false}
-        undoError={null}
-        onUndo={() => undefined}
+        backupUndo={backupUndoIn()}
       />
     );
 
     expect(screen.getByTestId('skipped-row')).toHaveTextContent(
       en.library.skipReason['already-in-sync']
     );
+  });
+
+  it('puts what happened and Undo before the lists', () => {
+    render(
+      <ResultPanel
+        environmentName={(id: string) => id}
+        result={applied}
+        backupUndo={backupUndoIn()}
+      />
+    );
+
+    const summary = screen.getByText(en.library.result.writtenCount.replace('{count}', '1'));
+    const order = [
+      summary,
+      screen.getByTestId('undo-button'),
+      screen.getByTestId('applied-row'),
+      screen.getByTestId('skipped-row'),
+    ];
+    expect([...order].sort(byPosition)).toEqual(order);
+  });
+
+  it('leaves out the places nobody selected', () => {
+    const notSelected = (locationId: LibraryLocationId) => ({
+      resourceKey: 'skill:alpha',
+      environmentId: 'local',
+      locationId,
+      reason: 'user-skipped' as const,
+    });
+    const { rerender } = render(
+      <ResultPanel
+        environmentName={(id: string) => id}
+        result={{ ...applied, skipped: [notSelected('codex-skills'), ...applied.skipped] }}
+        backupUndo={backupUndoIn()}
+      />
+    );
+    expect(screen.getAllByTestId('skipped-row').map((row) => row.textContent)).toEqual([
+      expect.stringContaining('tdd'),
+    ]);
+
+    rerender(
+      <ResultPanel
+        environmentName={(id: string) => id}
+        result={{
+          ...applied,
+          skipped: [notSelected('codex-skills'), notSelected('agents-skills')],
+        }}
+        backupUndo={backupUndoIn()}
+      />
+    );
+    expect(screen.queryByText(en.library.result.skippedHeading)).not.toBeInTheDocument();
+  });
+
+  it('names the machine of each skipped copy', () => {
+    render(
+      <ResultPanel
+        environmentName={(id: string) => `Machine ${id}`}
+        result={{
+          ...applied,
+          skipped: ['local', 'wsl-ubuntu'].map((environmentId) => ({
+            resourceKey: 'skill:tdd',
+            environmentId,
+            locationId: 'codex-skills',
+            reason: 'already-in-sync' as const,
+          })),
+        }}
+        backupUndo={backupUndoIn()}
+      />
+    );
+
+    const [local, remote] = screen.getAllByTestId('skipped-row');
+    expect(local).toHaveTextContent('Machine local');
+    expect(remote).toHaveTextContent('Machine wsl-ubuntu');
+  });
+
+  it('names no machine for a divergence kept everywhere', () => {
+    render(
+      <ResultPanel
+        environmentName={(id: string) => `Machine ${id}`}
+        result={{
+          ...applied,
+          skipped: [
+            {
+              resourceKey: 'skill:tdd',
+              environmentId: 'local',
+              reason: 'divergence-acknowledged',
+            },
+          ],
+        }}
+        backupUndo={backupUndoIn()}
+      />
+    );
+
+    expect(screen.getByTestId('skipped-row')).not.toHaveTextContent('Machine');
   });
 });

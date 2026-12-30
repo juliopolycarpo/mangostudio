@@ -20,6 +20,9 @@ import {
   CONSENT_DENIED_KIND,
   EXTERNAL_AGENT_DISCOVERY_LAUNCH_REFUSED_CODE,
   EXTERNAL_AGENT_FINISHED_TURN_ERROR_CODES,
+  EXTERNAL_AGENT_LISTING_DETAIL,
+  EXTERNAL_AGENT_LISTING_UNSUPPORTED,
+  EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
   EXTERNAL_AGENT_SESSION_DETAIL,
   EXTERNAL_AGENT_SESSION_STATES,
   HUB_BINDING_KEY_HEADER,
@@ -32,7 +35,6 @@ import {
   RUNTIME_CONTRACT_EVENTS,
   RUNTIME_CONTRACT_NAME,
   RUNTIME_CONTRACT_VERSION,
-  RUNTIME_INSTALL_OUTPUT_TOPIC,
   RUNTIME_PAIRING_TOKEN_PREFIX,
   RUNTIME_SERVICE_ERROR_KINDS,
   RUNTIME_SETUP_PENDING_SIGNATURE,
@@ -51,7 +53,6 @@ import {
   RUNTIME_HOME_DIR_NAME,
   RUNTIME_SLOTS,
   RuntimeAuditRecordSchema,
-  RuntimeHealthReportSchema,
   RuntimeServiceStatusSchema,
   RuntimeSlotConfigSchema,
   RuntimeSlotCredentialsSchema,
@@ -134,23 +135,6 @@ function manifestDocument(): Record<string, unknown> {
   );
 }
 
-function healthDocument(): Record<string, unknown> {
-  return schemaDocument(RuntimeHealthReportSchema, {
-    id: 'health.json',
-    title: 'MangoStudio runtime health report',
-    description:
-      'What `mangostudio-runtime health --json` prints and what the runtime.health method returns — one payload, so a terminal on the machine and a card in a browser cannot disagree.',
-  });
-}
-
-function installOutputDocument(): Record<string, unknown> {
-  return schemaDocument(RUNTIME_CONTRACT_EVENTS[RUNTIME_INSTALL_OUTPUT_TOPIC].payload, {
-    id: 'install-output.json',
-    title: 'MangoStudio runtime install output frame',
-    description: `One frame on the ${RUNTIME_INSTALL_OUTPUT_TOPIC} topic, keyed by run id. The frame carrying end closes the stream and its line is empty.`,
-  });
-}
-
 /**
  * The contracts that are values rather than shapes: a string one process greps
  * for in another's stderr, an exit code a supervisor reads, the names a slot
@@ -171,6 +155,9 @@ function stringsDocument(): Record<string, unknown> {
       serviceErrorKinds: [...RUNTIME_SERVICE_ERROR_KINDS],
       externalAgentSessionDetail: EXTERNAL_AGENT_SESSION_DETAIL,
       externalAgentSessionStates: [...EXTERNAL_AGENT_SESSION_STATES],
+      externalAgentListingDetail: EXTERNAL_AGENT_LISTING_DETAIL,
+      externalAgentListingWorkspaceRequired: EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
+      externalAgentListingUnsupported: EXTERNAL_AGENT_LISTING_UNSUPPORTED,
       externalAgentFinishedTurnErrorCodes: [...EXTERNAL_AGENT_FINISHED_TURN_ERROR_CODES],
       externalAgentDiscoveryLaunchRefusedCode: EXTERNAL_AGENT_DISCOVERY_LAUNCH_REFUSED_CODE,
     },
@@ -212,8 +199,6 @@ export const CONTRACT_ARTIFACTS: readonly ContractArtifact[] = [
   { name: 'hub-catalog.json', build: hubCatalogDocument },
   { name: 'runtime-home.schema.json', build: runtimeHomeDocument },
   { name: 'manifest.schema.json', build: manifestDocument },
-  { name: 'health.schema.json', build: healthDocument },
-  { name: 'install-output.schema.json', build: installOutputDocument },
   { name: 'strings.json', build: stringsDocument },
   { name: 'conformance-corpus.json', build: corpusDocument },
 ];

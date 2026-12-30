@@ -88,6 +88,25 @@ invisível para o `--changed`, então o CI continua rodando tudo.
 | e2e         | —                  | root (browser-smoke)  | Playwright Chromium | —           |
 | scripts     | `//#test:scripts`  | root                  | bun test            | sim         |
 
+### Workers das lanes
+
+`scripts/run-test-workers.ts` executa as lanes largas do `bun run test`:
+
+- **Unit da API e scripts da raiz** são um único `bun test --parallel=N --isolate=modules`. O
+  Bun distribui os arquivos, indica o arquivo de um worker que morre e escreve o relatório
+  JUnit. O runner cuida do que o Bun não faz: reprova um arquivo sem nenhum caso de teste,
+  define a largura, encerra toda a árvore de processos em uma interrupção e descarta um
+  arquivo de timings cortado, com o qual o Bun se recusa a iniciar.
+- **Integration da API** continua dividida em processos separados, por pesos versionados em
+  `scripts/lib/test-lane-weights.ts`. Os arquivos dela compartilham o grafo de módulos, então
+  os vizinhos de um arquivo precisam ser função do commit. Isolar os módulos custa 58% mais CPU
+  e de 5 a 18 s a mais por execução.
+
+A largura padrão é seis (quatro na integration), limitada à metade dos núcleos. No Windows é um,
+e dois nos scripts da raiz. `MANGO_TEST_WORKERS=<1-8>` substitui o padrão. O relatório vai para
+`.mango/artifacts/test-workers/<lane>.xml`, longe da evidência de cobertura. As medições estão no
+[guia em inglês](../../reference/testing.md#api-unit-workers).
+
 ## Browser Smoke
 
 Suíte Playwright Chromium em `tests/browser-smoke/`. Cobre o fluxo completo de auth contra uma stack real em `:3001` — um único servidor entregando a API e o frontend.
@@ -120,13 +139,15 @@ Em CI, as duas suítes rodam em uma imagem do Playwright fixada por digest no Ub
 x64. A imagem fornece o Chromium e suas dependências de sistema. Ao mudar a versão do
 Playwright no `bun.lock`, atualize a tag e o digest em `.github/workflows/browser-smoke.yml`.
 
-`playwright.config.ts` na raiz do repositório inicia ambos os servidores via `webServer` antes de rodar os testes. Em CI, força `workers: 1` e faz upload de traces e screenshots em caso de falha.
+`playwright.config.ts` na raiz do repositório inicia o servidor via `webServer` antes de rodar os testes. Em CI, força `workers: 1` e faz upload de traces e screenshots em caso de falha.
 
-A suíte é hermética. O `playwright.config.ts` cria um diretório novo `<tmpdir>/mangostudio-smoke-<aleatório>` por execução e inicia o hub com `HOME` (e `USERPROFILE`) apontando para ele; assim o banco, uploads, checkpoints, `run/`, `logs/` e o `config.toml` e `.env` que o hub lê ficam em `<tmpdir>/mangostudio-smoke-<aleatório>/.mango` — nada é lido nem escrito no seu `~/.mango` real. `MANGO_HOME` sozinho não resolveria, porque move apenas o home do runtime. As variáveis de armazenamento do hub (`DATABASE_PATH`, `UPLOADS_DIR`, `MANGO_HOME` e as demais) também são fixadas no home temporário, então uma delas exportada no seu shell não redireciona a suíte de volta aos dados reais, e os tokens de conectores vão para um secret store em arquivo dentro dele, não para o keychain do SO. O hub define explicitamente `127.0.0.1` (`API_HOST`) para a suíte com cadastro aberto sempre usar loopback IPv4, independentemente de arquivos de configuração e do padrão normal `localhost`. `CARGO_HOME` e `RUSTUP_HOME` mantêm os valores reais para que o `cargo build` do servidor de dev ainda encontre seu toolchain. O diretório é removido quando a execução termina.
+A suíte é hermética. O `playwright.config.ts` cria um diretório novo `<tmpdir>/mangostudio-smoke-<aleatório>` por execução e inicia o hub com `HOME` (e `USERPROFILE`) apontando para ele; assim o banco, uploads, checkpoints, `run/`, `logs/` e o `config.toml` e `.env` que o hub lê ficam em `<tmpdir>/mangostudio-smoke-<aleatório>/.mango` — nada é lido nem escrito no seu `~/.mango` real. `MANGO_HOME` sozinho não resolveria, porque move apenas o home do runtime. As variáveis de armazenamento do hub (`DATABASE_PATH`, `UPLOADS_DIR`, `MANGO_HOME` e as demais) também são fixadas no home temporário, então uma delas exportada no seu shell não redireciona a suíte de volta aos dados reais, e os tokens de conectores vão para um secret store em arquivo dentro dele, não para o keychain do SO. O hub define explicitamente `127.0.0.1` (`API_HOST`) e `ALLOW_SIGN_UP=true` (várias specs criam uma conta própria) para a suíte sempre usar loopback IPv4, independentemente de arquivos de configuração e do padrão normal `localhost`. `CARGO_HOME` e `RUSTUP_HOME` mantêm os valores reais para que o `cargo build` do servidor de dev ainda encontre seu toolchain. O diretório é removido quando a execução termina.
 
 A suíte nunca se conecta a um hub que já está rodando, porque o home desse hub é aquele com que ele foi iniciado. Um hub de dev em `:3001` faz a execução falhar com "already used"; pare-o antes. O servidor web também recebe `SIGTERM` ao encerrar, então a cadeia `bun run dev` → `bun ./scripts/dev.ts` → `bun run dev` → `bun run --watch` não deixa um hub escutando em `:3001` depois. O runner de dev encerra essa cadeia inteira com `SIGTERM` ou `SIGINT`. `scripts/tests/browser-smoke-hermetic.unit.test.ts` falha, citando o caminho resolvido e o formato esperado `<tmpdir>/mangostudio-smoke-<aleatório>`, se o config algum dia resolver o home do hub para outro lugar. Para inspecionar os dados de uma execução, exporte `MANGO_SMOKE_HOME=<tmpdir>/mangostudio-smoke-<nome>` antes de rodar: esse diretório é usado como está e não é apagado.
 
 O projeto `terminal` roda `terminal.spec.ts` antes de qualquer outro spec. Um terminal Local precisa da atestação de host de usuário único, e o hub a retira pelo resto do processo quando uma segunda conta se conecta (`auth-flow.spec.ts`, `two-tab-rename.spec.ts` e todo chamador de `newSignedInContext` cadastram uma). A ordem vem de `teardown: 'chromium'` no projeto `terminal`, não de `dependencies: ['terminal']` no `chromium`: o Playwright pula um projeto cuja dependência falhou, então uma falha intermitente do terminal reportava todos os outros specs como pulados, enquanto um projeto de teardown roda depois do projeto de setup, tenha ele passado ou falhado. Agora um spec de terminal que falha falha sozinho. Selecionar `terminal.spec.ts` (ou `--project=terminal`) também enfileira o `chromium`, porque o teardown acompanha o projeto de setup; acrescente `--no-deps` para rodar só o spec de terminal. `scripts/tests/browser-smoke-hermetic.unit.test.ts` fixa esse formato e confere que todo spec que cadastra uma conta cai no projeto que roda depois do `terminal`.
+
+Os helpers compartilhados ficam em `tests/browser-smoke/support/`. Um spec que depende das configurações da conta, ou que não pode compartilhar seus chats, abre páginas a partir de `newSignedInContext(browser, label, run)` (`own-account.ts`), e `createBoundChat(page, title, { workdir, text })` (`chats.ts`) cria um chat com diretório de trabalho, então o seletor de pasta não abre.
 
 O servidor web é `bun run dev --api`, que executa `cargo build -p mangostudio-runtime --locked` antes de o hub iniciar, porque o hub inicia o Local como esse binário. O CI baixa o binário compilado uma vez por run, e `MANGOSTUDIO_RUNTIME_BINARY` faz o `bun run dev` pular o próprio build (veja [Binário do runtime no CI](#binário-do-runtime-no-ci)).
 
@@ -239,7 +260,8 @@ As lanes unit e integration da API rodam em um home descartável. O código sob 
 `scripts/with-test-home.ts`, que cria um `<tmpdir>/mangostudio-test-home-<aleatório>` novo,
 inicia os testes com `HOME` (e `USERPROFILE`) apontando para ele e o remove quando a execução
 termina. `test:unit` e `test:integration` chegam ao launcher pelo runner de workers
-(`scripts/run-test-workers.ts`), que dá a cada processo seu próprio home. Isso cobre
+(`scripts/run-test-workers.ts`): a lane unit tem um home só, e cada worker da integration tem
+o seu. Isso cobre
 `bun run test`, os shards de CI atrás do watchdog, o
 orquestrador de cobertura e um `bun run test:unit` direto em `apps/api`; o workflow noturno de
 ordem aleatória encapsula o seu `bun test` da mesma forma. Os outros pontos de entrada de CI que
@@ -259,11 +281,18 @@ O que o launcher define, além do home:
   reais (um valor exportado vence), então mover o home não esconde o toolchain nem faz o Bun
   baixar o cache de novo. `MANGOSTUDIO_RUNTIME_BINARY` e toda outra variável herdada passam
   intactas.
-- `GIT_CONFIG_GLOBAL` nomeia uma configuração global do Git que não existe, então a política
-  de assinatura, a identidade e o `core.hooksPath` de quem desenvolve nunca chegam aos
-  repositórios de fixture que os testes montam. Uma fixture que monta o próprio `env` para o
+- `GIT_CONFIG_GLOBAL` nomeia uma configuração global do Git que o launcher escreve dentro do
+  home. Ela contém apenas `gc.auto=0`, `maintenance.auto=false` e `core.fsmonitor=false`, então o
+  Git nunca deixa um processo destacado segurando um repositório de fixture depois de uma
+  requisição, e a política de assinatura, a identidade e o `core.hooksPath` de quem desenvolve
+  nunca chegam aos repositórios de fixture que os testes montam. O launcher mantém a configuração
+  de sistema ligada (sem `GIT_CONFIG_NOSYSTEM`): o Git do runtime não recebe essa variável, e os
+  testes de paridade precisam que o Git iniciado pelo teste e o iniciado pelo runtime leiam a
+  mesma configuração. Uma fixture que monta o próprio `env` para o
   `git` deve repassá-la (`tests/support/git-fixture-env.ts`); do contrário o Git volta ao
-  `~/.gitconfig` real.
+  `~/.gitconfig` real. `initFixtureRepository` e `runFixtureGit` (`tests/support/git-repository.ts`)
+  já fazem isso e também fixam no repositório a identidade, a assinatura, os hooks e o fim de
+  linha, para o Git que as rotas executam.
 - `MANGOSTUDIO_REAL_HOME` carrega o home original do launcher. O preload da API aborta a lane
   com os valores recebido e esperado quando `homedir()` ainda é igual a ele, que é como um
   launcher cujo `HOME` não teve efeito é pego antes do primeiro teste. Uma execução sem a
@@ -293,11 +322,19 @@ diretório no diretório temporário do SO.
 
 As lanes de frontend, shared, protocol e scripts da raiz foram verificadas com um spy de
 `node:fs` e não leem nem escrevem o home real (apenas percursos `lstat` dos ancestrais do
-próprio home nos testes de contenção de caminho), então não ficam atrás do launcher.
+próprio home nos testes de contenção de caminho), então não precisam do launcher. As lanes de
+frontend, shared e protocol rodam sem ele, assim como `test:scripts`, o comando dos scripts da
+raiz na cobertura e no CI. Só a execução comum dos scripts da raiz (`test:scripts:workers`) passa
+por ele, pelo runner de workers.
 
 O suporte da API vive em `apps/api/tests/support/`:
 
 - `harness/create-api-test-app.ts` — envolve plugins de rota em uma app Elysia mínima para testes via `app.handle()`
+- `harness/json-request.ts` — `jsonRequest(path, method, body?, headers?)` monta a requisição para `app.handle()`
+- `providers/fake-agent-provider.ts` — `FakeAgentProvider` executa turnos de agente roteirizados, e
+  `useProviderOverride()` registra um fake para um teste e devolve o provider real
+- `remove-fixture-dir.ts` — `useFixtureDirs(role)` cria diretórios temporários e os remove depois
+  de cada teste, ou do arquivo com `'all'`; chame-o abaixo do hook que encerra os processos filhos
 - `mocks/` — colaboradores fake, como secret stores
 
 ### Frontend
@@ -310,9 +347,10 @@ bun run --filter @mangostudio/frontend test:coverage
 
 O suporte do frontend vive em `apps/frontend/tests/support/`:
 
-- `setup/dom-setup.ts` + `setup/bun.setup.ts` — registro do happy-dom e bootstrap de runtime (preloads do bunfig, nessa ordem)
+- `setup/dom-setup.ts` + `setup/bun.setup.ts` — URL da janela do happy-dom e bootstrap de runtime (preloads do bunfig, nessa ordem)
 - `harness/render.tsx` — superfície mínima de render com providers
 - `mocks/create-fetch-scenario.ts` — registry de fetch por método/path **apenas para testes de hooks React**
+- `fixtures/` — `localEnvironment(overrides)` e `externalAgentDescriptor(overrides)`, entidades completas e válidas em que o teste informa só os campos que importam para ele
 
 ### Shared
 
@@ -344,7 +382,7 @@ const ResponseSchema = Type.Object({
 
 describe('settingsRoutes', () => {
   it('validates response shape with Typebox', async () => {
-    const response = await app.handle(new Request('http://localhost/settings/models/gemini'));
+    const response = await app.handle(new Request('http://localhost/settings/models'));
     expect(response.status).toBe(200);
 
     const payload = await response.json();
@@ -359,18 +397,15 @@ describe('settingsRoutes', () => {
 
 ```typescript
 import { describe, expect, it } from 'bun:test';
-import { createGeminiSecretService } from '../../../src/services/gemini-secret';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
+import { validateGeminiApiKey } from '../../../src/services/providers/gemini/secret';
 
-describe('createGeminiSecretService', () => {
-  it('returns environment fallback when no stored key exists', async () => {
-    const service = createGeminiSecretService({
-      secretStore: new InMemorySecretStore(),
-      getEnvironmentKey: () => 'env-key-5678',
+describe('validateGeminiApiKey', () => {
+  it('rejects the key when Gemini answers 401', async () => {
+    const fakeRejectingFetch = () => Promise.resolve(new Response('{}', { status: 401 }));
+
+    await expect(validateGeminiApiKey('bad-key', fakeRejectingFetch)).rejects.toMatchObject({
+      reason: 'key-rejected',
     });
-
-    const status = await service.getGeminiSecretStatus();
-    expect(status.source).toBe('environment');
   });
 });
 ```
@@ -381,19 +416,21 @@ describe('createGeminiSecretService', () => {
 
 ```tsx
 import { render, screen } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
-const fetchScenario = createFetchScenario();
+const fetchScenario = installFetchScenario();
 
-fetchScenario.install().respondWithJson('GET', '/api/settings/secrets/gemini', {
-  body: { configured: false, source: 'none' },
+it('reports a missing key', async () => {
+  fetchScenario.respondWithJson('GET', '/api/settings/connectors', {
+    body: { connectors: [] },
+  });
+
+  render(<SettingsPage {...props} />);
+  await screen.findByText('Not Configured');
 });
-
-render(<SettingsPage {...props} />);
-await screen.findByText('Not Configured');
-
-fetchScenario.restore();
 ```
+
+`installFetchScenario()` instala o cenário antes de cada teste do escopo que o chama e o restaura depois, o que também descarta as respostas do teste. Registre as respostas no teste ou em um `beforeEach`, nunca no nível do módulo. Use `createFetchScenario()` diretamente só quando um teste precisa do `fetch` intacto até um dado momento.
 
 ## Regras De Suporte
 

@@ -4,11 +4,11 @@ import type { RuntimeClient } from '../../../src/services/runtime-client/runtime
 import {
   createLocalRuntimeConnector,
   type LocalRuntimeOpenOptions,
-  type ManagedRuntimeConnection,
   RuntimeConnectionManager,
   type RuntimeConnectionManagerOptions,
   type RuntimeEnvironmentConnector,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
+import type { ManagedRuntimeConnection } from '../../../src/services/runtime-client/runtime-connector';
 
 const definition = {
   id: 'devbox',
@@ -436,6 +436,46 @@ describe('Runtime connection teardown ownership', () => {
     expect(await attempt).toMatchObject({ code: 'UNAVAILABLE' });
   });
 
+  it('joins an adoption still opening instead of starting a connect that ends it', async () => {
+    const dialer = new DeferredConnector();
+    dialer.opening.reject(new Error('expected nobody to dial while a runtime is dialing in'));
+    dialer.opening.promise.catch(() => undefined);
+    const manager = managerWith(dialer);
+    const inbound = new DeferredConnector();
+    const connection = closedConnection();
+    const adoption = manager.adopt('user-1', 'devbox', inbound.open).catch(failure);
+    await inbound.started.promise;
+
+    const callers = [
+      manager.getClient('user-1', 'devbox').catch(failure),
+      manager.getExistingClient('user-1', 'devbox').catch(failure),
+      manager.connect('user-1', 'devbox', { force: true }).catch(failure),
+    ];
+    await nextTurn();
+    inbound.opening.resolve(connection);
+
+    expect(await adoption, '(adoption): expected the dialed-in client | received a refusal').toBe(
+      connection.client
+    );
+    expect(await Promise.all(callers)).toEqual(callers.map(() => connection.client));
+    expect(dialer.opens, `expected hub dials: 0 | received: ${dialer.opens}`).toBe(0);
+    expect(connection.closeCalls, 'expected the dialed-in socket to stay open').toBe(0);
+    await manager.shutdown();
+  });
+
+  it('dials again after a failed adoption instead of joining it', async () => {
+    const dialer = new DeferredConnector();
+    const manager = managerWith(dialer);
+    const inbound = new DeferredConnector();
+    inbound.opening.reject(new Error('handshake refused'));
+    await manager.adopt('user-1', 'devbox', inbound.open).catch(failure);
+
+    const dialed = closedConnection();
+    dialer.opening.resolve(dialed);
+    expect(await manager.connect('user-1', 'devbox', { force: true })).toBe(dialed.client);
+    await manager.shutdown();
+  });
+
   it('awaits a superseded connection still closing when its replacement is released', async () => {
     const connector = new DeferredConnector();
     const connection = new DeferredConnection();
@@ -522,4 +562,41 @@ describe('Runtime connection teardown ownership', () => {
       expect(inbound.opens).toBe(0);
     }
   );
+});
+
+describe('Releasing one held runtime connection', () => {
+  it('lists a connection while it opens and while it is live', async () => {
+    const connector = new DeferredConnector();
+    const manager = managerWith(connector);
+    const attempt = manager.connect('user-1', 'devbox');
+    await connector.started.promise;
+
+    expect(manager.heldConnections()).toEqual([
+      { userId: 'user-1', environmentId: 'devbox', revision: 1 },
+    ]);
+
+    connector.opening.resolve(closedConnection());
+    await attempt;
+    expect(manager.heldConnections()).toHaveLength(1);
+    await manager.closeAll();
+    expect(manager.heldConnections()).toEqual([]);
+  });
+
+  it('closes it once, and leaves the connection that replaced it alone', async () => {
+    const first = closedConnection();
+    const second = closedConnection();
+    const connector = new DeferredConnector();
+    connector.connections.push(first, second);
+    const manager = managerWith(connector);
+    await manager.connect('user-1', 'devbox');
+    const [lease] = manager.heldConnections();
+
+    await manager.releaseConnection(lease);
+    await manager.connect('user-1', 'devbox');
+    await manager.releaseConnection(lease);
+
+    expect({ first: first.closeCalls, second: second.closeCalls }).toEqual({ first: 1, second: 0 });
+    expect(manager.heldConnections()).toHaveLength(1);
+    await manager.closeAll();
+  });
 });

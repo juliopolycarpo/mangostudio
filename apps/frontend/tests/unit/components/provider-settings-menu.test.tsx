@@ -2,12 +2,12 @@
  * Unit tests for ProviderSettingsMenu component.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
 import { screen, within } from '@testing-library/react';
 
 import { render } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 // Registered before the subject is imported: `mock.module` is not hoisted and
@@ -30,13 +30,19 @@ const MOCK_DESCRIPTORS = {
         reasoningWithToolsSupported: true,
       },
       promptCachingSupported: false,
+      promptCachePreferences: [],
       toolUseSupported: true,
+      reasoningEffortSupported: true,
+      parallelToolCallsSupported: true,
+      providerCompactionSupported: true,
       structuredOutputSupported: false,
       maxOutputTokensLimit: 64000,
       settings: {
         provider: 'deepseek',
         thinkingEnabled: true,
         reasoningEffort: 'high',
+        maxToolIterations: 15,
+        providerCompactionEnabled: true,
       },
       deprecated: false,
     },
@@ -51,11 +57,19 @@ const MOCK_DESCRIPTORS = {
         reasoningWithToolsSupported: true,
       },
       promptCachingSupported: true,
+      promptCachePreferences: ['auto', 'stable-prefix', 'off'],
       toolUseSupported: true,
+      reasoningEffortSupported: true,
+      parallelToolCallsSupported: true,
+      providerCompactionSupported: true,
       structuredOutputSupported: false,
       maxOutputTokensLimit: 64000,
       settings: {
         provider: 'anthropic',
+        thinkingEnabled: false,
+        reasoningEffort: 'medium',
+        maxToolIterations: 15,
+        providerCompactionEnabled: true,
       },
       deprecated: false,
     },
@@ -70,11 +84,19 @@ const MOCK_DESCRIPTORS = {
         reasoningWithToolsSupported: true,
       },
       promptCachingSupported: false,
+      promptCachePreferences: [],
       toolUseSupported: true,
+      reasoningEffortSupported: true,
+      parallelToolCallsSupported: true,
+      providerCompactionSupported: true,
       structuredOutputSupported: false,
       maxOutputTokensLimit: 128000,
       settings: {
         provider: 'cursor',
+        thinkingEnabled: false,
+        reasoningEffort: 'medium',
+        maxToolIterations: 15,
+        providerCompactionEnabled: true,
       },
       deprecated: true,
     },
@@ -82,15 +104,7 @@ const MOCK_DESCRIPTORS = {
 };
 
 describe('ProviderSettingsMenu', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('shows loading state', () => {
     // Don't respond — keep loading

@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-const chatFileCheckpointKeys = {
+export const chatFileCheckpointKeys = {
   all: ['chat-file-checkpoints'] as const,
   detail: (chatId: string) => [...chatFileCheckpointKeys.all, chatId] as const,
 };
@@ -11,11 +12,7 @@ const chatFileCheckpointKeys = {
 export function useChatFileCheckpoints(chatId: string | null) {
   return useQuery({
     queryKey: chatFileCheckpointKeys.detail(chatId ?? ''),
-    queryFn: async () => {
-      const { data, error } = await client.api.chats({ id: chatId ?? '' }).checkpoints.get();
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    queryFn: () => unwrapApi(client.api.chats({ id: chatId ?? '' }).checkpoints.get()),
     enabled: !!chatId,
   });
 }
@@ -23,18 +20,22 @@ export function useChatFileCheckpoints(chatId: string | null) {
 export function useRevertChatFileCheckpoints(chatId: string | null) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (messageId: string) => {
-      const { data, error } = await client.api
-        .chats({ id: chatId ?? '' })
-        .checkpoints({ messageId })
-        .revert.post();
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    mutationFn: (messageId: string) =>
+      unwrapApi(
+        client.api
+          .chats({ id: chatId ?? '' })
+          .checkpoints({ messageId })
+          .revert.post()
+      ),
     onSuccess: () => {
       if (chatId) {
         void queryClient.invalidateQueries({ queryKey: chatFileCheckpointKeys.detail(chatId) });
       }
+    },
+    // The hub tells every tab. This one does not wait for it, so the panel is right without a
+    // realtime connection too. Also after a failure, which can leave some files restored.
+    onSettled: () => {
+      if (chatId) void invalidateGitScopes(queryClient, chatId, ['state', 'diffs']);
     },
   });
 }

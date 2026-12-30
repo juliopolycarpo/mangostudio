@@ -12,36 +12,17 @@ import {
   type TodoToolResult,
 } from '../../../../src/services/tools/builtin/todo';
 import type { ToolContext } from '../../../../src/services/tools/types';
+import { ensureTestUsers, insertTestChat } from '../../../support/factories';
 
 const USER_ID = 'user-todo-tool-test';
 
 async function seedChat(chatId: string) {
-  const db = getDb();
-  await db
-    .insertInto('user')
-    .values({
-      id: USER_ID,
-      name: 'Todo Tool Owner',
-      email: `${USER_ID}@mangostudio.test`,
-      emailVerified: 0,
-      image: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
-  await db
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: `Chat ${chatId}`,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId: USER_ID,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
+  await ensureTestUsers({
+    id: USER_ID,
+    name: 'Todo Tool Owner',
+    email: `${USER_ID}@mangostudio.test`,
+  });
+  await insertTestChat(USER_ID, { id: chatId });
 }
 
 function makeContext(chatId: string): ToolContext {

@@ -3,16 +3,15 @@
  * Moves or renames a regular file without overwriting the destination.
  */
 
-import { getRuntimeClient } from '../../runtime-client';
 import { snapshotCaptureParams, withMutationPersistence } from '../file-mutation-snapshot';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
+  fileToolPolicy,
   getRequiredPathArg,
-  normalizePathValidationSettings,
+  openFsCall,
   PathAccessError,
   pathPolicyParameterDescriptors,
-  type PathValidationSettings,
   resolveAndValidatePath,
   runtimePathPolicy,
 } from './_fs-utils';
@@ -29,8 +28,6 @@ export interface MoveFileToolResult {
   to: string;
   moved: true;
 }
-
-export type MoveFileToolSettings = PathValidationSettings;
 
 const definition = {
   name: MOVE_FILE_TOOL_NAME,
@@ -57,24 +54,11 @@ const definition = {
   },
 };
 
-export function normalizeMoveFileToolSettings(
-  parameters: Record<string, unknown>
-): MoveFileToolSettings {
-  return normalizePathValidationSettings(parameters);
-}
-
 export async function executeMoveFile(
   args: MoveFileToolArgs,
   context: ToolContext
 ): Promise<MoveFileToolResult> {
-  const settings = normalizeMoveFileToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const validationOptions = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
+  const { fs, options: validationOptions, callOptions } = await openFsCall(context);
   const from = resolveAndValidatePath(args.from, validationOptions);
   const to = resolveAndValidatePath(args.to, validationOptions);
 
@@ -84,7 +68,7 @@ export async function executeMoveFile(
 
   const snapshotParams = await snapshotCaptureParams(context);
   const { result } = await withMutationPersistence(context, [from, to], () =>
-    runtime.fs.moveFile(
+    fs.moveFile(
       {
         chatId: context.chatId,
         inputFrom: args.from,
@@ -94,7 +78,7 @@ export async function executeMoveFile(
         ...snapshotParams,
         ...runtimePathPolicy(validationOptions),
       },
-      context.signal ? { signal: context.signal } : undefined
+      callOptions
     )
   );
   return result;
@@ -117,8 +101,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'confirmation_required',
-      requiredCapabilities: ['fsWrite'],
+      ...fileToolPolicy('write'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],

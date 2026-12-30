@@ -128,4 +128,68 @@ describe('ConnectorModelsModal', () => {
     expect(screen.getByRole('checkbox', { name: /composer-2\.5/i })).toBeChecked();
     expect(screen.queryByText(/no models have been discovered/i)).not.toBeInTheDocument();
   });
+
+  it('shows a stored image model the provider no longer lists as an image model', () => {
+    render(
+      <ConnectorModelsModal
+        connector={{ ...CONNECTOR, provider: 'openai', enabledModels: ['dall-e-3'] }}
+        modelCatalog={{ ...MODEL_CATALOG, discoveredTextModels: [], discoveredImageModels: [] }}
+        modelSearchQuery=""
+        onSearchChange={jest.fn()}
+        onToggleModel={jest.fn()}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.getByRole('checkbox', { name: /dall-e-3/i })).toBeChecked();
+    expect(screen.getByText('Image models')).toBeInTheDocument();
+    expect(screen.queryByText('Text models')).not.toBeInTheDocument();
+  });
+
+  it('offers only the models the connector lists, and marks an enabled one it does not', async () => {
+    const user = userEvent.setup();
+    const onToggleModel = jest.fn();
+    const listedBy = (modelId: string, connectorId: string) => ({
+      modelId,
+      resourceName: modelId,
+      displayName: modelId,
+      provider: 'openai-compatible' as const,
+      supportedActions: [],
+      capabilities: { text: true, image: false, streaming: true },
+      connectorIds: [connectorId],
+    });
+    render(
+      <ConnectorModelsModal
+        connector={{
+          ...CONNECTOR,
+          id: 'other-host',
+          provider: 'openai-compatible',
+          enabledModels: ['fake-chat'],
+        }}
+        modelCatalog={{
+          ...MODEL_CATALOG,
+          discoveredTextModels: [
+            listedBy('fake-chat', 'first-host'),
+            listedBy('first-only', 'first-host'),
+            listedBy('other-a', 'other-host'),
+          ],
+          discoveredImageModels: [],
+        }}
+        modelSearchQuery=""
+        onSearchChange={jest.fn()}
+        onToggleModel={onToggleModel}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.queryByRole('checkbox', { name: /first-only/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /other-a/ })).not.toBeChecked();
+    expect(screen.getByText("fake-chat · Not in this connector's model list")).toBeInTheDocument();
+
+    const foreign = screen.getByRole('checkbox', { name: /fake-chat/ });
+    expect(foreign).toBeChecked();
+    await user.click(foreign);
+
+    expect(onToggleModel).toHaveBeenCalledWith('fake-chat', false);
+  });
 });

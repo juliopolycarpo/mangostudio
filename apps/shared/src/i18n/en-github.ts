@@ -69,6 +69,11 @@ export const messages: FeatureMessages<'github'> = {
     },
     /** Lives outside `reviewDecision`: "none" is a null, not a member of the union. */
     reviewDecisionNone: 'No review yet',
+    /** Reviews that give no verdict, on a pull request GitHub makes no decision for. */
+    reviewWithoutVerdict: {
+      COMMENTED: 'Has review comments',
+      DISMISSED: 'Review dismissed',
+    },
     checkBucket: {
       pass: 'Passed',
       fail: 'Failed',
@@ -108,14 +113,14 @@ export const messages: FeatureMessages<'github'> = {
       draft: 'Draft',
       author: 'by {author}',
       bot: 'bot',
-      diffStat: '+{additions} / -{deletions} across {files} files',
+      diffStatOne: '+{additions} / -{deletions} across {files} file',
+      diffStatOther: '+{additions} / -{deletions} across {files} files',
       assignees: 'Assigned to {assignees}',
       unassigned: 'Unassigned',
       labels: 'Labels',
     },
 
     createPr: {
-      title: 'Create pull request',
       titleLabel: 'Title',
       titlePlaceholder: 'e.g. Fix redirect after sign-in',
       bodyLabel: 'Description',
@@ -124,15 +129,16 @@ export const messages: FeatureMessages<'github'> = {
       submit: 'Create pull request',
       cancel: 'Cancel',
       success: 'Pull request #{number} created.',
-      error: 'The pull request could not be created.',
       createdUnreadable:
         'The pull request was created, but its details could not be read back. Do not create it again.',
       openOnGithub: 'Open on GitHub',
       done: 'Done',
       pushHint:
-        'This branch does not exist on the remote yet. It will be pushed before the pull request is opened.',
+        'The remote does not have all commits of this branch yet. They will be pushed before the pull request is opened.',
       pushError: 'The branch could not be pushed, so no pull request was created.',
       noBranch: 'Check out a branch to create a pull request.',
+      onBaseBranch:
+        'Pull requests merge into {branch}, which is checked out. To open one, create a new branch in the Repository panel first. Your commits come with it.',
       readOnly:
         'GitHub writes are turned off on this machine, so pull requests can only be read here.',
     },
@@ -164,6 +170,34 @@ export const messages: FeatureMessages<'github'> = {
       checks: 'Checks could not be loaded.',
       threads: 'Review comments could not be loaded.',
       action: 'The GitHub action failed.',
+    },
+
+    markedReady: 'Pull request marked as ready for review.',
+    writeFailed: {
+      create: 'The pull request could not be created.',
+      ready: 'The pull request could not be marked as ready for review.',
+      checkout: 'The pull request branch could not be checked out.',
+    },
+    /** Follows a `writeFailed` sentence, except `applied-unreadable`, which stands alone. */
+    writeReason: {
+      'pull-request-exists': 'This branch already has an open pull request.',
+      'no-commits': 'The branch has no commits that the base branch lacks.',
+      'head-is-base':
+        'Nothing was pushed: this is the branch the pull request would merge into. Create a new branch in the Repository panel first. Your commits come with it.',
+      'base-unknown':
+        'Nothing was pushed: this may be the branch the pull request would merge into, and no Git remote has the current name of the GitHub repository. Update its remote URL, or add a remote for it.',
+      'branch-not-pushed': 'Push the branch to GitHub first.',
+      'description-too-long':
+        'The description is too long for the Windows machine this chat runs on. Shorten it to 29,000 characters or fewer.',
+      'not-allowed':
+        'The GitHub account signed in where this chat runs does not have permission for this.',
+      'local-changes':
+        'Files with uncommitted changes are in the way. Commit, stash or move them first.',
+      'branch-in-other-worktree': 'The branch is checked out in another worktree.',
+      'branch-diverged':
+        'Your local copy of the branch has commits the pull request does not have, so it was not updated.',
+      'applied-unreadable':
+        'The change was made, but the pull request could not be read back. Refresh to see it.',
     },
   },
 };

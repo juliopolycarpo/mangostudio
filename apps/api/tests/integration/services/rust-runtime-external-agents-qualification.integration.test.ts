@@ -36,7 +36,6 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import {
   createRustTurnHarness,
   grantRuntimeConsent,
@@ -49,7 +48,6 @@ import {
   within,
 } from '../../support/external-agents/rust-agent-turns';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import {
   cleanupMangoHome,
   resolveRustRuntimeBinary,
@@ -57,6 +55,7 @@ import {
   scratchMangoHome,
 } from '../../support/rust-runtime-binary';
 import { connectUntilListening, reserveEphemeralPort } from '../../support/rust-serve-dial';
+import { waitUntil } from '../../support/wait-until';
 
 const binary = resolveRustRuntimeBinary();
 const fakeCursorAgent = resolveFakeCursorAgent();
@@ -93,9 +92,9 @@ describe('Real Rust runtime external-agent admission', () => {
   let runtimeVersion: string;
   const cleanups: Array<() => Promise<void>> = [];
 
-  beforeAll(async () => {
+  beforeAll(() => {
     if (!binary.available) return;
-    runtimeVersion = await rustRuntimeVersion(binary.path);
+    runtimeVersion = rustRuntimeVersion(binary.path);
   });
 
   afterEach(async () => {
@@ -307,12 +306,7 @@ describe('Real Rust runtime external-agent admission', () => {
 
       const owner = await insertTestUser();
       const environmentId = 'rust-external-agents-authorized';
-      const chat = await insertTestChat(owner.id);
-      await getDb()
-        .updateTable('chats')
-        .set({ environmentId, workdir: authorized })
-        .where('id', '=', chat.id)
-        .execute();
+      const chat = await insertTestChat(owner.id, { environmentId, workdir: authorized });
       cleanups.push(async () => {
         await getDb().deleteFrom('chats').where('id', '=', chat.id).execute();
         await getDb().deleteFrom('user').where('id', '=', owner.id).execute();
@@ -467,24 +461,30 @@ describe('Real Rust runtime external-agent admission', () => {
 
   async function waitForLiveSessions(rust: RuntimeClient, expected: number): Promise<void> {
     let last: number | undefined;
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      last = (await rust.health()).externalAgents?.liveSessionCount;
-      if (last === expected) return;
-      await Bun.sleep(25);
-    }
-    throw new Error(`expected ${expected} live runtime sessions | received: ${last}`);
+    await waitUntil(
+      async () => {
+        last = (await rust.health()).externalAgents?.liveSessionCount;
+        return last === expected;
+      },
+      `${expected} live runtime sessions`,
+      undefined,
+      () => `last count: ${last}`
+    );
   }
 
   /** Waits for the runtime to report its one session in `state`, e.g. idle after a cancel. */
   async function waitForSessionState(rust: RuntimeClient, state: string): Promise<void> {
     let last = '<no live session>';
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      const sessions = (await rust.health()).externalAgents?.liveSessions ?? [];
-      last = JSON.stringify(sessions.map((session) => session.state));
-      if (sessions.length === 1 && sessions[0]?.state === state) return;
-      await Bun.sleep(25);
-    }
-    throw new Error(`expected the one runtime session to be ${state} | received states: ${last}`);
+    await waitUntil(
+      async () => {
+        const sessions = (await rust.health()).externalAgents?.liveSessions ?? [];
+        last = JSON.stringify(sessions.map((session) => session.state));
+        return sessions.length === 1 && sessions[0]?.state === state;
+      },
+      `the one runtime session to be ${state}`,
+      undefined,
+      () => `last states: ${last}`
+    );
   }
 
   it.skipIf(!binary.available || !fakeCursorAgent.available)(
@@ -602,10 +602,7 @@ describe('Real Rust runtime external-agent turns over a direct-URL serve connect
       cleanups.push(() => cleanupMangoHome(mangoHome));
       // `serve` answers as the `remote` slot.
       await grantRuntimeConsent(binary.path, mangoHome, 'remote');
-      const store = new InMemorySecretStore();
-      setRuntimeTokenStoreForTests(store);
       cleanups.push(() => {
-        setRuntimeTokenStoreForTests(undefined);
         return Promise.resolve();
       });
       const token = 'rust-external-agents-serve-token';
@@ -639,7 +636,7 @@ describe('Real Rust runtime external-agent turns over a direct-URL serve connect
         setRuntimeConnectionManagerForTests(undefined);
         return Promise.resolve();
       });
-      const service = createEnvironmentService(repository, manager, () => undefined, store);
+      const service = createEnvironmentService(repository, manager, () => undefined);
       await service.create(owner.id, {
         id: environmentId,
         name: 'Rust external-agents serve box',

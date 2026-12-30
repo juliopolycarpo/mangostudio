@@ -5,7 +5,7 @@
 1. Register the provider type in `apps/shared/src/types/provider.ts`
 2. Add the provider class implementing `AIProvider` in
    `apps/api/src/services/providers/`
-3. Register the provider in `apps/api/src/services/providers/core/provider-registry.ts`
+3. Register the provider in `apps/api/src/services/providers/register-providers.ts`
 4. Implement `generateAgentTurnStream` for agentic (tool-calling) flows
 5. Add capability flags to `ModelInfo` (especially `statefulContinuation`)
 6. Add continuation strategy to `CONTINUATION_STRATEGIES` in
@@ -26,13 +26,14 @@ Every provider must implement the `AIProvider` interface
 | `generateText`            | yes      | Single-turn text generation             |
 | `generateTextStream`      | no       | Simple text streaming (no tool loop)    |
 | `generateImage`           | no       | Image generation                        |
-| `generateAgentTurnStream` | no       | **Full agentic turn** with tool calling |
+| `generateAgentTurnStream` | yes      | **Full agentic turn** with tool calling |
 | `listModels`              | yes      | Model catalog                           |
-| `validateApiKey`          | yes      | Key validation                          |
-| `resolveApiKey`           | yes      | Key resolution                          |
+| `healthcheck`             | yes      | Checks a connector's credentials        |
 
-The capability flags in `ModelInfo.capabilities` determine how the
-orchestrator selects the provider path in `stream-text-turn.ts`:
+Every chat turn runs through `generateAgentTurnStream`, called by `streamAgentTurn`
+(`core/tool-wire-names.ts`). The tool names an adapter receives are therefore already in a form
+vendors accept, so an adapter passes them on as they are. The capability flags in
+`ModelInfo.capabilities` tell the catalog and the adapters what a model accepts:
 
 ```typescript
 capabilities: {

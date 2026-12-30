@@ -3,13 +3,16 @@
  * Returns filesystem paths matching a glob pattern through the selected runtime.
  */
 
-import { getRuntimeClient } from '../../runtime-client';
+import type { RuntimeGlobResult } from '@mangostudio/shared/runtime-contract';
+
 import { clampIntegerSetting, getOptionalString, getRequiredString } from '../arg-parsing';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
   createResultPathReporter,
+  fileToolPolicy,
   normalizePathValidationSettings,
+  openFsCall,
   PathAccessError,
   pathPolicyParameterDescriptors,
   type PathValidationSettings,
@@ -29,12 +32,7 @@ export interface GlobToolArgs {
   cwd?: string;
 }
 
-export interface GlobToolResult {
-  pattern: string;
-  cwd: string;
-  matches: string[];
-  truncated: boolean;
-}
+export type GlobToolResult = RuntimeGlobResult;
 
 export interface GlobToolSettings extends PathValidationSettings {
   maxResults: number;
@@ -48,7 +46,11 @@ const definition = {
     'Finds files and directories whose paths match a glob pattern (e.g. "**/*.ts", "src/**/*.{ts,tsx}"). ' +
     'Use this when the user asks to locate files by name or extension, or to enumerate paths matching a shape. ' +
     'Each match is relative to the chat working directory rather than to cwd — absolute when it lies outside, ' +
-    'when no working directory is bound, or when absolute is true — so it can be passed straight to another tool.',
+    'when no working directory is bound, or when absolute is true — so it can be passed straight to another tool. ' +
+    'Directories named node_modules are not searched unless pattern or cwd names node_modules; ' +
+    'skippedNodeModules in the result counts the ones left out. ' +
+    'Hidden files and folders are left out unless pattern or cwd names them (".github/**"); ' +
+    'skippedHidden in the result counts them.',
   parameters: {
     type: 'object',
     properties: {
@@ -56,7 +58,7 @@ const definition = {
         type: 'string',
         minLength: 1,
         description:
-          'Glob pattern. Supports *, **, ?, [], {a,b} and ! for negation. Evaluated against paths relative to cwd.',
+          'Glob pattern. Supports *, **, ?, [] and {a,b}. A leading ! excludes what the rest of the pattern matches ("!**/*.test.ts"). Evaluated against paths relative to cwd, so "*.ts" matches only directly in cwd and "**/*.ts" at any depth.',
       },
       cwd: {
         type: 'string',
@@ -88,16 +90,10 @@ export async function executeGlob(
   context: ToolContext
 ): Promise<GlobToolResult> {
   const settings = normalizeGlobToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
+  const { fs, options, callOptions } = await openFsCall(context, settings);
   const cwd = resolveCwd(args.cwd, options, context);
 
-  const result = await runtime.fs.glob(
+  const result = await fs.glob(
     {
       pattern: args.pattern,
       cwd,
@@ -106,7 +102,7 @@ export async function executeGlob(
       absolute: settings.absolute,
       ...runtimePathPolicy(options),
     },
-    context.signal ? { signal: context.signal } : undefined
+    callOptions
   );
 
   // The runtime answers relative to the search root, which is only the working
@@ -156,8 +152,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'safe_read',
-      requiredCapabilities: ['fsRead'],
+      ...fileToolPolicy('read'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],

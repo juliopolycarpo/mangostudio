@@ -21,7 +21,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { invalidateForSignal } from '@/lib/realtime/read-after-subscribe';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 
-import { displayName, type ToolNameLookup } from '../format';
+import { displayName, type ToolNameLookup } from '../tool-display-name';
 import { resetToolIdentity, updateToolIdentity, uploadToolIdentityImage } from './api';
 import { toolIdentitiesQueryOptions, toolIdentityKeys } from './queries';
 import { isIdentityNameEditable, type ResolvedToolIdentity, resolveToolIdentity } from './resolve';

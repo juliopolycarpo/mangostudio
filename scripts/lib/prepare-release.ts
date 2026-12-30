@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 import { setCargoLockVersion, setCargoManifestVersion } from './cargo-version';
 import { ROOT_DIR } from './config';
+import { escapeRegExp } from './escape-reg-exp';
 import {
   APP_VERSIONED_CRATES,
   LOCKSTEP_PACKAGES,
@@ -19,7 +20,16 @@ import {
   WORKSPACE_CARGO_LOCKFILE,
 } from './release-version';
 
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** What is left to do by hand once the release is staged: the steps of "Cutting a
+ * release" in docs/reference/releasing.md. The commit goes through a PR, because
+ * the release workflow refuses a tag on a commit without a green CI run on main.
+ * // Usage: releaseNextSteps('0.2.0') */
+export function releaseNextSteps(version: string): string {
+  return `  git add -A && git commit -s -S -m "chore(release): v${version}"
+Land that commit on main through a pull request and wait for CI on main to go green. Then, on the landed commit:
+  git tag -s v${version} -m "v${version}"
+  git push origin v${version}`;
+}
 
 /** Rewrite the top-level `version` field of a package.json source string,
  * preserving the file's formatting. Targets the exact current value (read via

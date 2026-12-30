@@ -28,8 +28,9 @@ estava.
 
 Oito métodos do runtime carregam a sessão — `terminal.open`, `attach`, `detach`, `write`,
 `resize`, `ack`, `close`, `list` — e um tópico de evento, `terminal.output`, transmite bytes ao
-hub chaveados pelo id de sessão cunhado pelo hub. Todo método exige a capacidade `shell`; uma
-máquina `readonly` recusa todos eles, inclusive a listagem. O runtime anuncia `terminal: true`
+hub chaveados pelo id de sessão cunhado pelo hub. Todo método, exceto `close`, exige a
+capacidade `shell`; uma máquina `readonly` os recusa, inclusive a listagem. `close` não exige nada,
+para que uma sessão ainda possa ser encerrada depois que `shell` é retirado. O runtime anuncia `terminal: true`
 no manifesto e no relatório de saúde apenas quando o dono concedeu `shell`, existe um shell e o
 build consegue abrir um PTY. Ausente significa indisponível.
 
@@ -39,8 +40,17 @@ nunca o recebe.
 
 O navegador conversa com `/api/terminal/:id`, uma rota WebSocket própria. `/api/ws` continua
 apenas para invalidações. Os frames são binários com um byte de tipo como prefixo: cliente
-`data`, `resize`, `ack`, `ping`; servidor `data`, `exit`, `notice`, `pong`, `error`. O codec vive em
+`data`, `resize`, `ack`, `ping`; servidor `data`, `exit`, `notice`, `pong`, `error`, `replay`. O codec vive em
 `@mangostudio/shared/terminal`.
+
+Um frame `replay` vem antes do scrollback que um visualizador anterior já desenhou e diz quantos
+bytes de `data` ele cobre. A saída pode conter perguntas ao terminal (posição do cursor, cores,
+atributos do dispositivo, aviso de foco), e o xterm.js responde a cada uma como entrada. Para os
+bytes repetidos o navegador descarta essas respostas, porque o shell as leria como texto digitado;
+as teclas sempre passam, e a saída depois do replay é respondida como de costume. Gravações na área
+de transferência também são ignoradas no replay. O primeiro visualizador de uma sessão não recebe
+esse frame, já que um shell pode estar esperando a resposta ao que perguntou antes de alguém se
+conectar. Uma pergunta feita sem nenhum visualizador conectado não é respondida depois.
 
 Um frame `error` informa um frame `data` que o runtime recusou: um `code` e se é `retryable`. O hub
 tenta de novo uma vez uma recusa transitória (leitura de consentimento que estourou o prazo),
@@ -48,6 +58,16 @@ mantendo a entrada seguinte na fila, antes de reportar `consent_unconfirmed`. `c
 permanente, então o socket fecha depois do frame. O runtime mantém um consentimento de shell
 confirmado nos últimos 30 segundos para a entrada quando uma leitura posterior está lenta; uma
 negação ainda revoga a sessão na hora.
+
+O socket fecha com `4401` quando a sessão do navegador que o abriu é revogada ou expira, e a
+entrada ainda na fila é descartada. O shell continua rodando para o dono, que pode anexar de novo
+depois de entrar, até o tempo limite de inatividade.
+
+## Área de transferência
+
+Um programa pode colocar texto na área de transferência do usuário com OSC 52. Um pedido para lê-la
+não recebe resposta: a saída que pede pode vir de qualquer arquivo impresso ou máquina remota. Um
+conteúdo vazio ou que não é base64 válido deixa a área de transferência como está.
 
 ## Controle de fluxo
 
@@ -68,6 +88,14 @@ backpressure em vez de desacelerá-la. Por isso o controle de fluxo é explícit
 Um loop de `yes` custa, portanto, memória limitada em cada salto, e o servidor nunca fecha o
 socket por ele ser rápido.
 
+A entrada segue no sentido contrário, sem essa janela. O hub envia `data` e `resize` ao runtime um
+por vez e guarda no máximo 256 deles por socket; passando disso, fecha o socket. As confirmações e o
+heartbeat não esperam nessa fila, então colar texto em um programa que não lê a entrada deixa a
+saída correndo. O Ctrl+C ultrapassa uma escrita sem resposta há um segundo e descarta o resto do
+texto colado. A cada Ctrl+C o runtime primeiro descarta o que o programa não tinha lido, como o
+kernel faz quando vê o Ctrl+C, e nada do texto chega ao shell. Um programa em modo raw lê o Ctrl+C como um byte, então ali ele
+espera atrás do texto colado; fechar a aba sempre funciona.
+
 ## Sessões
 
 As sessões pertencem ao runtime e sobrevivem ao socket do navegador. Fechar o painel ou trocar
@@ -84,6 +112,11 @@ Uma sessão termina quando o usuário a fecha, quando fica sem visualizador por
 `idle_timeout_minutes`, quando a conexão do runtime cai ou quando o hub para. O registro do hub
 fica em memória; sessões não sobrevivem a um reinício do hub.
 
+Encerrar uma sessão mata tudo o que está na sessão do próprio shell, inclusive jobs em segundo
+plano. Um daemon iniciado com `setsid`, `tmux` ou `ssh-agent` continua rodando. Ele não segura a
+sessão aberta: a saída que ainda chegar 500 ms depois do fim do shell é descartada e o
+encerramento é informado.
+
 ## Quem pode abrir uma
 
 A mesma capacidade de `shell.run`: `allow.shell` no runtime. No runtime **Local** — um processo
@@ -93,7 +126,9 @@ fecha todo terminal Local e recusa novos com `TERMINAL_NOT_ISOLATED`.
 
 O ambiente do shell é o do próprio runtime com variáveis com cara de segredo removidas exatamente
 como `shell.run` as remove, mais `TERM=xterm-256color`, `COLORTERM=truecolor` e
-`MANGOSTUDIO_TERMINAL=1`. O log de auditoria registra o shell, o diretório de trabalho e o
+`MANGOSTUDIO_TERMINAL=1`. Quando nenhuma das variáveis `LC_ALL`, `LC_CTYPE` e `LANG` está definida,
+como na maioria das imagens de contêiner, ele também recebe `LC_CTYPE=C.UTF-8` (`en_US.UTF-8` no
+macOS) se esse locale estiver instalado, para que o bash aceite letras acentuadas. O log de auditoria registra o shell, o diretório de trabalho e o
 tamanho em `terminal.open`; teclas nunca são gravadas.
 
 ## Configuração
@@ -109,6 +144,10 @@ scrollback_kib = 256
 Ambiente: `MANGO_TERMINAL_ENABLED`, `MANGO_TERMINAL_IDLE_TIMEOUT_MINUTES`,
 `MANGO_TERMINAL_MAX_SESSIONS_PER_USER`, `MANGO_TERMINAL_SCROLLBACK_KIB`. Com `enabled = false`
 o painel fica oculto e aberturas respondem `TERMINAL_DISABLED`.
+
+Um runtime executa no máximo 16 shells, somando todos os usuários. Um terminal cujo shell saiu não
+ocupa vaga no hub nem no runtime, mas o runtime guarda no máximo 64 terminais contando esses,
+porque cada um mantém o seu scrollback.
 
 ## Limites e erros
 

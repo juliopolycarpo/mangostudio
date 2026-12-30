@@ -23,7 +23,6 @@ function renderSettings(overrides: Partial<React.ComponentProps<typeof ContextSe
     setDangerThreshold: jest.fn(),
     setHardStopThreshold: jest.fn(),
     setPreferredSummaryModel: jest.fn(),
-    setProviderCompactionEnabled: jest.fn(),
     ...overrides,
   };
 
@@ -49,6 +48,36 @@ describe('ContextSettings', () => {
     expect(screen.getAllByRole('spinbutton')).toHaveLength(3);
   });
 
+  // The threshold only picks the warning's wording; a chat past it goes on.
+  it('names the last threshold for the warning it gives, not for a stop', () => {
+    renderSettings();
+
+    expect(screen.getByRole('spinbutton', { name: 'Critical threshold' })).toHaveValue(97);
+    expect(screen.queryByText(/hard stop/i)).toBeNull();
+    expect(screen.getByText(/The chat is not stopped/)).toBeInTheDocument();
+  });
+
+  // The owner may answer a commit with another number; leaving the field must not send it again.
+  it('commits a typed threshold once', () => {
+    const props = renderSettings();
+    const field = screen.getByRole('spinbutton', { name: 'Critical threshold' });
+
+    fireEvent.change(field, { target: { value: '80' } });
+    fireEvent.blur(field);
+
+    expect(props.setHardStopThreshold).toHaveBeenCalledTimes(1);
+  });
+
+  it('commits a number outside the range on leaving the field', () => {
+    const props = renderSettings();
+    const field = screen.getByRole('spinbutton', { name: 'Critical threshold' });
+
+    fireEvent.change(field, { target: { value: '12' } });
+    fireEvent.blur(field);
+
+    expect(props.setHardStopThreshold).toHaveBeenCalledWith(0.5);
+  });
+
   it('updates compaction behavior through the provided setter', async () => {
     const props = renderSettings();
 
@@ -57,11 +86,11 @@ describe('ContextSettings', () => {
     expect(props.setCompactionBehavior).toHaveBeenCalledWith('off');
   });
 
-  it('updates provider-side compaction through the provided setter', () => {
-    const props = renderSettings();
+  // One toggle decides, and it is on each provider's page.
+  it('offers no provider-side compaction toggle', () => {
+    renderSettings();
 
-    fireEvent.click(screen.getByLabelText('Allow provider-side compaction'));
-
-    expect(props.setProviderCompactionEnabled).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 });

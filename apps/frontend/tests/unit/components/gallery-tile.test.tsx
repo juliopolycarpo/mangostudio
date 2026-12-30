@@ -27,7 +27,7 @@ const TEST_ITEM: GalleryItem = {
   chatId: 'chat-1',
   messageId: 'message-1',
   prompt: 'Aurora over a quiet mountain lake',
-  imageUrl: 'https://example.com/generated/aurora.png',
+  imageUrl: 'https://example.com/generated/aurora.jpg',
   createdAt: 1,
 };
 
@@ -139,7 +139,7 @@ describe('GalleryTile', () => {
 
     expect(screen.getByRole('link', { name: /download image/i })).toHaveAttribute(
       'download',
-      'mangostudio-art-img-42.png'
+      'mangostudio-art-img-42.jpg'
     );
   });
 

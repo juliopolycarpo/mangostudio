@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -21,6 +20,9 @@ import {
   publishPackages,
   resolveNpmPublishAuth,
 } from '../lib/npm-publish';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const PLATFORM_PACKAGE: NpmPublishPackage = {
   dir: '/dist/linux-x64',
@@ -76,6 +78,26 @@ class CapturingLogger implements NpmPublishLogger {
 const ok = (stdout = ''): NpmCommandResult => ({ exitCode: 0, stdout, stderr: '' });
 const fail = (stderr: string): NpmCommandResult => ({ exitCode: 1, stdout: '', stderr });
 const missing = (): NpmCommandResult => fail('npm ERR! code E404\n404 Not Found');
+
+/** What npm 11 prints before the upload of a `--provenance` publish, ahead of its error. */
+const failAfterSigning = (...errorLines: string[]): NpmCommandResult =>
+  fail(
+    [
+      'npm notice publish Signed provenance statement with source and build information from GitHub Actions',
+      'npm notice publish Provenance statement published to transparency log: https://search.sigstore.dev/?logIndex=500',
+      ...errorLines,
+    ].join('\n')
+  );
+
+const SERVICE_UNAVAILABLE = [
+  'npm error code E503',
+  'npm error 503 Service Unavailable - PUT https://registry.npmjs.org/@mangostudio%2fcli-linux-x64',
+];
+const CONNECTION_RESET = ['npm error code ECONNRESET', 'npm error network socket hang up'];
+const ALREADY_PUBLISHED = [
+  'npm error code E403',
+  'npm error 403 Forbidden - You cannot publish over the previously published versions: 1.2.3.',
+];
 
 /**
  * Stands in for the process environment the auth probes read. The tests pick what the
@@ -463,6 +485,54 @@ describe('publishPackages', () => {
     expect(sleeper.delays).toEqual([10]);
   });
 
+  test.each([
+    ['a 503', SERVICE_UNAVAILABLE],
+    ['a connection reset', CONNECTION_RESET],
+  ])('retries %s that follows the provenance notices', async (_label, errorLines) => {
+    const runner = new FakeNpmRunner([missing(), failAfterSigning(...errorLines), ok()]);
+    const { result, sleeper } = publishWithFakes(runner, [PLATFORM_PACKAGE], {
+      provenancePolicy: 'optional',
+    });
+
+    await expect(result).resolves.toMatchObject({
+      published: 1,
+      provenance: { status: 'explicit' },
+    });
+    expect(runner.calls[2].args).toEqual(['publish', '--access', 'public', '--provenance']);
+    expect(sleeper.delays).toEqual([10]);
+  });
+
+  test('re-checks npm view after a conflict that follows the provenance notices', async () => {
+    const runner = new FakeNpmRunner([
+      missing(),
+      failAfterSigning(...ALREADY_PUBLISHED),
+      ok('1.2.3\n'),
+    ]);
+    const { result } = publishWithFakes(runner);
+
+    await expect(result).resolves.toMatchObject({
+      published: 1,
+      provenance: { status: 'explicit' },
+    });
+    expect(runner.calls.map((call) => call.args[0])).toEqual(['view', 'publish', 'view']);
+  });
+
+  test('still reports a registry provenance rejection, with the notices in the error', async () => {
+    const runner = new FakeNpmRunner([
+      missing(),
+      failAfterSigning(
+        'npm error code E422',
+        'npm error 422 Unprocessable Entity - Error verifying sigstore provenance bundle'
+      ),
+    ]);
+    const { result, sleeper } = publishWithFakes(runner);
+
+    await expect(result).rejects.toThrow(
+      /Signed provenance statement[\s\S]*Error verifying sigstore provenance bundle/
+    );
+    expect(sleeper.delays).toEqual([]);
+  });
+
   test('re-checks npm view after a version conflict', async () => {
     const runner = new FakeNpmRunner([
       missing(),
@@ -581,23 +651,19 @@ describe('publishPackages', () => {
   });
 
   test('writes auth and provenance to GITHUB_OUTPUT', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'npm-publish-out-'));
+    const dir = makeDir('npm-publish-out-');
     const outputPath = join(dir, 'github_output');
-    try {
-      appendNpmPublishGithubOutputs(
-        {
-          published: 1,
-          skipped: 0,
-          dryRun: 0,
-          auth: 'oidc',
-          provenance: { status: 'explicit' },
-        },
-        outputPath
-      );
-      expect(readFileSync(outputPath, 'utf8')).toBe('auth=oidc\nprovenance=explicit\n');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    appendNpmPublishGithubOutputs(
+      {
+        published: 1,
+        skipped: 0,
+        dryRun: 0,
+        auth: 'oidc',
+        provenance: { status: 'explicit' },
+      },
+      outputPath
+    );
+    expect(readFileSync(outputPath, 'utf8')).toBe('auth=oidc\nprovenance=explicit\n');
   });
 });
 

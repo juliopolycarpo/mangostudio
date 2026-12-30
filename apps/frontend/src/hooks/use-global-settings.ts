@@ -5,14 +5,10 @@ import {
   type AppSettingsPutBody,
   type ChatTitleSettings,
   type ChatTitleStrategy,
-  clampMaxToolIterations,
   DEFAULT_APP_SETTINGS,
   DEFAULT_CHAT_TITLE_SETTINGS,
   DEFAULT_CONTEXT_SETTINGS,
   DEFAULT_PROMPT_SETTINGS,
-  type ImageQuality,
-  MAX_TOOL_ITERATIONS_MAX,
-  MAX_TOOL_ITERATIONS_MIN,
   mergeAppSettingsPatch,
   type MultiAgentSettings,
   normalizeAppSettings,
@@ -21,9 +17,7 @@ import {
 import type { ContextCompactionBehavior, ContextSettings } from '@mangostudio/shared/chat';
 import { DEFAULT_COMMIT_MESSAGE_PROMPT } from '@mangostudio/shared/git';
 import type { RuleFileSetting } from '@mangostudio/shared/prompt-rules';
-import type { ReasoningEffort } from '@mangostudio/shared/types';
 import {
-  RECENT_WORKDIRS_MAX,
   type WorkspacePanelId,
   type WorkspacePanelSettings,
   type WorkspaceSettings,
@@ -50,15 +44,11 @@ import {
 } from '@/features/settings/app/queries';
 import { rebaseAppSettingsDraft } from '@/features/settings/app/rebase-draft';
 import { useI18n } from '@/hooks/use-i18n';
+import { useSendOnLeave } from '@/lib/page-leave';
+import { withRecentWorkdir } from '@/lib/recent-workdirs';
 import { ApiError } from '@/lib/utils';
 
-export {
-  DEFAULT_CHAT_TITLE_SETTINGS,
-  DEFAULT_CONTEXT_SETTINGS,
-  DEFAULT_PROMPT_SETTINGS,
-  MAX_TOOL_ITERATIONS_MAX,
-  MAX_TOOL_ITERATIONS_MIN,
-};
+export { DEFAULT_CHAT_TITLE_SETTINGS, DEFAULT_CONTEXT_SETTINGS, DEFAULT_PROMPT_SETTINGS };
 
 const SETTINGS_SAVE_DEBOUNCE_MS = 300;
 
@@ -71,6 +61,48 @@ function createCustomRule(): RuleFileSetting {
     injectionRole: 'system',
     sendFrequency: 'first-turn',
   };
+}
+
+function withRuleFileUpdates(
+  current: AppSettings['promptSettings'],
+  id: string,
+  updates: Partial<RuleFileSetting>
+): AppSettings['promptSettings'] {
+  if (id === 'agentsMd' || id === 'claudeMd') {
+    return { ...current, [id]: { ...current[id], ...updates } };
+  }
+  return {
+    ...current,
+    customRules: current.customRules.map((rule) =>
+      rule.id === id ? { ...rule, ...updates } : rule
+    ),
+  };
+}
+
+/** Lowest first: the normalizer sorts the thresholds into these fields. */
+const CONTEXT_THRESHOLDS = ['warningThreshold', 'dangerThreshold', 'hardStopThreshold'] as const;
+
+/**
+ * Merges an edit and moves the other thresholds only as far as the edited one
+ * needs. Left out of order, the normalizer's sort would hand the typed number to
+ * a neighbouring field.
+ */
+function applyContextSettings(
+  current: ContextSettings,
+  updates: Partial<ContextSettings>
+): ContextSettings {
+  const next = { ...current, ...updates };
+  CONTEXT_THRESHOLDS.forEach((edited, position) => {
+    const value = updates[edited];
+    if (value === undefined) return;
+    for (const lower of CONTEXT_THRESHOLDS.slice(0, position)) {
+      next[lower] = Math.min(next[lower], value);
+    }
+    for (const higher of CONTEXT_THRESHOLDS.slice(position + 1)) {
+      next[higher] = Math.max(next[higher], value);
+    }
+  });
+  return next;
 }
 
 /**
@@ -127,6 +159,8 @@ export function useGlobalSettings() {
     }: {
       patch: AppSettingsPutBody;
       revision: string | undefined;
+      /** The text stays in its field when this fails, so the toast must not say it was reverted. */
+      keepsText: boolean;
     }) => updateAppSettings(patch, revision),
     onMutate: () => {
       saveSequenceRef.current += 1;
@@ -137,7 +171,7 @@ export function useGlobalSettings() {
         write,
       };
     },
-    onError: async (error, _nextSettings, context) => {
+    onError: async (error, { keepsText }, context) => {
       // A superseded save must not roll back: a newer submission either already
       // persisted its value or will report its own failure against it.
       // `rollbackRef` first: a refetch that landed while this save was open
@@ -157,7 +191,9 @@ export function useGlobalSettings() {
       // newer value on screen, and telling the user it was rolled back would
       // send them looking for an edit that is still there.
       toast(
-        restoredSettings ? t.errors.settingsSaveReverted : t.errors.settingsSaveFailed,
+        restoredSettings && !keepsText
+          ? t.errors.settingsSaveReverted
+          : t.errors.settingsSaveFailed,
         'error'
       );
       if (context?.write.isLatest()) {
@@ -250,48 +286,52 @@ export function useGlobalSettings() {
    */
   const { mutateAsync } = mutation;
 
-  const submitPendingSave = useCallback(async (): Promise<void> => {
-    // Revision-backed edits from this owner extend its prior write. Await that
-    // write so its confirmed revision can authorize the queued typing. Legacy
-    // servers without revisions keep the existing overlap behavior.
-    while (activeSaveRef.current?.revision !== undefined) {
-      try {
-        await activeSaveRef.current.promise;
-      } catch (error) {
-        pendingSaveRef.current = null;
-        rollbackRef.current = null;
-        throw error;
+  const submitPendingSave = useCallback(
+    async (keepsText = false): Promise<void> => {
+      // Revision-backed edits from this owner extend its prior write. Await that
+      // write so its confirmed revision can authorize the queued typing. Legacy
+      // servers without revisions keep the existing overlap behavior.
+      while (activeSaveRef.current?.revision !== undefined) {
+        try {
+          await activeSaveRef.current.promise;
+        } catch (error) {
+          pendingSaveRef.current = null;
+          rollbackRef.current = null;
+          throw error;
+        }
       }
-    }
-    const pendingSettings = pendingSaveRef.current;
-    if (!pendingSettings) return;
-    pendingSaveRef.current = null;
-    if (
-      !appSettingsQueueCanSave(
-        queryClient,
-        pendingSettings.conflictEpoch,
-        pendingSettings.confirmedWrite
-      )
-    ) {
-      rollbackRef.current = null;
-      throw new ApiError({ error: t.errors.settingsSaveFailed, code: 'CONFLICT' });
-    }
-    const promise = mutateAsync({
-      patch: appSettingsPatchExcludingProfiles(pendingSettings.settings),
-      revision: pendingSettings.revision,
-    });
-    const active = {
-      promise,
-      revision: pendingSettings.revision,
-      settings: pendingSettings.settings,
-    };
-    activeSaveRef.current = active;
-    try {
-      await promise;
-    } finally {
-      if (activeSaveRef.current === active) activeSaveRef.current = null;
-    }
-  }, [mutateAsync, queryClient, t]);
+      const pendingSettings = pendingSaveRef.current;
+      if (!pendingSettings) return;
+      pendingSaveRef.current = null;
+      if (
+        !appSettingsQueueCanSave(
+          queryClient,
+          pendingSettings.conflictEpoch,
+          pendingSettings.confirmedWrite
+        )
+      ) {
+        rollbackRef.current = null;
+        throw new ApiError({ error: t.errors.settingsSaveFailed, code: 'CONFLICT' });
+      }
+      const promise = mutateAsync({
+        patch: appSettingsPatchExcludingProfiles(pendingSettings.settings),
+        revision: pendingSettings.revision,
+        keepsText,
+      });
+      const active = {
+        promise,
+        revision: pendingSettings.revision,
+        settings: pendingSettings.settings,
+      };
+      activeSaveRef.current = active;
+      try {
+        await promise;
+      } finally {
+        if (activeSaveRef.current === active) activeSaveRef.current = null;
+      }
+    },
+    [mutateAsync, queryClient, t]
+  );
 
   const flushPendingSave = useCallback(() => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -299,12 +339,7 @@ export function useGlobalSettings() {
     void submitPendingSave().catch(() => undefined);
   }, [submitPendingSave]);
 
-  useEffect(
-    () => () => {
-      flushPendingSave();
-    },
-    [flushPendingSave]
-  );
+  useSendOnLeave(flushPendingSave);
 
   /**
    * Keeps unsent edits across a refetch.
@@ -444,7 +479,7 @@ export function useGlobalSettings() {
    * so an edit already queued rides along rather than being dropped.
    */
   const saveSettingsNow = useCallback(
-    async (updater: (current: AppSettings) => AppSettings) => {
+    async (updater: (current: AppSettings) => AppSettings, keepsText = false) => {
       if (!saveSettings(updater)) {
         throw new ApiError({ error: t.errors.settingsSaveFailed, code: 'CONFLICT' });
       }
@@ -452,7 +487,7 @@ export function useGlobalSettings() {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
-      await submitPendingSave();
+      await submitPendingSave(keepsText);
     },
     [saveSettings, submitPendingSave, t]
   );
@@ -471,7 +506,7 @@ export function useGlobalSettings() {
     (updates: Partial<ContextSettings>) => {
       saveSettings((current) => ({
         ...current,
-        contextSettings: { ...current.contextSettings, ...updates },
+        contextSettings: applyContextSettings(current.contextSettings, updates),
       }));
     },
     [saveSettings]
@@ -616,32 +651,22 @@ export function useGlobalSettings() {
     [updatePromptSettings]
   );
 
-  const setImageSystemPrompt = useCallback(
-    (value: string) => {
-      updatePromptSettings((current) => ({ ...current, imageSystemPrompt: value }));
+  const updateRuleFileSetting = useCallback(
+    (id: string, updates: Partial<RuleFileSetting>) => {
+      updatePromptSettings((current) => withRuleFileUpdates(current, id, updates));
     },
     [updatePromptSettings]
   );
 
-  const updateRuleFileSetting = useCallback(
-    (id: string, updates: Partial<RuleFileSetting>) => {
-      updatePromptSettings((current) => {
-        if (id === 'agentsMd' || id === 'claudeMd') {
-          return {
-            ...current,
-            [id]: { ...current[id], ...updates },
-          };
-        }
-
-        return {
-          ...current,
-          customRules: current.customRules.map((rule) =>
-            rule.id === id ? { ...rule, ...updates } : rule
-          ),
-        };
-      });
-    },
-    [updatePromptSettings]
+  // The writes behind text fields. A field has waited for the pause itself and
+  // needs to know whether its text was stored, so these send at once and reject.
+  const savePromptText = useCallback(
+    (updater: (current: AppSettings['promptSettings']) => AppSettings['promptSettings']) =>
+      saveSettingsNow(
+        (current) => ({ ...current, promptSettings: updater(current.promptSettings) }),
+        true
+      ),
+    [saveSettingsNow]
   );
 
   const addCustomRule = useCallback(() => {
@@ -673,44 +698,20 @@ export function useGlobalSettings() {
     }));
   }, [saveSettings]);
 
-  const globalTextSystemPrompt = settings.promptSettings.textSystemPrompt;
-  const globalImageSystemPrompt = settings.promptSettings.imageSystemPrompt;
-
   return {
     isLoading,
     error,
-    globalTextSystemPrompt,
-    setGlobalTextSystemPrompt: setTextSystemPrompt,
-    globalImageSystemPrompt,
-    setGlobalImageSystemPrompt: setImageSystemPrompt,
     promptSettings: settings.promptSettings,
     setTextSystemPrompt,
-    setImageSystemPrompt,
+    saveTextSystemPrompt: (value: string) =>
+      savePromptText((current) => ({ ...current, textSystemPrompt: value })),
+    saveImageSystemPrompt: (value: string) =>
+      savePromptText((current) => ({ ...current, imageSystemPrompt: value })),
+    saveRuleFilePath: (id: string, path: string) =>
+      savePromptText((current) => withRuleFileUpdates(current, id, { path })),
     updateRuleFileSetting,
     addCustomRule,
     removeCustomRule,
-    globalImageQuality: settings.globalImageQuality,
-    setGlobalImageQuality: (value: string) => {
-      saveSettings((current) => ({
-        ...current,
-        globalImageQuality: value as ImageQuality,
-      }));
-    },
-    thinkingEnabled: settings.thinkingEnabled,
-    setThinkingEnabled: (value: boolean) => {
-      saveSettings((current) => ({ ...current, thinkingEnabled: value }));
-    },
-    reasoningEffort: settings.reasoningEffort,
-    setReasoningEffort: (value: ReasoningEffort) => {
-      saveSettings((current) => ({ ...current, reasoningEffort: value }));
-    },
-    maxToolIterations: settings.maxToolIterations,
-    setMaxToolIterations: (value: number) => {
-      saveSettings((current) => ({
-        ...current,
-        maxToolIterations: clampMaxToolIterations(value),
-      }));
-    },
     contextSettings: settings.contextSettings,
     multiAgentSettings: settings.multiAgentSettings,
     workspaceSettings: settings.workspaceSettings,
@@ -733,8 +734,6 @@ export function useGlobalSettings() {
       updateContextSettings({ hardStopThreshold: value }),
     setPreferredSummaryModel: (value: string) =>
       updateContextSettings({ preferredSummaryModel: value }),
-    setProviderCompactionEnabled: (value: boolean) =>
-      updateContextSettings({ providerCompactionEnabled: value }),
     setMultiAgentEnabled: (value: boolean) => updateMultiAgentSettings({ enabled: value }),
     setTraceVisibility: (value: MultiAgentSettings['traceVisibility']) =>
       updateMultiAgentSettings({ traceVisibility: value }),
@@ -754,13 +753,7 @@ export function useGlobalSettings() {
     setChatSidebarWidth: (value: number) =>
       updateWorkspaceSettings((current) => ({ ...current, chatSidebarWidth: value })),
     addRecentWorkdir: (value: string) =>
-      updateWorkspaceSettings((current) => ({
-        ...current,
-        recentWorkdirs: [
-          value,
-          ...current.recentWorkdirs.filter((workdir) => workdir !== value),
-        ].slice(0, RECENT_WORKDIRS_MAX),
-      })),
+      updateWorkspaceSettings((current) => withRecentWorkdir(current, value)),
     setChatAutoRenameEnabled: (value: boolean) =>
       updateChatTitleSettings({ autoRenameEnabled: value }),
     setChatTitleStrategy: (value: ChatTitleStrategy) =>
@@ -773,8 +766,17 @@ export function useGlobalSettings() {
     setSignOff: (value: boolean) => updateGitSettings({ signOff: value }),
     setPreferredCommitMessageModel: (value: string) =>
       updateCommitMessageSettings({ preferredModel: value }),
-    setCommitMessageSystemPrompt: (value: string) =>
-      updateCommitMessageSettings({ systemPrompt: value }),
+    saveCommitMessageSystemPrompt: (value: string) =>
+      saveSettingsNow(
+        (current) => ({
+          ...current,
+          gitSettings: {
+            ...current.gitSettings,
+            commitMessage: { ...current.gitSettings.commitMessage, systemPrompt: value },
+          },
+        }),
+        true
+      ),
     resetCommitMessageSystemPrompt: () =>
       updateCommitMessageSettings({ systemPrompt: DEFAULT_COMMIT_MESSAGE_PROMPT }),
     setCommitMessageMaxDiffKb: (value: number) => updateCommitMessageSettings({ maxDiffKb: value }),

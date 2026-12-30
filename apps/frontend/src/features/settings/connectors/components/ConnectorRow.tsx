@@ -17,7 +17,9 @@ import {
 import { Badge } from '@/components/ui/Badge';
 import { Button, buttonClassName } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
 import { useChatGptOAuth } from '../hooks/use-chatgpt-oauth';
@@ -57,7 +59,7 @@ export function ConnectorRow({
   onDelete,
   onReauthenticated,
 }: ConnectorRowProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const isReadOnlyShared = isReadOnlySharedConnector(c);
   const isChatGpt = c.provider === 'chatgpt';
@@ -117,6 +119,13 @@ export function ConnectorRow({
               {c.source === 'environment' && <Database size={ICON_SM} />}
               {sourceLabel}
             </span>
+            {/* Connected, and still nothing in a chat can use it. */}
+            {c.enabledModels.length === 0 && !isDeprecated ? (
+              <>
+                <MetaDot collapsible />
+                <span>{s.noModelsEnabled}</span>
+              </>
+            ) : null}
             <MetaDot collapsible />
             {/* Its own wrap unit below `sm`: status and source stay on one line and
                 the credential identity takes the next, so the line never breaks
@@ -124,13 +133,12 @@ export function ConnectorRow({
             {isChatGpt ? (
               <span className="inline-flex basis-full flex-wrap items-center gap-x-2 gap-y-1 sm:basis-auto">
                 <span>
-                  {s.chatgptSignedInAs.replace(
-                    '{account}',
-                    c.accountLabel ?? c.maskedSuffix ?? s.chatgptAccountUnknown
-                  )}
+                  {formatMessage(s.chatgptSignedInAs, {
+                    account: c.accountLabel ?? c.maskedSuffix ?? s.chatgptAccountUnknown,
+                  })}
                 </span>
                 <MetaDot collapsible />
-                <Badge>{s.chatgptPlanBadge.replace('{plan}', planLabel)}</Badge>
+                <Badge>{formatMessage(s.chatgptPlanBadge, { plan: planLabel })}</Badge>
               </span>
             ) : (
               <span className="basis-full font-mono sm:basis-auto">{c.maskedSuffix ?? '****'}</span>

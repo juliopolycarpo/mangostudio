@@ -1,19 +1,12 @@
 import OpenAI from 'openai';
 
 import { validateBaseUrl } from '../core/base-url-policy';
-import { getOrCreateCachedClient } from '../core/client-cache';
-import { withPromiseTimeout } from '../core/probe-timeout';
-import {
-  recordProviderCacheHit,
-  recordProviderCacheMiss,
-  recordProviderProbeTimeout,
-} from '../core/provider-observability';
+import { createClientCache } from '../core/client-cache';
 import { fetchDeepSeekModels } from './model-catalog';
 import { normalizeDeepSeekBaseUrl } from './options';
 
-const VALIDATION_TIMEOUT_MS = 5_000;
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-const clientCache = new Map<string, OpenAI>();
+const clientCache = createClientCache<OpenAI>('deepseek');
 
 export interface DeepSeekClientConfig {
   apiKey: string;
@@ -32,18 +25,13 @@ function createCacheKey(config: DeepSeekClientConfig): string {
  */
 export function createDeepSeekClient(config: DeepSeekClientConfig): OpenAI {
   const baseUrl = normalizeDeepSeekBaseUrl(config.baseUrl);
-  return getOrCreateCachedClient(
-    clientCache,
+  return clientCache.getOrCreate(
     createCacheKey(config),
     () =>
       new OpenAI({
         apiKey: config.apiKey,
         baseURL: baseUrl,
-      }),
-    {
-      onHit: () => recordProviderCacheHit('deepseek', 'sdk-client'),
-      onMiss: () => recordProviderCacheMiss('deepseek', 'sdk-client'),
-    }
+      })
   );
 }
 
@@ -57,27 +45,18 @@ export async function validateDeepSeekApiKey(params: {
     await validateBaseUrl(baseUrl);
   }
 
+  const timeoutMessage = `DeepSeek API key validation timed out for ${baseUrl}.`;
   try {
-    await withPromiseTimeout(
-      () =>
-        fetchDeepSeekModels({
-          apiKey: params.apiKey,
-          baseUrl,
-          fetchImpl: params.fetchImpl,
-        }),
-      `DeepSeek API key validation timed out for ${baseUrl}.`,
-      VALIDATION_TIMEOUT_MS,
-      () =>
-        recordProviderProbeTimeout({
-          provider: 'deepseek',
-          operation: 'healthcheck',
-          message: `DeepSeek API key validation timed out for ${baseUrl}.`,
-        })
-    );
+    await fetchDeepSeekModels({
+      apiKey: params.apiKey,
+      baseUrl,
+      fetchImpl: params.fetchImpl,
+      probe: { operation: 'healthcheck', timeoutMessage },
+    });
   } catch (error) {
     throw new DeepSeekValidationError(
       error instanceof Error && error.message.includes('timed out')
-        ? `DeepSeek API key validation timed out for ${baseUrl}.`
+        ? timeoutMessage
         : `DeepSeek API key validation failed for ${baseUrl}.`,
       { cause: error }
     );

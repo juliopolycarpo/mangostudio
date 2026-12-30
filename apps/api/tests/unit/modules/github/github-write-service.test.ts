@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
+import type { GithubWriteOperation } from '@mangostudio/shared/github';
+
 import type { GitRuntimeSelection } from '../../../../src/modules/git/infrastructure/git-cli';
 import { createGithubCache } from '../../../../src/modules/github/application/github-cache';
 import { createGithubReadService } from '../../../../src/modules/github/application/github-read-service';
-import type { GithubWriteOperation } from '../../../../src/modules/github/application/github-realtime-service';
 import { createGithubWriteService } from '../../../../src/modules/github/application/github-write-service';
 import { GhCliError } from '../../../../src/modules/github/infrastructure/gh-cli';
 import { FakeGithubCli } from '../../../support/mocks/fake-github-cli';
@@ -68,19 +69,20 @@ function recordPublish(published: Published[]) {
  * tests are not the ones asserting ordering against a concurrent git write.
  */
 const noopRepoRootDeps = {
+  readHead: () => Promise.resolve(undefined),
   requireRepoRoot: () => Promise.resolve('/remote/repo'),
   withRepoMutationLock: <T>(
     _selection: GitRuntimeSelection,
     _root: string,
     mutation: () => Promise<T>
   ) => mutation(),
+  refuseToLoseDetachedHead: () => Promise.resolve(),
 };
 
 function createService(client: FakeGithubCli, published: Published[] = []) {
   return createGithubWriteService({
     client,
     cache: createGithubCache(),
-    currentBranch: () => Promise.resolve('feat/panel'),
     pullRequestTemplate: () => Promise.resolve('## Summary\n\n## Test Plan\n- [ ] `bun run check`'),
     publish: recordPublish(published),
     ...noopRepoRootDeps,
@@ -121,21 +123,9 @@ describe('GitHub write service', () => {
     expect(client.calls[1]?.params).toEqual({
       title: 'Add the panel',
       body: 'Because.',
-      head: 'feat/panel',
       draft: true,
       base: 'main',
     });
-  });
-
-  it('always names the head branch, because a prompt cannot be answered', async () => {
-    // gh prompts for where to push when the current branch is not fully pushed,
-    // and the runner sets GH_PROMPT_DISABLED=1 — so that prompt is a failure.
-    const client = createClient();
-    const writes = createService(client);
-
-    await writes.createPullRequest(REQUEST, { chatId: 'chat-1', title: 'T' });
-
-    expect(client.calls[1]?.params).toMatchObject({ head: 'feat/panel', draft: false });
   });
 
   it('falls back to the repository template when the caller supplies no body', async () => {
@@ -208,7 +198,6 @@ describe('GitHub write service', () => {
       const writes = createGithubWriteService({
         client,
         cache,
-        currentBranch: () => Promise.resolve('feat/panel'),
         pullRequestTemplate: () => Promise.resolve(''),
         publish: recordPublish(published),
         ...noopRepoRootDeps,
@@ -245,7 +234,6 @@ describe('GitHub write service', () => {
     const writes = createGithubWriteService({
       client,
       cache,
-      currentBranch: () => Promise.resolve('feat/panel'),
       pullRequestTemplate: () => Promise.resolve(''),
       publish: recordPublish(published),
       ...noopRepoRootDeps,
@@ -272,11 +260,11 @@ describe('GitHub write service', () => {
       client: readClient,
       cache,
       homeCwd: () => Promise.resolve('/remote/home'),
+      readHead: () => Promise.resolve(undefined),
     });
     const writes = createGithubWriteService({
       client,
       cache,
-      currentBranch: () => Promise.resolve('feat/panel'),
       pullRequestTemplate: () => Promise.resolve(''),
       // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
       publish: async () => undefined,
@@ -405,7 +393,6 @@ describe('GitHub write service', () => {
     const writes = createGithubWriteService({
       client,
       cache: createGithubCache(),
-      currentBranch: () => Promise.resolve('feat/panel'),
       pullRequestTemplate: () => Promise.resolve(''),
       // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
       publish: async () => undefined,
@@ -414,6 +401,7 @@ describe('GitHub write service', () => {
         lockCalls.push({ environmentId: selection.environmentId, root });
         return mutation();
       },
+      refuseToLoseDetachedHead: () => Promise.resolve(),
     });
 
     await writes.checkoutPullRequest(REQUEST, { chatId: 'chat-1', number: 7 });

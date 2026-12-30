@@ -30,6 +30,17 @@ gerenciador de versão. Cada linha é um finding com o remédio que o resolve:
 Nada aqui adiciona endpoint. A seção lê as mesmas queries que as abas Toolchains, Agentes e
 Esta máquina já possuem, então o checklist não consegue discordar do `mangostudio doctor`.
 
+## Remover um ambiente
+
+Um ambiente usado por um chat ou por um servidor MCP não pode ser removido:
+`DELETE /api/environments/:id` responde 409 com `reason: "still-used"`, e
+`GET /api/environments/:id/usage` nomeia os cinco primeiros de cada tipo, com os totais. O diálogo de
+remoção lista esses usos e abre um chat a partir do nome.
+
+Um chat com mensagens mantém o ambiente dele. A pasta, os checkpoints de arquivos usados para desfazer
+e a sessão do agente externo são daquela máquina, então o que libera o ambiente é excluir o chat. Um
+chat sem mensagens pode receber outro ambiente no cabeçalho, e um servidor MCP no formulário dele.
+
 ## Seleção de toolchain
 
 Todo ambiente carrega uma seleção, `{ node: 'auto' | <caminho>, bun: 'auto' | <caminho> }`,
@@ -48,9 +59,9 @@ transação.
 
 O hub resolve a seleção e a envia em todo método de spawn — `shell.run`, `install.run`,
 `terminal.open` e `external-agent.open`. O `commands/toolchain.rs` do runtime monta o ambiente base uma
-vez por spawn: no máximo um diretório por runtime vai para o início do `PATH`, mais `NVM_DIR`,
-`FNM_DIR` ou `BUN_INSTALL` quando o diretório veio daquele gerenciador e a variável ainda não
-estava definida. Cada consumidor aplica sua própria política de segredos por cima.
+vez por spawn: no máximo um diretório por runtime vai para o início do `PATH`; quando ele
+vem do nvm, do fnm ou da pasta do próprio Bun, `NVM_DIR`, `FNM_DIR` ou `BUN_INSTALL` indica essa
+pasta. Uma variável do hub que indica uma pasta inexistente do nvm ou do fnm é substituída. Cada consumidor aplica sua própria política de segredos por cima.
 
 `auto` significa "o que um login shell veria", calculado sem executar nenhum profile: o alias
 `default` do nvm (incluindo cadeias `lts/*` e os aliases por listagem `node`, `stable` e um major
@@ -63,7 +74,10 @@ Os status de runtime de Node e Bun trazem essa resposta como `autoSelection`: `r
 (`manager-default`, `well-known-directory` ou `inherited-path`), o `dir` colocado na frente e o
 `installationPath` da instalação detectada em que ele cai. Vem da mesma resolução que monta o
 `PATH` de um processo, então a linha "Os processos rodam …" do cartão nomeia a instalação que os
-processos recebem, e não a que o `PATH` herdado coloca primeiro.
+processos recebem, e não a que o `PATH` herdado coloca primeiro. A detecção também procura em
+`dir`, então um Node que o nvm instalou aparece mesmo quando não está no `PATH` do hub (um hub que
+roda como serviço, ou que já estava de pé). As páginas passam a contá-lo como instalado e mostram a
+versão.
 
 ## O que o scanner sabe
 
@@ -111,10 +125,11 @@ A tabela de receitas está descrita em
   copiar-apenas com o motivo ao lado. O do Antigravity remove apenas o binário `agy` e deixa
   `~/.gemini`, que o Gemini CLI compartilha.
 - **Primeira instalação**: "Instalar Node" no POSIX sem nvm executa `nvm.install`, depois
-  `nvm.node.install`; com nvm presente, executa apenas o passo de Node. A primeira instalação
-  não acrescenta `set-default`. No Windows o padrão winget tem um passo; a alternativa fnm
-  tem dois se fnm estiver ausente (`fnm.install`, depois `fnm.node.install`), ou apenas o passo
-  de Node se fnm já estiver instalado. No POSIX, o fnm é instalado por `fnm.install.official` e
+  `nvm.node.install` e `nvm.node.set-default`; com nvm presente, executa apenas os dois últimos.
+  O passo `set-default` existe porque `nvm install` e `fnm install` mantêm um alias `default` que
+  já exista, mesmo apontando para uma versão removida. No Windows o padrão winget tem um passo; a
+  alternativa fnm tem três se fnm estiver ausente (`fnm.install`, `fnm.node.install`,
+  `fnm.node.set-default`), ou os dois últimos se fnm já estiver instalado. No POSIX, o fnm é instalado por `fnm.install.official` e
   aparece no cartão do Node como gerenciador instalável, mas o nvm continua sendo o padrão da
   primeira instalação. Uma confirmação lista a cadeia, com um console por passo.
 - **Atualização de Node**: um Node efetivo desatualizado gerenciado por nvm/fnm executa

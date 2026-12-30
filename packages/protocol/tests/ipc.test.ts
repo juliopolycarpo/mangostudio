@@ -294,6 +294,33 @@ describe('local socket transport', () => {
     await server.close();
   });
 
+  it('completes the handshake of a session created after the peer said hello', async () => {
+    const path = nextPath();
+    const { accepted, accept } = acceptOne();
+    const server = await listenIpc(path, accept);
+    const early = await rawConnect(path, true);
+    let session: Session | undefined;
+    try {
+      early.write(
+        '{"type":"hello","protocol":{"major":1,"minor":0},"peer":{"name":"early","version":"0","role":"tool"},"capabilities":{}}\n'
+      );
+      const port = await accepted;
+      // Time for the hello to reach the port. Too little cannot fail the test,
+      // only spare it the case it is here for.
+      await Bun.sleep(100);
+      session = new Session(port, {
+        peer: CONFORMANCE_A,
+        handshakeTimeoutMs: 1000,
+        livenessIntervalMs: false,
+      });
+      expect((await session.ready).peer.name).toBe('early');
+    } finally {
+      await session?.close();
+      early.destroy();
+      await server.close();
+    }
+  });
+
   it('releases a connection the peer never closes', async () => {
     const path = nextPath();
     const { accepted, accept } = acceptOne();

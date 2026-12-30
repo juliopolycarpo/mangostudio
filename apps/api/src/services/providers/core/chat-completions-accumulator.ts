@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
+
 import type { AgentEvent } from '../types';
 
 interface ChatCompletionsToolCallDelta {
   index?: number;
-  id?: string;
-  function?: { name?: string; arguments?: string };
+  id?: string | null;
+  function?: { name?: string | null; arguments?: string | null };
 }
 
 export interface ChatCompletionsDelta extends Record<string, unknown> {
@@ -12,6 +14,8 @@ export interface ChatCompletionsDelta extends Record<string, unknown> {
 }
 
 interface PendingToolCall {
+  /** Stream index the call was opened at; absent when the provider sends none. */
+  index: number | undefined;
   callId: string;
   name: string;
   argsStr: string;
@@ -35,7 +39,7 @@ export function createChatCompletionsAccumulator(
 ): ChatCompletionsAccumulator {
   let assistantText = '';
   let assistantReasoning = '';
-  const pendingToolCalls = new Map<number, PendingToolCall>();
+  const pendingToolCalls: PendingToolCall[] = [];
 
   return {
     addDelta(delta) {
@@ -82,7 +86,7 @@ function addAssistantTextDelta(
 
 function addToolCallDelta(
   delta: ChatCompletionsDelta,
-  pendingToolCalls: Map<number, PendingToolCall>
+  pendingToolCalls: PendingToolCall[]
 ): AgentEvent[] {
   if (!Array.isArray(delta.tool_calls)) return [];
   return delta.tool_calls.flatMap((toolCallDelta) =>
@@ -92,31 +96,69 @@ function addToolCallDelta(
 
 function addSingleToolCallDelta(
   toolCallDelta: ChatCompletionsToolCallDelta,
-  pendingToolCalls: Map<number, PendingToolCall>
+  pendingToolCalls: PendingToolCall[]
 ): AgentEvent[] {
-  const idx = typeof toolCallDelta.index === 'number' ? toolCallDelta.index : 0;
+  const index = typeof toolCallDelta.index === 'number' ? toolCallDelta.index : undefined;
+  const id = typeof toolCallDelta.id === 'string' ? toolCallDelta.id : '';
+  const name = readToolName(toolCallDelta.function);
   const argsDelta = readToolArguments(toolCallDelta.function);
 
-  if (typeof toolCallDelta.id === 'string') {
-    const toolCall: PendingToolCall = {
-      callId: toolCallDelta.id,
-      name: readToolName(toolCallDelta.function),
-      argsStr: argsDelta,
-      completionEmitted: false,
-    };
-    pendingToolCalls.set(idx, toolCall);
-    return createStartedEvents(toolCall, argsDelta);
+  const pending = findPendingToolCall(index, id, pendingToolCalls);
+  if (pending && !opensAnotherCall(pending, id, name, argsDelta)) {
+    if (name) pending.name = name;
+    if (!argsDelta) return [];
+    pending.argsStr += argsDelta;
+    return [{ type: 'tool_call_arguments_delta', callId: pending.callId, delta: argsDelta }];
   }
+  if (!id && !name) return [];
 
-  const toolCall = pendingToolCalls.get(idx);
-  if (!toolCall) return [];
+  const toolCall: PendingToolCall = {
+    index,
+    // Undashed: OpenAI rejects a tool call id longer than 40 characters.
+    callId: id || `call_${randomUUID().replaceAll('-', '')}`,
+    name,
+    argsStr: argsDelta,
+    completionEmitted: false,
+  };
+  pendingToolCalls.push(toolCall);
+  return createStartedEvents(toolCall, argsDelta);
+}
 
-  const nextName = readToolName(toolCallDelta.function);
-  if (nextName) toolCall.name = nextName;
-  if (!argsDelta) return [];
+/**
+ * Whether a delta opens a call beside the pending one. The API sends the id once, but
+ * compatible servers fill it on every chunk: empty, repeated, or newly generated each
+ * time. So a tool name is required, and with it an unseen id, or, from a server that
+ * sends no ids, a pending call whose arguments are already complete.
+ */
+function opensAnotherCall(
+  pending: PendingToolCall,
+  id: string,
+  name: string,
+  argsDelta: string
+): boolean {
+  if (!name) return false;
+  if (id) return id !== pending.callId;
+  return (argsDelta !== '' || name !== pending.name) && isCompleteJson(pending.argsStr);
+}
 
-  toolCall.argsStr += argsDelta;
-  return [{ type: 'tool_call_arguments_delta', callId: toolCall.callId, delta: argsDelta }];
+function isCompleteJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The call a delta continues, unless its id and name open a new one. */
+function findPendingToolCall(
+  index: number | undefined,
+  id: string,
+  pendingToolCalls: PendingToolCall[]
+): PendingToolCall | undefined {
+  // The latest one wins: some servers send every parallel call at index 0.
+  if (index !== undefined) return pendingToolCalls.filter((call) => call.index === index).at(-1);
+  return pendingToolCalls.find((call) => id && call.callId === id) ?? pendingToolCalls.at(-1);
 }
 
 function createStartedEvents(toolCall: PendingToolCall, argsDelta: string): AgentEvent[] {
@@ -129,9 +171,9 @@ function createStartedEvents(toolCall: PendingToolCall, argsDelta: string): Agen
   return events;
 }
 
-function completeToolCalls(pendingToolCalls: Map<number, PendingToolCall>): AgentEvent[] {
+function completeToolCalls(pendingToolCalls: PendingToolCall[]): AgentEvent[] {
   const events: AgentEvent[] = [];
-  for (const toolCall of getOrderedToolCalls(pendingToolCalls)) {
+  for (const toolCall of pendingToolCalls) {
     if (toolCall.completionEmitted) continue;
     toolCall.completionEmitted = true;
     events.push({
@@ -147,29 +189,22 @@ function completeToolCalls(pendingToolCalls: Map<number, PendingToolCall>): Agen
 function buildAssistantMessage(
   assistantText: string,
   assistantReasoning: string,
-  pendingToolCalls: Map<number, PendingToolCall>
+  pendingToolCalls: PendingToolCall[]
 ): Record<string, unknown> {
-  const toolCalls = getOrderedToolCalls(pendingToolCalls);
-  if (toolCalls.length === 0) {
+  if (pendingToolCalls.length === 0) {
     return { role: 'assistant', content: assistantText };
   }
 
   return {
     role: 'assistant',
     content: assistantText || null,
-    tool_calls: toolCalls.map((toolCall) => ({
+    tool_calls: pendingToolCalls.map((toolCall) => ({
       id: toolCall.callId,
       type: 'function',
       function: { name: toolCall.name, arguments: toolCall.argsStr },
     })),
     ...(assistantReasoning ? { reasoning_content: assistantReasoning } : {}),
   };
-}
-
-function getOrderedToolCalls(pendingToolCalls: Map<number, PendingToolCall>): PendingToolCall[] {
-  return Array.from(pendingToolCalls.entries())
-    .sort(([left], [right]) => left - right)
-    .map(([, toolCall]) => toolCall);
 }
 
 function readToolName(fn: ChatCompletionsToolCallDelta['function']): string {

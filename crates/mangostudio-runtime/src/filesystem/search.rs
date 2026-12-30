@@ -17,18 +17,30 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::capability::{
-    BoundDir, CheckedChild, is_outside_policy_error, open_checked_child, open_directory_if_present,
-    open_existing_file, verify_opened_file,
+    BoundDir, CheckedChild, is_outside_policy_error, is_unreadable_error, open_checked_child,
+    open_directory_if_present, open_existing_file, verify_opened_file,
 };
 use super::grep_prefilter::LinePrefilter;
-use super::io::{check_cancel, io_error, path_error, read};
+use super::io::{check_cancel, detail_flag, io_error, open_read_scoped, path_error};
 use super::policy::{CompiledPolicy, PathPolicy, absolute};
+use super::text::clip_line;
 use crate::result_value::object;
 use crate::workspace::lexically_normalize;
 
 const MAX_PATTERN_UTF16_UNITS: usize = 1_000;
 const MAX_CANDIDATES: usize = 100_000;
+const MAX_BRACE_ALTERNATIVES: usize = 1_000;
 const GREP_FILE_BUDGET: Duration = Duration::from_secs(2);
+/// The folder JavaScript package managers install into. It usually holds far more
+/// files than the project itself, and they would use up the result limit.
+const DEPENDENCY_DIRECTORY: &str = "node_modules";
+/// The size up to which a file named directly in `path` is searched when
+/// `max_file_size_bytes` is lower. That limit keeps a walk over many files short;
+/// one file is bounded by [`GREP_FILE_BUDGET`].
+const NAMED_FILE_MAX_BYTES: usize = 10_000_000;
+/// Git's own data. Nearly every project has it, so a count of hidden entries that
+/// includes it would say nothing.
+const GIT_DIRECTORY: &str = ".git";
 const QUICKJS_RUNTIME_BYTES: usize = 4 * 1024 * 1024;
 const QUICKJS_INPUT_MULTIPLIER: usize = 8;
 
@@ -64,6 +76,9 @@ pub(super) struct GrepParams {
     pub include_dotfiles: bool,
     #[serde(default)]
     pub path_policy: PathPolicy,
+    /// Whether `resolved_path` is the one file to search. Set by [`grep`].
+    #[serde(skip)]
+    names_a_file: bool,
 }
 
 // The catalog carries Number, not Integer. JS compares integer counters to
@@ -84,11 +99,14 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
     policy.check(&params.cwd)?;
     policy.check(&search.root)?;
     let matcher = compile_glob(&params.pattern, &params.cwd)?;
+    let dot_rule = DotRule::for_search(&params.pattern, &search);
+    let mut dependencies = DependencyRule::new(&params.pattern, &search.root);
     let mut matches = Vec::with_capacity(params.max_results.min(5_000));
     let mut truncated = false;
     let mut candidates = 0;
+    let mut hidden = 0usize;
 
-    walk(
+    let incomplete = walk(
         &search.root,
         search.missing_root_is_empty,
         &policy,
@@ -113,16 +131,28 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
                 search.prefix.join(relative)
             };
             let relative_text = slash_path(&match_path);
-            if !matcher.is_match(&relative_text)
-                || (!params.include_dotfiles
-                    && !dot_components_allowed(&params.pattern, &relative_text))
-                || (params.pattern.ends_with('/') && !is_directory)
-                || (is_directory
+            let dots = || dot_rule.check(&relative_text);
+            let skip = is_directory
+                && ((!params.include_dotfiles && !dots().below)
+                    || (allowed && dependencies.skips(relative)));
+            let next = if skip {
+                WalkControl::SkipDirectory
+            } else {
+                WalkControl::Continue
+            };
+            let matched = matcher.is_match(&relative_text)
+                && !(params.pattern.ends_with('/') && !is_directory)
+                && !(is_directory
                     && params.pattern.ends_with("/**")
-                    && relative_text == params.pattern.trim_end_matches("/**"))
-                || !allowed
+                    && relative_text == params.pattern.trim_end_matches("/**"));
+            if allowed
+                && !params.include_dotfiles
+                && dot_rule.hides(&relative_text, is_directory, matched)
             {
-                return Ok(WalkControl::Continue);
+                hidden += 1;
+            }
+            if !matched || (!params.include_dotfiles && !dots().path) || !allowed {
+                return Ok(next);
             }
             if matches.len() >= params.max_results {
                 truncated = true;
@@ -133,7 +163,7 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
             } else {
                 search.display_path(&match_path)
             });
-            Ok(WalkControl::Continue)
+            Ok(next)
         },
     )
     .map_err(|error| {
@@ -148,19 +178,28 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
         ))
     })?;
 
-    Ok(object([
+    let mut result = object([
         ("pattern", Value::from(params.pattern)),
         ("cwd", json!(params.cwd)),
         (
             "matches",
             Value::Array(matches.into_iter().map(Value::String).collect()),
         ),
-        ("truncated", Value::Bool(truncated)),
-    ]))
+        ("truncated", Value::Bool(truncated || incomplete)),
+    ]);
+    report_count(&mut result, "skippedNodeModules", dependencies.skipped);
+    report_count(&mut result, "skippedHidden", hidden);
+    Ok(result)
 }
 
 /// Searches regular, non-binary files with an interruptible ECMAScript RegExp.
-pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Value, RemoteError> {
+///
+/// A folder search counts the files it leaves out by reason. A file named
+/// directly that cannot be searched is an error with the reason.
+pub(super) fn grep(
+    mut params: GrepParams,
+    cancel: &CancellationToken,
+) -> Result<Value, RemoteError> {
     check_cancel(cancel)?;
     let policy = params.path_policy.compile()?;
     policy.check(&params.resolved_path)?;
@@ -191,30 +230,37 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
         }
     };
     let mut matches = Vec::with_capacity(params.max_results.min(5_000));
-    let mut files_scanned = 0usize;
+    let mut files = FileCounts::default();
+    let mut hidden = 0usize;
+    let mut skipped_dependencies = 0usize;
     let mut truncated = false;
 
-    if let Some(file) = restricted_file {
-        files_scanned = 1;
-        truncated = scan_opened_file(
-            file,
-            &params.resolved_path.to_string_lossy(),
-            &params,
-            &mut matcher,
-            cancel,
-            &mut matches,
-        )?;
-    } else if metadata.as_ref().is_some_and(fs::Metadata::is_file) {
-        files_scanned = 1;
-        truncated = scan_file(
-            &params.resolved_path,
-            &params.resolved_path.to_string_lossy(),
-            &params,
-            &policy,
-            &mut matcher,
-            cancel,
-            &mut matches,
-        )?;
+    if restricted_file.is_some() || metadata.as_ref().is_some_and(fs::Metadata::is_file) {
+        params.max_file_size_bytes = params.max_file_size_bytes.max(NAMED_FILE_MAX_BYTES);
+        params.names_a_file = true;
+        let display = params.resolved_path.to_string_lossy();
+        let scan = match restricted_file {
+            Some(file) => {
+                scan_opened_file(file, &display, &params, &mut matcher, cancel, &mut matches)?
+            }
+            None => scan_file(
+                &params.resolved_path,
+                &display,
+                &params,
+                &policy,
+                &mut matcher,
+                cancel,
+                &mut matches,
+            )?,
+        };
+        if let Scan::Skipped(reason) = &scan {
+            return Err(path_error(format!(
+                "Cannot search \"{}\": {}.",
+                params.input_path,
+                reason.describe(params.max_file_size_bytes)
+            )));
+        }
+        truncated = files.count(&scan);
     } else if restricted_directory.is_some() || metadata.as_ref().is_some_and(fs::Metadata::is_dir)
     {
         let filter = params
@@ -226,11 +272,21 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
         let search = search_root(filter, &params.resolved_path);
         policy.check(&search.root)?;
         let file_matcher = compile_glob(filter, &params.resolved_path)?;
+        // `*.ts` filters names, as in other search tools. Matched as a path, it
+        // would find the files directly in the folder only.
+        let positive = filter.trim_start_matches('!');
+        let by_name = !positive.contains(std::path::is_separator);
+        let dot_rule = if by_name && !is_excluding(filter) {
+            DotRule::new(&format!("**/{positive}"))
+        } else {
+            DotRule::for_search(filter, &search)
+        };
+        let mut dependencies = DependencyRule::new(filter, &search.root);
         let mut candidates = 0usize;
         let opened_root = (search.root == params.resolved_path)
             .then(|| restricted_directory.take())
             .flatten();
-        walk(
+        let incomplete = walk(
             &search.root,
             search.missing_root_is_empty,
             &policy,
@@ -249,34 +305,49 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                     truncated = true;
                     return Ok(WalkControl::Stop);
                 }
-                if is_directory {
-                    return Ok(WalkControl::Continue);
-                }
                 let match_path = if search.absolute {
                     absolute.to_path_buf()
                 } else {
                     search.prefix.join(relative)
                 };
                 let relative_text = slash_path(&match_path);
-                if !file_matcher.is_match(&relative_text)
-                    || (!params.include_dotfiles && !dot_components_allowed(filter, &relative_text))
-                    || !allowed
+                let dots = || dot_rule.check(&relative_text);
+                let matched = !is_directory
+                    && file_matcher.is_match(if by_name {
+                        relative_text.rsplit('/').next().unwrap_or(&relative_text)
+                    } else {
+                        &relative_text
+                    });
+                if allowed
+                    && !params.include_dotfiles
+                    && dot_rule.hides(&relative_text, is_directory, matched)
                 {
+                    hidden += 1;
+                }
+                if is_directory {
+                    let skip = (!params.include_dotfiles && !dots().below)
+                        || (allowed && dependencies.skips(relative));
+                    return Ok(if skip {
+                        WalkControl::SkipDirectory
+                    } else {
+                        WalkControl::Continue
+                    });
+                }
+                if !matched || (!params.include_dotfiles && !dots().path) || !allowed {
                     return Ok(WalkControl::Continue);
                 }
-                files_scanned += 1;
-                let incomplete = if let Some(entry) = entry {
-                    let Some(file) = open_candidate_file(&policy, absolute, entry)? else {
-                        return Ok(WalkControl::Continue);
-                    };
-                    scan_opened_file(
-                        file,
-                        &search.display_path(&match_path),
-                        &params,
-                        &mut matcher,
-                        cancel,
-                        &mut matches,
-                    )?
+                let scan = if let Some(entry) = entry {
+                    match open_candidate_file(&policy, absolute, entry)? {
+                        Ok(file) => scan_opened_file(
+                            file,
+                            &search.display_path(&match_path),
+                            &params,
+                            &mut matcher,
+                            cancel,
+                            &mut matches,
+                        )?,
+                        Err(error) => Scan::failed(&error),
+                    }
                 } else {
                     scan_file(
                         absolute,
@@ -288,9 +359,7 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                         &mut matches,
                     )?
                 };
-                if incomplete {
-                    truncated = true;
-                }
+                truncated |= files.count(&scan);
                 if matches.len() >= params.max_results {
                     truncated = true;
                     return Ok(WalkControl::Stop);
@@ -307,6 +376,8 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                 params.input_path, error.message
             ))
         })?;
+        truncated |= incomplete;
+        skipped_dependencies = dependencies.skipped;
     } else {
         return Err(path_error(format!(
             "Path \"{}\" is not a regular file or directory.",
@@ -314,49 +385,38 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
         )));
     }
 
-    Ok(object([
+    let mut result = object([
         ("pattern", Value::from(params.pattern)),
         ("path", Value::from(params.input_path)),
         ("matches", Value::Array(matches)),
-        ("filesScanned", json!(files_scanned)),
+        ("filesScanned", json!(files.scanned)),
         ("truncated", Value::Bool(truncated)),
-    ]))
+    ]);
+    report_count(&mut result, "skippedNodeModules", skipped_dependencies);
+    report_count(&mut result, "skippedHidden", hidden);
+    report_count(&mut result, "skippedLargeFiles", files.large);
+    report_count(&mut result, "skippedBinaryFiles", files.binary);
+    report_count(&mut result, "skippedUnreadableFiles", files.unreadable);
+    Ok(result)
 }
 
-enum PathGlob {
-    Whole {
-        matcher: globset::GlobMatcher,
-        negated: bool,
-        depth: Option<usize>,
-    },
-    LeadingNegation {
-        first_component: globset::GlobMatcher,
-        remainder: globset::GlobMatcher,
-    },
+/// A compiled path glob. A leading `!` excludes what the rest of the pattern matches against the
+/// whole path.
+struct PathGlob {
+    matcher: globset::GlobMatcher,
+    excluding: bool,
 }
 
 impl PathGlob {
     fn is_match(&self, path: &str) -> bool {
-        match self {
-            Self::LeadingNegation {
-                first_component,
-                remainder,
-            } => {
-                let (first, remainder_path) = path.split_once('/').unwrap_or((path, ""));
-                !first_component.is_match(first) && remainder.is_match(remainder_path)
-            }
-            Self::Whole {
-                matcher,
-                negated,
-                depth,
-            } => {
-                if depth.is_some_and(|depth| path.split('/').count() != depth) {
-                    return false;
-                }
-                matcher.is_match(path) != *negated
-            }
-        }
+        self.matcher.is_match(path) != self.excluding
     }
+}
+
+/// Whether `pattern` names what it does not want: an odd number of leading `!`.
+fn is_excluding(pattern: &str) -> bool {
+    let marks = pattern.len() - pattern.trim_start_matches('!').len();
+    marks % 2 == 1
 }
 
 struct SearchRoot {
@@ -377,9 +437,7 @@ impl SearchRoot {
 }
 
 fn search_root(pattern: &str, cwd: &Path) -> SearchRoot {
-    let positive = pattern.trim_start_matches('!');
-    let negated = (pattern.len() - positive.len()) % 2 == 1;
-    let positive = positive.trim_end_matches('/');
+    let positive = pattern.trim_start_matches('!').trim_end_matches('/');
     let explicit_current = positive.starts_with("./");
     let positive = positive.strip_prefix("./").unwrap_or(positive);
     let path = Path::new(positive);
@@ -387,15 +445,22 @@ fn search_root(pattern: &str, cwd: &Path) -> SearchRoot {
     let mut prefix = PathBuf::new();
     let mut found_wildcard = false;
     for component in path.components() {
-        if component_has_glob(component.as_os_str().to_string_lossy().as_ref()) {
+        let text = component.as_os_str().to_string_lossy();
+        if component_has_glob(&text) {
             found_wildcard = true;
             break;
         }
-        prefix.push(component);
+        // The prefix is opened and shown as a path, so it holds the directory's
+        // real name rather than its spelling in the pattern.
+        if !cfg!(windows) && text.contains('\\') {
+            prefix.push(unescape_glob(&text));
+        } else {
+            prefix.push(component);
+        }
     }
     // A relative negative pattern matches entries outside its positive fixed
     // prefix, so it must retain the caller's original scan root.
-    if negated && !absolute {
+    if is_excluding(pattern) && !absolute {
         prefix.clear();
         found_wildcard = true;
     }
@@ -432,38 +497,41 @@ fn component_has_glob(component: &str) -> bool {
     false
 }
 
-fn compile_glob(pattern: &str, cwd: &Path) -> Result<PathGlob, RemoteError> {
-    let positive = pattern.trim_start_matches('!');
-    let negated = (pattern.len() - positive.len()) % 2 == 1;
-    let normalized = positive.trim_start_matches("./").trim_end_matches('/');
-    let compile = |value: &str| {
-        let mut builder = GlobBuilder::new(value);
-        builder
-            .literal_separator(true)
-            .backslash_escape(!cfg!(windows));
-        builder
-            .build()
-            .map(|glob| glob.compile_matcher())
-            .map_err(|error| {
-                path_error(format!(
-                    "Cannot evaluate pattern \"{pattern}\" in \"{}\": {error}",
-                    cwd.display()
-                ))
-            })
-    };
-    if negated
-        && !Path::new(normalized).is_absolute()
-        && let Some((first_component, remainder)) = normalized.split_once('/')
-    {
-        return Ok(PathGlob::LeadingNegation {
-            first_component: compile(first_component)?,
-            remainder: compile(remainder)?,
-        });
+/// Removes the backslashes that escape characters in a glob component. Windows
+/// has no escapes: a backslash there separates components.
+///
+/// A trailing backslash escapes nothing and is kept.
+fn unescape_glob(component: &str) -> String {
+    let mut literal = String::with_capacity(component.len());
+    let mut characters = component.chars();
+    while let Some(character) = characters.next() {
+        if character == '\\' {
+            literal.push(characters.next().unwrap_or(character));
+        } else {
+            literal.push(character);
+        }
     }
-    Ok(PathGlob::Whole {
-        matcher: compile(normalized)?,
-        negated,
-        depth: (negated && !normalized.contains("**")).then(|| normalized.split('/').count()),
+    literal
+}
+
+fn compile_glob(pattern: &str, cwd: &Path) -> Result<PathGlob, RemoteError> {
+    let normalized = pattern
+        .trim_start_matches('!')
+        .trim_start_matches("./")
+        .trim_end_matches('/');
+    let mut builder = GlobBuilder::new(normalized);
+    builder
+        .literal_separator(true)
+        .backslash_escape(!cfg!(windows));
+    let glob = builder.build().map_err(|error| {
+        path_error(format!(
+            "Cannot evaluate pattern \"{pattern}\" in \"{}\": {error}",
+            cwd.display()
+        ))
+    })?;
+    Ok(PathGlob {
+        matcher: glob.compile_matcher(),
+        excluding: is_excluding(pattern),
     })
 }
 
@@ -488,33 +556,110 @@ fn match_allowance(params: &GrepParams, collected: usize) -> usize {
         .min(params.max_results.saturating_sub(collected))
 }
 
-/// Shared prologue of a file scan: the byte length worth reading, or `None`
-/// when the file is skipped.
+/// What became of one file of a search.
+#[derive(Debug, PartialEq)]
+enum Scan {
+    Complete,
+    /// Matches were left out, the file used up [`GREP_FILE_BUDGET`], or it grew
+    /// past the size limit while it was read.
+    Incomplete,
+    /// There was no file to search: it is gone, it is not a regular file, or no
+    /// match allowance is left.
+    Nothing,
+    Skipped(SkipReason),
+}
+
+impl Scan {
+    /// The outcome of a file that could not be opened or read.
+    fn failed(error: &std::io::Error) -> Self {
+        match error.kind() {
+            std::io::ErrorKind::NotFound => Self::Nothing,
+            _ => Self::Skipped(SkipReason::Unreadable(error.to_string())),
+        }
+    }
+}
+
+/// Why a file was not searched.
+#[derive(Debug, PartialEq)]
+enum SkipReason {
+    Large(u64),
+    Binary,
+    Unreadable(String),
+}
+
+impl SkipReason {
+    fn describe(&self, limit: usize) -> String {
+        match self {
+            Self::Large(size) => format!("it has {size} bytes and the limit is {limit} bytes"),
+            Self::Binary => "it is a binary file".to_owned(),
+            Self::Unreadable(error) => error.clone(),
+        }
+    }
+}
+
+/// The files of one grep: those searched, and those left out by reason.
+#[derive(Default)]
+struct FileCounts {
+    scanned: usize,
+    large: usize,
+    binary: usize,
+    unreadable: usize,
+}
+
+impl FileCounts {
+    /// Adds one file. Returns whether it makes the answer incomplete.
+    fn count(&mut self, scan: &Scan) -> bool {
+        match scan {
+            Scan::Complete | Scan::Incomplete => self.scanned += 1,
+            Scan::Nothing => {}
+            Scan::Skipped(SkipReason::Large(_)) => self.large += 1,
+            Scan::Skipped(SkipReason::Binary) => self.binary += 1,
+            Scan::Skipped(SkipReason::Unreadable(_)) => self.unreadable += 1,
+        }
+        *scan == Scan::Incomplete
+    }
+}
+
+/// The check before a file is read: its reported length, or the outcome of a
+/// file that is not read.
 ///
-/// A file is skipped when no match allowance is left, when its metadata cannot
-/// be read, or when it is not a regular, non-empty file within
-/// `max_file_size_bytes`. The metadata is taken lazily so an exhausted
-/// allowance costs no syscall.
+/// Files of the kernel, such as those in `/proc`, report a length of 0 and still
+/// have content, so a named file is read whatever it reports. A search of a folder
+/// does not: reading one of them can block or never end.
+///
+/// The metadata is taken lazily so an exhausted allowance costs no syscall.
 ///
 /// # Example
 ///
 /// ```ignore
-/// let Some(len) = scannable_len(params, matches.len(), || fs::metadata(path)) else {
-///     return Ok(false);
+/// let len = match scannable_len(params, matches.len(), || file.metadata()) {
+///     Ok(len) => len,
+///     Err(scan) => return Ok(scan),
 /// };
 /// ```
 fn scannable_len(
     params: &GrepParams,
     collected: usize,
     metadata: impl FnOnce() -> std::io::Result<fs::Metadata>,
-) -> Option<usize> {
+) -> Result<usize, Scan> {
     if match_allowance(params, collected) == 0 {
-        return None;
+        return Err(Scan::Nothing);
     }
-    let metadata = metadata().ok()?;
-    let len = metadata.len();
-    (metadata.is_file() && len > 0 && len <= params.max_file_size_bytes as u64)
-        .then_some(len as usize)
+    let metadata = metadata().map_err(|error| Scan::failed(&error))?;
+    #[cfg(test)]
+    if let Some(change) = AFTER_LENGTH_CHECK.take() {
+        change();
+    }
+    if !metadata.is_file() {
+        return Err(Scan::Nothing);
+    }
+    match metadata.len() {
+        0 if !params.names_a_file => Err(Scan::Complete),
+        len if len > params.max_file_size_bytes as u64 => {
+            Err(Scan::Skipped(SkipReason::Large(len)))
+        }
+        len => Ok(len as usize),
+    }
 }
 
 fn scan_file(
@@ -525,23 +670,29 @@ fn scan_file(
     matcher: &mut GrepMatcher,
     cancel: &CancellationToken,
     matches: &mut Vec<Value>,
-) -> Result<bool, RemoteError> {
-    let Some(len) = scannable_len(params, matches.len(), || fs::metadata(absolute)) else {
-        return Ok(false);
-    };
-    let observed = match read(policy, absolute, len, cancel) {
-        Ok(observed) => observed,
+) -> Result<Scan, RemoteError> {
+    // Only a regular file is opened: opening a device can have effects.
+    match fs::metadata(absolute) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(Scan::Nothing),
+        Err(error) => return Ok(Scan::failed(&error)),
+    }
+    let file = match open_read_scoped(policy, absolute) {
+        Ok(file) => file,
         // The file may disappear or become unreadable after metadata checked it.
-        // Bun's scanner treats that as an empty completed scan, not a failed grep.
-        Err(_) => {
+        // One file must not fail a search over many.
+        Err(error) => {
             check_cancel(cancel)?;
-            return Ok(false);
+            return Ok(Scan::Skipped(SkipReason::Unreadable(error.message)));
         }
     };
-    scan_bytes(observed.bytes, display, params, matcher, cancel, matches)
+    scan_opened_file(file, display, params, matcher, cancel, matches)
 }
 
-/// Scans a file that was opened relative to a verified directory capability.
+/// Scans an opened file.
+///
+/// A file that grows past the size limit after its length was checked, such as a
+/// live log, is searched up to its last whole line within the limit.
 ///
 /// The caller owns the policy check performed on the open handle; this helper
 /// deliberately never reconstructs the file's ambient path.
@@ -552,9 +703,10 @@ fn scan_opened_file(
     matcher: &mut GrepMatcher,
     cancel: &CancellationToken,
     matches: &mut Vec<Value>,
-) -> Result<bool, RemoteError> {
-    let Some(len) = scannable_len(params, matches.len(), || file.metadata()) else {
-        return Ok(false);
+) -> Result<Scan, RemoteError> {
+    let len = match scannable_len(params, matches.len(), || file.metadata()) {
+        Ok(len) => len,
+        Err(scan) => return Ok(scan),
     };
     let mut bytes = Vec::with_capacity(len);
     let mut chunk = [0; 64 * 1024];
@@ -567,21 +719,52 @@ fn scan_opened_file(
         }
         let count = match file.read(&mut chunk[..remaining]) {
             Ok(count) => count,
-            // A candidate can be removed or become unreadable after it was
-            // enumerated. Bun treats that as an empty completed scan.
-            Err(_) => return Ok(false),
+            Err(error) => return Ok(Scan::failed(&error)),
         };
         if count == 0 {
             break;
         }
         bytes.extend_from_slice(&chunk[..count]);
     }
-    if bytes.len() > params.max_file_size_bytes {
-        return Ok(false);
+    let cut = bytes.len() > params.max_file_size_bytes;
+    if cut {
+        bytes.truncate(params.max_file_size_bytes);
+        let whole_lines = bytes.iter().rposition(|byte| *byte == b'\n');
+        bytes.truncate(whole_lines.map_or(0, |end| end + 1));
     }
-    scan_bytes(bytes, display, params, matcher, cancel, matches)
+    // An empty text has no line, not one empty line for `^$` to match.
+    let scan = if bytes.is_empty() {
+        Scan::Complete
+    } else {
+        scan_text(bytes, display, params, matcher, cancel, matches)?
+    };
+    Ok(match scan {
+        Scan::Complete if cut => Scan::Incomplete,
+        scan => scan,
+    })
 }
 
+/// Scans the content of a file unless it is binary.
+fn scan_text(
+    bytes: Vec<u8>,
+    display: &str,
+    params: &GrepParams,
+    matcher: &mut GrepMatcher,
+    cancel: &CancellationToken,
+    matches: &mut Vec<Value>,
+) -> Result<Scan, RemoteError> {
+    if super::text::looks_binary(&bytes) {
+        return Ok(Scan::Skipped(SkipReason::Binary));
+    }
+    let incomplete = scan_bytes(bytes, display, params, matcher, cancel, matches)?;
+    Ok(if incomplete {
+        Scan::Incomplete
+    } else {
+        Scan::Complete
+    })
+}
+
+/// Adds the matching lines of a text. Returns whether some were left out.
 fn scan_bytes(
     bytes: Vec<u8>,
     display: &str,
@@ -590,9 +773,6 @@ fn scan_bytes(
     cancel: &CancellationToken,
     matches: &mut Vec<Value>,
 ) -> Result<bool, RemoteError> {
-    if super::text::looks_binary(&bytes) {
-        return Ok(false);
-    }
     let content = String::from_utf8_lossy(&bytes);
     let prefilter = matcher.prefilter.clone();
     let regex = matcher.for_file(bytes.len())?;
@@ -600,6 +780,7 @@ fn scan_bytes(
     let allowance = match_allowance(params, matches.len());
     let mut more_matches = false;
     let mut file_matches = 0usize;
+    let strips_carriage_return = !names_carriage_return(&params.pattern);
     // The prefilter may yield no line at all, so cancellation is checked once
     // before the loop as well as per line.
     check_cancel(cancel)?;
@@ -609,11 +790,17 @@ fn scan_bytes(
         Some(prefilter) => Box::new(prefilter.candidate_lines(&content)),
         None => Box::new(content.split('\n').enumerate()),
     };
-    for (index, line) in lines {
+    for (index, mut line) in lines {
         check_cancel(cancel)?;
+        // The `\r` of a CRLF ending is part of the line break, so `$` matches before it.
+        // The prefilter's literals never hold one, so it keeps the same lines.
+        if strips_carriage_return {
+            line = line.strip_suffix('\r').unwrap_or(line);
+        }
         match regex.is_match(line)? {
             JsMatch::Matched if matches.len() < params.max_results && file_matches < allowance => {
-                matches.push(json!({ "file": display, "line": index + 1, "text": line }));
+                matches
+                    .push(json!({ "file": display, "line": index + 1, "text": clip_line(line) }));
                 file_matches += 1;
             }
             JsMatch::Matched => {
@@ -632,6 +819,18 @@ fn scan_bytes(
         }
     }
     Ok(more_matches)
+}
+
+/// Whether `pattern` asks for a carriage return: a raw one, or `\r`, `\x0d`, `\u000d` or `\cM`.
+/// Such a search is about line endings, so they stay on the lines.
+fn names_carriage_return(pattern: &str) -> bool {
+    pattern.contains('\r')
+        // Each piece after a backslash starts an escape, unless the backslash was escaped.
+        || pattern.replace(r"\\", "").split('\\').skip(1).any(|escape| {
+            ["r", "x0d", "x0D", "u000d", "u000D", "cM", "cm"]
+                .iter()
+                .any(|name| escape.starts_with(name))
+        })
 }
 
 /// The regular-expression engine of one grep operation.
@@ -758,6 +957,14 @@ thread_local! {
     /// thread, so a test can count one operation's compilations without
     /// seeing another test's.
     static COMPILATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once, between the next length check on this thread and the read, so a
+    /// test can change the file there.
+    static AFTER_LENGTH_CHECK: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 struct RegexInterruption {
@@ -915,6 +1122,8 @@ fn quickjs_heap_limit(input_bytes: usize) -> usize {
 
 enum WalkControl {
     Continue,
+    /// Goes on without listing the directory that was just visited.
+    SkipDirectory,
     Stop,
 }
 
@@ -934,6 +1143,9 @@ struct WalkEntry<'a> {
     file: Option<&'a cap_std::fs::DirEntry>,
 }
 
+/// Visits everything below `root`. Returns whether a directory was left out
+/// because this process may not read it, which makes the answer incomplete.
+/// `root` itself has to be readable.
 fn walk(
     root: &Path,
     missing_root_is_empty: bool,
@@ -941,7 +1153,7 @@ fn walk(
     opened_root: Option<BoundDir>,
     cancel: &CancellationToken,
     visit: impl FnMut(WalkEntry<'_>) -> Result<WalkControl, RemoteError>,
-) -> Result<(), RemoteError> {
+) -> Result<bool, RemoteError> {
     if policy.is_unrestricted() {
         walk_ambient(root, missing_root_is_empty, cancel, visit)
     } else if let Some(opened_root) = opened_root {
@@ -956,7 +1168,8 @@ fn walk_ambient(
     missing_root_is_empty: bool,
     cancel: &CancellationToken,
     mut visit: impl FnMut(WalkEntry<'_>) -> Result<WalkControl, RemoteError>,
-) -> Result<(), RemoteError> {
+) -> Result<bool, RemoteError> {
+    let mut unreadable = false;
     let mut directories = vec![PathBuf::new()];
     while let Some(relative_directory) = directories.pop() {
         check_cancel(cancel)?;
@@ -971,7 +1184,11 @@ fn walk_ambient(
                         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
                     ) =>
             {
-                return Ok(());
+                return Ok(false);
+            }
+            Err(error) if !relative_directory.as_os_str().is_empty() => {
+                unreadable |= is_denied(error)?;
+                continue;
             }
             Err(error) => return Err(io_error(error)),
         };
@@ -981,24 +1198,30 @@ fn walk_ambient(
             let relative = relative_directory.join(entry.file_name());
             let absolute = root.join(&relative);
             let is_directory = entry.file_type().map_err(io_error)?.is_dir();
-            if matches!(
-                visit(WalkEntry {
-                    relative: &relative,
-                    absolute: &absolute,
-                    is_directory,
-                    allowed: true,
-                    file: None,
-                })?,
-                WalkControl::Stop
-            ) {
-                return Ok(());
-            }
-            if is_directory {
-                directories.push(relative);
+            match visit(WalkEntry {
+                relative: &relative,
+                absolute: &absolute,
+                is_directory,
+                allowed: true,
+                file: None,
+            })? {
+                WalkControl::Continue if is_directory => directories.push(relative),
+                WalkControl::Continue | WalkControl::SkipDirectory => {}
+                WalkControl::Stop => return Ok(unreadable),
             }
         }
     }
-    Ok(())
+    Ok(unreadable)
+}
+
+/// Whether a directory below the root of a walk may not be read. One that is
+/// gone since its parent was listed leaves nothing out.
+fn is_denied(error: std::io::Error) -> Result<bool, RemoteError> {
+    match error.kind() {
+        std::io::ErrorKind::PermissionDenied => Ok(true),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Ok(false),
+        _ => Err(io_error(error)),
+    }
 }
 
 fn walk_capability(
@@ -1007,42 +1230,27 @@ fn walk_capability(
     policy: &CompiledPolicy,
     cancel: &CancellationToken,
     visit: impl FnMut(WalkEntry<'_>) -> Result<WalkControl, RemoteError>,
-) -> Result<(), RemoteError> {
-    walk_capability_with_hook(
-        root,
-        missing_root_is_empty,
-        policy,
-        cancel,
-        &NoopSearchHook,
-        visit,
-    )
+) -> Result<bool, RemoteError> {
+    walk_capability_with_hook(root, missing_root_is_empty, policy, cancel, || {}, visit)
 }
 
-trait SearchHook {
-    fn after_root_open(&self);
-}
-
-struct NoopSearchHook;
-
-impl SearchHook for NoopSearchHook {
-    fn after_root_open(&self) {}
-}
-
+/// [`walk_capability`], with a step between opening the root and listing it so
+/// a test can swap the root there.
 fn walk_capability_with_hook(
     root: &Path,
     missing_root_is_empty: bool,
     policy: &CompiledPolicy,
     cancel: &CancellationToken,
-    hook: &dyn SearchHook,
+    after_root_open: impl FnOnce(),
     visit: impl FnMut(WalkEntry<'_>) -> Result<WalkControl, RemoteError>,
-) -> Result<(), RemoteError> {
+) -> Result<bool, RemoteError> {
     let root_path = root.to_path_buf();
     let root = match open_directory_if_present(policy, root)? {
         Some(root) => root,
-        None if missing_root_is_empty => return Ok(()),
+        None if missing_root_is_empty => return Ok(false),
         None => return Err(io_error(std::io::Error::from(std::io::ErrorKind::NotFound))),
     };
-    hook.after_root_open();
+    after_root_open();
     walk_opened_capability(&root_path, root, policy, cancel, visit)
 }
 
@@ -1052,14 +1260,14 @@ fn walk_opened_capability(
     policy: &CompiledPolicy,
     cancel: &CancellationToken,
     mut visit: impl FnMut(WalkEntry<'_>) -> Result<WalkControl, RemoteError>,
-) -> Result<(), RemoteError> {
+) -> Result<bool, RemoteError> {
     // Resolved once: every entry's policy check needs the absolute spelling.
     let root_absolute = absolute(root_path)?;
     // The root is re-opened from the filesystem root, as `with_dir` always does,
     // and cloned out so the walk can keep it and open its children below it.
     let root_handle = match root.with_dir(|handle| handle.try_clone().map_err(io_error)) {
         Ok(handle) => handle,
-        Err(error) if is_anchor_reopen_error(&error) => return Ok(()),
+        Err(error) if is_anchor_reopen_error(&error) => return Ok(false),
         Err(error) => return Err(error),
     };
     // Depth-first, one frame per directory on the path to the one being listed.
@@ -1070,6 +1278,7 @@ fn walk_opened_capability(
     // threads. Subdirectories are visited last to first, so the order matches a
     // stack that pushes each one as it is listed.
     let mut frames: Vec<WalkFrame> = Vec::new();
+    let mut unreadable = false;
     let mut entering = Some(CheckedChild {
         dir: root_handle,
         final_path: root.final_path().to_path_buf(),
@@ -1086,7 +1295,14 @@ fn walk_opened_capability(
             let plain_children =
                 policy.plain_children_of(&requested_directory, &directory.final_path);
             let mut subdirectories = Vec::new();
-            let entries = directory.dir.entries().map_err(io_error)?;
+            let entries = match directory.dir.entries() {
+                Ok(entries) => entries,
+                Err(error) if !frames.is_empty() => {
+                    unreadable |= is_denied(error)?;
+                    continue;
+                }
+                Err(error) => return Err(io_error(error)),
+            };
             for entry in entries {
                 check_cancel(cancel)?;
                 let entry = entry.map_err(io_error)?;
@@ -1114,20 +1330,16 @@ fn walk_opened_capability(
                 } else {
                     policy.allows(&absolute)
                 };
-                if matches!(
-                    visit(WalkEntry {
-                        relative: &relative,
-                        absolute: &absolute,
-                        is_directory,
-                        allowed,
-                        file: (!is_directory && allowed).then_some(&entry),
-                    })?,
-                    WalkControl::Stop
-                ) {
-                    return Ok(());
-                }
-                if is_directory && allowed {
-                    subdirectories.push(name);
+                match visit(WalkEntry {
+                    relative: &relative,
+                    absolute: &absolute,
+                    is_directory,
+                    allowed,
+                    file: (!is_directory && allowed).then_some(&entry),
+                })? {
+                    WalkControl::Continue if is_directory && allowed => subdirectories.push(name),
+                    WalkControl::Continue | WalkControl::SkipDirectory => {}
+                    WalkControl::Stop => return Ok(unreadable),
                 }
             }
             frames.push(WalkFrame {
@@ -1137,7 +1349,7 @@ fn walk_opened_capability(
             });
         }
         let Some(frame) = frames.last_mut() else {
-            return Ok(());
+            return Ok(unreadable);
         };
         let Some(name) = frame.subdirectories.pop() else {
             frames.pop();
@@ -1148,10 +1360,15 @@ fn walk_opened_capability(
         // listed is skipped. So is one that resolves outside the policy: the
         // frame's handle follows its directory when it is renamed, so that is a
         // parent moved out of the policy mid-walk, and its subtree is simply no
-        // longer inside the search. Any other failure ends the request.
+        // longer inside the search. One that may not be read is left out, and
+        // any other failure ends the request.
         entering = match open_checked_child(policy, &root_path.join(&relative), &frame.dir, &name) {
             Ok(child) => child,
             Err(error) if is_outside_policy_error(&error) => None,
+            Err(error) if is_unreadable_error(&error) => {
+                unreadable = true;
+                None
+            }
             Err(error) => return Err(error),
         };
         entering_relative = relative;
@@ -1167,19 +1384,14 @@ struct WalkFrame {
 }
 
 fn is_anchor_reopen_error(error: &RemoteError) -> bool {
-    error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("anchorReopen"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
+    detail_flag(error, "anchorReopen") == Some(true)
 }
 
 fn open_candidate_file(
     policy: &CompiledPolicy,
     path: &Path,
     entry: &cap_std::fs::DirEntry,
-) -> Result<Option<fs::File>, RemoteError> {
+) -> Result<std::io::Result<fs::File>, RemoteError> {
     let mut options = cap_std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -1190,11 +1402,10 @@ fn open_candidate_file(
     }
     let file = match entry.open_with(&options) {
         Ok(file) => file,
-        // The file may disappear or become unreadable after it was
-        // enumerated. Bun treats that as an empty completed scan.
-        Err(_) => return Ok(None),
+        // One file must not fail a search over many.
+        Err(error) => return Ok(Err(error)),
     };
-    verify_opened_file(policy, path, file).map(Some)
+    verify_opened_file(policy, path, file).map(Ok)
 }
 
 fn slash_path(path: &Path) -> String {
@@ -1202,41 +1413,229 @@ fn slash_path(path: &Path) -> String {
         .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
-fn dot_components_allowed(pattern: &str, path: &str) -> bool {
-    #[cfg(windows)]
-    let pattern = pattern.replace('\\', "/");
-    #[cfg(windows)]
-    let pattern = pattern.as_str();
-    let positive = pattern.trim_start_matches('!').trim_end_matches('/');
-    let positive = positive.strip_prefix("./").unwrap_or(positive);
-    let pattern_components: Vec<_> = positive
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
-    let path_components: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let mut previous = vec![false; path_components.len() + 1];
-    previous[0] = true;
-    for component in pattern_components {
-        let mut current = vec![false; path_components.len() + 1];
-        if component == "**" {
-            current.clone_from(&previous);
-            for index in 0..path_components.len() {
-                if current[index] && !path_components[index].starts_with('.') {
-                    current[index + 1] = true;
-                }
-            }
-        } else {
-            for index in 0..path_components.len() {
-                if previous[index]
-                    && (!path_components[index].starts_with('.') || component.starts_with('.'))
-                {
-                    current[index + 1] = true;
-                }
+/// Keeps a search out of every [`DEPENDENCY_DIRECTORY`] unless the caller named
+/// one, in the pattern or in the path to search.
+struct DependencyRule {
+    named: bool,
+    /// Directories left out that the pattern could have matched in.
+    skipped: usize,
+}
+
+impl DependencyRule {
+    fn new(pattern: &str, root: &Path) -> Self {
+        Self {
+            // An excluding pattern names what it does not want.
+            named: (!is_excluding(pattern) && pattern.contains(DEPENDENCY_DIRECTORY))
+                || root
+                    .components()
+                    .any(|component| component.as_os_str() == DEPENDENCY_DIRECTORY),
+            skipped: 0,
+        }
+    }
+
+    /// Whether the search stays out of `directory`. Counts it if so, so ask once
+    /// for each directory, and only for one the search would otherwise enter.
+    fn skips(&mut self, directory: &Path) -> bool {
+        let skips = !self.named
+            && directory
+                .file_name()
+                .is_some_and(|name| name == DEPENDENCY_DIRECTORY);
+        self.skipped += usize::from(skips);
+        skips
+    }
+}
+
+/// Adds the count only when there is one, so other answers cost the model nothing.
+fn report_count(result: &mut Value, name: &str, count: usize) {
+    if count > 0 {
+        result[name] = json!(count);
+    }
+}
+
+/// What a pattern allows when hidden names are left out: a name with a leading
+/// dot counts only where the pattern spells that dot.
+struct DotRule {
+    /// The components of each pattern that the braces stand for.
+    alternatives: Vec<Vec<PatternComponent>>,
+}
+
+/// All that the rule has to know about one component of a pattern.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatternComponent {
+    AnyDepth,
+    Hidden,
+    Visible,
+}
+
+/// The answer of a [`DotRule`] about one path.
+struct Allowed {
+    path: bool,
+    /// Whether anything inside the path can be allowed. A search does not list
+    /// a directory where nothing can, however large the directory is.
+    below: bool,
+}
+
+impl DotRule {
+    /// The rule of a search for `pattern`. An excluding pattern names what it does not want, so
+    /// it allows no hidden name beyond those of the folder an absolute pattern starts in.
+    fn for_search(pattern: &str, search: &SearchRoot) -> Self {
+        if !is_excluding(pattern) {
+            return Self::new(pattern);
+        }
+        if search.prefix.as_os_str().is_empty() {
+            return Self::new("**/*");
+        }
+        Self::new(&format!("{}/**/*", slash_path(&search.prefix)))
+    }
+
+    fn new(pattern: &str) -> Self {
+        #[cfg(windows)]
+        let pattern = pattern.replace('\\', "/");
+        #[cfg(windows)]
+        let pattern = pattern.as_str();
+        let positive = pattern.trim_start_matches('!').trim_end_matches('/');
+        let positive = positive.strip_prefix("./").unwrap_or(positive);
+        let mut alternatives = Vec::new();
+        for alternative in expand_braces(positive) {
+            let components = alternative
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .map(|part| match part {
+                    "**" => PatternComponent::AnyDepth,
+                    _ if part.starts_with('.') => PatternComponent::Hidden,
+                    _ => PatternComponent::Visible,
+                })
+                .collect();
+            // Most braces list names or endings, which are all the same here.
+            if !alternatives.contains(&components) {
+                alternatives.push(components);
             }
         }
-        previous = current;
+        Self { alternatives }
     }
-    previous[path_components.len()]
+
+    /// Whether the entry at `path` is left out only because its own name is
+    /// hidden. `matched` says whether the pattern matches the entry itself; a
+    /// directory also counts when the pattern could match below it.
+    fn hides(&self, path: &str, is_directory: bool, matched: bool) -> bool {
+        let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
+        let (parent, name) = path.split_at(name_start);
+        if !name.starts_with('.') || name == GIT_DIRECTORY {
+            return false;
+        }
+        let hidden = self.check(path);
+        let visible = self.check(&format!("{parent}{}", name.replacen('.', "_", 1)));
+        (matched && visible.path && !hidden.path)
+            || (is_directory && visible.below && !hidden.below)
+    }
+
+    fn check(&self, path: &str) -> Allowed {
+        let hidden: Vec<_> = path
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .map(|part| part.starts_with('.'))
+            .collect();
+        let mut allowed = Allowed {
+            path: false,
+            below: false,
+        };
+        for components in &self.alternatives {
+            let mut previous = vec![false; hidden.len() + 1];
+            previous[0] = true;
+            for component in components {
+                allowed.below |= previous[hidden.len()];
+                let any_depth = *component == PatternComponent::AnyDepth;
+                let mut current = if any_depth {
+                    previous.clone()
+                } else {
+                    vec![false; hidden.len() + 1]
+                };
+                for (index, hidden) in hidden.iter().enumerate() {
+                    let reached = if any_depth {
+                        current[index]
+                    } else {
+                        previous[index]
+                    };
+                    if reached && (!hidden || *component == PatternComponent::Hidden) {
+                        current[index + 1] = true;
+                    }
+                }
+                allowed.below |= any_depth && current[hidden.len()];
+                previous = current;
+            }
+            allowed.path |= previous[hidden.len()];
+        }
+        allowed
+    }
+}
+
+/// The patterns that the braces of `pattern` stand for: `{a,b/c}/*` gives `a/*`
+/// and `b/c/*`. The caller has compiled the pattern, so its braces are closed.
+///
+/// Braces multiply. Past [`MAX_BRACE_ALTERNATIVES`] the pattern is returned as
+/// it is, and a hidden name or a slash inside its braces then finds less.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let mut expanded = Vec::new();
+    let mut pending = vec![pattern.to_owned()];
+    while let Some(next) = pending.pop() {
+        if expanded.len() + pending.len() >= MAX_BRACE_ALTERNATIVES {
+            return vec![pattern.to_owned()];
+        }
+        match first_braces(&next) {
+            Some((before, alternatives, after)) => pending.extend(
+                alternatives
+                    .iter()
+                    .map(|alternative| format!("{before}{alternative}{after}")),
+            ),
+            None => expanded.push(next),
+        }
+    }
+    expanded
+}
+
+/// Splits `pattern` at its first braces into what is before them, their
+/// alternatives, and what is after them.
+fn first_braces(pattern: &str) -> Option<(&str, Vec<&str>, &str)> {
+    let mut characters = pattern.char_indices();
+    let (mut open, mut depth, mut alternatives) = (0, 0usize, Vec::new());
+    let mut start = 0;
+    while let Some((index, character)) = characters.next() {
+        match character {
+            // Neither an escaped character nor one in a class is a brace.
+            '\\' if !cfg!(windows) => {
+                characters.next();
+            }
+            '[' => {
+                let mut first = true;
+                for (_, character) in characters.by_ref() {
+                    match character {
+                        '!' | '^' if first => {}
+                        ']' if !first => break,
+                        _ => first = false,
+                    }
+                }
+            }
+            '{' => {
+                if depth == 0 {
+                    (open, start) = (index, index + 1);
+                }
+                depth += 1;
+            }
+            ',' if depth == 1 => {
+                alternatives.push(&pattern[start..index]);
+                start = index + 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    alternatives.push(&pattern[start..index]);
+                    return Some((&pattern[..open], alternatives, &pattern[index + 1..]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1286,8 +1685,110 @@ mod tests {
             max_matches_per_file: 10,
             max_file_size_bytes: 1024 * 1024,
             include_dotfiles: false,
+            names_a_file: false,
             path_policy: PathPolicy::default(),
         }
+    }
+
+    /// Appends `added` to `path` right after the search has checked its length.
+    fn grow_after_length_check(path: &Path, added: &str) {
+        let (path, added) = (path.to_path_buf(), added.to_owned());
+        AFTER_LENGTH_CHECK.set(Some(Box::new(move || {
+            use std::io::Write as _;
+            let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+            file.write_all(added.as_bytes()).unwrap();
+        })));
+    }
+
+    fn lines_of(result: &Value) -> Vec<&str> {
+        result["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|found| found["text"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn grep_searches_a_file_that_grows_after_the_length_check() {
+        let root = scratch_dir("filesystem-grep-grows");
+        let log = root.join("live.log");
+        for named in [true, false] {
+            fs::write(&log, "hit one\n").unwrap();
+            let searched: &Path = if named { &log } else { &root };
+            grow_after_length_check(&log, "hit two\n");
+
+            let result = grep(grep_params(searched, "hit"), &token())
+                .unwrap_or_else(|error| panic!("named {named}: {}", error.message));
+
+            assert_eq!(lines_of(&result), ["hit one", "hit two"], "named {named}");
+            assert_eq!(result["truncated"], false, "named {named}");
+            assert_eq!(result.get("skippedUnreadableFiles"), None, "named {named}");
+        }
+    }
+
+    #[test]
+    fn grep_searches_the_whole_lines_within_the_limit_of_a_file_that_grows_past_it() {
+        let root = scratch_dir("filesystem-grep-grows-past-limit");
+        let log = root.join("live.log");
+        // With a limit of 16 bytes the cut falls inside "hit three".
+        for (start, added, found) in [
+            ("hit one\n", "hit 2\nhit three\n", &["hit one", "hit 2"][..]),
+            ("hit", " and no line ending within the limit", &[][..]),
+        ] {
+            fs::write(&log, start).unwrap();
+            let mut params = grep_params(&root, "hit|^$");
+            params.max_file_size_bytes = 16;
+            grow_after_length_check(&log, added);
+
+            let result = grep(params, &token()).unwrap();
+
+            // The empty string after the last line ending matches `^$`, as in any file.
+            let lines: Vec<_> = lines_of(&result)
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .collect();
+            assert_eq!(lines, found, "{start:?} + {added:?}");
+            assert_eq!(result["truncated"], true, "{start:?} + {added:?}");
+            assert_eq!(result["filesScanned"], 1, "{start:?} + {added:?}");
+            assert_eq!(result.get("skippedLargeFiles"), None);
+            assert_eq!(result.get("skippedUnreadableFiles"), None);
+        }
+    }
+
+    #[test]
+    fn grep_reads_a_file_of_size_zero_only_when_it_is_named() {
+        let root = scratch_dir("filesystem-grep-size-zero");
+        let file = root.join("reports-nothing");
+        for (named, found) in [(true, &["hit"][..]), (false, &[][..])] {
+            fs::write(&file, "").unwrap();
+            let searched: &Path = if named { &file } else { &root };
+            grow_after_length_check(&file, "hit\n");
+
+            let result = grep(grep_params(searched, "hit"), &token()).unwrap();
+
+            assert_eq!(lines_of(&result), found, "named {named}");
+            assert_eq!(result["filesScanned"], 1, "named {named}");
+        }
+    }
+
+    #[test]
+    fn grep_finds_no_line_in_an_empty_named_file() {
+        let root = scratch_dir("filesystem-grep-empty-named");
+        let file = root.join("empty.txt");
+        fs::write(&file, "").unwrap();
+        let result = grep(grep_params(&file, "^$"), &token()).unwrap();
+        assert_eq!(result["matches"], json!([]));
+        assert_eq!(result["filesScanned"], 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn grep_reads_a_named_proc_file_that_reports_size_zero() {
+        let status = Path::new("/proc/self/status");
+        assert_eq!(fs::metadata(status).unwrap().len(), 0, "reported size");
+        let result = grep(grep_params(status, "^Name:"), &token()).unwrap();
+        assert_eq!(result["matches"].as_array().unwrap().len(), 1, "{result}");
     }
 
     #[test]
@@ -1299,11 +1800,19 @@ mod tests {
         let mut params = grep_params(&root, "x");
         params.max_file_size_bytes = 4;
         let len = |name: &str| scannable_len(&params, 0, || fs::metadata(root.join(name)));
-        assert_eq!(len("small.txt"), Some(3), "small regular file");
-        assert_eq!(len("empty.txt"), None, "empty file");
-        assert_eq!(len("large.txt"), None, "file past max_file_size_bytes");
-        assert_eq!(len("."), None, "directory");
-        assert_eq!(len("missing.txt"), None, "missing file");
+        assert_eq!(len("small.txt"), Ok(3), "small regular file");
+        assert_eq!(len("empty.txt"), Err(Scan::Complete), "size 0 in a folder");
+        assert_eq!(
+            len("large.txt"),
+            Err(Scan::Skipped(SkipReason::Large(6))),
+            "file past max_file_size_bytes"
+        );
+        assert_eq!(len("."), Err(Scan::Nothing), "directory");
+        assert_eq!(len("missing.txt"), Err(Scan::Nothing), "missing file");
+
+        params.names_a_file = true;
+        let named = scannable_len(&params, 0, || fs::metadata(root.join("empty.txt")));
+        assert_eq!(named, Ok(0), "size 0, named");
     }
 
     #[test]
@@ -1314,9 +1823,9 @@ mod tests {
         let unread = || -> std::io::Result<fs::Metadata> {
             panic!("metadata read although the result allowance is exhausted")
         };
-        assert_eq!(scannable_len(&params, 2, unread), None);
+        assert_eq!(scannable_len(&params, 2, unread), Err(Scan::Nothing));
         params.max_matches_per_file = 0;
-        assert_eq!(scannable_len(&params, 0, unread), None);
+        assert_eq!(scannable_len(&params, 0, unread), Err(Scan::Nothing));
     }
 
     #[test]
@@ -1380,8 +1889,15 @@ mod tests {
                     std::path::MAIN_SEPARATOR
                 )))
         );
-        let result = glob(glob_params(&root, "!src/*.ts"), &token()).unwrap();
-        assert_eq!(result["matches"], json!([]));
+        let result = glob(glob_params(&root, "!**/*.{ts,txt,md}"), &token()).unwrap();
+        let mut folders: Vec<_> = result["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|found| found.as_str().unwrap().replace('\\', "/"))
+            .collect();
+        folders.sort();
+        assert_eq!(folders, ["other", "src", "src/nested"]);
         let result = glob(glob_params(&root, "./*.txt"), &token()).unwrap();
         assert_eq!(
             result["matches"],
@@ -1409,34 +1925,96 @@ mod tests {
         assert!(glob(glob_params(&missing_cwd, "*"), &token()).is_err());
     }
 
+    /// Regression: after a leading `!` only the first path component was negated, so most
+    /// excluding filters left out every file and answered "no matches".
     #[test]
-    fn leading_glob_negation_applies_to_the_first_path_component() {
+    fn a_leading_negation_excludes_what_the_pattern_matches_against_the_whole_path() {
+        const ALL: [&str; 6] = [
+            "a.test.ts",
+            "a.ts",
+            "src/b.test.ts",
+            "src/b.ts",
+            "src/lib/c.ts",
+            "tests/d.ts",
+        ];
         let root = scratch_dir("filesystem-search-leading-negation");
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::create_dir_all(root.join("other")).unwrap();
-        for path in [
-            "src/excluded.ts",
-            "src/readme.md",
-            "other/included.ts",
-            "other/readme.md",
-        ] {
-            fs::write(root.join(path), "needle\n").unwrap();
+        for file in ALL.iter().chain([
+            &".env",
+            &".hidden/h.ts",
+            &"src/.cache/i.ts",
+            &"node_modules/n.ts",
+        ]) {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "needle\n").unwrap();
         }
-        let included = format!("other{}included.ts", std::path::MAIN_SEPARATOR);
+        // The pattern, and the files it leaves out.
+        let cases: [(&str, &[&str]); 9] = [
+            ("!tests/**", &["tests/d.ts"]),
+            ("!**/*.test.ts", &["a.test.ts", "src/b.test.ts"]),
+            ("!**/tests/**", &["tests/d.ts"]),
+            ("!src/lib/**", &["src/lib/c.ts"]),
+            ("!src/**/*.test.ts", &["src/b.test.ts"]),
+            ("!**/node_modules/**", &[]),
+            ("!src/*.ts", &["src/b.test.ts", "src/b.ts"]),
+            ("!.hidden/**", &[]),
+            (
+                "!{tests,src}/**",
+                &["src/b.test.ts", "src/b.ts", "src/lib/c.ts", "tests/d.ts"],
+            ),
+        ];
+        let relative = |found: &str| found.replace('\\', "/");
+        for (pattern, excluded) in cases {
+            let expected: Vec<_> = ALL
+                .iter()
+                .filter(|file| !excluded.contains(file))
+                .map(ToString::to_string)
+                .collect();
 
-        assert_eq!(
-            glob(glob_params(&root, "!src/*.ts"), &token()).unwrap()["matches"],
-            json!([included])
-        );
+            let mut parameters = grep_params(&root, "needle");
+            parameters.glob = Some(pattern.to_owned());
+            let result = grep(parameters, &token()).unwrap();
+            let mut searched: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|hit| relative(hit["file"].as_str().unwrap()))
+                .collect();
+            searched.sort();
+            assert_eq!(
+                searched, expected,
+                "expected grep in \"{pattern}\" to search these files"
+            );
 
-        let mut parameters = grep_params(&root, "needle");
-        parameters.glob = Some("!src/*.ts".to_owned());
-        let result = grep(parameters, &token()).unwrap();
-        assert_eq!(result["filesScanned"], 1);
-        assert_eq!(
-            result["matches"],
-            json!([{ "file": included, "line": 1, "text": "needle" }])
-        );
+            let result = glob(glob_params(&root, pattern), &token()).unwrap();
+            let mut listed: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|found| relative(found.as_str().unwrap()))
+                .filter(|found| root.join(found).is_file())
+                .collect();
+            listed.sort();
+            assert_eq!(
+                listed, expected,
+                "expected glob \"{pattern}\" to list these files"
+            );
+        }
+    }
+
+    #[test]
+    fn an_absolute_excluding_pattern_searches_under_a_hidden_folder_it_spells() {
+        let root = scratch_dir("filesystem-search-absolute-negation");
+        let base = root.join(".base");
+        fs::create_dir_all(base.join(".inner")).unwrap();
+        for file in ["keep.ts", "drop.js", ".inner/secret.ts"] {
+            fs::write(base.join(file), "needle\n").unwrap();
+        }
+        let pattern = format!("!{}/*.js", base.to_string_lossy().replace('\\', "/"));
+
+        let result = glob(glob_params(&root, &pattern), &token()).unwrap();
+
+        assert_eq!(result["matches"], json!([base.join("keep.ts")]));
     }
 
     #[test]
@@ -1482,6 +2060,88 @@ mod tests {
         assert_eq!(result["matches"][0]["file"], "a*b.txt");
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn escaped_glob_metacharacters_in_a_fixed_directory_name_the_real_directory() {
+        let root = scratch_dir("filesystem-search-escaped-prefix");
+        fs::create_dir_all(root.join("a[1]/sub")).unwrap();
+        fs::create_dir(root.join("a1")).unwrap();
+        for file in ["a[1]/b.txt", "a[1]/sub/c.txt", "a1/b.txt"] {
+            fs::write(root.join(file), "needle\n").unwrap();
+        }
+        let absolute = format!(r"{}/a\[1\]/*.txt", root.display());
+        let absolute_match = root.join("a[1]/b.txt").display().to_string();
+
+        // Every expectation is what `new Bun.Glob(pattern).scanSync` returns for this tree.
+        for (pattern, expected) in [
+            (r"a\[1\]/*.txt", vec!["a[1]/b.txt"]),
+            (r"a\[1\]/b.txt", vec!["a[1]/b.txt"]),
+            (r"./a\[1\]/*.txt", vec!["./a[1]/b.txt"]),
+            (r"a\[1\]/**/*.txt", vec!["a[1]/b.txt", "a[1]/sub/c.txt"]),
+            (r"a[1]/*.txt", vec!["a1/b.txt"]),
+            (&absolute, vec![absolute_match.as_str()]),
+        ] {
+            let result = glob(glob_params(&root, pattern), &token()).unwrap();
+            let mut matches: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|path| path.as_str().unwrap())
+                .collect();
+            matches.sort_unstable();
+            assert_eq!(matches, expected, "glob {pattern}");
+
+            let mut grep_parameters = grep_params(&root, "needle");
+            grep_parameters.glob = Some(pattern.to_string());
+            let result = grep(grep_parameters, &token()).unwrap();
+            let mut files: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|found| found["file"].as_str().unwrap())
+                .collect();
+            files.sort_unstable();
+            assert_eq!(files, expected, "grep with glob {pattern}");
+        }
+
+        let mut denied = glob_params(&root, r"a\[1\]/*.txt");
+        denied.path_policy.allowed_roots = vec![root.join("a1"), root.to_path_buf()];
+        denied.path_policy.denied_roots = vec![root.join("a[1]")];
+        assert_eq!(
+            glob(denied, &token()).unwrap_err().details.unwrap()["kind"],
+            "path_access",
+            "expected the policy to see the real directory name"
+        );
+    }
+
+    #[test]
+    fn unescape_glob_keeps_escaped_characters_and_a_trailing_backslash() {
+        for (component, expected) in [
+            ("plain", "plain"),
+            (r"a\[1\]", "a[1]"),
+            (r"\*\?\{\}", "*?{}"),
+            (r"a\\b", r"a\b"),
+            (r"a\", r"a\"),
+        ] {
+            assert_eq!(
+                unescape_glob(component),
+                expected,
+                "component {component:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_backslash_separates_components_in_a_windows_glob_prefix() {
+        let root = scratch_dir("filesystem-search-windows-prefix");
+        fs::create_dir_all(root.join("outer").join("inner")).unwrap();
+        fs::write(root.join("outer").join("inner").join("b.txt"), "x").unwrap();
+        let search = search_root(r"outer\inner\*.txt", &root);
+        assert_eq!(search.prefix, Path::new("outer").join("inner"));
+        assert_eq!(search.root, root.join("outer").join("inner"));
+    }
+
     #[test]
     fn grep_supports_js_constructs_crlf_and_the_final_empty_line() {
         let root = scratch_dir("filesystem-search-grep");
@@ -1505,6 +2165,52 @@ mod tests {
             result["matches"],
             json!([{ "file": "sample.txt", "line": 4, "text": "" }])
         );
+    }
+
+    /// Regression: the `\r` of a CRLF ending stayed on the line, so `$` did not match before it.
+    #[test]
+    fn grep_reads_crlf_as_a_line_break_unless_the_pattern_asks_for_the_carriage_return() {
+        let lf = "import a;\n\nconst b = 1;\nfoo(b)\n\n";
+        let root = scratch_dir("filesystem-search-grep-crlf");
+        fs::write(root.join("lf.ts"), lf).unwrap();
+        fs::write(root.join("crlf.ts"), lf.replace('\n', "\r\n")).unwrap();
+        let search = |pattern: &str, file: &str| {
+            let result = grep(grep_params(&root.join(file), pattern), &token()).unwrap();
+            result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|hit| (hit["line"].as_u64().unwrap(), hit["text"].clone()))
+                .collect::<Vec<_>>()
+        };
+        // With and without a literal for the prefilter to find.
+        for pattern in [
+            ";$",
+            "a;$",
+            r"\)$",
+            r"foo\(b\)$",
+            "^$",
+            "[^;]$",
+            r"\s+$",
+            "b",
+            // A backslash and an `r`, not a carriage return.
+            r"\\r|;$",
+        ] {
+            assert_eq!(
+                search(pattern, "crlf.ts"),
+                search(pattern, "lf.ts"),
+                "expected \"{pattern}\" to find the same lines and text in CRLF as in LF"
+            );
+        }
+        for pattern in [r"\r$", "\r$", r"\x0D$", r"\u000d$", r"\cM$", r";\r?$"] {
+            let found = search(pattern, "crlf.ts");
+            assert!(
+                found
+                    .iter()
+                    .any(|(line, text)| *line == 1 && text == "import a;\r"),
+                "expected \"{pattern}\" to see the carriage return | received: {found:?}"
+            );
+        }
     }
 
     #[test]
@@ -1531,10 +2237,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn dot_rules_accept_native_absolute_windows_patterns() {
-        assert!(dot_components_allowed(
-            r"C:\workspace\*.txt",
-            "C:/workspace/file.txt"
-        ));
+        let rule = DotRule::new(r"C:\workspace\*.txt");
+        assert!(rule.check("C:/workspace/file.txt").path);
     }
 
     #[test]
@@ -1546,7 +2250,7 @@ mod tests {
         params.max_matches_per_file = 1;
         let result = grep(params, &token()).unwrap();
         assert_eq!(result["matches"].as_array().unwrap().len(), 1);
-        assert_eq!(result["filesScanned"], 2);
+        assert_eq!(result["filesScanned"], 1);
         assert_eq!(result["truncated"], true);
         let cancelled = token();
         cancelled.cancel();
@@ -1721,23 +2425,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    struct SwapSearchRoot {
-        root: PathBuf,
-        parked: PathBuf,
-        replacement: PathBuf,
-    }
-
-    #[cfg(unix)]
-    impl SearchHook for SwapSearchRoot {
-        fn after_root_open(&self) {
-            use std::os::unix::fs::symlink;
-
-            fs::rename(&self.root, &self.parked).unwrap();
-            symlink(&self.replacement, &self.root).unwrap();
-        }
-    }
-
-    #[cfg(unix)]
     #[test]
     fn restricted_walk_never_reads_through_a_root_swapped_after_authorization() {
         let sandbox = scratch_dir("filesystem-search-capability-swap");
@@ -1755,14 +2442,13 @@ mod tests {
         }
         .compile()
         .unwrap();
-        let hook = SwapSearchRoot {
-            root: root.clone(),
-            parked,
-            replacement: outside,
+        let swap_root = || {
+            fs::rename(&root, &parked).unwrap();
+            std::os::unix::fs::symlink(&outside, &root).unwrap();
         };
         let mut offered_file = false;
 
-        walk_capability_with_hook(&root, false, &policy, &token(), &hook, |entry| {
+        walk_capability_with_hook(&root, false, &policy, &token(), swap_root, |entry| {
             offered_file |= !entry.is_directory && entry.file.is_some();
             Ok(WalkControl::Continue)
         })
@@ -1855,6 +2541,527 @@ mod tests {
         })
         .unwrap();
         paths
+    }
+
+    #[test]
+    fn a_search_leaves_node_modules_out_unless_the_caller_names_it() {
+        let root = scratch_dir("filesystem-search-node-modules");
+        for file in [
+            "src/app.js",
+            "node_modules/a/index.js",
+            "web/node_modules/b/index.js",
+        ] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "needle\n").unwrap();
+        }
+        let policies = || {
+            let confined = PathPolicy {
+                allowed_roots: vec![root.to_path_buf()],
+                ..PathPolicy::default()
+            };
+            [("open", PathPolicy::default()), ("confined", confined)]
+        };
+        let sorted = |mut files: Vec<String>| {
+            files.sort();
+            files
+        };
+        // (pattern, directory to search, files found, `skippedNodeModules`)
+        let cases: [(&str, &str, &[&str], Value); 8] = [
+            ("**/*.js", "", &["src/app.js"], json!(2)),
+            ("{src,web}/**/*.js", "", &["src/app.js"], json!(2)),
+            ("!node_modules/**/*.js", "", &["src/app.js"], json!(2)),
+            ("src/**/*.js", "", &["src/app.js"], Value::Null),
+            // Nothing below a folder can match, so none was left out.
+            ("./*.js", "", &[], Value::Null),
+            (
+                "**/node_modules/**/*.js",
+                "",
+                &["node_modules/a/index.js", "web/node_modules/b/index.js"],
+                Value::Null,
+            ),
+            (
+                "web/node_modules/**/*.js",
+                "",
+                &["web/node_modules/b/index.js"],
+                Value::Null,
+            ),
+            ("**/*.js", "node_modules/a", &["index.js"], Value::Null),
+        ];
+        for (pattern, directory, files, skipped) in cases {
+            for (policy, path_policy) in policies() {
+                let mut parameters = glob_params(&root.join(directory), pattern);
+                parameters.path_policy = path_policy.clone();
+                let result = glob(parameters, &token()).unwrap();
+                let found = result["matches"].as_array().unwrap().iter();
+                // An excluding pattern also lists the folders it does not match.
+                let found = found
+                    .map(|path| path.as_str().unwrap().replace('\\', "/"))
+                    .filter(|path| root.join(directory).join(path).is_file());
+                assert_eq!(
+                    (
+                        sorted(found.collect()),
+                        result.get("skippedNodeModules").cloned()
+                    ),
+                    (
+                        files.iter().map(|file| (*file).to_owned()).collect(),
+                        (!skipped.is_null()).then(|| skipped.clone())
+                    ),
+                    "expected {policy} glob \"{pattern}\" in \"{directory}\" to answer (matches, skippedNodeModules)"
+                );
+
+                let mut parameters = grep_params(&root.join(directory), "needle");
+                parameters.glob = Some(pattern.to_owned());
+                parameters.path_policy = path_policy;
+                let result = grep(parameters, &token()).unwrap();
+                let found = result["matches"].as_array().unwrap().iter();
+                let found = found.map(|hit| hit["file"].as_str().unwrap().replace('\\', "/"));
+                assert_eq!(
+                    (
+                        sorted(found.collect()),
+                        result.get("skippedNodeModules").cloned()
+                    ),
+                    (
+                        files.iter().map(|file| (*file).to_owned()).collect(),
+                        (!skipped.is_null()).then(|| skipped.clone())
+                    ),
+                    "expected {policy} grep in \"{pattern}\" in \"{directory}\" to answer (files, skippedNodeModules)"
+                );
+            }
+        }
+    }
+
+    /// A search without a policy, and one confined to `root`. They walk and open
+    /// files in different ways.
+    fn open_and_confined(root: &Path) -> [(&'static str, PathPolicy); 2] {
+        let confined = PathPolicy {
+            allowed_roots: vec![root.to_path_buf()],
+            ..PathPolicy::default()
+        };
+        [("open", PathPolicy::default()), ("confined", confined)]
+    }
+
+    #[test]
+    fn a_grep_filter_without_a_slash_matches_file_names_at_any_depth() {
+        let root = scratch_dir("filesystem-grep-name-filter");
+        for file in ["top.ts", "src/a.ts", "src/deep/b.ts", "src/deep/c.js"] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "needle\n").unwrap();
+        }
+        let cases: [(&str, &[&str]); 8] = [
+            ("*.ts", &["src/a.ts", "src/deep/b.ts", "top.ts"]),
+            ("*.{js,jsx}", &["src/deep/c.js"]),
+            ("b.ts", &["src/deep/b.ts"]),
+            ("!*.ts", &["src/deep/c.js"]),
+            ("./*.ts", &["./top.ts"]),
+            ("src/*.ts", &["src/a.ts"]),
+            ("**/*.js", &["src/deep/c.js"]),
+            ("{src/a,b}.ts", &["src/a.ts"]),
+        ];
+        for (filter, files) in cases {
+            for (policy, path_policy) in open_and_confined(&root) {
+                let mut parameters = grep_params(&root, "needle");
+                parameters.glob = Some(filter.to_owned());
+                parameters.path_policy = path_policy;
+                let result = grep(parameters, &token()).unwrap();
+                let found = result["matches"].as_array().unwrap().iter();
+                let mut found: Vec<_> = found
+                    .map(|hit| hit["file"].as_str().unwrap().replace('\\', "/"))
+                    .collect();
+                found.sort();
+                assert_eq!(
+                    found, files,
+                    "expected {policy} grep in \"{filter}\" to search these files"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_counts_the_files_it_left_out_by_reason() {
+        let root = scratch_dir("filesystem-search-skipped");
+        for directory in ["src", ".git", ".github/workflows", ".cache"] {
+            fs::create_dir_all(root.join(directory)).unwrap();
+        }
+        fs::write(root.join("src/app.yml"), "needle\n").unwrap();
+        fs::write(root.join(".git/config.yml"), "needle\n").unwrap();
+        fs::write(root.join(".github/workflows/ci.yml"), "needle\n").unwrap();
+        fs::write(root.join(".hidden.yml"), "needle\n").unwrap();
+        fs::write(root.join("large.yml"), "needle\n".repeat(200)).unwrap();
+        fs::write(root.join("binary.yml"), b"needle\0").unwrap();
+        let counts = |result: &Value| {
+            let fields = result.as_object().unwrap().iter();
+            let fields = fields.filter(|(name, _)| name.starts_with("skipped"));
+            Value::Object(
+                fields
+                    .map(|(name, count)| (name.clone(), count.clone()))
+                    .collect(),
+            )
+        };
+        // Two hidden folders and one hidden file; `.git` is not worth a count.
+        let everything =
+            json!({ "skippedBinaryFiles": 1, "skippedHidden": 3, "skippedLargeFiles": 1 });
+        let cases: [(&str, Value, u64); 5] = [
+            ("*.yml", everything, 1),
+            (
+                "./*.yml",
+                json!({ "skippedBinaryFiles": 1, "skippedHidden": 1, "skippedLargeFiles": 1 }),
+                0,
+            ),
+            (".github/**", json!({}), 1),
+            ("src/**", json!({}), 1),
+            ("src/*.ts", json!({}), 0),
+        ];
+        for (filter, skipped, scanned) in cases {
+            for (policy, path_policy) in open_and_confined(&root) {
+                let mut parameters = grep_params(&root, "needle");
+                parameters.glob = Some(filter.to_owned());
+                parameters.max_file_size_bytes = 1_000;
+                parameters.path_policy = path_policy;
+                let result = grep(parameters, &token()).unwrap();
+                assert_eq!(
+                    (counts(&result), result["filesScanned"].clone()),
+                    (skipped.clone(), json!(scanned)),
+                    "expected {policy} grep in \"{filter}\" to answer (skipped, filesScanned)"
+                );
+            }
+        }
+        for (pattern, skipped) in [
+            ("**/*.yml", json!({ "skippedHidden": 3 })),
+            ("*.yml", json!({ "skippedHidden": 1 })),
+            (".github/**", json!({})),
+        ] {
+            for (policy, path_policy) in open_and_confined(&root) {
+                let mut parameters = glob_params(&root, pattern);
+                parameters.path_policy = path_policy;
+                assert_eq!(
+                    counts(&glob(parameters, &token()).unwrap()),
+                    skipped,
+                    "expected {policy} glob \"{pattern}\" to answer (skipped)"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_grep_counts_the_files_it_may_not_read() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if nix::unistd::geteuid().is_root() {
+            eprintln!("skipping permission assertion while running as root");
+            return;
+        }
+        let root = scratch_dir("filesystem-grep-unreadable-file");
+        let locked = root.join("locked.txt");
+        fs::write(&locked, "needle\n").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        for (policy, path_policy) in open_and_confined(&root) {
+            let mut parameters = grep_params(&root, "needle");
+            parameters.path_policy = path_policy.clone();
+            let result = grep(parameters, &token()).unwrap();
+            assert_eq!(
+                (&result["filesScanned"], &result["skippedUnreadableFiles"]),
+                (&json!(0), &json!(1)),
+                "expected {policy} grep to answer (filesScanned, skippedUnreadableFiles)"
+            );
+            let mut parameters = grep_params(&locked, "needle");
+            parameters.path_policy = path_policy;
+            let error = grep(parameters, &token()).expect_err("a named file has to be readable");
+            assert!(
+                error.message.contains("Permission denied"),
+                "expected {policy} grep of the file to say why | received: {}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_named_directly_is_searched_past_the_folder_limit_or_refused_with_the_reason() {
+        let root = scratch_dir("filesystem-grep-named-file");
+        let log = root.join("build.log");
+        fs::write(&log, format!("{}needle\n", "hay\n".repeat(1_000))).unwrap();
+        let huge = root.join("huge.log");
+        fs::File::create(&huge)
+            .unwrap()
+            .set_len(NAMED_FILE_MAX_BYTES as u64 + 1)
+            .unwrap();
+        let binary = root.join("image.bin");
+        fs::write(&binary, b"needle\0").unwrap();
+        for (policy, path_policy) in open_and_confined(&root) {
+            let search = |path: &Path| {
+                let mut parameters = grep_params(path, "needle");
+                parameters.input_path = path.file_name().unwrap().to_string_lossy().into_owned();
+                parameters.max_file_size_bytes = 1_000;
+                parameters.path_policy = path_policy.clone();
+                grep(parameters, &token())
+                    .map(|result| result["matches"][0]["line"].clone())
+                    .map_err(|error| error.message)
+            };
+            assert_eq!(search(&log), Ok(json!(1_001)), "{policy} grep of a log");
+            assert_eq!(
+                search(&huge),
+                Err(
+                    "Cannot search \"huge.log\": it has 10000001 bytes and the limit is 10000000 bytes."
+                        .to_owned()
+                ),
+                "{policy} grep of a file past every limit"
+            );
+            assert_eq!(
+                search(&binary),
+                Err("Cannot search \"image.bin\": it is a binary file.".to_owned()),
+                "{policy} grep of a binary file"
+            );
+        }
+    }
+
+    #[test]
+    fn a_grep_cuts_a_long_line_as_a_file_read_does() {
+        let root = scratch_dir("filesystem-grep-long-line");
+        fs::write(
+            root.join("bundle.js"),
+            format!("needle{}\n", "x".repeat(5_000)),
+        )
+        .unwrap();
+        let result = grep(grep_params(&root, "needle"), &token()).unwrap();
+        assert_eq!(
+            result["matches"][0]["text"],
+            json!(format!("needle{}…[truncated]", "x".repeat(1_994))),
+            "expected 2000 characters of the line and the mark"
+        );
+    }
+
+    #[test]
+    fn dependencies_do_not_use_up_the_limit_of_a_grep() {
+        let root = scratch_dir("filesystem-search-node-modules-limit");
+        for index in 0..20 {
+            let package = root.join(format!("node_modules/package-{index}"));
+            fs::create_dir_all(&package).unwrap();
+            fs::write(package.join("index.js"), "needle\n").unwrap();
+        }
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/app.js"), "needle\n").unwrap();
+        let mut parameters = grep_params(&root, "needle");
+        parameters.max_results = 5;
+        let result = grep(parameters, &token()).unwrap();
+        assert_eq!(
+            (&result["matches"], &result["truncated"]),
+            (
+                &json!([{ "file": Path::new("src").join("app.js"), "line": 1, "text": "needle" }]),
+                &json!(false)
+            ),
+            "expected the project's own match and no others"
+        );
+    }
+
+    /// Runs one glob and one grep, each with and without a policy, and checks
+    /// what they find and whether they call the answer complete.
+    #[cfg(unix)]
+    fn assert_finds(root: &Path, pattern: &str, files: &[&str], truncated: bool) {
+        let confined = PathPolicy {
+            allowed_roots: vec![root.to_path_buf()],
+            ..PathPolicy::default()
+        };
+        for (name, path_policy) in [("open", PathPolicy::default()), ("confined", confined)] {
+            let mut parameters = glob_params(root, pattern);
+            parameters.path_policy = path_policy.clone();
+            let result = glob(parameters, &token())
+                .map(|result| (result["matches"].clone(), result["truncated"].clone()))
+                .map_err(|error| error.message);
+            assert_eq!(
+                result,
+                Ok((json!(files), json!(truncated))),
+                "expected {name} glob \"{pattern}\" to answer (matches, truncated)"
+            );
+
+            let mut parameters = grep_params(root, "needle");
+            parameters.glob = Some(pattern.to_owned());
+            parameters.path_policy = path_policy;
+            let result = grep(parameters, &token())
+                .map(|result| (result["filesScanned"].clone(), result["truncated"].clone()))
+                .map_err(|error| error.message);
+            assert_eq!(
+                result,
+                Ok((json!(files.len()), json!(truncated))),
+                "expected {name} grep in \"{pattern}\" to answer (filesScanned, truncated)"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_search_never_opens_a_directory_its_pattern_cannot_match_in() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if nix::unistd::geteuid().is_root() {
+            eprintln!("skipping permission assertion while running as root");
+            return;
+        }
+        let root = scratch_dir("filesystem-search-pruned");
+        fs::create_dir_all(root.join("src/.cache")).unwrap();
+        fs::write(root.join("src/a.txt"), "needle\n").unwrap();
+        // Listing it fails, so a search that answers did not try.
+        let closed = root.join("src/.cache");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        for pattern in ["**/*.txt", "src/*", "{src,lib}/**/*.txt", "src/[a.]*"] {
+            assert_finds(&root, pattern, &["src/a.txt"], false);
+        }
+        fs::set_permissions(root.join("src"), fs::Permissions::from_mode(0o000)).unwrap();
+        fs::write(root.join("b.txt"), "needle\n").unwrap();
+        assert_finds(&root, "./*.txt", &["./b.txt"], false);
+        fs::set_permissions(root.join("src"), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_directory_makes_a_search_incomplete_but_does_not_fail_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if nix::unistd::geteuid().is_root() {
+            eprintln!("skipping permission assertion while running as root");
+            return;
+        }
+        let root = scratch_dir("filesystem-search-unreadable");
+        fs::create_dir_all(root.join("src/locked/below")).unwrap();
+        fs::write(root.join("src/locked/hidden.txt"), "needle\n").unwrap();
+        fs::write(root.join("src/seen.txt"), "needle\n").unwrap();
+        let locked = root.join("src/locked");
+        // Without read permission the listing fails; without search permission
+        // the listing works and entering a subdirectory fails.
+        for mode in [0o000, 0o600] {
+            fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
+            assert_finds(&root, "src/s*.txt", &["src/seen.txt"], false);
+            assert_finds(&root, "**/s*.txt", &["src/seen.txt"], true);
+        }
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let error = glob(glob_params(&root, "src/locked/*"), &token())
+            .expect_err("the root of a search has to be readable");
+        assert!(
+            error.message.contains("Permission denied"),
+            "expected the refused root to be reported | received: {}",
+            error.message
+        );
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_search_enters_every_directory_that_holds_an_allowed_path() {
+        let paths = [
+            "a", "a/b", "a/b/c", ".a", ".a/b", ".a/b/c", "a/.b", "a/.b/c", ".a/.b/c", "a/b/.c",
+            "a/b/c/d",
+        ];
+        let patterns = [
+            "*",
+            "**",
+            "**/*",
+            "a/*",
+            "a/**",
+            "./a/**/",
+            "**/c",
+            "*/*/c",
+            ".a/**",
+            ".*/**",
+            "**/.b/**",
+            ".a/.b/*",
+            "{.a,a}/**",
+            "[.a]*/**",
+            "!a/**",
+            "!.a/*",
+            "**/.c",
+        ];
+        for pattern in patterns {
+            for path in paths {
+                let allowed = DotRule::new(pattern).check(path);
+                let holds_allowed = paths.iter().any(|below| {
+                    below
+                        .strip_prefix(path)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                        && DotRule::new(pattern).check(below).path
+                });
+                assert!(
+                    allowed.below || !holds_allowed,
+                    "expected \"{pattern}\" to enter \"{path}\", which holds an allowed path"
+                );
+            }
+        }
+        let enters = |pattern, path| DotRule::new(pattern).check(path).below;
+        for (pattern, path) in [("**/*.rs", ".git"), ("**/.env", ".git"), ("*.rs", "src")] {
+            assert!(
+                !enters(pattern, path),
+                "expected \"{pattern}\" to skip \"{path}\""
+            );
+        }
+        for (pattern, path) in [(".github/**", ".github"), ("**/.b/*", "a/.b"), ("**", "a")] {
+            assert!(
+                enters(pattern, path),
+                "expected \"{pattern}\" to enter \"{path}\""
+            );
+        }
+    }
+
+    #[test]
+    fn braces_that_hold_slashes_or_hidden_names_find_every_alternative() {
+        let root = scratch_dir("filesystem-search-brace-slash");
+        for path in [
+            "a/1.ts",
+            "b/c/2.ts",
+            "b/3.ts",
+            ".github/4.ts",
+            "src/5.ts",
+            "src/.cache/6.ts",
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "needle\n").unwrap();
+        }
+        for (pattern, expected) in [
+            ("{a,b/c}/*.ts", ["a/1.ts", "b/c/2.ts"].as_slice()),
+            ("{b/{c,d},a}/*.ts", &["a/1.ts", "b/c/2.ts"]),
+            ("{.github,src}/**/*.ts", &[".github/4.ts", "src/5.ts"]),
+            ("{,b/}c/*.ts", &["b/c/2.ts"]),
+            ("src/{.cache,lib}/*.ts", &["src/.cache/6.ts"]),
+            ("{src,b}/*.ts", &["b/3.ts", "src/5.ts"]),
+        ] {
+            let result = glob(glob_params(&root, pattern), &token()).unwrap();
+            let mut found: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|path| path.as_str().unwrap().replace('\\', "/"))
+                .collect();
+            found.sort();
+            assert_eq!(found, expected, "glob \"{pattern}\"");
+
+            let mut parameters = grep_params(&root, "needle");
+            parameters.glob = Some(pattern.to_owned());
+            let result = grep(parameters, &token()).unwrap();
+            assert_eq!(
+                result["filesScanned"],
+                expected.len(),
+                "grep in \"{pattern}\""
+            );
+        }
+    }
+
+    #[test]
+    fn braces_expand_into_every_alternative() {
+        for (pattern, expected) in [
+            ("*.rs", ["*.rs"].as_slice()),
+            ("{a,b/c}/*", &["a/*", "b/c/*"]),
+            ("{a,{b,c}d}{,/e}", &["a", "a/e", "bd", "bd/e", "cd", "cd/e"]),
+            ("[{,}]{a,b}", &["[{,}]a", "[{,}]b"]),
+            ("[!]{]{a,b}", &["[!]{]a", "[!]{]b"]),
+            #[cfg(not(windows))]
+            ("\\{a,b\\}{c,d}", &["\\{a,b\\}c", "\\{a,b\\}d"]),
+        ] {
+            let mut expanded = expand_braces(pattern);
+            expanded.sort();
+            assert_eq!(expanded, expected, "expansion of \"{pattern}\"");
+        }
+        let exploding = "{a,b}".repeat(40);
+        assert_eq!(expand_braces(&exploding), [exploding.as_str()]);
     }
 
     #[test]
@@ -2358,18 +3565,16 @@ mod tests {
         let previous = json!({"file":"earlier.txt","line":1,"text":"a"});
         let mut matches = vec![previous.clone()];
         let mut matcher = GrepMatcher::new(&params.pattern, false, token()).unwrap();
-        assert!(
-            scan_file(
-                &path,
-                "slow.txt",
-                &params,
-                &params.path_policy.compile().unwrap(),
-                &mut matcher,
-                &token(),
-                &mut matches
-            )
-            .unwrap()
+        let scan = scan_file(
+            &path,
+            "slow.txt",
+            &params,
+            &params.path_policy.compile().unwrap(),
+            &mut matcher,
+            &token(),
+            &mut matches,
         );
+        assert_eq!(scan.unwrap(), Scan::Incomplete);
         assert_eq!(matches, vec![previous]);
     }
 
@@ -2449,7 +3654,11 @@ mod tests {
         let result = grep(grep_params(&root, "needle"), &token()).unwrap();
         let compiled = compilations() - before;
 
-        assert_eq!(result["filesScanned"], 7, "fixture must offer 7 candidates");
+        assert_eq!(
+            (&result["filesScanned"], &result["skippedBinaryFiles"]),
+            (&json!(6), &json!(1)),
+            "fixture must offer 7 candidates"
+        );
         assert_eq!(
             result["matches"].as_array().unwrap().len(),
             6,
@@ -2561,14 +3770,14 @@ mod tests {
             )
             .unwrap()
         };
-        let slow_incomplete = scan_one(&slow, "slow.txt");
-        let fast_incomplete = scan_one(&fast, "fast.txt");
+        let slow_scan = scan_one(&slow, "slow.txt");
+        let fast_scan = scan_one(&fast, "fast.txt");
 
-        assert!(
-            slow_incomplete,
-            "expected the catastrophic file to time out"
+        assert_eq!(
+            (slow_scan, fast_scan),
+            (Scan::Incomplete, Scan::Complete),
+            "expected only the catastrophic file to time out"
         );
-        assert!(!fast_incomplete);
         assert_eq!(
             matches,
             vec![json!({ "file": "fast.txt", "line": 1, "text": "aaa" })],
@@ -2799,7 +4008,11 @@ mod tests {
 
     #[test]
     fn parity_line_terminators_and_invalid_utf8_are_matched_as_the_reader_yields_them() {
-        assert_eq!(grep_lines("foo$", false, b"foo\r\nfoo\n"), vec![2]);
+        assert_eq!(grep_lines("foo$", false, b"foo\r\nfoo\n"), vec![1, 2]);
+        assert_eq!(
+            grep_lines("foo$", false, b"foo\r\r\nfoo\rx\n"),
+            Vec::<u64>::new()
+        );
         assert_eq!(
             grep_lines("^foo.$", false, b"foo\r\nfoo\xe2\x80\xa8\n"),
             Vec::<u64>::new()
@@ -2818,7 +4031,8 @@ mod tests {
 
         let result = grep(grep_params(&root, "needle"), &token()).unwrap();
 
-        assert_eq!(result["filesScanned"], 2);
+        assert_eq!(result["filesScanned"], 1);
+        assert_eq!(result["skippedBinaryFiles"], 1);
         assert_eq!(
             result["matches"],
             json!([{ "file": "late.txt", "line": 2, "text": "needle\0tail" }])
@@ -2904,7 +4118,8 @@ mod tests {
             one_by_one.push(first);
         }
 
-        assert_eq!(together["filesScanned"], 5);
+        assert_eq!(together["filesScanned"], 4);
+        assert_eq!(together["skippedBinaryFiles"], 1);
         assert_eq!(together["matches"].as_array().unwrap().len(), 3);
         assert_eq!(
             together["matches"].as_array().unwrap(),

@@ -1,21 +1,23 @@
 import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
+import { resolveLinuxPlatformId } from '@mangostudio/shared/runtime-home';
+
+import {
+  runtimePushArchiveScript,
+  runtimePushBinaryScript,
+} from '../../../../src/modules/environments/domain/runtime-push';
 import {
   DISTRO_RUNTIME_PATH,
   distroRuntimeConfigAfterInstall,
   findReleaseChecksum,
-  INSTALL_ARCHIVE_SCRIPT,
-  INSTALL_BINARY_SCRIPT,
   localRuntimeBuildCommand,
   localRuntimeBuildPath,
   parseDistroSlotProbe,
   PROBE_SLOT_SCRIPT,
   releaseArchiveName,
   releaseAssetUrl,
-  releaseRuntimeBinaryName,
   REMOVE_LEGACY_RUNTIME_SCRIPT,
-  resolveLinuxPlatformId,
   SETUP_FULL_SCRIPT,
   VERSION_SCRIPT,
   wslLaunchCommand,
@@ -26,6 +28,9 @@ const RUNTIME_PATH = `${SLOT_DIR}/$1/mangostudio-runtime"`;
 const STAGED_PATH = `${SLOT_DIR}/$1/mangostudio-runtime.incoming"`;
 const CURRENT_BINARY = `${SLOT_DIR}/current/mangostudio-runtime"`;
 const CONFIG_PATH = `${SLOT_DIR}/runtime.json"`;
+
+const INSTALL_ARCHIVE_SCRIPT = runtimePushArchiveScript('wsl');
+const INSTALL_BINARY_SCRIPT = runtimePushBinaryScript('wsl');
 
 const GLIBC = 'ldd (Ubuntu GLIBC 2.35-0ubuntu3.6) 2.35';
 const MUSL = 'musl libc (x86_64)';
@@ -55,12 +60,6 @@ describe('release asset naming', () => {
     expect(releaseArchiveName('1.2.3', 'linux-x64')).toBe('mangostudio-1.2.3-linux-x64.tar.gz');
     expect(releaseAssetUrl('1.2.3', 'mangostudio-1.2.3-linux-x64.tar.gz')).toBe(
       'https://github.com/juliopolycarpo/mangostudio/releases/download/v1.2.3/mangostudio-1.2.3-linux-x64.tar.gz'
-    );
-  });
-
-  it('names the raw runtime binary asset', () => {
-    expect(releaseRuntimeBinaryName('1.2.3', 'linux-x64')).toBe(
-      'mangostudio-runtime-1.2.3-linux-x64'
     );
   });
 });
@@ -250,6 +249,23 @@ describe('distroRuntimeConfigAfterInstall', () => {
     expect(config.allow).toEqual({ fsRead: true, shell: false });
     expect(config.setup).toEqual({ state: 'configured', by: 'cli' });
     expect(config.version).toBe('1.2.4');
+  });
+});
+
+describe('distroRuntimeConfigAfterInstall provenance', () => {
+  it('drops the commit an earlier install recorded', () => {
+    const config = distroRuntimeConfigAfterInstall({
+      stored: { schemaVersion: 1, slot: 'wsl', version: '1.2.3', sourceSha: 'abcdef0' },
+      home: '/home/dev',
+      version: '1.2.4',
+      digest: `sha256:${'a'.repeat(64)}`,
+      hubVersion: '1.2.4',
+      hubHost: 'win-desktop',
+      at: '2026-08-02T00:00:00.000Z',
+    });
+
+    // Written with JSON.stringify, which leaves an undefined field out.
+    expect(JSON.parse(JSON.stringify(config))).not.toHaveProperty('sourceSha');
   });
 });
 

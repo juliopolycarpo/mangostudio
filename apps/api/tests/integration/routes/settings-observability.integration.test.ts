@@ -78,8 +78,13 @@ describe('settings observability routes', () => {
   });
 
   it('exposes per-provider usage counters after a recorded turn', async () => {
-    recordProviderTurn({ provider: 'openai', kind: 'text', inputTokens: 900 });
-    recordProviderTurn({ provider: 'openai', kind: 'image' });
+    recordProviderTurn({
+      userId: TEST_USER.id,
+      provider: 'openai',
+      kind: 'text',
+      inputTokens: 900,
+    });
+    recordProviderTurn({ userId: TEST_USER.id, provider: 'openai', kind: 'image' });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
@@ -93,6 +98,27 @@ describe('settings observability routes', () => {
       imageGenerations: 1,
       inputTokens: 900,
     });
+  });
+
+  it('reports the turns of the account that asks and of no other', async () => {
+    recordProviderTurn({
+      userId: 'somebody-else',
+      provider: 'openai',
+      kind: 'text',
+      inputTokens: 7,
+    });
+    recordProviderTurn({ userId: TEST_USER.id, provider: 'gemini', kind: 'image' });
+
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(new Request('http://localhost/settings/metrics'));
+    const { providers } = (await response.json()) as ProviderObservabilityMetricsResponse;
+
+    expect(providers.map(({ provider, usage }) => [provider, usage?.imageGenerations])).toEqual([
+      ['gemini', 1],
+      ['openai', undefined],
+    ]);
   });
 
   it('omits the usage bucket for providers that were never used', async () => {

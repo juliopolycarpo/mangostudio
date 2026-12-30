@@ -42,7 +42,7 @@ pub(crate) fn library_location_root(location_id: &str, env: &PathEnv) -> Option<
     })
 }
 
-/// A caller mistake the TypeScript host throws as `RuntimeToolArgumentError`.
+/// A caller mistake, answered with `details.kind: "tool_argument"`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadArgumentError(pub String);
 
@@ -222,8 +222,25 @@ mod tests {
         );
     }
 
-    /// `library-service.test.ts` "refuses oversize content when truncation
-    /// is not requested".
+    /// A file deleted between the containment check and the open is
+    /// unreadable; nothing resolved outside the root.
+    #[test]
+    fn a_file_deleted_between_check_and_open_is_unreadable_not_outside() {
+        let root = crate::test_support::scratch_dir("library-read-deleted");
+        let checked = root.join("note.md");
+        std::fs::write(&checked, "inside").unwrap();
+        let canonical_root = canonicalize(&root).unwrap();
+        let canonical = canonicalize(&checked).unwrap();
+        std::fs::remove_file(&checked).unwrap();
+
+        let outcome = read_bounded(&canonical_root, &canonical, 1024, false, "note.md");
+        assert!(
+            matches!(outcome, Err(Denial::Unreadable)),
+            "expected the deleted file to be refused as unreadable | received {:?}",
+            outcome.map(|result| result.content)
+        );
+    }
+
     #[test]
     fn oversize_content_is_refused_unless_truncation_is_requested() {
         let root = crate::test_support::scratch_dir("library-read-oversize");

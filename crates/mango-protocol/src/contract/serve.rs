@@ -15,7 +15,9 @@ use crate::error::{RemoteError, codes};
 use crate::session::{CallContext, HandlerGuard, Session};
 use crate::validate::{RPC_DISCOVER, ValidationError};
 
-use super::{Contract, ContractCore, ReasonStyle, check_params, check_result, decode, uncompiled};
+use super::{
+    Contract, ContractCore, MethodSchema, ReasonStyle, check_params, check_result, decode,
+};
 
 /// Answers one request already past its schema and guard checks; erases
 /// the handler's own parameter and result types so [`ContractHandlers`] can
@@ -330,10 +332,7 @@ async fn answer(
     erased: Arc<dyn ErasedHandler>,
     policy: Arc<MethodPolicy>,
 ) -> Result<Value, RemoteError> {
-    let params_validator = policy
-        .core
-        .params_validator(policy.index)
-        .map_err(|error| uncompiled(&method, error))?;
+    let params_validator = policy.core.validator(policy.index, MethodSchema::Params)?;
     check_params(&method, params_validator, &params)?;
     if let Some(guard) = &policy.guard {
         guard
@@ -344,12 +343,7 @@ async fn answer(
     // effects must never run for a request that can only end in `INTERNAL`,
     // or its caller cannot tell whether the effect happened.
     let result_validator = if policy.validate_results {
-        Some(
-            policy
-                .core
-                .result_validator(policy.index)
-                .map_err(|error| uncompiled(&method, error))?,
-        )
+        Some(policy.core.validator(policy.index, MethodSchema::Result)?)
     } else {
         None
     };

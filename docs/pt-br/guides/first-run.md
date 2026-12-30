@@ -43,6 +43,11 @@ mangostudio setup --no-service --no-open
 
 `--no-open` imprime a URL em vez de abrir qualquer coisa.
 
+Um script não recebe a pergunta de onde guardar o segredo gerado: ele vai para
+`~/.mango/.env`. O `setup` nunca substitui um segredo que já está lá, e não
+guarda nenhum quando `BETTER_AUTH_SECRET` vem do ambiente. Se essa variável
+estiver definida mas vazia, ele para e avisa.
+
 ## O fluxo de configuração no navegador
 
 Na primeira vez que você entra, o MangoStudio abre a **Configuração** em vez da
@@ -99,7 +104,24 @@ Dois passos dependem de _onde o navegador está_, não da conta:
   entram com a conta do próprio fornecedor, em um terminal daquela máquina; o
   MangoStudio nunca vê essas credenciais e nunca as pede.
 
+## Se você esquecer a senha
+
+O cadastro fecha assim que existe uma conta, então não dá para criar outra. Em um terminal na
+máquina do hub, como o usuário que roda o hub, rode:
+
+```bash
+mangostudio reset-password
+```
+
+Ele pede uma nova senha, encerra as sessões da conta e deixa todo o resto como está. Veja
+[reset-password](../reference/cli.md#reset-password).
+
 ## Uma segunda pessoa no mesmo hub
+
+Por padrão, o hub aceita uma conta. Para aceitar outra pessoa, defina `ALLOW_SIGN_UP=true` em
+`~/.mango/.env`, reinicie o hub, deixe a pessoa se cadastrar e remova a opção. A conta dela pode
+rodar comandos na máquina do hub como o seu usuário de sistema. Veja
+[Contas](../operations/deployment.md#contas).
 
 Os logins de CLIs de agente na máquina Local pertencem à conta de sistema
 operacional em que o hub roda. Assim que existe uma segunda conta MangoStudio no
@@ -123,8 +145,8 @@ perfil. Recarregar ou perder a confirmação mantém esse ID. O hub aceita um
 pedido por ID; repeti-lo recupera o recibo em vez de criar outro chat ou turno.
 Um ID diferente pode enviar legitimamente o mesmo texto.
 
-O passo mostra o estado aceito, em execução, concluído, falhou ou incerto. Um
-turno aceito que falhou oferece **Iniciar novo pedido**. Se o resultado for
+O passo mostra o estado aceito, em execução, concluído, falhou ou incerto, e o
+motivo dado pelo hub quando um pedido foi recusado ou falhou. Um turno aceito que falhou oferece **Iniciar novo pedido**. Se o resultado for
 incerto, confira a conversa antes: o trabalho externo pode já ter sido
 executado. Iniciar outro pedido exige uma ação explícita; o setup nunca repete
 automaticamente trabalho incerto. Abrir a conversa ou pular continua disponível.

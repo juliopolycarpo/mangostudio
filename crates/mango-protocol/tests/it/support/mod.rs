@@ -11,11 +11,13 @@ pub mod raw_peer;
 pub mod recording_guard;
 pub mod refusing_port;
 pub mod scripted_port;
+pub mod unread_peer;
 
 pub use raw_peer::RawPeer;
 pub use recording_guard::RecordingGuard;
 pub use refusing_port::RefusingPort;
 pub use scripted_port::ScriptedPort;
+pub use unread_peer::UnreadPeer;
 
 /// Bounds a future so a regression that hangs (rather than fails) still ends
 /// the test run instead of burning the CI timeout across every OS in the

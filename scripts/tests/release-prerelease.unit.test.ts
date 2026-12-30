@@ -1,19 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { extractJobBlock, extractStepBlocks, parseNeedsList } from './support/workflow-blocks';
+
+const makeDir = useScratchDirs();
 
 // Neither release path is reachable from a branch build, and a scratch tag is
 // not an option: immutable releases are enabled on this repository, so a
@@ -70,9 +64,9 @@ interface StepRun {
 
 function runStepScript(
   script: string,
-  options: { env: Record<string, string>; bin: Record<string, string> }
+  options: { env: Record<string, string>; bin: Record<string, string>; dir?: string }
 ): StepRun {
-  const dir = mkdtempSync(join(tmpdir(), 'release-prerelease-'));
+  const dir = options.dir ?? makeDir('release-prerelease-');
   const binDir = join(dir, 'bin');
   mkdirSync(binDir, { recursive: true });
   for (const [name, source] of Object.entries(options.bin)) {
@@ -82,73 +76,59 @@ function runStepScript(
   // The real helpers, not stand-ins: the `--prerelease` flag has to survive
   // publish_release's own argument splitting to reach `gh release create`.
   mkdirSync(join(dir, 'scripts', 'release'), { recursive: true });
-  for (const helper of ['publish-release.sh', 'retry.sh']) {
+  for (const helper of ['newer-stable-release.sh', 'publish-release.sh', 'retry.sh']) {
     copyFileSync(join(ROOT_DIR, 'scripts/release', helper), join(dir, 'scripts/release', helper));
   }
-  mkdirSync(join(dir, 'release-assets'), { recursive: true });
-  writeFileSync(join(dir, 'release-assets', 'SHA256SUMS'), 'checksums\n');
+  if (!existsSync(join(dir, 'release-assets'))) {
+    mkdirSync(join(dir, 'release-assets'));
+    writeFileSync(join(dir, 'release-assets', 'SHA256SUMS'), 'checksums of this build\n');
+  }
   writeFileSync(join(dir, 'RELEASE_NOTES.md'), 'notes\n');
 
   const argvLog = join(dir, 'argv.log');
-  try {
-    const proc = Bun.spawnSync({
-      // The shell GitHub actually gives a `run:` with no `shell:` key on Linux:
-      // `bash -e {0}`. Not `-o pipefail`, which is only added when the step asks
-      // for `shell: bash` — asserting a stricter contract than production would
-      // let a script that CI still breaks on pass here.
-      cmd: ['bash', '--noprofile', '--norc', '-e', '-c', script],
-      cwd: dir,
-      env: {
-        PATH: `${binDir}:${process.env.PATH ?? ''}`,
-        ARGV_LOG: argvLog,
-        ...options.env,
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+  const proc = Bun.spawnSync({
+    // The shell GitHub actually gives a `run:` with no `shell:` key on Linux:
+    // `bash -e {0}`. Not `-o pipefail`, which is only added when the step asks
+    // for `shell: bash` — asserting a stricter contract than production would
+    // let a script that CI still breaks on pass here.
+    cmd: ['bash', '--noprofile', '--norc', '-e', '-c', script],
+    cwd: dir,
+    env: {
+      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      ARGV_LOG: argvLog,
+      GITHUB_OUTPUT: join(dir, 'github-output'),
+      ...options.env,
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
 
-    return {
-      exitCode: proc.exitCode,
-      output: proc.stdout.toString() + proc.stderr.toString(),
-      argv: existsSync(argvLog) ? readFileSync(argvLog, 'utf8').split('\n').filter(Boolean) : [],
-    };
-  } finally {
-    // `mkdtempSync` has no owner but this call: without the removal every run of
-    // this file leaves a temp tree behind, one per publish/build invocation.
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return {
+    exitCode: proc.exitCode,
+    output: proc.stdout.toString() + proc.stderr.toString(),
+    argv: existsSync(argvLog) ? readFileSync(argvLog, 'utf8').split('\n').filter(Boolean) : [],
+  };
 }
 
 describe('the resolve step classifies the version it is releasing', () => {
   const runResolveStep = (
     env: Record<string, string>
   ): { exitCode: number | null; stderr: string; outputLines: string[] } => {
-    const dir = mkdtempSync(join(tmpdir(), 'release-resolve-'));
+    const dir = makeDir('release-resolve-');
     const output = join(dir, 'github-output');
     writeFileSync(output, '');
-    try {
-      const proc = Bun.spawnSync({
-        cmd: [
-          'bash',
-          '--noprofile',
-          '--norc',
-          '-e',
-          '-c',
-          stepScript('prepare', 'Resolve version'),
-        ],
-        cwd: dir,
-        env: { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: output, INPUT_VERSION: '', ...env },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      return {
-        exitCode: proc.exitCode,
-        stderr: proc.stderr.toString(),
-        outputLines: readFileSync(output, 'utf8').split('\n').filter(Boolean),
-      };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const proc = Bun.spawnSync({
+      cmd: ['bash', '--noprofile', '--norc', '-e', '-c', stepScript('prepare', 'Resolve version')],
+      cwd: dir,
+      env: { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: output, INPUT_VERSION: '', ...env },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    return {
+      exitCode: proc.exitCode,
+      stderr: proc.stderr.toString(),
+      outputLines: readFileSync(output, 'utf8').split('\n').filter(Boolean),
+    };
   };
 
   const resolve = (env: Record<string, string>): { version: string; prerelease: string } => {
@@ -263,6 +243,7 @@ describe('release classification fails before any channel can publish', () => {
           'Build and publish images (retrying transient registry failures)',
           {
             docker: argvRecorder(),
+            gh: argvRecorder(),
           },
         ],
       ] as const) {
@@ -299,27 +280,52 @@ type SimulatedResult = 'success' | 'failure' | 'skipped';
 interface ChannelJob {
   needs?: string | string[];
   if?: string;
-  steps?: Array<{ env?: Record<string, string>; with?: Record<string, string> }>;
+  steps?: Array<{
+    id?: string;
+    if?: string;
+    run?: string;
+    env?: Record<string, string>;
+    with?: Record<string, string>;
+  }>;
 }
 
 // A deliberately bounded Actions simulation: dependencies and the three actual
 // channel expressions come from YAML. Builds/publish actions are receipts only;
-// the classification gate runs its real shell script with no network commands.
+// the classification gate and npm's newer-release check run their real shell scripts
+// with no network commands. `published` is the repository's stable releases while
+// 0.2.0 is released.
 function simulateReleaseChannels(
   prepare: SimulatedResult,
-  prerelease?: string
+  prerelease?: string,
+  published: readonly string[] = []
 ): { validation: SimulatedResult; publications: string[] } {
   const workflow = Bun.YAML.parse(releaseWorkflow) as { jobs: Record<string, ChannelJob> };
   const results = new Map<string, SimulatedResult>([['prepare', prepare]]);
   const publications: string[] = [];
   const output = prerelease ?? '';
+  // A step that was skipped or did not run leaves its outputs empty.
+  let newer = '';
   const compare = (expression: string): boolean => {
-    const match = /^needs\.prepare\.outputs\.prerelease (==|!=) '([^']*)'$/.exec(expression);
+    const match =
+      /^(needs\.prepare\.outputs\.prerelease|steps\.current\.outputs\.newer) (==|!=) '([^']*)'$/.exec(
+        expression
+      );
     if (!match) throw new Error(`Unsupported channel condition: ${expression}`);
     // GitHub string equality ignores case. The real shell validation must
     // reject TRUE/False before this comparison can select a publishing job.
-    const equal = output.toLowerCase() === match[2].toLowerCase();
-    return match[1] === '==' ? equal : !equal;
+    const value = match[1].startsWith('needs.') ? output : newer;
+    const equal = value.toLowerCase() === match[3].toLowerCase();
+    return match[2] === '==' ? equal : !equal;
+  };
+  // `a && 'x' || b && 'y' || 'z'`: the value of the first condition that holds, else the last.
+  const choose = (expression: string): string => {
+    const body = /^\$\{\{ (.*) \}\}$/.exec(expression)?.[1] ?? '';
+    for (const term of body.split(' || ')) {
+      const choice = /^(?:(.+) && )?'([^']*)'$/.exec(term);
+      if (!choice) throw new Error(`Unsupported npm dist-tag expression: ${expression}`);
+      if (choice[1] === undefined || compare(choice[1])) return choice[2];
+    }
+    throw new Error(`npm dist-tag expression without a default: ${expression}`);
   };
   const run = (id: string): SimulatedResult => {
     const previous = results.get(id);
@@ -346,10 +352,19 @@ function simulateReleaseChannels(
         });
         result = gate.exitCode === 0 ? 'success' : 'failure';
       } else if (id === 'npm-publish') {
+        const check = job.steps?.find((step) => step.id === 'current');
+        if (check?.run && (!check.if || compare(check.if))) {
+          const dir = makeDir('release-npm-');
+          const step = runStepScript(check.run, {
+            dir,
+            env: { VERSION: '0.2.0', GH_TOKEN: 'fake' },
+            bin: { gh: fakeReleasesGh(published) },
+          });
+          expect(step.exitCode, step.output).toBe(0);
+          newer = /^newer=(.*)$/m.exec(readFileSync(join(dir, 'github-output'), 'utf8'))?.[1] ?? '';
+        }
         const expression = job.steps?.find((step) => step.with?.['dist-tag'])?.with?.['dist-tag'];
-        const choice = /^\$\{\{ (.*?) && '([^']*)' \|\| '([^']*)' \}\}$/.exec(expression ?? '');
-        if (!choice) throw new Error(`Unsupported npm dist-tag expression: ${expression}`);
-        publications.push(`npm:${(compare(choice[1]) ? choice[2] : choice[3]) || 'latest'}`);
+        publications.push(`npm:${choose(expression ?? '') || 'latest'}`);
       } else if (['github-release', 'docker', 'homebrew', 'scoop'].includes(id)) {
         publications.push(id);
       }
@@ -376,6 +391,17 @@ describe('all publishing channel decisions share the validated output boundary',
       validation: 'success',
       publications: [...expected],
     });
+  });
+
+  test('npm publishes 0.2.0 as superseded once 0.2.1 is out, and as latest until then', () => {
+    const npmTag = (prerelease: string, published: readonly string[]) =>
+      simulateReleaseChannels('success', prerelease, published).publications.find((publication) =>
+        publication.startsWith('npm:')
+      );
+
+    expect(npmTag('false', ['v0.2.0', 'v0.2.1'])).toBe('npm:superseded');
+    expect(npmTag('false', ['v0.1.1', 'v0.2.0'])).toBe('npm:latest');
+    expect(npmTag('true', ['v0.2.0', 'v0.2.1'])).toBe('npm:next');
   });
 
   test.each([
@@ -405,14 +431,26 @@ describe('all publishing channel decisions share the validated output boundary',
   );
 });
 
+// Named fake of `gh` for a repository whose published stable releases are `tags`.
+// `gh release view` reports the release as missing, which is the state a first
+// publish starts from; publish_release treats a non-zero exit as "missing" and
+// goes on to create.
+function fakeReleasesGh(tags: readonly string[], extra = ''): string {
+  return argvRecorder(`
+if [ "$1 $2" = "release view" ]; then exit 1; fi
+if [ "$1 $2" = "release list" ]; then printf '%s\\n' ${tags.join(' ')}; fi
+${extra}`);
+}
+
 describe('the GitHub Release step marks a pre-release as one', () => {
-  const publish = (prerelease: string): StepRun =>
+  const publish = (
+    prerelease: string,
+    version = '0.2.0-rc.1',
+    published: readonly string[] = []
+  ): StepRun =>
     runStepScript(stepScript('github-release', 'Create the GitHub Release'), {
-      env: { PRERELEASE: prerelease, VERSION: '0.2.0-rc.1', GH_TOKEN: 'fake' },
-      // `gh release view` must report the release as missing, which is the
-      // state a first publish starts from; publish_release treats a non-zero
-      // exit as "missing" and goes on to create.
-      bin: { gh: argvRecorder('[ "$1" = "release" ] && [ "$2" = "view" ] && exit 1') },
+      env: { PRERELEASE: prerelease, VERSION: version, GH_TOKEN: 'fake' },
+      bin: { gh: fakeReleasesGh(published) },
     });
 
   // Membership in the argument list, not a substring of the joined log: a
@@ -452,6 +490,17 @@ describe('the GitHub Release step marks a pre-release as one', () => {
     expect(argv).not.toContain('');
   });
 
+  test('a stable release older than a published one does not take the Latest marker', () => {
+    const older = publish('false', '0.2.0', ['v0.1.1', 'v0.2.1']);
+    expect(older.exitCode, older.output).toBe(0);
+    expect(createArgv(older)).toContain('--latest=false');
+    expect(createArgv(older)).not.toContain('--prerelease');
+
+    const newest = publish('false', '0.2.1', ['v0.1.1', 'v0.2.0']);
+    expect(newest.exitCode, newest.output).toBe(0);
+    expect(hasFlag(createArgv(newest), '--latest')).toBe(false);
+  });
+
   test('carries the release notes and the tag either way', () => {
     for (const prerelease of ['true', 'false']) {
       const create = publish(prerelease).argv.find((call) => call.startsWith('release|create'));
@@ -463,16 +512,21 @@ describe('the GitHub Release step marks a pre-release as one', () => {
 });
 
 describe('the Docker step keeps the floating tags on the last stable', () => {
-  const build = (prerelease: string): StepRun =>
+  const build = (
+    prerelease: string,
+    version = '0.2.0-rc.1',
+    published: readonly string[] = []
+  ): StepRun =>
     runStepScript(
       stepScript('docker', 'Build and publish images (retrying transient registry failures)'),
       {
         env: {
           PRERELEASE: prerelease,
-          VERSION: '0.2.0-rc.1',
+          VERSION: version,
           IMAGE: 'ghcr.io/juliopolycarpo/mangostudio',
+          GH_TOKEN: 'fake',
         },
-        bin: { docker: argvRecorder() },
+        bin: { docker: argvRecorder(), gh: fakeReleasesGh(published) },
       }
     );
 
@@ -508,6 +562,17 @@ describe('the Docker step keeps the floating tags on the last stable', () => {
     ]);
   });
 
+  test('a re-run of an older stable release leaves the floating tags where they are', () => {
+    const result = build('false', '0.2.0', ['v0.2.0', 'v0.2.1']);
+    expect(result.exitCode, result.output).toBe(0);
+    expect(tags(result).sort()).toEqual([
+      'ghcr.io/juliopolycarpo/mangostudio:0.2.0',
+      'ghcr.io/juliopolycarpo/mangostudio:0.2.0-alpine',
+      'ghcr.io/juliopolycarpo/mangostudio:0.2.0-bookworm',
+    ]);
+    expect(result.output).toContain('::notice::v0.2.1 is a newer stable release than v0.2.0');
+  });
+
   test('both image variants are still built in either mode', () => {
     for (const prerelease of ['true', 'false']) {
       const result = build(prerelease);
@@ -520,5 +585,78 @@ describe('the Docker step keeps the floating tags on the last stable', () => {
         prerelease
       ).toBe(true);
     }
+  });
+});
+
+interface ScriptStep {
+  readonly if?: string;
+  readonly run?: string;
+}
+
+// Named fake of the read-only `gh` calls the tap and bucket jobs make. The release was
+// published by an earlier build, so its checksums differ from the ones in the checkout.
+const FAKE_CHECKSUMS_DOWNLOAD = `
+if [ "$1 $2" = "release download" ]; then
+  printf 'checksums of the published release\\n' > release-assets/SHA256SUMS
+fi`;
+// Named fake of `bun ./scripts/release/<script>`: prints the checksums a renderer is given.
+const FAKE_RENDERER_BUN = argvRecorder(`
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = "--sums" ]; then cat "$2"; fi
+  shift
+done`);
+
+/**
+ * Runs the shell steps of the tap or bucket job for 0.2.0 in order, in one working directory,
+ * with `published` as the repository's stable releases.
+ */
+function runDistRepoJob(
+  job: string,
+  published: readonly string[]
+): { output: string; calls: string[] } {
+  const { jobs } = Bun.YAML.parse(releaseWorkflow) as {
+    jobs: Record<string, { steps: ScriptStep[] }>;
+  };
+  const dir = makeDir('release-dist-repo-');
+  let output = '';
+  let calls: string[] = [];
+  for (const { if: condition, run } of jobs[job]?.steps ?? []) {
+    if (run === undefined) continue;
+    if (condition !== undefined) {
+      // The one condition these jobs use: an output of the release check is empty.
+      expect(condition).toBe("steps.current.outputs.newer == ''");
+      const outputs = readFileSync(join(dir, 'github-output'), 'utf8').split('\n');
+      if (!outputs.includes('newer=')) continue;
+    }
+    const step = runStepScript(run, {
+      dir,
+      env: { VERSION: '0.2.0', REPO: 'example/mangostudio', GH_TOKEN: 'fake' },
+      bin: { gh: fakeReleasesGh(published, FAKE_CHECKSUMS_DOWNLOAD), bun: FAKE_RENDERER_BUN },
+    });
+    expect(step.exitCode, step.output).toBe(0);
+    output += step.output;
+    calls = step.argv;
+  }
+  return { output, calls };
+}
+
+describe.each(['homebrew', 'scoop'])('the %s job', (job) => {
+  test('renders the checksums of the published release, not of a second build', () => {
+    const { output, calls } = runDistRepoJob(job, ['v0.1.1', 'v0.2.0']);
+
+    expect(output).toContain('checksums of the published release');
+    expect(output).not.toContain('checksums of this build');
+    // The download is outside the build's own trust chain, so its provenance is checked.
+    const verified = calls.findIndex((call) => call.startsWith('attestation|verify|'));
+    const pushed = calls.findIndex((call) => call.includes('push-dist-repo.ts'));
+    expect(verified, calls.join('\n')).toBeGreaterThan(-1);
+    expect(verified).toBeLessThan(pushed);
+  });
+
+  test('pushes nothing for 0.2.0 once 0.2.1 is out, and says why', () => {
+    const { output, calls } = runDistRepoJob(job, ['v0.2.0', 'v0.2.1']);
+
+    expect(calls.filter((call) => call.includes('push-dist-repo.ts'))).toEqual([]);
+    expect(output).toContain('::notice::v0.2.1 is a newer stable release than v0.2.0');
   });
 });

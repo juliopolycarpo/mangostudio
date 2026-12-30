@@ -20,12 +20,15 @@ import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { MenuItem } from '@/components/ui/Menu';
 import { StatusDot, type StatusDotTone } from '@/components/ui/StatusDot';
+import { useToast } from '@/components/ui/Toast';
 import { Toggle } from '@/components/ui/Toggle';
 import { ToolAvatar } from '@/components/ui/ToolAvatar';
 import { ToolIdentityMenu } from '@/features/environments/identity/ToolIdentityMenu';
 import { useToolIdentities } from '@/features/environments/identity/use-tool-identities';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
@@ -62,13 +65,18 @@ const STATUS_PRESENTATION: Record<McpServerStatus, StatusPresentation> = {
 };
 
 export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
+  const plural = usePlural();
+  const { toast } = useToast();
   const s = t.settings.mcp;
 
   const [toolsOpen, setToolsOpen] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
-  const [testResult, setTestResult] = useState<TestMcpServerResponse | null>(null);
-  const [testError, setTestError] = useState<string | null>(null);
+  const [test, setTest] = useState<{
+    /** What was tested: the answer says nothing about a server that was edited since. */
+    readonly revision: string;
+    readonly result: TestMcpServerResponse;
+  } | null>(null);
 
   const testMutation = useTestMcpServer();
   const updateMutation = useUpdateMcpServer();
@@ -87,29 +95,42 @@ export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) 
     server.environmentId;
 
   const handleTest = () => {
-    setTestResult(null);
-    setTestError(null);
+    setTest(null);
+    const { revision } = server;
     testMutation.mutate(server.id, {
-      onSuccess: (result) => setTestResult(result),
-      onError: (error) => setTestError(resolveApiErrorMessage(error, s.testFailed)),
+      onSuccess: (result) => setTest({ revision, result }),
+      onError: (error) =>
+        setTest({
+          revision,
+          result: {
+            ok: false,
+            status: 'error',
+            error: resolveApiErrorMessage(error, s.testFailed),
+          },
+        }),
     });
   };
 
   const handleToggleEnabled = (enabled: boolean) => {
-    updateMutation.mutate({ id: server.id, body: { enabled } });
+    updateMutation.mutate(
+      { id: server.id, body: { enabled } },
+      { onError: (error) => toast(resolveApiErrorMessage(error, s.failedToUpdate), 'error') }
+    );
   };
 
-  // One line for whichever answer the last test produced; a new test clears both.
-  const testOutcome: { ok: boolean; message: string } | null = testError
-    ? { ok: false, message: testError }
-    : testResult
-      ? testResult.ok
-        ? {
-            ok: true,
-            message: s.testSuccess.replace('{count}', String(testResult.tools?.length ?? 0)),
-          }
-        : { ok: false, message: testResult.error ?? s.testFailed }
-      : null;
+  // One line for whichever answer the last test produced; a new test clears it.
+  const testResult = test?.revision === server.revision ? (test?.result ?? null) : null;
+  const testOutcome: { ok: boolean; message: string } | null = testResult
+    ? testResult.ok
+      ? {
+          ok: true,
+          message: plural(
+            { one: s.testSuccessOne, other: s.testSuccessOther },
+            testResult.tools?.length ?? 0
+          ),
+        }
+      : { ok: false, message: testResult.error ?? s.testFailed }
+    : null;
   // A fresh test answer replaces the stored cause, so the card never shows two
   // lines. The stored cause is state rather than something the user just
   // asked for, which is why it is not announced.
@@ -261,7 +282,7 @@ export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) 
               </Button>
             }
           >
-            <p>{s.testFailedHint}</p>
+            <p>{server.transport === 'stdio' ? s.testFailedCommandHint : s.testFailedHint}</p>
             <p className="mt-1 break-all font-mono text-xs text-fg-muted">{note.message}</p>
           </Callout>
         )

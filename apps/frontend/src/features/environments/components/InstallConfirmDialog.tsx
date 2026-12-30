@@ -25,6 +25,7 @@ import { environmentsMessages } from '../environments-i18n';
 import { chainStepLabel, formatBytes } from '../format';
 import { useToolIdentities } from '../identity/use-tool-identities';
 import type { InstallChainStep } from '../install-chain';
+import { runKindOf } from '../run-kind';
 
 interface InstallConfirmDialogProps {
   preparation: InstallPreparation;
@@ -55,13 +56,25 @@ export function InstallConfirmDialog({
   // Uninstall is never a chain — nothing on offer removes a prerequisite —
   // so a single step whose action is `uninstall` is the whole signal.
   const primaryRecipe = !isChain ? recipes[0] : undefined;
-  const isUninstall = primaryRecipe?.action === 'uninstall';
+  const kind = primaryRecipe ? runKindOf(primaryRecipe.action) : 'install';
+  const isUninstall = kind === 'uninstall';
   const title =
     isUninstall && primaryRecipe
       ? formatMessage(s.confirmUninstallTitle, {
           target: resolve('runtime', primaryRecipe.runtimeId).name,
         })
-      : s.confirmTitle;
+      : kind === 'update'
+        ? s.confirmUpdateTitle
+        : kind === 'version'
+          ? s.confirmVersionTitle
+          : s.confirmTitle;
+  const confirmLabel = isUninstall
+    ? s.runUninstall
+    : kind === 'update'
+      ? s.runUpdate
+      : kind === 'version'
+        ? s.runVersion
+        : s.run;
   // The API resolved what the run will delete from the detected installation;
   // fall back to the recipe's declared paths only when it did not.
   const uninstallTarget = isUninstall ? primaryRecipe?.uninstallTarget : undefined;
@@ -101,7 +114,7 @@ export function InstallConfirmDialog({
             loading={isStarting}
             disabled={isRefused}
           >
-            {isUninstall ? s.runUninstall : s.run}
+            {confirmLabel}
           </Button>
         </>
       }

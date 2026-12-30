@@ -1,8 +1,9 @@
-import { mkdirSync } from 'node:fs';
-import { readdir, rm, stat } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { getConfig } from '../../lib/config';
+import { detectFileType } from '../../lib/file-type-detector';
+import { writePrivateFile } from '../../lib/private-files';
 import { resolveContainedPath } from '../../utils/paths';
 
 const MIME_TO_EXTENSION = {
@@ -20,6 +21,7 @@ const IMAGE_URL_PREFIX = '/images/';
 
 export interface SaveGeneratedImageInput {
   data: ArrayBuffer | Uint8Array | Buffer | string;
+  /** Used when the bytes themselves do not say what they are. */
   mimeType: SupportedMimeType;
   encoding?: 'base64';
   filenamePrefix?: string;
@@ -53,14 +55,28 @@ export function normalizeGeneratedImageMimeType(mimeType: string): SupportedMime
   throw new Error(`Unsupported generated image MIME type: ${mimeType}`);
 }
 
+/**
+ * The type the bytes have, or `declared` when they do not say. Providers answer `b64_json` without
+ * a type and OpenAI-compatible servers send JPEG there, and the extension picked here is what the
+ * image is served and downloaded as.
+ */
+async function imageTypeOf(
+  data: string | Uint8Array,
+  declared: SupportedMimeType
+): Promise<SupportedMimeType> {
+  if (typeof data === 'string') return declared;
+  // An image that was paid for is stored even when it cannot be examined.
+  const detected = await detectFileType(data).catch(() => null);
+  return detected && detected.mime in MIME_TO_EXTENSION
+    ? (detected.mime as SupportedMimeType)
+    : declared;
+}
+
 export async function saveGeneratedImage(input: SaveGeneratedImageInput): Promise<string> {
-  const directory = getConfig().images.dir;
-  mkdirSync(directory, { recursive: true });
-
-  const filename = createFilename(input.mimeType, input.filenamePrefix ?? 'generated');
-  const outputPath = join(directory, filename);
-
-  await Bun.write(outputPath, toWritableData(input));
+  const data = toWritableData(input);
+  const mimeType = await imageTypeOf(data, input.mimeType);
+  const filename = createFilename(mimeType, input.filenamePrefix ?? 'generated');
+  await writePrivateFile(join(getConfig().images.dir, filename), data);
 
   return `${IMAGE_URL_PREFIX}${filename}`;
 }
@@ -68,7 +84,7 @@ export async function saveGeneratedImage(input: SaveGeneratedImageInput): Promis
 /**
  * The shape `createFilename` writes: `<prefix>-<epoch ms>-<uuid>.<ext>`. The
  * images directory is user-configurable, so reclaiming only names that match
- * keeps a sweep away from files the app did not write.
+ * never touches files the app did not write.
  */
 const GENERATED_IMAGE_FILENAME_PATTERN = new RegExp(
   `^[A-Za-z0-9_-]+-\\d{10,}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:${Object.values(
@@ -83,19 +99,6 @@ export function isGeneratedImageFilename(filename: string): boolean {
   return GENERATED_IMAGE_FILENAME_PATTERN.test(filename);
 }
 
-/**
- * The file name behind an `/images/<name>` URL, or null for anything else
- * (another route, a nested path, a name this module never writes).
- *
- * @example
- * generatedImageFilenameFromUrl('/images/generated-1700000000000-<uuid>.png');
- */
-export function generatedImageFilenameFromUrl(imageUrl: string): string | null {
-  if (!imageUrl.startsWith(IMAGE_URL_PREFIX)) return null;
-  const filename = imageUrl.slice(IMAGE_URL_PREFIX.length);
-  return isGeneratedImageFilename(filename) ? filename : null;
-}
-
 /** Every generated image file name mentioned as `/images/<name>` anywhere in `text`. */
 export function findGeneratedImageFilenames(text: string): string[] {
   const filenames: string[] = [];
@@ -104,39 +107,6 @@ export function findGeneratedImageFilenames(text: string): string[] {
     if (filename && isGeneratedImageFilename(filename)) filenames.push(filename);
   }
   return filenames;
-}
-
-export interface StoredGeneratedImageFile {
-  filename: string;
-  modifiedAtMs: number;
-}
-
-/**
- * Lists the generated image files in the configured images directory. An
- * absent directory is empty, not an error: nothing has been generated yet.
- */
-export async function listStoredGeneratedImages(): Promise<StoredGeneratedImageFile[]> {
-  const directory = getConfig().images.dir;
-  let names: string[];
-  try {
-    names = await readdir(directory);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-
-  const files: StoredGeneratedImageFile[] = [];
-  for (const filename of names) {
-    if (!isGeneratedImageFilename(filename)) continue;
-    try {
-      const info = await stat(join(directory, filename));
-      if (info.isFile()) files.push({ filename, modifiedAtMs: info.mtimeMs });
-    } catch (error) {
-      // Removed between the listing and the stat (another sweep, the user).
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
-  return files;
 }
 
 /**

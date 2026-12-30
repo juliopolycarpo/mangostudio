@@ -10,8 +10,6 @@
         "scripts/compile-hub.ts",
         "scripts/bench/startup.ts",
         "scripts/bench/runtime-handshake.ts",
-        "scripts/bench/runtime-version-child.ts",
-        "scripts/bench/rust-costs.ts",
         "scripts/bench/grep.ts",
         "scripts/bench/fs-walk.ts",
         "scripts/bench/runtime-results.ts",
@@ -20,9 +18,6 @@
         "scripts/bench/checkpoint-writes.ts",
         "scripts/bench/api-json-compression.ts",
         "scripts/ci/{distribution-identity,evaluate-gate,frontend-bundle-report,frontend-load-graph,lane-mode,native-bun-qualification,runtime-base-reuse}.ts",
-        "scripts/ci/qualify-canary-source.ts",
-        "scripts/ci/load-canary-approval.ts",
-        "scripts/ci/resolve-canary-distribution.ts",
         "scripts/examples/external-api-smoke.ts",
         "scripts/protocol/*.test.ts",
         "scripts/protocol/fixtures/generate-*.ts",
@@ -54,7 +49,8 @@
     "apps/api": {
       "entry": [
         "tests/**/*.{test,integration}.ts",
-        "tests/support/fixtures/mcp/echo-stdio-server.ts"
+        "tests/support/fixtures/mcp/{deaf,echo}-stdio-server.ts",
+        "tests/support/fixtures/write-past-file-limit.ts"
       ],
       "project": ["src/**/*.{ts,mjs}!", "tests/**/*.ts"],
       "bun": {

@@ -9,6 +9,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
@@ -45,7 +46,7 @@ interface AddConnectorModalProps {
   showKey: boolean;
   setShowKey: (v: boolean) => void;
   onSubmit: () => void;
-  onOAuthSuccess: () => void | Promise<void>;
+  onOAuthSuccess: (connectorId: string | undefined) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -60,7 +61,7 @@ export function AddConnectorModal({
   onOAuthSuccess,
   onClose,
 }: AddConnectorModalProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const isChatGpt = form.provider === 'chatgpt';
   const chatGptOAuth = useChatGptOAuth({
@@ -129,16 +130,19 @@ export function AddConnectorModal({
     <Dialog
       title={s.addModalTitle}
       description={isChatGpt ? s.chatgptAddModalDescription : s.addModalDescription}
+      onSubmit={isChatGpt ? handleChatGptSignIn : onSubmit}
       onClose={onClose}
+      // Only the key check: a ChatGPT sign-in waits on a person, and closing cancels it.
+      closeDisabled={isSaving}
       notice={!isChatGpt && formError ? <Callout tone="danger">{formError}</Callout> : undefined}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={isSaving}>
             {s.cancelButton}
           </Button>
           <Button
+            type="submit"
             variant="primary"
-            onClick={isChatGpt ? handleChatGptSignIn : onSubmit}
             loading={isChatGpt ? chatGptOAuth.isBusy : isSaving}
           >
             {submitLabel}
@@ -239,6 +243,7 @@ export function AddConnectorModal({
               <Input
                 id="connector-apikey"
                 type={showKey ? 'text' : 'password'}
+                autoComplete="off"
                 value={form.apiKey}
                 onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
                 placeholder={s.apiKeyPlaceholder}

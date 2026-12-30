@@ -8,9 +8,9 @@ import { messages as settings } from './en-settings';
 import type { Messages } from './types';
 
 /**
- * The complete English dictionary, deferred namespaces included. The frontend
- * never imports this value (it would put the deferred namespaces back in the
- * entry chunk); it exists for tests and tooling that read every key.
+ * The complete English dictionary, every feature key included. The frontend
+ * never imports this value (it would put the feature keys back in the entry
+ * chunk); it exists for tests and tooling that read every key.
  */
 export const en: Messages = {
   ...core,
@@ -20,24 +20,23 @@ export const en: Messages = {
   environments: {
     ...core.environments,
     ...environments.environments,
-    // `entities` and `machine` are split one level down: join their halves too.
+    // `entities` is split one level down: join its halves too.
     entities: { ...core.environments.entities, ...environments.environments.entities },
-    machine: { ...core.environments.machine, ...environments.environments.machine },
   },
   git: { ...core.git, ...git.git },
   github: { ...core.github, ...github.github },
-  library: { ...core.library, ...library.library },
+  library: {
+    ...core.library,
+    ...library.library,
+    cellStateShort: { ...core.library.cellStateShort, ...library.library.cellStateShort },
+  },
 };
 export { messages as ptBR } from './pt-BR';
 export type {
   CoreMessages,
-  DeferredNamespace,
   FeatureMessages,
   FeatureNamespace,
   Locale,
   LoadedMessages,
   Messages,
 } from './types';
-
-/** Locale padrão da aplicação. */
-export const defaultLocale = 'en' as const;

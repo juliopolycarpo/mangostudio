@@ -50,6 +50,55 @@ describe('ChatFeed — MessageParts interleaved rendering', () => {
     jest.clearAllMocks();
   });
 
+  it.each([
+    ['pending', 'active'],
+    ['accepted', 'muted'],
+  ] as const)('marks an MCP question that is %s as %s', async (status, tone) => {
+    const parts: MessagePart[] = [
+      {
+        type: 'mcp_elicitation',
+        elicitationId: 'form-1',
+        toolCallId: 'call-1',
+        serverSlug: 'weather',
+        message: 'Which city?',
+        fields: [],
+        status,
+      },
+    ];
+    const { container } = render(<ChatFeed chatId="chat-1" messages={[makeMessage({ parts })]} />);
+    await flushAsyncRender();
+
+    expect(container.querySelector('.chat-timeline-item--card')).toHaveClass(
+      `chat-timeline-item--${tone}`
+    );
+  });
+
+  it('stops marking a question as waiting once a later message follows it', async () => {
+    const parts: MessagePart[] = [
+      {
+        type: 'question',
+        toolCallId: 'ask-1',
+        questions: [
+          { question: 'Which one?', header: 'Pick', options: [{ label: 'A' }, { label: 'B' }] },
+        ],
+      },
+    ];
+    const asking = makeMessage({ parts });
+    const reply = makeMessage({ id: 'msg-2', role: 'user', text: 'A' });
+    const tone = (container: HTMLElement) =>
+      container.querySelector('.chat-timeline-item--card')?.className;
+    const feed = (messages: Message[]) => (
+      <ChatFeed chatId="chat-1" messages={messages} onQuestionSubmit={() => {}} />
+    );
+
+    const { container, rerender } = render(feed([asking]));
+    await flushAsyncRender();
+    expect(tone(container)).toContain('chat-timeline-item--active');
+
+    rerender(feed([asking, reply]));
+    expect(tone(container)).toContain('chat-timeline-item--muted');
+  });
+
   // The turn reports a tool-loop stop twice — an event with the numbers, an
   // error with the sentence. Drawn separately, a red-glyph divider sat directly
   // above a danger card saying the same thing.
@@ -91,6 +140,36 @@ describe('ChatFeed — MessageParts interleaved rendering', () => {
 
     const card = container.querySelector('.chat-timeline-item--card');
     expect(card).not.toHaveTextContent('stopped after 1000 tool calls');
+  });
+
+  // The shape adoption persists: an ai message with no text and no model.
+  it('draws an adopted-session marker as its event rule alone, with no turn header', async () => {
+    const parts: MessagePart[] = [
+      { type: 'system_event', event: 'external_session_adopted', detail: 'codex' },
+    ];
+    render(
+      <ChatFeed
+        chatId="chat-1"
+        messages={[makeMessage({ parts, text: '', interactionMode: 'agent' })]}
+      />
+    );
+    await flushAsyncRender();
+
+    expect(screen.getByText(/outside MangoStudio/)).toBeInTheDocument();
+    expect(screen.queryByText('AI model')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the header of a model turn that left only an event behind', async () => {
+    const parts: MessagePart[] = [
+      { type: 'system_event', event: 'tool_loop_exhausted', detail: 'Reached 25 iterations' },
+    ];
+    render(
+      <ChatFeed chatId="chat-1" messages={[makeMessage({ parts, modelName: 'claude-opus-4' })]} />
+    );
+    await flushAsyncRender();
+
+    expect(screen.getByText('claude-opus-4')).toBeInTheDocument();
   });
 
   it('still marks a tool-loop stop that has no error card after it', async () => {

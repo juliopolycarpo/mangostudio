@@ -11,6 +11,14 @@ export const scheduleUnrefTimer: HeldTailScheduler = (run, delayMs) => {
 };
 
 /**
+ * Starts `run` on a later macrotask: the default `defer` of both checkpoint
+ * writers, so deltas that arrive meanwhile share one write.
+ */
+export function deferToMacrotask(run: () => void): void {
+  setTimeout(run, 0);
+}
+
+/**
  * Milliseconds until the throttle's time window, measured from the last accepted
  * write, runs out. Never negative.
  */

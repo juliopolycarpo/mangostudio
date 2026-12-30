@@ -40,6 +40,7 @@ describe('shouldRetryQuery', () => {
     ['stopped-retrying', false],
     ['binary-missing', false],
     ['bound-elsewhere', false],
+    ['credential-refused', false],
     ['start-failed', true],
     ['backing-off', true],
     ['unavailable', true],

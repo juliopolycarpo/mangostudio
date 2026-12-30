@@ -43,7 +43,11 @@ export function ToolsStep({ environment, onContinue }: ToolsStepProps) {
 
   // The version shown is the effective one — the binary a shell over there
   // would actually reach — for the same reason the overview strip shows it.
-  const found = [...(runtimes.data ?? []), ...(agents.data ?? [])]
+  // MangoStudio is in the agents answer whatever the machine has, so it is not a find.
+  const found = [
+    ...(runtimes.data ?? []),
+    ...(agents.data ?? []).filter((agent) => agent.targetId !== 'mangostudio'),
+  ]
     .filter((entry) => entry.health !== 'missing')
     .map((entry: RuntimeStatus) => {
       const { installation } = effectiveInstallation(entry);
@@ -54,6 +58,11 @@ export function ToolsStep({ environment, onContinue }: ToolsStepProps) {
     <div className="space-y-4" data-testid="onboarding-tools-step">
       <p className="text-sm text-fg-muted">{labels.toolsIntro}</p>
 
+      {connected && (runtimes.isError || agents.isError) ? (
+        <Callout tone="danger" role="alert">
+          {labels.toolsError}
+        </Callout>
+      ) : null}
       {!connected ? (
         <Callout tone="info">{labels.toolsDisconnected}</Callout>
       ) : runtimes.isPending || agents.isPending ? (
@@ -61,11 +70,7 @@ export function ToolsStep({ environment, onContinue }: ToolsStepProps) {
           <Spinner size="sm" />
           {labels.toolsProbing}
         </div>
-      ) : runtimes.isError || agents.isError ? (
-        <Callout tone="danger" role="alert">
-          {labels.toolsError}
-        </Callout>
-      ) : found.length === 0 ? (
+      ) : !runtimes.data || !agents.data ? null : found.length === 0 ? (
         <p className="text-sm text-fg-muted">{labels.toolsNone}</p>
       ) : (
         <ul className="flex list-none flex-wrap gap-2" aria-label={labels.toolsIntro}>

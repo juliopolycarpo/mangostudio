@@ -1,22 +1,17 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
+import { useScratchDirs } from '../tests/support/scratch-dirs';
 import { parseLcovLineHits, readCoveredSources } from './lcov-sources';
 
-const tempDirs: string[] = [];
+const makeDir = useScratchDirs();
 
 const makeWorkspace = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'mango-lcov-sources-'));
-  tempDirs.push(dir);
+  const dir = makeDir('mango-lcov-sources-');
   await mkdir(join(dir, 'src'), { recursive: true });
   return dir;
 };
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
 
 describe('parseLcovLineHits', () => {
   it('records malformed SF and DA lines without corrupting parsed hits', () => {

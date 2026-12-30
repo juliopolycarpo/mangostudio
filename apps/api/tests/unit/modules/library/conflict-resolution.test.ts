@@ -13,7 +13,7 @@ import {
   divergenceKeyFor,
   forgetDivergenceAck,
   listDivergenceAcks,
-  readableContentHashes,
+  markKeptDifferent,
   recordDivergenceAck,
 } from '../../../../src/modules/library/application/conflict-resolution';
 import type {
@@ -91,23 +91,11 @@ describe('divergenceKeyFor', () => {
   it('changes when any accepted hash changes', () => {
     expect(divergenceKeyFor(['a', 'b'])).not.toBe(divergenceKeyFor(['a', 'c']));
   });
-});
 
-describe('readableContentHashes', () => {
-  it('leaves out copies the scanner could not read', () => {
-    const resource = ghSkill([
-      instance('mango-skills', 'hash-a'),
-      {
-        locationId: 'claude-skills',
-        path: '/home/test/claude-skills/gh',
-        modifiedAtMs: 1,
-        format: 'markdown-frontmatter',
-        valid: false,
-        invalidReason: 'unreadable',
-      },
-    ]);
-
-    expect(readableContentHashes(resource)).toEqual(['hash-a']);
+  it('keeps the digest stored with existing acknowledgements', () => {
+    expect(divergenceKeyFor(['b', 'a', 'b'])).toBe(
+      '32f7ea7dbdbc21d169edd2ba1aa5043a96144784aeee5ffda4a52886b4f679bb'
+    );
   });
 });
 
@@ -485,17 +473,75 @@ describe('acknowledgedResourceKeys', () => {
     });
   });
 
-  it('retires an acknowledgement when the divergence resolves entirely', async () => {
-    const repository = memoryRepository([record]);
-    const converged = ghSkill([
+  it.each([
+    { scope: 'the machine that holds only one of them', hashes: ['hash-a'], honoured: false },
+    {
+      scope: 'a machine that holds two of three',
+      hashes: ['hash-a', 'hash-b'],
+      honoured: true,
+    },
+  ])('keeps the row when asked about $scope', async ({ hashes, honoured }) => {
+    const accepted = ['hash-a', 'hash-b', 'hash-c'];
+    const repository = memoryRepository([
+      { ...record, contentHashes: accepted, divergenceKey: divergenceKeyFor(accepted) },
+    ]);
+    const locations = ['mango-skills', 'claude-skills'] as const;
+    const onOneMachine = ghSkill(hashes.map((hash, index) => instance(locations[index], hash)));
+
+    const kept = await acknowledgedResourceKeys('user-1', [onOneMachine], deps(repository));
+
+    expect({ acknowledged: [...kept], storedRows: repository.rows.size }).toEqual({
+      acknowledged: honoured ? ['skill:gh'] : [],
+      storedRows: 1,
+    });
+  });
+});
+
+describe('markKeptDifferent', () => {
+  const accepted = ['hash-a', 'hash-b', 'hash-c'];
+  const row: DivergenceAckRecord = {
+    resourceKey: 'skill:gh',
+    divergenceKey: divergenceKeyFor(accepted),
+    contentHashes: accepted,
+    acknowledgedAtMs: 1,
+  };
+
+  it.each([
+    { copies: 'accepted versions', second: 'hash-b', kept: true },
+    { copies: 'a version nobody accepted', second: 'hash-new', kept: undefined },
+  ])('marks $copies: $kept, and never deletes the choice', async ({ second, kept }) => {
+    const repository = memoryRepository([row]);
+    const resource = ghSkill([
       instance('mango-skills', 'hash-a'),
-      instance('claude-skills', 'hash-a'),
+      instance('claude-skills', second),
     ]);
 
-    expect([...(await acknowledgedResourceKeys('user-1', [converged], deps(repository)))]).toEqual(
-      []
-    );
-    expect(repository.rows.size).toBe(0);
+    const [marked] = await markKeptDifferent('user-1', [resource], deps(repository));
+
+    expect({ kept: marked?.keptDifferent, storedRows: repository.rows.size }).toEqual({
+      kept,
+      storedRows: 1,
+    });
+  });
+
+  it('does not mark a resource with a copy that cannot be read', async () => {
+    const unreadable: LibraryInstance = {
+      locationId: 'agents-skills',
+      path: '/home/test/agents-skills/gh',
+      modifiedAtMs: 1,
+      format: 'markdown-frontmatter',
+      valid: false,
+      invalidReason: 'unreadable',
+    };
+    const resource = ghSkill([
+      instance('mango-skills', 'hash-a'),
+      instance('claude-skills', 'hash-b'),
+      unreadable,
+    ]);
+
+    const [marked] = await markKeptDifferent('user-1', [resource], deps(memoryRepository([row])));
+
+    expect(marked?.keptDifferent).toBeUndefined();
   });
 });
 
@@ -534,5 +580,55 @@ describe('listDivergenceAcks and forgetDivergenceAck', () => {
     await forgetDivergenceAck('user-1', 'skill:gh', deps(repository));
 
     expect([...repository.rows.keys()]).toEqual(['skill:review']);
+  });
+});
+
+describe('acknowledgements and converted copies', () => {
+  /** A rule under its generated header (`hash-rule`) holding the text `hash-b`. */
+  function converted(comparable: boolean): LibraryResource {
+    return {
+      ...ghSkill([instance('mango-skills', 'hash-a'), instance('claude-skills', 'hash-rule')]),
+      contentGroups: [
+        { contentHash: 'hash-a', locationIds: ['mango-skills'], instanceCount: 1 },
+        {
+          contentHash: 'hash-rule',
+          ...(comparable && { comparableHash: 'hash-b' }),
+          locationIds: ['claude-skills'],
+          instanceCount: 1,
+        },
+      ],
+    };
+  }
+
+  it('keeps a record made while copies were told apart by file', async () => {
+    const repository = memoryRepository();
+    const contentHashes = ['hash-a', 'hash-rule'];
+    await recordDivergenceAck(
+      'user-1',
+      { resourceKey: 'skill:gh', contentHashes },
+      deps(repository)
+    );
+
+    const kept = await acknowledgedResourceKeys('user-1', [converted(true)], deps(repository));
+
+    expect([...kept]).toEqual(['skill:gh']);
+    expect(repository.rows.get('skill:gh')?.contentHashes).toEqual(contentHashes);
+  });
+
+  it('records the text of a converted copy, so its plain source is accepted too', async () => {
+    const repository = memoryRepository();
+
+    await acknowledgeDivergence(
+      'user-1',
+      { resourceKey: 'skill:gh', contentHashes: ['hash-a', 'hash-rule'] },
+      deps(repository, [converted(true)])
+    );
+    const plain = ghSkill([
+      instance('mango-skills', 'hash-a'),
+      instance('claude-skills', 'hash-b'),
+    ]);
+    const kept = await acknowledgedResourceKeys('user-1', [plain], deps(repository));
+
+    expect([...kept]).toEqual(['skill:gh']);
   });
 });

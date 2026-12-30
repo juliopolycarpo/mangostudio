@@ -6,6 +6,7 @@
  * the common conversion primitives.
  */
 
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 import type OpenAI from 'openai';
 
 import type { ToolDefinition } from '../types';
@@ -41,7 +42,7 @@ export function toolDefsToChatCompletions(defs: ToolDefinition[]): OpenAI.ChatCo
  */
 export function toPlainJsonSchema(schema: Record<string, unknown>): Record<string, unknown> {
   const plain = plainSchemaNode(schema);
-  return isPlainObject(plain) ? plain : schema;
+  return isRecord(plain) ? plain : schema;
 }
 
 /**
@@ -74,7 +75,7 @@ export function toPlainJsonSchema(schema: Record<string, unknown>): Record<strin
  */
 export function toStrictSchema(schema: Record<string, unknown>): Record<string, unknown> {
   const strict = strictSchemaNode(schema);
-  return isPlainObject(strict) ? strict : schema;
+  return isRecord(strict) ? strict : schema;
 }
 
 /**
@@ -86,7 +87,7 @@ const INSTANCE_VALUE_KEYWORDS = new Set(['const', 'enum', 'default', 'examples']
 
 function plainSchemaNode(node: unknown): unknown {
   if (Array.isArray(node)) return node.map(plainSchemaNode);
-  if (!isPlainObject(node)) return node;
+  if (!isRecord(node)) return node;
 
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(node)) {
@@ -97,7 +98,7 @@ function plainSchemaNode(node: unknown): unknown {
       result[key] = kept.length > 0 ? kept : value;
     } else if (INSTANCE_VALUE_KEYWORDS.has(key)) {
       result[key] = value;
-    } else if (key === 'properties' && isPlainObject(value)) {
+    } else if (key === 'properties' && isRecord(value)) {
       // Recurse through the map's values, never its keys: those are argument
       // names, and one may collide with a schema keyword.
       result[key] = Object.fromEntries(
@@ -109,7 +110,7 @@ function plainSchemaNode(node: unknown): unknown {
   }
 
   const properties = node.properties;
-  if (Array.isArray(node.required) && isPlainObject(properties)) {
+  if (Array.isArray(node.required) && isRecord(properties)) {
     result.required = node.required.filter((name) => !isNullableSchema(properties[String(name)]));
   }
   return result;
@@ -127,12 +128,12 @@ function withoutNullType(type: unknown): unknown {
 }
 
 function isNullableSchema(schema: unknown): boolean {
-  return isPlainObject(schema) && Array.isArray(schema.type) && schema.type.includes('null');
+  return isRecord(schema) && Array.isArray(schema.type) && schema.type.includes('null');
 }
 
 function strictSchemaNode(node: unknown): unknown {
   if (Array.isArray(node)) return node.map(strictSchemaNode);
-  if (!isPlainObject(node)) return node;
+  if (!isRecord(node)) return node;
 
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(node)) {
@@ -141,7 +142,7 @@ function strictSchemaNode(node: unknown): unknown {
       result[key] = value;
       continue;
     }
-    if (key === 'properties' && isPlainObject(value)) {
+    if (key === 'properties' && isRecord(value)) {
       // Recurse through the map's values, never its keys: those are argument
       // names, and one may collide with a schema keyword.
       result[key] = Object.fromEntries(
@@ -160,7 +161,7 @@ function strictSchemaNode(node: unknown): unknown {
 
   result.additionalProperties = false;
   const properties = result.properties;
-  if (!isPlainObject(properties)) return result;
+  if (!isRecord(properties)) return result;
 
   const propertyKeys = Object.keys(properties);
   if (propertyKeys.length === 0) return result;
@@ -181,7 +182,7 @@ function strictSchemaNode(node: unknown): unknown {
 }
 
 function makeNullable(schema: unknown): unknown {
-  if (!isPlainObject(schema)) return schema;
+  if (!isRecord(schema)) return schema;
   const result: Record<string, unknown> = { ...schema, type: withNullType(schema.type) };
   if (Array.isArray(schema.enum) && !schema.enum.includes(null)) {
     result.enum = [...schema.enum, null];
@@ -245,7 +246,7 @@ function isStrictNode(node: unknown): boolean {
       // `typeof [] === 'object'`, and Object.keys on an array is `['0', ...]`,
       // which can vacuously match a `required` list. A properties map has to
       // be a plain object.
-      if (!isPlainObject(properties)) return false;
+      if (!isRecord(properties)) return false;
       const required = new Set(Array.isArray(obj.required) ? obj.required : []);
       if (!Object.keys(properties).every((key) => required.has(key))) return false;
     }
@@ -256,15 +257,11 @@ function isStrictNode(node: unknown): boolean {
     // A `properties` map is a dictionary of argument names, not a schema: its
     // own keys must not be read as keywords, or a tool that happens to declare
     // an argument called `maxLength` or `not` loses strict mode.
-    if (key === 'properties' && isPlainObject(value)) {
+    if (key === 'properties' && isRecord(value)) {
       return Object.values(value).every(isStrictNode);
     }
     return isStrictNode(value);
   });
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

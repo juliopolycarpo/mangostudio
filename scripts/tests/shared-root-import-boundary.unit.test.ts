@@ -65,7 +65,7 @@ describe('shared root check guard', () => {
     expect(() => assertNoSharedRootImports(root)).not.toThrow();
   });
 
-  it.each(['@mangostudio/shared/agents', '@mangostudio/shared/contracts'])(
+  it.each(['@mangostudio/shared/agents', '@mangostudio/shared/errors'])(
     'allows the retained subpath %s',
     (specifier) => {
       const root = createCheckout(
@@ -110,6 +110,10 @@ describe('shared root check guard', () => {
     `type AgentId = import('${SHARED_ROOT}').AgentId;`,
     `type Shared = typeof import('${SHARED_ROOT}');`,
     "import { AgentId } from '@mangostudio/\\u0073hared';",
+    "import { AgentId } from '@mangostudio/\\u{73}hared';",
+    "import { AgentId } from '@mangostudio/\\x73hared';",
+    "import { AgentId } from '@mangostudio\\/shared';",
+    "import { AgentId } from '@mango\\\nstudio/shared';",
   ])('rejects the private literal root: %s', (source) => {
     const root = createCheckout('apps/api/src/forbidden.ts', source);
     expect(() => assertNoSharedRootImports(root)).toThrow('apps/api/src/forbidden.ts:1:');
@@ -158,7 +162,7 @@ describe('shared root check guard', () => {
   it('allows bounded subpaths, comments, strings, and unrelated require methods', () => {
     const root = createCheckout(
       'scripts/allowed.ts',
-      `// import '${SHARED_ROOT}';\nconst example = "import '${SHARED_ROOT}';";\nimport type { AgentId } from '@mangostudio/shared/agents';\nexport * from '@mangostudio/shared/contracts';\nconst other = loader.require('${SHARED_ROOT}');`
+      `// import '${SHARED_ROOT}';\nconst example = "import '${SHARED_ROOT}';";\nimport type { AgentId } from '@mangostudio/shared/agents';\nexport * from '@mangostudio/shared/errors';\nconst other = loader.require('${SHARED_ROOT}');`
     );
     expect(() => assertNoSharedRootImports(root)).not.toThrow();
   });

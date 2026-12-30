@@ -3,6 +3,7 @@ import {
   EnvironmentIdSchema,
   EnvironmentListSchema,
   EnvironmentSchema,
+  EnvironmentUsageSchema,
   RuntimeLifecycleCancelResponseSchema,
   RuntimeLifecycleInstallBodySchema,
   RuntimeLifecycleStartResponseSchema,
@@ -16,6 +17,7 @@ import {
   UpdateEnvironmentBodySchema,
 } from '@mangostudio/shared/environments';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
+import { RemovalResponseSchema } from '@mangostudio/shared/secrets';
 import { Elysia, status, t } from 'elysia';
 
 import { apiErrorStatus } from '../../../lib/api-error-status';
@@ -25,7 +27,6 @@ import { sseResponse } from '../../../lib/sse-stream';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import type { EnvironmentService } from '../application/environment-service';
 import {
-  RuntimeLifecycleConflictError,
   type RuntimeLifecycleService,
   runtimeLifecycleService,
   RuntimeLifecycleUnavailableError,
@@ -61,6 +62,14 @@ const ENVIRONMENT_ERRORS = {
   503: ApiErrorResponseSchema,
 };
 
+const CODE_BY_STATUS = {
+  400: ERROR_CODES.VALIDATION,
+  404: ERROR_CODES.NOT_FOUND,
+  409: ERROR_CODES.CONFLICT,
+  422: ERROR_CODES.VALIDATION,
+  503: ERROR_CODES.PROVIDER_ERROR,
+} as const satisfies Record<keyof typeof ENVIRONMENT_ERRORS, string>;
+
 /**
  * Answers a service refusal. The body carries `message` and `reason` only; the
  * diagnostic stays in the hub log, so no producer can leak stderr or a path by
@@ -82,29 +91,14 @@ function environmentError(
     return apiErrorStatus(error.status, {
       error: error.message,
       ...(error.reason === undefined ? {} : { details: { reason: error.reason } }),
-      code:
-        error.status === 404
-          ? ERROR_CODES.NOT_FOUND
-          : error.status === 409
-            ? ERROR_CODES.CONFLICT
-            : error.status === 503
-              ? ERROR_CODES.PROVIDER_ERROR
-              : ERROR_CODES.VALIDATION,
+      code: CODE_BY_STATUS[error.status],
     });
   }
   if (error instanceof RuntimeLifecycleUnavailableError) {
     return apiErrorStatus(error.status, {
       error: error.message,
-      code:
-        error.status === 404
-          ? ERROR_CODES.NOT_FOUND
-          : error.status === 409
-            ? ERROR_CODES.CONFLICT
-            : ERROR_CODES.VALIDATION,
+      code: CODE_BY_STATUS[error.status],
     });
-  }
-  if (error instanceof RuntimeLifecycleConflictError) {
-    return status(409, { error: error.message, code: ERROR_CODES.CONFLICT });
   }
   const unavailable = environmentUnavailableResponse(error, set);
   if (unavailable) return unavailable;
@@ -161,6 +155,20 @@ export function createEnvironmentEntityRoutes(
             error: `Environment "${params.id}" was not found.`,
             code: ERROR_CODES.NOT_FOUND,
           });
+        }
+      )
+      .get(
+        '/environments/:id/usage',
+        {
+          params: environmentParams,
+          response: { 200: EnvironmentUsageSchema, ...ENVIRONMENT_ERRORS },
+        },
+        async ({ params, user, set }) => {
+          try {
+            return await service.usage(user?.id ?? '', params.id);
+          } catch (error) {
+            return environmentError(error, set);
+          }
         }
       )
       .put(
@@ -224,14 +232,14 @@ export function createEnvironmentEntityRoutes(
               t.Union([t.Boolean(), t.Literal('true'), t.Literal('false')])
             ),
           }),
-          response: { 200: t.Object({ success: t.Literal(true) }), ...ENVIRONMENT_ERRORS },
+          response: { 200: RemovalResponseSchema, ...ENVIRONMENT_ERRORS },
         },
         async ({ params, query, user, set }) => {
           try {
-            await service.remove(user?.id ?? '', params.id, {
+            const secretsLeft = await service.remove(user?.id ?? '', params.id, {
               removeRuntime: query.removeRuntime === true || query.removeRuntime === 'true',
             });
-            return { success: true as const };
+            return { success: true as const, ...(secretsLeft && { secretsLeft }) };
           } catch (error) {
             return environmentError(error, set);
           }

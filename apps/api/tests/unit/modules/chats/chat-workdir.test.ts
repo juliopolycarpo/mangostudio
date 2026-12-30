@@ -11,9 +11,8 @@ import { insertTestChat, insertTestUser } from '../../../support/factories';
 describe('resolveChatWorkdir', () => {
   it('returns the chat row and workdir when access is allowed', async () => {
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
     const workdir = '/tmp/mango-chat-workdir-ok';
-    await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+    const chat = await insertTestChat(user.id, { workdir });
 
     const resolution = await resolveChatWorkdir(chat.id, user.id, getDb());
 
@@ -26,9 +25,8 @@ describe('resolveChatWorkdir', () => {
 
   it('reports not-found, forbidden, and no-workdir without leaking workdir paths', async () => {
     const [owner, other] = await Promise.all([insertTestUser(), insertTestUser()]);
-    const chat = await insertTestChat(owner.id);
     const workdir = '/tmp/mango-chat-workdir-hidden';
-    await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+    const chat = await insertTestChat(owner.id, { workdir });
 
     expect(await resolveChatWorkdir('missing-chat', owner.id, getDb())).toEqual({
       state: 'not-found',

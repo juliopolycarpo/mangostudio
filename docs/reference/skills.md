@@ -37,7 +37,10 @@ Rules enforced by discovery (`apps/api/src/modules/skills/application/skill-disc
 - The slug matches `^[a-z0-9]+(?:-[a-z0-9]+)*$`, at most 64 characters.
 - Frontmatter `name` **must equal** the directory slug.
 - Frontmatter `description` must be a non-empty string; it is what the model sees when
-  deciding whether to load the skill.
+  deciding whether to load the skill. It may be a block scalar (`description: >` or `|`, with
+  the indented text on the lines below).
+- Only top-level frontmatter keys count. A `description` nested under another key, such as
+  `metadata:`, is ignored.
 - `SKILL.md` must be a regular file no larger than 256 KiB.
 
 A skill that violates any rule is still listed (so the Settings UI can show why) but is
@@ -94,7 +97,7 @@ skill with its source, validity, and shadow state, and lets each user:
 - toggle the `agents` and `claude` source directories on or off, and
 - enable or disable individual skills.
 
-Both are per-user and persisted (`skill_settings` and app settings). Discovery memoizes the
+Both are per-user and persisted (`user_skill_settings` and app settings). Discovery memoizes the
 filesystem scan for a short interval, but user toggles are read fresh on every turn, so a
 change takes effect on the next turn.
 

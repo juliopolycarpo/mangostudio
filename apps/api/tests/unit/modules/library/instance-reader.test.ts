@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { getLibraryLocation, type LocationDefinition } from '@mangostudio/shared/library/host';
-
 import {
   type LibraryInstanceReaderFs,
   readLocationInstances,
-} from '../../../../src/modules/library/infrastructure/instance-reader';
+} from '@mangostudio/shared/library/machine';
+
 import { LibraryCache } from '../../../../src/modules/library/infrastructure/library-cache';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
@@ -293,6 +293,26 @@ describe('readLocationInstances', () => {
       valid: false,
       invalidReason: 'unexpected-entry-type',
     });
+  });
+
+  it('names a skill folder by its whole name, so a dotted one is not the skill before the dot', async () => {
+    for (const name of ['gh', 'gh.bak']) {
+      mkdirSync(join(root, name));
+      writeFileSync(join(root, name, 'SKILL.md'), '---\nname: gh\ndescription: d\n---\n');
+    }
+
+    const result = await readLocationInstances(skillLocation(), root, {
+      cache: new LibraryCache(),
+      force: false,
+    });
+
+    const listed = result.instances
+      .map(({ ref, instance }) => [ref.slug, instance.valid])
+      .sort(([left], [right]) => String(left).localeCompare(String(right)));
+    expect(listed).toEqual([
+      ['gh', true],
+      ['gh.bak', false],
+    ]);
   });
 
   it('rejects a directory symlink that escapes the resource root before hashing it', async () => {

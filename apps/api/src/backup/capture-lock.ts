@@ -13,9 +13,10 @@ export class CaptureLockError extends Error {
   constructor(
     message: string,
     /** `busy`: another holder, retry later. `unsafe-path`: the files need fixing by hand. */
-    readonly kind: 'busy' | 'unsafe-path'
+    readonly kind: 'busy' | 'unsafe-path',
+    options?: ErrorOptions
   ) {
-    super(message);
+    super(message, options);
     this.name = 'CaptureLockError';
   }
 }
@@ -74,9 +75,10 @@ async function acquireDatabaseSidecarLock(
     // SQLite must own every open descriptor for an existing lock. Closing an
     // extra file descriptor can release the process's POSIX advisory locks.
     if (!sidecar) await chmod(path, 0o600);
-  } catch {
+  } catch (error) {
     db?.close();
-    throw new CaptureLockError(busyMessage, 'busy');
+    // The cause tells a folder that cannot be written from another holder.
+    throw new CaptureLockError(busyMessage, 'busy', { cause: error });
   }
   const locked = db;
   return () => {

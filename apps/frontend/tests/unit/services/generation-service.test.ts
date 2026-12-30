@@ -1,13 +1,11 @@
 /**
- * Unit tests for the generation service wrappers that survive the client cleanup:
- * `respondTextStream` (the active streaming path), `generateImage`, and
- * `uploadReferenceImage`. The non-streaming `respondText` wrapper was removed,
- * so its behavior is intentionally not exercised here.
+ * Unit tests for the generation service: the streaming calls a turn is read
+ * through and the recovery actions of an interrupted one.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
-import type { GenerateImageResponse, RespondStreamBody } from '@mangostudio/shared/generation';
+import type { RespondStreamBody } from '@mangostudio/shared/generation';
 import { en } from '@mangostudio/shared/i18n';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
 import { externalSessionStartedChunk, SSE_FRAME_MAX_CHARS } from '@mangostudio/shared/streaming';
@@ -15,13 +13,10 @@ import { externalSessionStartedChunk, SSE_FRAME_MAX_CHARS } from '@mangostudio/s
 import type * as ApiClient from '../../../src/lib/api-client';
 import { ExternalRefusalError } from '../../../src/lib/external-refusal-error';
 import { ApiError } from '../../../src/lib/utils';
-import type { GenerateImageRequest } from '../../../src/services/generation-service';
 
 // Eden Treaty's generic types are too strict for jest.fn() mocks, so the factory is cast via unknown.
 // `vi.hoisted` existed because `vi.mock` is hoisted above the file's own
 // statements. `mock.module` is not hoisted, so plain consts are enough.
-const mockGeneratePost = jest.fn();
-const mockUploadPost = jest.fn();
 const mockRecoveryCancelPost = jest.fn();
 const mockRecoveryDismissPost = jest.fn();
 const mockRecoveryMessages = jest.fn(() => ({
@@ -35,8 +30,6 @@ const mockRecoveryChats = jest.fn(() => ({ messages: mockRecoveryMessages }));
 void mock.module('../../../src/lib/api-client', () => ({
   client: {
     api: {
-      generate: { post: mockGeneratePost },
-      upload: { post: mockUploadPost },
       chats: mockRecoveryChats,
     },
   } as unknown as typeof ApiClient,
@@ -47,17 +40,11 @@ void mock.module('../../../src/lib/api-client', () => ({
 const {
   cancelInterruptedTurn,
   dismissInterruptedTurn,
-  generateImage,
   respondTextStream,
   startExternalReviewStream,
-  uploadReferenceImage,
 } = await import('../../../src/services/generation-service');
 
 const STREAM_PATH = '/api/respond/stream';
-
-function makeImageRequest(overrides: Partial<GenerateImageRequest> = {}): GenerateImageRequest {
-  return { chatId: 'chat-1', model: 'gpt-image-1', prompt: 'a mango', ...overrides };
-}
 
 function makeRequest(overrides: Partial<RespondStreamBody> = {}): RespondStreamBody {
   return {
@@ -289,7 +276,7 @@ describe('respondTextStream', () => {
     const { chunks, onChunk } = collectChunks();
 
     await expect(respondTextStream(makeRequest(), onChunk)).rejects.toThrow(
-      `record length ${SSE_FRAME_MAX_CHARS + 6} exceeds the cap`
+      `SSE line of ${SSE_FRAME_MAX_CHARS + 6} characters exceeds the ${SSE_FRAME_MAX_CHARS}-character limit`
     );
     expect(chunks).toEqual([]);
   });
@@ -306,9 +293,38 @@ describe('respondTextStream', () => {
     const { chunks, onChunk } = collectChunks();
 
     await expect(respondTextStream(makeRequest(), onChunk)).rejects.toThrow(
-      `record length ${SSE_FRAME_MAX_CHARS + 6} exceeds the cap`
+      `SSE line of ${SSE_FRAME_MAX_CHARS + 6} characters exceeds the ${SSE_FRAME_MAX_CHARS}-character limit`
     );
     expect(chunks.map((chunk) => chunk.type)).toEqual(['error']);
+  });
+
+  it.each([
+    {
+      name: 'a line outgrows the limit',
+      piece: `data: ${'a'.repeat(SSE_FRAME_MAX_CHARS)}\n`,
+      onChunk: () => undefined,
+    },
+    {
+      name: 'onChunk throws',
+      piece: 'data: {"type":"text","text":"hi","done":false}\n',
+      onChunk: () => {
+        throw new Error('render failed');
+      },
+    },
+  ])('cancels the response body when $name', async ({ piece, onChunk }) => {
+    const cancelBody = jest.fn();
+    fetchMock.mockResolvedValue(
+      new Response(
+        // Stays open after its piece, as a turn that is still running does.
+        new ReadableStream<Uint8Array>({
+          start: (controller) => controller.enqueue(new TextEncoder().encode(piece)),
+          cancel: cancelBody,
+        })
+      )
+    );
+
+    await expect(respondTextStream(makeRequest(), onChunk)).rejects.toThrow();
+    expect(cancelBody).toHaveBeenCalledTimes(1);
   });
 
   it('forwards error events through onChunk instead of throwing', async () => {
@@ -499,81 +515,5 @@ describe('startExternalReviewStream: a review the hub refused for a state of the
       isRefusal: error instanceof ExternalRefusalError,
       isApiError: error instanceof ApiError,
     }).toEqual({ isRefusal: false, isApiError: true });
-  });
-});
-
-describe('generateImage', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
-  it('returns the generated image payload on success', async () => {
-    const payload = {
-      userMessage: { id: 'user-msg-1' },
-      aiMessage: { id: 'ai-msg-1' },
-    } as unknown as GenerateImageResponse;
-    mockGeneratePost.mockResolvedValue({ data: payload, error: null });
-
-    const request = makeImageRequest();
-    const result = await generateImage(request);
-
-    expect(mockGeneratePost).toHaveBeenCalledWith(request);
-    expect(result).toBe(payload);
-  });
-
-  it('throws the API error message when generation fails', async () => {
-    mockGeneratePost.mockResolvedValue({ data: null, error: { value: { error: 'No credits' } } });
-
-    await expect(generateImage(makeImageRequest())).rejects.toThrow('No credits');
-  });
-
-  it('throws the neutral fallback when the error has no message', async () => {
-    mockGeneratePost.mockResolvedValue({ data: null, error: { value: null } });
-
-    await expect(generateImage(makeImageRequest())).rejects.toThrow(en.errors.unknown);
-  });
-});
-
-describe('uploadReferenceImage', () => {
-  // The error and reject paths log via console.error; silence it so the
-  // expected-failure tests don't pollute the test output.
-  let consoleErrorSpy: ReturnType<typeof jest.spyOn>;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    consoleErrorSpy = spyOn(console, 'error').mockImplementation(() => {
-      /* swallow expected error logs in test */
-    });
-  });
-
-  afterEach(() => {
-    consoleErrorSpy.mockRestore();
-  });
-
-  const file = new File(['bytes'], 'ref.png', { type: 'image/png' });
-
-  it('returns the uploaded image URL on success', async () => {
-    mockUploadPost.mockResolvedValue({ data: { imageUrl: '/uploads/ref.png' }, error: null });
-
-    await expect(uploadReferenceImage(file)).resolves.toBe('/uploads/ref.png');
-    expect(mockUploadPost).toHaveBeenCalledWith({ image: file });
-  });
-
-  it('returns null when the API reports an error', async () => {
-    mockUploadPost.mockResolvedValue({ data: null, error: { value: 'too large' } });
-
-    await expect(uploadReferenceImage(file)).resolves.toBeNull();
-  });
-
-  it('returns null when the upload throws', async () => {
-    mockUploadPost.mockRejectedValue(new Error('network down'));
-
-    await expect(uploadReferenceImage(file)).resolves.toBeNull();
-  });
-
-  it('returns null when the response omits an image URL', async () => {
-    mockUploadPost.mockResolvedValue({ data: {}, error: null });
-
-    await expect(uploadReferenceImage(file)).resolves.toBeNull();
   });
 });

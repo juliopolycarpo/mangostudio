@@ -9,17 +9,43 @@ import {
 } from '../../../../src/modules/connectors/application/connector-errors';
 import { handleConnectorError } from '../../../../src/modules/connectors/http/connectors-routes';
 import {
-  OpenAIAuthError,
-  OpenAIConfigError,
+  ProviderKeyCheckError,
   UnsafeBaseUrlError,
 } from '../../../../src/modules/connectors/infrastructure/provider-validation';
-import {
-  GeminiValidationUnavailableError,
-  InvalidGeminiApiKeyError,
-} from '../../../../src/services/providers/gemini/secret';
 import { SecretStorageUnavailableError } from '../../../../src/services/secret-store';
 
 describe('handleConnectorError', () => {
+  it.each([
+    { reason: 'key-rejected', vendorStatus: 401, status: 422, code: ERROR_CODES.VALIDATION },
+    { reason: 'request-refused', vendorStatus: 404, status: 422, code: ERROR_CODES.VALIDATION },
+    {
+      reason: 'provider-unavailable',
+      vendorStatus: undefined,
+      status: 502,
+      code: ERROR_CODES.PROVIDER_ERROR,
+    },
+  ] as const)(
+    'answers $status for $reason and logs neither message nor cause text',
+    ({ reason, vendorStatus, status, code }) => {
+      const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const cause = new Error('Incorrect API key provided: sk-secret-value');
+        const answer = handleConnectorError(
+          new ProviderKeyCheckError('openai-compatible', reason, vendorStatus, { cause })
+        );
+
+        expect(answer.status).toBe(status);
+        expect(answer.response).toMatchObject({
+          code,
+          details: { reason, ...(vendorStatus && { status: String(vendorStatus) }) },
+        });
+        expect(JSON.stringify([answer.response, warn.mock.calls])).not.toContain('sk-secret-value');
+      } finally {
+        warn.mockRestore();
+      }
+    }
+  );
+
   it('maps known connector errors to the expected API payloads', () => {
     const cases = [
       {
@@ -47,34 +73,10 @@ describe('handleConnectorError', () => {
         expectedMessage: 'Invalid URL.',
       },
       {
-        error: new InvalidGeminiApiKeyError('Gemini key rejected'),
-        expectedStatus: 422,
-        expectedCode: ERROR_CODES.VALIDATION,
-        expectedMessage: 'Gemini key rejected',
-      },
-      {
         error: new SecretStorageUnavailableError('Keychain offline'),
         expectedStatus: 503,
         expectedCode: ERROR_CODES.PROVIDER_ERROR,
         expectedMessage: 'OS secret storage is unavailable on this machine.',
-      },
-      {
-        error: new GeminiValidationUnavailableError('Gemini probe timed out'),
-        expectedStatus: 502,
-        expectedCode: ERROR_CODES.PROVIDER_ERROR,
-        expectedMessage: 'Gemini probe timed out',
-      },
-      {
-        error: new OpenAIAuthError('Organization mismatch', 403),
-        expectedStatus: 403,
-        expectedCode: ERROR_CODES.VALIDATION,
-        expectedMessage: 'Organization mismatch',
-      },
-      {
-        error: new OpenAIConfigError('Project ID is required'),
-        expectedStatus: 422,
-        expectedCode: ERROR_CODES.VALIDATION,
-        expectedMessage: 'Project ID is required',
       },
     ] as const;
 

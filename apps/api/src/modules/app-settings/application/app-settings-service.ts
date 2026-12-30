@@ -8,6 +8,7 @@ import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { closeApiKeysOf } from '../../../plugins/api-key-connections';
 import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import { environmentProbingService } from '../../environments/application/probing-service';
 import {
@@ -169,7 +170,7 @@ export async function readAppSettings(
  * waited for detection before it persisted.
  *
  * @example
- * return writeAppSettings(db, user.id, { thinkingEnabled: false });
+ * return writeAppSettings(db, user.id, { gitSettings });
  *
  * `writerId` is the writing tab's id, carried onto the invalidation this write
  * publishes so that tab can skip its own echo.
@@ -225,6 +226,7 @@ async function persistAppSettings(
     expectedRevision,
     { fromClient }
   );
+  if (patch.externalApiSettings?.enabled === false) await closeApiKeysOf(db, userId);
   publishSettingsInvalidation(userId, 'app', writerId);
   return snapshot;
 }
@@ -249,7 +251,7 @@ function answer(
  * why every existing caller keeps working unchanged.
  *
  * @example
- * await updateAppSettings(db, user.id, { thinkingEnabled: false });
+ * await updateAppSettings(db, user.id, { gitSettings });
  */
 export async function updateAppSettings(
   db: Kysely<Database>,

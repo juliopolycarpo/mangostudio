@@ -154,13 +154,6 @@ export function quoteRemoteCommandForLocalPaste(value: string): string {
  *
  * Only the current-user form is handled: `~other/` stays literal, matching
  * the remote-path quoting policy that refuses to guess another account's home.
- */
-/**
- * Expands a leading `~/` the way OpenSSH does for `-i`, so a hub-side
- * existence check sees the same path the client will open.
- *
- * Only the current-user form is handled: `~other/` stays literal, matching
- * the remote-path quoting policy that refuses to guess another account's home.
  * `home` is injected so this helper stays free of `node:os` (the frontend
  * imports the rest of this module).
  */

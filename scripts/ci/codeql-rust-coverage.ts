@@ -10,6 +10,7 @@ import {
   type FetchAnalysesPage,
   type PathsBetween,
 } from '../lib/codeql-rust-coverage';
+import { isCommitSha, isGitHubRepository } from '../lib/script-guards';
 
 /**
  * Tree difference from local git in `cwd`; undefined when either commit is missing.
@@ -49,7 +50,7 @@ if (import.meta.main) {
   }
   const head = process.env.HEAD_SHA ?? '';
   const repository = process.env.REPO ?? '';
-  if (!/^[a-f0-9]{40}$/.test(head) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+  if (!isCommitSha(head) || !isGitHubRepository(repository)) {
     console.log('rust=true');
     console.error(
       `::warning::codeql-rust-coverage: expected 40-hex HEAD_SHA and owner/repo REPO; received ${JSON.stringify({ head, repository })}; analyzing Rust`

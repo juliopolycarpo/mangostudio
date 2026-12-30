@@ -2,6 +2,8 @@ import { tmpdir } from 'node:os';
 
 import { expect, type Page, test } from '@playwright/test';
 
+import { createBoundChat } from './support/chats';
+
 /**
  * The narrowest title the row may leave, in CSS pixels. Well under the ~167 px
  * the title has with no metadata at all, and well over the 0 px the regression
@@ -16,6 +18,7 @@ const LONG_BRANCH = 'feature/sidebar-metadata-must-not-hide-the-chat-title';
 
 interface SidebarRow {
   readonly chatId: string;
+  readonly title: string;
   readonly row: ReturnType<Page['locator']>;
 }
 
@@ -25,13 +28,10 @@ interface SidebarRow {
  * dirty tree and upstream drift, which is the widest badge the row can carry.
  * The runner badge needs no setup: every chat has one.
  */
-async function openRowWithWideMetadata(page: Page): Promise<SidebarRow> {
-  const created = await page.request.post('/api/chats', { data: { title: CHAT_TITLE } });
-  expect(created.ok(), `expected chat create: 2xx | received: ${created.status()}`).toBe(true);
-  const { id: chatId } = (await created.json()) as { id: string };
-
-  const bound = await page.request.put(`/api/chats/${chatId}`, { data: { workdir: tmpdir() } });
-  expect(bound.ok(), `expected workdir bind: 2xx | received: ${bound.status()}`).toBe(true);
+async function openRowWithWideMetadata(page: Page, attempt: number): Promise<SidebarRow> {
+  // A failed attempt can leave its chat behind, and the title has to name one row.
+  const title = attempt === 0 ? CHAT_TITLE : `${CHAT_TITLE} ${attempt}`;
+  const chatId = await createBoundChat(page, title);
 
   await page.route('**/api/git/state/batch', async (route) => {
     await route.fulfill({
@@ -54,16 +54,16 @@ async function openRowWithWideMetadata(page: Page): Promise<SidebarRow> {
     .getByRole('navigation', { name: 'Chats' })
     .getByRole('listitem')
     .filter({
-      has: page.getByTitle(CHAT_TITLE, { exact: true }),
+      has: page.getByTitle(title, { exact: true }),
     });
   await expect(row.getByTestId('git-summary-badge')).toBeVisible({ timeout: 15_000 });
   // The hover state swaps the badge for the row actions; keep the pointer off the row.
   await page.mouse.move(900, 600);
-  return { chatId, row };
+  return { chatId, title, row };
 }
 
-async function titleWidth({ row }: SidebarRow): Promise<number> {
-  const box = await row.getByTitle(CHAT_TITLE, { exact: true }).boundingBox();
+async function titleWidth({ row, title }: SidebarRow): Promise<number> {
+  const box = await row.getByTitle(title, { exact: true }).boundingBox();
   return box?.width ?? 0;
 }
 
@@ -82,8 +82,8 @@ async function expectTitleVisible(sidebar: SidebarRow, width: number): Promise<v
 test('chat title stays visible beside a long Git branch and the runner badge', async ({
   page,
 }, testInfo) => {
-  const { chatId, row } = await openRowWithWideMetadata(page);
-  const sidebar = { chatId, row };
+  const sidebar = await openRowWithWideMetadata(page, testInfo.retry);
+  const { chatId, row } = sidebar;
   const handle = page.getByRole('separator', { name: 'Resize chat sidebar' });
 
   /** Home is the 240 px minimum and one arrow step is 16 px: 256 px, the default. */

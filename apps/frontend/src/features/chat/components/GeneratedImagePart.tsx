@@ -128,17 +128,16 @@ export function GeneratedImagePart({ part }: Props) {
       part.errorCode === 'image_generation_interrupted'
         ? t.errors.imageGenerationInterrupted
         : part.error;
-    const meta = [modelLabel, generationTimeLabel].filter(Boolean).join(' · ');
     return (
       <Callout
         tone="danger"
         title={t.chat.feed.imageGenerationFailed}
         className="max-w-(--timeline-card-max)"
       >
-        {errorDetail || meta ? (
+        {errorDetail || modelLabel ? (
           <div className="space-y-1">
             {errorDetail && <p className="leading-relaxed">{errorDetail}</p>}
-            {meta && <p className="font-mono text-micro text-fg-subtle">{meta}</p>}
+            {modelLabel && <p className="font-mono text-micro text-fg-subtle">{modelLabel}</p>}
           </div>
         ) : null}
       </Callout>
@@ -152,9 +151,10 @@ export function GeneratedImagePart({ part }: Props) {
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-xs font-medium text-fg">
             {modelLabel
-              ? t.chat.feed.modelStatus
-                  .replace('{status}', t.chat.feed.statusGenerating)
-                  .replace('{model}', () => modelLabel)
+              ? formatMessage(t.chat.feed.modelStatus, {
+                  status: t.chat.feed.statusGenerating,
+                  model: modelLabel,
+                })
               : t.chat.feed.generatingImage}
           </span>
           <span className="text-xs text-fg-subtle">{part.prompt}</span>

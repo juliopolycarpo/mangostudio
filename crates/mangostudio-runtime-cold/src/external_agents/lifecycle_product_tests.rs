@@ -115,7 +115,6 @@ impl AgentSession for OwnedLifecycleSession {
             fallback_reason: None,
             effective_configuration: requested.clone(),
             capabilities: capabilities(self.0.native_review),
-            account_limits: None,
         }
     }
     fn native_session_id(&self) -> String {
@@ -209,6 +208,9 @@ impl AgentBackend for OwnedLifecycleBackend {
         self.0.live.fetch_add(1, Ordering::SeqCst);
         self.0.stopped.store(false, Ordering::SeqCst);
         Ok(Box::new(OwnedLifecycleSession(Arc::clone(&self.0))))
+    }
+    fn lists_one_workspace(&self, _target: wire::TargetId) -> bool {
+        false
     }
     async fn list_sessions(
         &self,
@@ -446,7 +448,6 @@ fn requested() -> TurnEvent {
     opened.mapped.opened = Some(PendingInteraction::Approval {
         request_id: "shown".into(),
         option_ids: vec!["decline".into()],
-        expires_at_ms: 1_900_000_000_000,
     });
     opened
 }

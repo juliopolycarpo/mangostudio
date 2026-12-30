@@ -29,6 +29,7 @@ import {
 } from '@/features/external-agents/useExternalAgents';
 import { useCachedGithubWriteAccess } from '@/features/github/hooks/use-github-write-access';
 import { requestGithubCreatePr } from '@/features/github/lib/github-panel-request';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { requestNewTerminalSession } from '@/features/terminal/terminal-panel-request';
 import { isWorkspacePanelVisible } from '@/features/workspace/rail/panel-registry';
 import { requestRailPanel } from '@/features/workspace/rail/rail-panel-request';
@@ -52,7 +53,7 @@ export interface CommandRegistry {
  */
 export function useCommandRegistry(onRun: () => void, query = ''): CommandRegistry {
   const app = useApp();
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const navigate = useNavigate();
   const { resolvedTheme, setConfig } = useTheme();
   // `currentEnvironmentId` is null exactly when no chat exists, and a null id
@@ -72,6 +73,7 @@ export function useCommandRegistry(onRun: () => void, query = ''): CommandRegist
   // exists to avoid.
   const { agents, chats: loadedChats, currentChatId, isGenerating } = app;
   const chatHasTurns = useChatHasTurns(currentChatId);
+  const chatHasWorkdir = Boolean(app.currentWorkdir);
 
   // The shell holds the newest pages of the chat list, but the palette finds a
   // session by typing, so what is typed is also searched on the hub: a session
@@ -132,9 +134,9 @@ export function useCommandRegistry(onRun: () => void, query = ''): CommandRegist
       untitledLabel: t.chat.untitled,
       locale,
       nowMs,
-      onSelect: (chatId) => {
+      onSelect: (chatId, activation) => {
         onRun();
-        appRef.current.handleSelectChat(chatId);
+        appRef.current.handleSelectChat(chatId, activation);
       },
     });
 
@@ -155,6 +157,7 @@ export function useCommandRegistry(onRun: () => void, query = ''): CommandRegist
       terminalPanelVisible,
       isGenerating,
       chatHasTurns,
+      chatHasWorkdir,
       newChatShortcut: newChatShortcutHint(),
       // Omitted rather than disabled while already running: the shared
       // mutation key only exposes activity through `useIsMutating`, so a
@@ -252,6 +255,7 @@ export function useCommandRegistry(onRun: () => void, query = ''): CommandRegist
     agents,
     chats,
     chatHasTurns,
+    chatHasWorkdir,
     currentChatId,
     environmentsQuery.data,
     external.agents,

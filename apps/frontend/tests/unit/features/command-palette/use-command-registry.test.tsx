@@ -220,7 +220,13 @@ describe('useCommandRegistry sessions beyond the loaded pages', () => {
 
     render(
       <Probe
-        app={appState({ hasMore: true, isLoadingMore: false, loadFailed: false, loadMore })}
+        app={appState({
+          hasMore: true,
+          canLoadMore: true,
+          isLoadingMore: false,
+          loadFailed: false,
+          loadMore,
+        })}
         onRun={jest.fn()}
         seen={seen}
       />
@@ -309,9 +315,9 @@ describe('useCommandRegistry', () => {
       rerender(<Probe app={replacement} onRun={onRun} seen={seen} />);
     });
 
-    await seen.items.find((item) => item.id === 'session:c1')?.run();
+    await seen.items.find((item) => item.id === 'session:c1')?.run({ byKeyboard: true });
 
-    expect(replacement.handleSelectChat).toHaveBeenCalledWith('c1');
+    expect(replacement.handleSelectChat).toHaveBeenCalledWith('c1', { byKeyboard: true });
     expect(onRun).toHaveBeenCalledTimes(1);
     scenario.restore();
   });

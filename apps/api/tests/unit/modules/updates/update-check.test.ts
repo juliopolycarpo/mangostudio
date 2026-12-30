@@ -6,6 +6,9 @@
  */
 
 import { describe, expect, it } from 'bun:test';
+import { mkdir, mkdtemp, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { UpdateChannel, UpdateCheck } from '@mangostudio/shared/updates';
 
@@ -17,6 +20,7 @@ import {
   type UpdateCheckerDeps,
   updateCheckSkipReason,
 } from '../../../../src/modules/updates/application/update-check';
+import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 import { FakeReleaseHost } from './support/fake-release-host';
 
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 as const };
@@ -62,6 +66,8 @@ class FakeTimers {
   private nextId = 1;
   private readonly timeouts = new Map<number, () => void>();
   private readonly intervals = new Map<number, () => void>();
+  /** The delay of the last interval that was started. */
+  intervalMs = 0;
 
   setTimeout = ((fn: () => void) => {
     const id = this.nextId++;
@@ -73,8 +79,9 @@ class FakeTimers {
     this.timeouts.delete(id as number);
   }) as unknown as typeof clearTimeout;
 
-  setInterval = ((fn: () => void) => {
+  setInterval = ((fn: () => void, delayMs: number) => {
     const id = this.nextId++;
+    this.intervalMs = delayMs;
     this.intervals.set(id, fn);
     return id as unknown as ReturnType<typeof setInterval>;
   }) as unknown as typeof setInterval;
@@ -284,6 +291,28 @@ describe('createUpdateChecker', () => {
       expect(fake.calls).toHaveLength(1);
       expect(result?.currentVersion).toBe('0.2.0');
       expect(result?.updateAvailable).toBe(false);
+    });
+
+    it('leaves no temp file behind when the cache cannot be written', async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'update-check-'));
+      try {
+        const path = join(directory, 'update-check.json');
+        // A folder where the file belongs: the rename fails.
+        await mkdir(path);
+        const fake = new FakeFetch({});
+        // `undefined` takes the real writer.
+        const { deps } = harness({
+          fetch: fake.fetch,
+          cachePath: () => path,
+          writeCacheFile: undefined,
+        });
+
+        await createUpdateChecker(deps).check();
+
+        expect(await readdir(directory)).toEqual(['update-check.json']);
+      } finally {
+        await removeFixtureDir({ role: 'update-check', path: directory });
+      }
     });
 
     it('returns null and never fetches when skipped', async () => {
@@ -564,6 +593,27 @@ describe('createUpdateChecker', () => {
       });
     });
 
+    it.each([
+      ['is missing', () => new Response('Not Found', { status: 404 })],
+      ['cannot be parsed', () => new Response('not a manifest')],
+    ])('names the tag when its manifest %s', async (_label, manifest) => {
+      const fake = new FakeFetch({
+        [RELEASES_URL]: () => CANARY_LIST_RESPONSE('v0.1.1-canary.cafebee'),
+        [MANIFEST_URL('v0.1.1-canary.cafebee')]: manifest,
+      });
+      const { deps } = harness({
+        fetch: fake.fetch,
+        getConfig: () => configWith(true, 'canary'),
+      });
+
+      const result = await createUpdateChecker(deps).check();
+
+      expect(result).toMatchObject({
+        updateAvailable: false,
+        error: 'Canary manifest at v0.1.1-canary.cafebee is missing or could not be parsed.',
+      });
+    });
+
     it('looks the canary release up the same way for a stable build asking about canary', async () => {
       const fake = new FakeFetch({
         [RELEASES_URL]: () => CANARY_LIST_RESPONSE('v0.1.1-canary.deadbee'),
@@ -728,6 +778,38 @@ describe('createUpdateChecker', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(fake.calls).toHaveLength(2);
 
+      stop();
+    });
+
+    it.each([
+      ['every day while GitHub answers', 200, [0, 24, 48, 72]],
+      ['every hour while it does not', 500, [0, 1, 2, 3]],
+    ])('asks %s', async (_case, status, expectedHours) => {
+      const askedAtHour: number[] = [];
+      const HOUR = 60 * 60 * 1000;
+      const { deps, timers, clock } = harness({
+        fetch: (() => {
+          askedAtHour.push(Math.floor(clock.now / HOUR));
+          // The answer comes a moment after the tick that asked for it.
+          clock.now += 300;
+          return Promise.resolve(
+            status === 200 ? STABLE_TAG_RESPONSE('v0.2.0') : new Response('', { status })
+          );
+        }) as unknown as typeof fetch,
+      });
+      const stop = createUpdateChecker(deps).schedule();
+      const start = 5_000;
+      clock.now = start;
+      timers.fireTimeouts();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      for (let tick = 1; askedAtHour.length < 4 && tick <= 500; tick += 1) {
+        clock.now = start + tick * timers.intervalMs;
+        timers.fireIntervals();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      expect(askedAtHour).toEqual(expectedHours);
       stop();
     });
 

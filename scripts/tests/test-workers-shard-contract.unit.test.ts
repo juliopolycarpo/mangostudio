@@ -6,14 +6,17 @@
  * This runs real Bun over a throwaway tree, so a Bun release that changes any
  * of it fails here rather than as a lane that quietly skips a file.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeAll, describe, expect, it } from 'bun:test';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { parseJunitXml } from '../lib/junit-report';
 import { discoverTestFiles } from '../lib/test-workers';
+import { isAlive } from './support/process-liveness';
+import { useScratchDirs } from './support/scratch-dirs';
 import { readPidFile, signalPid } from './support/signal-pid';
+
+const makeSuiteDir = useScratchDirs('all');
 
 const TEST_DIR = 'tests/unit';
 // One file per name and extension pattern Bun runs, in nested and flat places.
@@ -41,7 +44,7 @@ const FILE_NAMES = [
 let root = '';
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'mangostudio-shard-contract-'));
+  root = makeSuiteDir('mangostudio-shard-contract-');
   FILE_NAMES.forEach((name, position) => {
     const path = join(root, TEST_DIR, name);
     mkdirSync(dirname(path), { recursive: true });
@@ -52,8 +55,6 @@ beforeAll(() => {
   });
   writeFileSync(join(root, TEST_DIR, 'helper.ts'), 'export const helper = 1;\n');
 });
-
-afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 /** The files whose cases `bun test` reported, as the report spells them, in the order it ran them. */
 function reportedFiles(
@@ -184,16 +185,59 @@ describe('bun test with ./path arguments', () => {
   });
 });
 
-describe('bun test --no-orphans', () => {
-  const isAlive = (pid: number): boolean => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+// The root and api-unit lanes are one `bun test --parallel=N` (see `withBunWorkers`)
+// and take these three outcomes from Bun: a worker that dies names its file, the
+// other files still run, and nothing is retried into a pass.
+describe('bun test --parallel', () => {
+  /** Runs two passing files and one with `body` under two workers, from a tree of its own. */
+  function runBeside(label: string, body: string) {
+    const cwd = join(root, label);
+    mkdirSync(cwd, { recursive: true });
+    const test = "import { test } from 'bun:test';\n";
+    writeFileSync(join(cwd, 'bad.test.ts'), `${test}${body}\n`);
+    for (const name of ['ok-1', 'ok-2'])
+      writeFileSync(join(cwd, `${name}.test.ts`), `${test}test('${name}', () => undefined);\n`);
+    const outfile = join(cwd, 'report.xml');
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        'test',
+        '--parallel=2',
+        '--isolate=modules',
+        '--no-orphans',
+        '--reporter=junit',
+        `--reporter-outfile=${outfile}`,
+      ],
+      { cwd, stdout: 'pipe', stderr: 'pipe', timeout: 20_000 }
+    );
+    return { run, report: parseJunitXml(readFileSync(outfile, 'utf8')) };
+  }
 
+  it.each([
+    ['is killed', "test('dies', () => process.kill(process.pid, 'SIGKILL'));"],
+    ['exits 0 in the middle of a test', "test('leaves', () => process.exit(0));"],
+  ])('fails the run and names the file when a worker %s', (label, body) => {
+    const { run, report } = runBeside(`crash-${label.replaceAll(' ', '-')}`, body);
+
+    expect(run.exitCode, `expected a failed run | received: ${run.exitCode}`).not.toBe(0);
+    expect(report.truncated).toBeNull();
+    expect(report.failedFiles).toEqual(['bad.test.ts']);
+    expect(report.passed, 'expected the other two files to run').toBe(2);
+  });
+
+  // Bun passes this run, so the lane's census is what fails it.
+  it('passes a file that registers no test and reports no case for it', () => {
+    const { run, report } = runBeside('caseless', 'void test;');
+
+    expect(run.exitCode).toBe(0);
+    expect(report.cases.map((reported) => reported.file).sort()).toEqual([
+      'ok-1.test.ts',
+      'ok-2.test.ts',
+    ]);
+  });
+});
+
+describe('bun test --no-orphans', () => {
   /** Polls until `ready()` or the deadline; returns whether it became true. */
   async function until(ready: () => boolean, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
@@ -206,9 +250,8 @@ describe('bun test --no-orphans', () => {
 
   // The runner ends a cancelled worker with a SIGKILL that no launcher can pass
   // on, and relies on this flag for the `bun test` behind the launcher to go too,
-  // along with what its tests started. Under `--parallel=1` the files run in that
-  // process itself (there is no separate test worker), so the descendant to reap
-  // is a process a test spawned, such as the runtime child many API tests start.
+  // along with what its tests started: under `--parallel=2` that is the worker
+  // process running the file, and a child of it such as the runtime many API tests start.
   it.skipIf(process.platform === 'win32')(
     'takes the process that ran the tests and a child a test started down with the launcher',
     async () => {
@@ -228,12 +271,17 @@ describe('bun test --no-orphans', () => {
           `  writeFileSync(${JSON.stringify(runnerFile)}, String(process.pid));\n` +
           `  await new Promise(() => setInterval(() => undefined, 1000));\n}, 600000);\n`
       );
+      // A second file, so Bun starts workers instead of running the one file itself.
+      writeFileSync(
+        join(dir, 'wait.test.ts'),
+        `import { test } from 'bun:test';\ntest('waits', () => Bun.sleep(600000), 600000);\n`
+      );
       // The stand-in launcher: starts bun test, reports its pid, waits for it.
       const launcher = Bun.spawn({
         cmd: [
           'bash',
           '-c',
-          `"${process.execPath}" test --no-orphans --parallel=1 --timeout 600000 hang/hang.test.ts & echo $! > "${coordinatorFile}"; wait`,
+          `"${process.execPath}" test --no-orphans --parallel=2 --timeout 600000 ./hang/hang.test.ts ./hang/wait.test.ts & echo $! > "${coordinatorFile}"; wait`,
         ],
         cwd: root,
         stdout: 'ignore',
@@ -250,22 +298,23 @@ describe('bun test --no-orphans', () => {
       );
       const pidOf = (file: string): number => (started ? readPidFile(file) : 0);
       const pids = [...new Set([coordinatorFile, runnerFile, childFile].map(pidOf))];
+      const alivePids = (): number[] => pids.filter((pid) => isAlive(pid));
       try {
         expect(
           started,
           'expected the hanging test to be running | received: it never started'
         ).toBe(true);
         expect(
-          pids.filter(isAlive),
-          `expected every process of the run to be alive before the kill | received alive: ${pids.filter(isAlive)} of ${pids}`
+          alivePids(),
+          `expected every process of the run to be alive before the kill | received alive: ${alivePids()} of ${pids}`
         ).toEqual(pids);
 
         launcher.kill('SIGKILL');
 
-        const gone = await until(() => pids.every((pid) => !isAlive(pid)), 10_000);
+        const gone = await until(() => alivePids().length === 0, 10_000);
         expect(
           gone,
-          `expected bun test and the child its test started (pids ${pids}) to exit with their launcher | received alive: ${pids.filter(isAlive)}`
+          `expected bun test and the child its test started (pids ${pids}) to exit with their launcher | received alive: ${alivePids()}`
         ).toBe(true);
       } finally {
         for (const pid of pids) {

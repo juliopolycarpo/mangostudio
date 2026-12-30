@@ -3,15 +3,21 @@
 
 import {
   type GithubFetch,
+  githubRequestHeaders,
   GitHubRetry,
   malformedResponse,
   parseJsonReply,
   sendGitHubRequest,
 } from '../../lib/github-retry';
-import { isJsonRecord } from '../../lib/script-guards';
+import { isCommitSha, isJsonRecord } from '../../lib/script-guards';
 
 export interface TrackingIssue {
   readonly number: number;
+  readonly body: string;
+  readonly author: string;
+}
+
+export interface IssueComment {
   readonly body: string;
   readonly author: string;
 }
@@ -20,6 +26,8 @@ export interface WorkflowJobResult {
   readonly name: string;
   /** GitHub's conclusion; null while the job is still running (the reporting job itself). */
   readonly conclusion: string | null;
+  /** GitHub cancelled the job because no runner picked it up, so it tested nothing. */
+  readonly unassigned?: boolean;
 }
 
 export interface NativeWatchApi {
@@ -28,7 +36,7 @@ export interface NativeWatchApi {
   listJobs(runId: number): Promise<WorkflowJobResult[]>;
   /** Open issues carrying `label`, pull requests excluded, every page read. */
   listOpenIssues(label: string): Promise<TrackingIssue[]>;
-  listIssueCommentBodies(issueNumber: number): Promise<string[]>;
+  listIssueComments(issueNumber: number): Promise<IssueComment[]>;
   createIssue(issue: { title: string; body: string; labels: readonly string[] }): Promise<number>;
   commentOnIssue(issueNumber: number, body: string): Promise<void>;
   closeIssue(issueNumber: number): Promise<void>;
@@ -38,7 +46,8 @@ const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
 
 /**
- * Per-attempt timeout. The gate and report jobs have 9 minutes, of which Bun
+ * Per-attempt timeout. The gate and report jobs leave 9 minutes for checkout, Bun
+ * setup and the script (the native report adds 2 for its download), of which Bun
  * setup may take four, and a failed attempt costs its whole timeout. With the
  * standard policy (60 s of waiting, 5 s at the least per retry) a run makes at
  * most 12 retried attempts plus one final one, so every request chain ends in
@@ -60,18 +69,16 @@ const REPEATABLE_METHODS = new Set(['GET', 'PATCH']);
  * @example const api = new GithubNativeWatchApi('owner/repo', process.env.GITHUB_TOKEN ?? '');
  */
 export class GithubNativeWatchApi implements NativeWatchApi {
+  private readonly headers: Readonly<Record<string, string>>;
   private readonly root: string;
 
   constructor(
     repository: string,
-    private readonly token: string,
+    token: string,
     private readonly request: GithubFetch = fetch,
     private readonly retry: GitHubRetry = new GitHubRetry()
   ) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\/[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(repository)) {
-      throw new Error(`Invalid repository ${JSON.stringify(repository)}; expected owner/repo`);
-    }
-    if (!token) throw new Error('Invalid GITHUB_TOKEN ""; expected a nonempty Actions token');
+    this.headers = githubRequestHeaders(repository, token, '2022-11-28');
     this.root = `https://api.github.com/repos/${repository}`;
   }
 
@@ -89,9 +96,7 @@ export class GithubNativeWatchApi implements NativeWatchApi {
         redirect: 'error',
         signal: AbortSignal.timeout(NATIVE_WATCH_REQUEST_TIMEOUT_MS),
         headers: {
-          accept: 'application/vnd.github+json',
-          authorization: `Bearer ${this.token}`,
-          'x-github-api-version': '2022-11-28',
+          ...this.headers,
           ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
         },
         body: payload === undefined ? undefined : JSON.stringify(payload),
@@ -142,7 +147,7 @@ export class GithubNativeWatchApi implements NativeWatchApi {
     if (!Array.isArray(runs)) throw malformedResponse({ request: `GET ${path}` }, expected, body);
     const sha = isJsonRecord(runs[0]) ? runs[0].head_sha : undefined;
     if (runs.length === 0) return null;
-    if (typeof sha !== 'string' || !/^[a-f0-9]{40}$/.test(sha)) {
+    if (!isCommitSha(sha)) {
       throw new Error(
         `Invalid run head_sha ${JSON.stringify(sha)}; expected 40 lowercase hex characters`
       );
@@ -159,6 +164,12 @@ export class GithubNativeWatchApi implements NativeWatchApi {
       return {
         name: entry.name,
         conclusion: typeof entry.conclusion === 'string' ? entry.conclusion : null,
+        // A job cancelled by its timeout has a runner and steps.
+        unassigned:
+          entry.conclusion === 'cancelled' &&
+          entry.runner_id === 0 &&
+          Array.isArray(entry.steps) &&
+          entry.steps.length === 0,
       };
     });
   }
@@ -183,11 +194,16 @@ export class GithubNativeWatchApi implements NativeWatchApi {
     });
   }
 
-  async listIssueCommentBodies(issueNumber: number): Promise<string[]> {
+  async listIssueComments(issueNumber: number): Promise<IssueComment[]> {
     const entries = await this.pages(`/issues/${issueNumber}/comments`);
-    return entries.map((entry) =>
-      isJsonRecord(entry) && typeof entry.body === 'string' ? entry.body : ''
-    );
+    return entries.map((entry) => {
+      const comment = isJsonRecord(entry) ? entry : {};
+      const user = isJsonRecord(comment.user) ? comment.user.login : undefined;
+      return {
+        body: typeof comment.body === 'string' ? comment.body : '',
+        author: typeof user === 'string' ? user : '',
+      };
+    });
   }
 
   async createIssue(issue: {

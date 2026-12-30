@@ -19,11 +19,14 @@ import type {
   ResourceKind,
 } from '@mangostudio/shared/library';
 import { libraryContentPath, MAX_LIBRARY_CONTENT_BYTES } from '@mangostudio/shared/library/machine';
-import type { RuntimeLibraryScanEntry } from '@mangostudio/shared/runtime-contract';
+import type {
+  RuntimeLibraryScanEntry,
+  RuntimeLibraryScanResult,
+} from '@mangostudio/shared/runtime-contract';
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import { setBounded } from '../../../lib/bounded-map';
 import type { RuntimeClient } from '../../../services/runtime-client/runtime-client';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
@@ -31,8 +34,9 @@ import {
   type EnvironmentProbingService,
   environmentProbingService,
 } from '../../environments/application/probing-service';
-import { LibraryFeatureUnavailableError } from '../domain/library-feature-error';
+import { assertLibrarySupported } from '../domain/library-feature-error';
 import { hubLibraryEnvFor } from '../infrastructure/location-probe';
+import { readComparableHashes } from './comparable-content';
 import { groupLibraryScanEntries } from './library-discovery';
 import type { SettingsSourcePayload } from './settings-inspection';
 
@@ -51,6 +55,8 @@ interface EnvironmentLibraryDiscoverOptions {
   readonly force?: boolean;
   readonly workspaceRoot?: string;
   readonly kinds?: readonly ResourceKind[];
+  /** Also asks which copies share a file. Only a preview needs it, and it is slower. */
+  readonly sharing?: boolean;
   /**
    * Scan through this connection rather than resolving a new one. Preview
    * already holds the client whose `directoryHashDomain` it will record; a
@@ -60,25 +66,18 @@ interface EnvironmentLibraryDiscoverOptions {
   readonly client?: RuntimeClient;
 }
 
+/** `sharing` stays in the hub: the previews present what follows from it. */
+export type EnvironmentLibraryScan = LibraryScanResult & Pick<RuntimeLibraryScanResult, 'sharing'>;
+
 export interface EnvironmentLibraryService {
   discover(
     db: Kysely<Database>,
     scope: LibraryScope,
     options?: EnvironmentLibraryDiscoverOptions
-  ): Promise<LibraryScanResult>;
-  /**
-   * `workspaceRoot` is accepted and validated at the route, but cannot change
-   * the answer: v1 registers no workspace-scoped location, so the matrix is
-   * home-scoped either way. It stays in the signature for the day one does —
-   * see the reserved-parameter note on the `/library/locations` route.
-   */
-  listLocations(
-    db: Kysely<Database>,
-    scope: LibraryScope,
-    workspaceRoot?: string
-  ): Promise<LibraryLocationStatus[]>;
+  ): Promise<EnvironmentLibraryScan>;
+  /** Home-scoped: no registered location depends on a workspace. */
+  listLocations(scope: LibraryScope): Promise<LibraryLocationStatus[]>;
   readContent(
-    db: Kysely<Database>,
     scope: LibraryScope,
     resource: LibraryResource,
     locationId: LibraryLocationId,
@@ -91,7 +90,7 @@ export interface EnvironmentLibraryService {
 interface CacheEntry {
   readonly scannedAtMs: number;
   readonly client: RuntimeClient;
-  readonly scan: LibraryScanResult;
+  readonly scan: EnvironmentLibraryScan;
   readonly environmentId: string;
 }
 
@@ -130,11 +129,7 @@ export function createEnvironmentLibraryService(
     options.resetLocationCache ??
     ((environmentId?: string) => environmentProbingService.resetLocationCache(environmentId));
   const cache = new Map<string, CacheEntry>();
-  const inflight = new Map<string, Promise<LibraryScanResult>>();
-  const scanGeneration = new Map<string, number>();
-  // Bumped on every resetCache so an in-flight non-forced scan cannot write
-  // pre-reset results after scanGeneration keys were cleared (both sides 0).
-  let resetEpoch = 0;
+  const inflight = new Map<string, Promise<EnvironmentLibraryScan>>();
 
   const scopeKey = (scope: LibraryScope) => `${scope.userId}${SCOPE_SEP}${scope.environmentId}`;
   const pathEnvParams = (scope: LibraryScope, workspaceRoot?: string) => {
@@ -145,24 +140,38 @@ export function createEnvironmentLibraryService(
     };
   };
 
+  const resetCache = (environmentId?: string): void => {
+    resetLocationCache(environmentId);
+    if (!environmentId) {
+      cache.clear();
+      inflight.clear();
+      return;
+    }
+    for (const [key, entry] of [...cache.entries()]) {
+      if (entry.environmentId === environmentId) cache.delete(key);
+    }
+    // Signature layout is `userId SEP environmentId SEP …`, so index 1 is the
+    // environment.
+    for (const key of [...inflight.keys()]) {
+      if (key.split(SCOPE_SEP)[1] === environmentId) inflight.delete(key);
+    }
+  };
+
   const discover = async (
     db: Kysely<Database>,
     scope: LibraryScope,
     discoverOptions: EnvironmentLibraryDiscoverOptions = {}
-  ): Promise<LibraryScanResult> => {
+  ): Promise<EnvironmentLibraryScan> => {
     const force = discoverOptions.force === true;
-    // Before the first await, so a caller that asks for both at once — the
-    // propagation preview does — cannot have its location read start against
-    // the pre-rescan cache. Locations share the probing TTL now, so without
-    // this the matrix redraws its columns from the state the rescan replaced.
-    if (force) resetLocationCache(scope.environmentId);
+    // Every cached answer about this machine goes, not only this signature: the
+    // matrix rescans all kinds and then reads one, and location health shares the
+    // same reset. Before the first await, so a caller that asks for both at once,
+    // like the propagation preview, cannot have its location read start against
+    // the state the rescan replaces.
+    if (force) resetCache(scope.environmentId);
 
     const client = discoverOptions.client ?? (await resolveClient(scope));
-    if (!client.manifest.features.library) {
-      throw new LibraryFeatureUnavailableError(
-        `Environment "${scope.environmentId}" does not advertise library discovery.`
-      );
-    }
+    assertLibrarySupported(client, scope.environmentId);
 
     const settings = await getAppSettings(db, scope.userId);
     const locationSettings = libraryLocationsFor(settings);
@@ -172,6 +181,8 @@ export function createEnvironmentLibraryService(
       discoverOptions.workspaceRoot ?? '',
       kindsKey,
       JSON.stringify(locationSettings),
+      // The page must not wait for the slower scan a preview started.
+      discoverOptions.sharing ? 'sharing' : '',
     ].join(SCOPE_SEP);
 
     if (!force) {
@@ -179,44 +190,54 @@ export function createEnvironmentLibraryService(
       if (cached?.client === client && now() - cached.scannedAtMs < cacheTtlMs) {
         return cached.scan;
       }
-    } else {
-      scanGeneration.set(signature, (scanGeneration.get(signature) ?? 0) + 1);
     }
 
     const pending = inflight.get(signature);
     if (pending && !force) return pending;
 
-    const generationAtStart = scanGeneration.get(signature) ?? 0;
-    const epochAtStart = resetEpoch;
-
-    const scanning = (async () => {
+    const scanAndCache = async (): Promise<EnvironmentLibraryScan> => {
       const result = await client.library.scan(
         {
           locationSettings,
           force,
           ...(discoverOptions.kinds && { kinds: discoverOptions.kinds }),
+          ...(discoverOptions.sharing && { sharing: true }),
           pathEnv: pathEnvParams(scope, discoverOptions.workspaceRoot),
         },
         { timeoutMs: requestTimeoutMs }
       );
-      const scan: LibraryScanResult = {
-        resources: groupLibraryScanEntries(
-          result.entries as RuntimeLibraryScanEntry[],
-          result.locationDiagnostics
-        ),
+      const entries = result.entries as RuntimeLibraryScanEntry[];
+      const comparable = await readComparableHashes(entries, async ({ path, locationId }) => {
+        const read = await client.library.read(
+          {
+            path,
+            locationId,
+            pathEnv: pathEnvParams(scope, discoverOptions.workspaceRoot),
+            maxBytes: MAX_LIBRARY_CONTENT_BYTES,
+            truncateOversize: true,
+          },
+          { timeoutMs: requestTimeoutMs }
+        );
+        return read.denied ? undefined : read.content;
+      });
+      const locationDiagnostics = comparable.failed.length
+        ? [...(result.locationDiagnostics ?? []), ...comparable.failed]
+        : result.locationDiagnostics;
+      const scan: EnvironmentLibraryScan = {
+        resources: groupLibraryScanEntries(entries, locationDiagnostics, comparable.hashes),
         // Additive protocol field. A runtime a release behind still connects —
         // the handshake only pins major/minor — and answers without this key,
         // so spreading it unguarded would turn "no unreadable entries" into a
         // TypeError that takes the whole scan down.
         unreadableEntries: [...(result.unreadableEntries ?? [])],
-        ...(result.locationDiagnostics !== undefined && {
-          locationDiagnostics: [...result.locationDiagnostics],
+        ...(locationDiagnostics !== undefined && {
+          locationDiagnostics: [...locationDiagnostics],
         }),
+        ...(result.sharing !== undefined && { sharing: result.sharing }),
       };
-      if (
-        (scanGeneration.get(signature) ?? 0) === generationAtStart &&
-        resetEpoch === epochAtStart
-      ) {
+      // A forced scan replaces the in-flight entry and a reset deletes it, so a
+      // scan that was overtaken by either no longer finds itself here.
+      if (inflight.get(signature) === scanning) {
         setBounded(
           cache,
           signature,
@@ -225,7 +246,8 @@ export function createEnvironmentLibraryService(
         );
       }
       return scan;
-    })().finally(() => {
+    };
+    const scanning = scanAndCache().finally(() => {
       if (inflight.get(signature) === scanning) inflight.delete(signature);
     });
 
@@ -237,30 +259,25 @@ export function createEnvironmentLibraryService(
     discover,
 
     // Location health is resolved entirely on the target machine, so no hub
-    // settings read stands between the request and the runtime. None of the
-    // registered locations are workspace-scoped, so `workspaceRoot` cannot
-    // change the answer — the probing service's shared cache does not key on
-    // it, matching how the agent-CLI probe already reads these same paths.
+    // settings read stands between the request and the runtime. The
+    // probing service's cache is shared with the agent-CLI probe, which reads
+    // these same paths.
     //
     // The manifest guard lives with the RPC rather than here: resolving the
     // connection twice would check one and call the other, so a reconnect
     // between them passes a manifest that did not answer the request.
-    async listLocations(_db, scope, _workspaceRoot) {
+    async listLocations(scope) {
       return [...(await listLocationStatuses(scope))];
     },
 
     // The instance already carries the absolute path the scan found, so this
     // reads no hub settings: the caller's `discover` is what applied them.
-    async readContent(_db, scope, resource, locationId, workspaceRoot) {
+    async readContent(scope, resource, locationId, workspaceRoot) {
       const instance = resource.instances.find((candidate) => candidate.locationId === locationId);
       if (!instance) return null;
 
       const client = await resolveClient(scope);
-      if (!client.manifest.features.library) {
-        throw new LibraryFeatureUnavailableError(
-          `Environment "${scope.environmentId}" does not advertise library discovery.`
-        );
-      }
+      assertLibrarySupported(client, scope.environmentId);
 
       // The location is named, not resolved: the runtime turns it into a root
       // against its own layout, so the hub never guesses where another
@@ -295,38 +312,14 @@ export function createEnvironmentLibraryService(
     // a cache here would answer with the state they just changed.
     async readSettingsSources(scope) {
       const client = await resolveClient(scope);
-      if (!client.manifest.features.library) {
-        throw new LibraryFeatureUnavailableError(
-          `Environment "${scope.environmentId}" does not advertise library discovery.`
-        );
-      }
+      assertLibrarySupported(client, scope.environmentId);
       return client.library.settingsSources(
         { pathEnv: pathEnvParams(scope) },
         { timeoutMs: requestTimeoutMs }
       );
     },
 
-    resetCache(environmentId) {
-      resetEpoch += 1;
-      resetLocationCache(environmentId);
-      if (!environmentId) {
-        cache.clear();
-        inflight.clear();
-        scanGeneration.clear();
-        return;
-      }
-      for (const [key, entry] of [...cache.entries()]) {
-        if (entry.environmentId === environmentId) cache.delete(key);
-      }
-      // Signature layout is `userId SEP environmentId SEP …`, so index 1 is the
-      // environment for both of the by-key maps.
-      for (const key of [...inflight.keys()]) {
-        if (key.split(SCOPE_SEP)[1] === environmentId) inflight.delete(key);
-      }
-      for (const key of [...scanGeneration.keys()]) {
-        if (key.split(SCOPE_SEP)[1] === environmentId) scanGeneration.delete(key);
-      }
-    },
+    resetCache,
   };
 }
 

@@ -1,4 +1,3 @@
-import type { RuntimeId, VersionManagerId } from '@mangostudio/shared/environments';
 import {
   AgentCliStatusListSchema,
   AgentCliStatusSchema,
@@ -14,7 +13,6 @@ import {
   WslDetectionSchema,
 } from '@mangostudio/shared/environments';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
-import type { LibraryTargetId } from '@mangostudio/shared/library';
 import { LibraryTargetIdSchema } from '@mangostudio/shared/library';
 import { Elysia, status, t } from 'elysia';
 
@@ -63,47 +61,16 @@ function scopeFor(
   };
 }
 
-async function getRuntimeOrNotFound(
-  service: EnvironmentProbingService,
-  scope: ProbeScope,
-  id: RuntimeId,
-  force: boolean
-) {
-  const detected = await service.getRuntimeStatus(scope, id, { force });
-  if (detected) return detected;
-
+/**
+ * The detected status, or the 404 for an id this environment has no detector for.
+ *
+ * @example
+ * foundOr404(await service.getRuntimeStatus(scope, 'bun'), 'Runtime detection', 'bun');
+ */
+function foundOr404<T>(detected: T | null, detection: string, id: string) {
+  if (detected !== null) return detected;
   return status(404, {
-    error: `Runtime detection is not available for ${id}.`,
-    code: ERROR_CODES.NOT_FOUND,
-  });
-}
-
-async function getVersionManagerOrNotFound(
-  service: EnvironmentProbingService,
-  scope: ProbeScope,
-  id: VersionManagerId,
-  force: boolean
-) {
-  const detected = await service.getVersionManagerStatus(scope, id, { force });
-  if (detected) return detected;
-
-  return status(404, {
-    error: `Version manager detection is not available for ${id}.`,
-    code: ERROR_CODES.NOT_FOUND,
-  });
-}
-
-async function getAgentCliOrNotFound(
-  service: EnvironmentProbingService,
-  scope: ProbeScope,
-  targetId: LibraryTargetId,
-  force: boolean
-) {
-  const detected = await service.getAgentCliStatus(scope, targetId, { force });
-  if (detected) return detected;
-
-  return status(404, {
-    error: `Agent CLI detection is not available for ${targetId}.`,
+    error: `${detection} is not available for ${id}.`,
     code: ERROR_CODES.NOT_FOUND,
   });
 }
@@ -132,8 +99,12 @@ export function createEnvironmentRoutes(
           404: ApiErrorResponseSchema,
         },
       },
-      ({ params, query, user }) =>
-        getRuntimeOrNotFound(probingService, scopeFor(user, query), params.id, false)
+      async ({ params, query, user }) =>
+        foundOr404(
+          await probingService.getRuntimeStatus(scopeFor(user, query), params.id),
+          'Runtime detection',
+          params.id
+        )
     )
     .post(
       '/environments/runtimes/:id/probe',
@@ -145,8 +116,12 @@ export function createEnvironmentRoutes(
           404: ApiErrorResponseSchema,
         },
       },
-      ({ params, query, user }) =>
-        getRuntimeOrNotFound(probingService, scopeFor(user, query), params.id, true)
+      async ({ params, query, user }) =>
+        foundOr404(
+          await probingService.getRuntimeStatus(scopeFor(user, query), params.id, { force: true }),
+          'Runtime detection',
+          params.id
+        )
     )
     .get(
       '/environments/version-managers',
@@ -163,8 +138,12 @@ export function createEnvironmentRoutes(
           404: ApiErrorResponseSchema,
         },
       },
-      ({ params, query, user }) =>
-        getVersionManagerOrNotFound(probingService, scopeFor(user, query), params.id, false)
+      async ({ params, query, user }) =>
+        foundOr404(
+          await probingService.getVersionManagerStatus(scopeFor(user, query), params.id),
+          'Version manager detection',
+          params.id
+        )
     )
     .post(
       '/environments/version-managers/:id/probe',
@@ -176,8 +155,14 @@ export function createEnvironmentRoutes(
           404: ApiErrorResponseSchema,
         },
       },
-      ({ params, query, user }) =>
-        getVersionManagerOrNotFound(probingService, scopeFor(user, query), params.id, true)
+      async ({ params, query, user }) =>
+        foundOr404(
+          await probingService.getVersionManagerStatus(scopeFor(user, query), params.id, {
+            force: true,
+          }),
+          'Version manager detection',
+          params.id
+        )
     )
     .get(
       '/environments/agents',
@@ -194,8 +179,12 @@ export function createEnvironmentRoutes(
           404: ApiErrorResponseSchema,
         },
       },
-      ({ params, query, user }) =>
-        getAgentCliOrNotFound(probingService, scopeFor(user, query), params.targetId, false)
+      async ({ params, query, user }) =>
+        foundOr404(
+          await probingService.getAgentCliStatus(scopeFor(user, query), params.targetId),
+          'Agent CLI detection',
+          params.targetId
+        )
     )
     .post(
       '/environments/agents/:targetId/probe',
@@ -207,8 +196,14 @@ export function createEnvironmentRoutes(
           404: ApiErrorResponseSchema,
         },
       },
-      ({ params, query, user }) =>
-        getAgentCliOrNotFound(probingService, scopeFor(user, query), params.targetId, true)
+      async ({ params, query, user }) =>
+        foundOr404(
+          await probingService.getAgentCliStatus(scopeFor(user, query), params.targetId, {
+            force: true,
+          }),
+          'Agent CLI detection',
+          params.targetId
+        )
     )
     .get('/environments/wsl', { response: { 200: WslDetectionSchema } }, async ({ user }) => {
       const detection = await wslService.detect();

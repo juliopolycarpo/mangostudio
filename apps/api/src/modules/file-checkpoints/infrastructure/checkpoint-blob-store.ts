@@ -3,6 +3,7 @@ import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { getConfig } from '../../../lib/config';
+import { PRIVATE_DIR_MODE, SECRET_FILE_MODE } from '../../../lib/safe-file';
 
 /** Directory under the checkpoint root where a blob lives until its hash is known. */
 const INCOMING_DIR = '.incoming';
@@ -41,14 +42,25 @@ function blobPathForKey(blobKey: string): string {
   return join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
 }
 
-/** Persists bytes once per content hash; returns the blob key (sha256). */
+/**
+ * Whether a blob of this size is already stored at `path`. The size check is
+ * what lets a store replace a truncated file: older hubs wrote straight to the
+ * final path, so one that died mid-write left a short file under a valid name.
+ */
+async function isBlobStored(path: string, size: number): Promise<boolean> {
+  const file = Bun.file(path);
+  return (await file.exists()) && file.size === size;
+}
+
+/**
+ * Persists bytes once per content hash; returns the blob key (sha256). Goes
+ * through the stream store so an interrupted write never leaves a partial file
+ * under the blob's name.
+ */
 export async function storeCheckpointBlob(bytes: Uint8Array): Promise<string> {
   const blobKey = hashCheckpointBytes(bytes);
-  const path = blobPathForKey(blobKey);
-  if (await Bun.file(path).exists()) return blobKey;
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, bytes);
-  return blobKey;
+  if (await isBlobStored(blobPathForKey(blobKey), bytes.byteLength)) return blobKey;
+  return (await storeCheckpointBlobStream([bytes], blobKey)).blobKey;
 }
 
 /**
@@ -64,11 +76,12 @@ export async function storeCheckpointBlobStream(
   expectedHash?: string
 ): Promise<{ readonly blobKey: string; readonly size: number }> {
   const incomingDir = join(getConfig().checkpoints.dir, INCOMING_DIR);
-  await mkdir(incomingDir, { recursive: true });
+  await mkdir(incomingDir, { recursive: true, mode: PRIVATE_DIR_MODE });
   await sweepStaleIncomingBlobs(incomingDir, Date.now());
   const incomingPath = join(incomingDir, `${randomUUID()}${INCOMING_SUFFIX}`);
   const hasher = new Bun.CryptoHasher('sha256');
-  const handle = await open(incomingPath, 'wx');
+  // The rename below keeps this mode. The copy can hold a file only its owner may read.
+  const handle = await open(incomingPath, 'wx', SECRET_FILE_MODE);
   let handleOpen = true;
   try {
     let size = 0;
@@ -85,10 +98,10 @@ export async function storeCheckpointBlobStream(
       throw new CheckpointBlobHashMismatchError(expectedHash, blobKey);
     }
     const path = blobPathForKey(blobKey);
-    if (await Bun.file(path).exists()) {
+    if (await isBlobStored(path, size)) {
       await rm(incomingPath, { force: true });
     } else {
-      await mkdir(dirname(path), { recursive: true });
+      await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIR_MODE });
       await rename(incomingPath, path);
     }
     return { blobKey, size };
@@ -179,8 +192,6 @@ export async function deleteCheckpointBlobIfUnreferenced(
   isStillReferenced: (key: string) => Promise<boolean>
 ): Promise<void> {
   if (await isStillReferenced(blobKey)) return;
-  const path = blobPathForKey(blobKey);
-  await Bun.file(path)
-    .delete()
-    .catch(() => undefined);
+  // A blob that is already gone is removed; any other failure reaches the caller.
+  await rm(blobPathForKey(blobKey), { force: true });
 }

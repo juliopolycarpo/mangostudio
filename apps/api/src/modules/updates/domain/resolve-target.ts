@@ -163,15 +163,15 @@ function tarballAssetName(tarballUrl: string): string {
 /**
  * The unsupported-target refusal for a canary `<sha>` request npm cannot
  * serve: musl has no npm optional-dependency package (see `install.sh` /
- * `packages/cli/bin/mangostudio.js`'s platform table), so it names the two
- * channels that do cover it.
+ * `packages/cli/bin/mangostudio.js`'s platform table), and the
+ * install script takes no commit, so only the rolling canary covers it.
  */
 function muslShaRefusal(platformId: ReleasePlatformId): UpgradeTargetRefusal {
   return {
     reason: 'unsupported-target',
     message:
       `${platformId} has no npm package to resolve a per-commit canary build from. ` +
-      'Use --canary for the rolling latest canary, or the shell installer, instead.',
+      'Use "mangostudio upgrade --canary" for the newest canary instead.',
   };
 }
 

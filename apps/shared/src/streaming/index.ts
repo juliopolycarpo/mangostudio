@@ -26,7 +26,7 @@ export type {
   SSEToolResultEvent,
   SSEUserMessageIdEvent,
   StreamChunk,
-} from './events';
+} from './schemas';
 export {
   type ExternalStreamSession,
   type ExternalTurnAccountBinding,

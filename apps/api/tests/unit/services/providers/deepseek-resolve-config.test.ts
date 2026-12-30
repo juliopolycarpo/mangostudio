@@ -1,37 +1,30 @@
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
-import { getDb } from '../../../../src/db/database';
-import { deepSeekProvider } from '../../../../src/services/providers/deepseek/index';
+import { resolveClientConfig } from '../../../../src/services/providers/deepseek/index';
 import {
   deleteSecretMetadata,
   upsertSecretMetadata,
 } from '../../../../src/services/secret-store/metadata';
+import { ensureTestUsers } from '../../../support/factories';
 
 const TEST_USER = 'deepseek-enabled-models-user';
 const ROW_EMPTY = 'deepseek-row-empty-enabled';
 const ROW_CHAT = 'deepseek-row-chat-only';
 const ROW_REASONER = 'deepseek-row-reasoner-only';
 
-beforeAll(async () => {
-  const now = new Date().toISOString();
-  await getDb()
-    .insertInto('user')
-    .values({
-      id: TEST_USER,
-      name: 'DeepSeek Enabled Models User',
-      email: 'deepseek-enabled-models@mangostudio.test',
-      emailVerified: 0,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
-});
+beforeAll(() =>
+  ensureTestUsers({
+    id: TEST_USER,
+    name: 'DeepSeek Enabled Models User',
+    email: 'deepseek-enabled-models@mangostudio.test',
+  })
+);
 
 afterEach(async () => {
   delete process.env.DEEPSEEK_API_KEY;
   delete process.env.DEEPSEEK_API_KEY_CHAT;
   delete process.env.DEEPSEEK_API_KEY_REASONER;
+  delete process.env.DEEPSEEK_API_KEY_NEW;
   await deleteSecretMetadata(ROW_EMPTY, TEST_USER);
   await deleteSecretMetadata(ROW_CHAT, TEST_USER);
   await deleteSecretMetadata(ROW_REASONER, TEST_USER);
@@ -60,8 +53,8 @@ async function seedDeepSeekConnector(input: {
   }
 }
 
-describe('deepSeekProvider.resolveApiKey enabledModels', () => {
-  it('allows any requested model when enabledModels is empty', async () => {
+describe('DeepSeek resolveClientConfig enabledModels', () => {
+  it('serves no model while every model of the connector is off', async () => {
     await seedDeepSeekConnector({
       id: ROW_EMPTY,
       name: 'default',
@@ -69,8 +62,8 @@ describe('deepSeekProvider.resolveApiKey enabledModels', () => {
       envVar: 'sk-deepseek-empty-enabled',
     });
 
-    await expect(deepSeekProvider.resolveApiKey(TEST_USER, 'deepseek-chat')).resolves.toBe(
-      'sk-deepseek-empty-enabled'
+    await expect(resolveClientConfig(TEST_USER, 'deepseek-chat')).rejects.toThrow(
+      'No DeepSeek API key is configured for the requested model.'
     );
   });
 
@@ -88,9 +81,20 @@ describe('deepSeekProvider.resolveApiKey enabledModels', () => {
       enabledModels: ['deepseek-reasoner'],
     });
 
-    await expect(deepSeekProvider.resolveApiKey(TEST_USER, 'deepseek-reasoner')).resolves.toBe(
-      'sk-deepseek-reasoner'
-    );
+    await expect(resolveClientConfig(TEST_USER, 'deepseek-reasoner')).resolves.toMatchObject({
+      apiKey: 'sk-deepseek-reasoner',
+    });
+  });
+
+  it('prefers the connector that enables the model over an earlier one with every model off', async () => {
+    process.env.DEEPSEEK_API_KEY_NEW = 'sk-deepseek-new';
+    process.env.DEEPSEEK_API_KEY_CHAT = 'sk-deepseek-chat';
+    await seedDeepSeekConnector({ id: ROW_EMPTY, name: 'new', enabledModels: [] });
+    await seedDeepSeekConnector({ id: ROW_CHAT, name: 'chat', enabledModels: ['deepseek-chat'] });
+
+    await expect(resolveClientConfig(TEST_USER, 'deepseek-chat')).resolves.toMatchObject({
+      apiKey: 'sk-deepseek-chat',
+    });
   });
 
   it('skips connectors that do not enable the requested model', async () => {
@@ -101,7 +105,7 @@ describe('deepSeekProvider.resolveApiKey enabledModels', () => {
       envVar: 'sk-deepseek-chat-only',
     });
 
-    await expect(deepSeekProvider.resolveApiKey(TEST_USER, 'deepseek-reasoner')).rejects.toThrow(
+    await expect(resolveClientConfig(TEST_USER, 'deepseek-reasoner')).rejects.toThrow(
       'No DeepSeek API key is configured for the requested model.'
     );
   });

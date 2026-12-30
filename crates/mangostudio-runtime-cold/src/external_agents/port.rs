@@ -1,6 +1,6 @@
 //! MangoStudio's consumed agent operations. SDK objects never cross these ports.
 //!
-//! The supervisor owns authorization, scratch and session admission. A backend owns vendor
+//! The supervisor owns authorization and session admission. A backend owns vendor
 //! handles and their cleanup. Streams pull directly from the backend without a second queue.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -40,7 +40,6 @@ impl AccountKey {
 /// Product-authorized launch facts, moved into a backend once per operation.
 pub(crate) struct Host {
     pub cwd: PathBuf,
-    pub scratch: Option<PathBuf>,
     pub environment: BTreeMap<String, String>,
     pub runtime_version: String,
     pub cancel: CancellationToken,
@@ -83,6 +82,13 @@ pub(crate) trait AgentBackend: Send + Sync {
         host: Host,
         request: &wire::OpenParams,
     ) -> AgentResult<Box<dyn AgentSession>>;
+    /// Whether a `target` listing only ever covers the workspace it is asked about, so a query
+    /// that names none has no answer.
+    ///
+    /// ```ignore
+    /// assert!(backend.lists_one_workspace(wire::TargetId::Cursor));
+    /// ```
+    fn lists_one_workspace(&self, target: wire::TargetId) -> bool;
     /// Lists vendor history within the authorized host and query.
     async fn list_sessions(
         &self,

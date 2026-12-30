@@ -7,23 +7,29 @@ import {
   withTokenizerClock,
 } from '../../support/mocks/fake-tokenizer-clock';
 
-/**
- * Vitest called `vi.resetModules()` between cases so each one got an
- * uninitialized highlighter. `bun test` has no equivalent, and one module
- * instance is enough: `--isolate` gives the file a fresh graph, and only the
- * first case depends on the highlighter not being built yet. It has to stay
- * first, and it fails loudly rather than silently if it does not.
- *
- * Kept behind a function returning the dynamic import, exactly as before: knip
- * traces member access on a namespace it can see and would then report
- * `initHighlighter` and `CODE_THEMES` as unused exports, failing `bun run
- * check`. Bun does honour a cache-busting query (`@/lib/shiki?fresh=1` really
- * is a second instance) but it hides the module from knip the same way.
- */
 pinTokenizerClockPerTest();
 
+/**
+ * The file's shared instance, for cases that ask for the grammar they need.
+ *
+ * Kept behind a function returning the dynamic import: knip traces member
+ * access on a namespace it can see and would then report `initHighlighter` and
+ * `CODE_THEMES` as unused exports, failing `bun run check`.
+ */
 function loadShiki(): Promise<typeof import('@/lib/shiki')> {
   return import('@/lib/shiki');
+}
+
+let freshInstances = 0;
+
+/**
+ * An instance no other case has touched, for cases about what is not loaded
+ * yet: the highlighter is module state, so on the shared instance they would
+ * pass only when they run first. Bun treats each query string as its own module.
+ */
+function loadFreshShiki(): Promise<typeof import('@/lib/shiki')> {
+  freshInstances += 1;
+  return import(`@/lib/shiki?fresh=${freshInstances}`) as Promise<typeof import('@/lib/shiki')>;
 }
 
 function completeRender(render: () => string | null): string | null {
@@ -43,13 +49,13 @@ function unchangedClock(): number {
 
 describe('shiki highlighter', () => {
   it('does not highlight before the async highlighter is initialized', async () => {
-    const shiki = await loadShiki();
+    const shiki = await loadFreshShiki();
 
     expect(shiki.highlightCode('const x = 1;', 'ts', 'one-dark-pro')).toBeNull();
   });
 
   it('starts with no theme and no grammar loaded', async () => {
-    const shiki = await loadShiki();
+    const shiki = await loadFreshShiki();
 
     const highlighter = await shiki.initHighlighter();
 
@@ -58,7 +64,7 @@ describe('shiki highlighter', () => {
   });
 
   it('loads the requested theme and language, and no other of either', async () => {
-    const shiki = await loadShiki();
+    const shiki = await loadFreshShiki();
 
     await shiki.preloadCodeLanguages(['ts'], 'one-dark-pro');
     const highlighter = await shiki.initHighlighter();
@@ -74,7 +80,8 @@ describe('shiki highlighter', () => {
   });
 
   it('loads a second theme only when it is asked for', async () => {
-    const shiki = await loadShiki();
+    const shiki = await loadFreshShiki();
+    await shiki.preloadCodeLanguages(['ts'], 'one-dark-pro');
     const highlighter = await shiki.initHighlighter();
     expect(highlighter.getLoadedThemes()).not.toContain('github-light');
 

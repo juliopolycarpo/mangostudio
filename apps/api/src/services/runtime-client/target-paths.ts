@@ -111,3 +111,18 @@ export function createTargetPaths(manifest: RuntimeCapabilityManifest): TargetPa
     relative: (from, to) => impl.relative(from, to),
   };
 }
+
+/**
+ * Expands a leading `~` against the *target's* home directory. The hub's own
+ * `HOME` describes the wrong machine, and on Windows hubs it is usually not
+ * even set, which used to leave the tilde in place as a literal directory name.
+ *
+ * @example
+ * expandHome('~/wt/x', runtime.paths); // '/home/ana/wt/x'
+ */
+export function expandHome(path: string, paths: TargetPaths): string {
+  const bare = path === '~';
+  const prefixed = path.startsWith('~/') || (paths.sep === '\\' && path.startsWith('~\\'));
+  if ((!bare && !prefixed) || !paths.homeDir) return path;
+  return bare ? paths.canonical(paths.homeDir) : paths.join(paths.homeDir, path.slice(2));
+}

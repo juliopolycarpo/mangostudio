@@ -7,17 +7,40 @@
  * `TerminalView.test.tsx`).
  */
 
-import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
 
-import { render, screen, waitFor, within } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { flushAsyncRender, render, screen, waitFor, within } from '../../support/harness/render';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { restoreRouter, routerWithLinkStub } from '../../support/mocks/router';
 
-function TerminalViewStub({ sessionId }: { sessionId: string }) {
-  return <div data-testid="terminal-view-stub">{sessionId}</div>;
+function TerminalViewStub({
+  sessionId,
+  takesFocus,
+  unlisted,
+  onExit,
+}: {
+  sessionId: string;
+  takesFocus?: boolean;
+  unlisted?: boolean;
+  onExit?: () => void;
+}) {
+  return (
+    <>
+      <div
+        data-testid="terminal-view-stub"
+        data-takes-focus={String(takesFocus)}
+        data-unlisted={String(unlisted)}
+      >
+        {sessionId}
+      </div>
+      <button type="button" onClick={() => onExit?.()}>
+        End process
+      </button>
+    </>
+  );
 }
 
 void mock.module('../../../src/features/terminal/TerminalView', () => ({
@@ -60,16 +83,11 @@ const TerminalSessionRouteComponent = (
 afterAll(restoreRouter);
 
 describe('/terminal route', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
     mockNavigate.mockReset();
     searchState.current = {};
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
   });
 
   function mockLocalEnvironment(): void {
@@ -260,6 +278,159 @@ describe('/terminal route', () => {
     expect(within(rows[1]).getByRole('button', { name: 'Open here' })).toBeEnabled();
   });
 
+  it('gives the keyboard to a terminal it just opened, not to one shown with Open here', async () => {
+    const user = userEvent.setup();
+    const opened = {
+      id: 'term-1',
+      environmentId: 'local',
+      chatId: null,
+      title: 'Terminal 1',
+      shell: 'bash',
+      cwd: null,
+      cols: 80,
+      rows: 24,
+      status: 'running',
+      attached: false,
+      createdAt: 1,
+      lastActivityAt: 1,
+    };
+    const expectTakesFocus = (takesFocus: boolean) =>
+      waitFor(() =>
+        expect(screen.getByTestId('terminal-view-stub').dataset.takesFocus).toBe(String(takesFocus))
+      );
+    mockLocalEnvironment();
+    render(<TerminalIndexPage />);
+    await screen.findByText('No terminals are open for this environment');
+
+    fetchScenario.respondWithJson('GET', '/api/terminals?environmentId=local', {
+      body: { sessions: [opened] },
+    });
+    fetchScenario.respondWithJson('POST', '/api/terminals', {
+      status: 201,
+      body: { session: opened },
+    });
+    await user.click(screen.getByRole('button', { name: 'New terminal' }));
+    await expectTakesFocus(true);
+
+    await user.click(screen.getByRole('button', { name: 'Hide' }));
+    await user.click(screen.getByRole('button', { name: 'Open here' }));
+    await expectTakesFocus(false);
+  });
+
+  it('offers a retry when the list cannot be read', async () => {
+    const user = userEvent.setup();
+    mockLocalEnvironment();
+    fetchScenario.respondWithJson('GET', '/api/terminals?environmentId=local', {
+      status: 500,
+      body: { error: 'Internal error', code: 'INTERNAL' },
+    });
+
+    render(<TerminalIndexPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the terminals.');
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+
+    mockLocalEnvironment();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('No terminals are open for this environment')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  describe('when the machine in the URL changes', () => {
+    const terminalOn = (environmentId: string, id: string) => ({
+      id,
+      environmentId,
+      chatId: null,
+      title: `Shell ${id}`,
+      shell: 'bash',
+      cwd: null,
+      cols: 80,
+      rows: 24,
+      status: 'running',
+      attached: false,
+      createdAt: 1,
+      lastActivityAt: 1,
+    });
+
+    function mockTwoMachines(): void {
+      mockLocalEnvironment();
+      fetchScenario.respondWithJson('GET', '/api/terminals?environmentId=local', {
+        body: { sessions: [terminalOn('local', 'local-1')] },
+      });
+      fetchScenario.respondWithJson('GET', '/api/terminals/availability?environmentId=box', {
+        body: {
+          environmentId: 'box',
+          available: true,
+          shells: ['bash'],
+          openSessions: 1,
+          maxSessions: 4,
+        },
+      });
+      fetchScenario.respondWithJson('GET', '/api/terminals?environmentId=box', {
+        body: { sessions: [terminalOn('box', 'box-1')] },
+      });
+    }
+
+    const shownTerminal = () => screen.queryByTestId('terminal-view-stub')?.textContent ?? null;
+
+    it("puts the other machine's terminal away on Back", async () => {
+      const user = userEvent.setup();
+      mockTwoMachines();
+      searchState.current = { environmentId: 'box' };
+      const view = render(<TerminalIndexPage />);
+      await screen.findByText('Shell box-1');
+      await user.click(screen.getByRole('button', { name: 'Open here' }));
+      await screen.findByTestId('terminal-view-stub');
+
+      // Back changes the URL and nothing else.
+      searchState.current = {};
+      view.rerender(<TerminalIndexPage />);
+      await screen.findByText('Shell local-1');
+
+      expect(shownTerminal(), 'terminal under the local list').toBeNull();
+    });
+
+    it('does not show a terminal whose open request finished after the change', async () => {
+      const user = userEvent.setup();
+      mockTwoMachines();
+      const answer = globalThis.fetch;
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const openRequest = { answered: false };
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method !== 'POST') return answer(input, init);
+        await released;
+        openRequest.answered = true;
+        return answer(input, init);
+      }) as typeof fetch;
+      fetchScenario.respondWithJson('POST', '/api/terminals', {
+        body: { session: terminalOn('box', 'box-2') },
+      });
+
+      searchState.current = { environmentId: 'box' };
+      const view = render(<TerminalIndexPage />);
+      await screen.findByText('Shell box-1');
+      await user.click(screen.getByRole('button', { name: 'New terminal' }));
+      searchState.current = {};
+      view.rerender(<TerminalIndexPage />);
+      await screen.findByText('Shell local-1');
+
+      release();
+      await waitFor(() => {
+        expect(openRequest.answered).toBe(true);
+        expect(screen.getByRole('button', { name: 'New terminal' })).toBeEnabled();
+      });
+      await flushAsyncRender();
+      expect(shownTerminal(), 'terminal under the local list').toBeNull();
+
+      // It is where it was opened.
+      searchState.current = { environmentId: 'box' };
+      view.rerender(<TerminalIndexPage />);
+      await waitFor(() => expect(shownTerminal(), 'terminal on its own machine').toBe('box-2'));
+    });
+  });
+
   // The cap is per user and only this page lists every session, so a row that
   // can only be hidden leaves "maximum number of open terminals" with no way out.
   it('closes a session from its row after a confirmation, and puts the open view away', async () => {
@@ -286,7 +457,7 @@ describe('/terminal route', () => {
         ],
       },
     });
-    fetchScenario.respondWithJson('DELETE', '/api/terminals/term-1', { status: 204 });
+    fetchScenario.respondWithJson('DELETE', '/api/terminals/term-1', { body: { ok: true } });
 
     render(<TerminalIndexPage />);
     const row = (await screen.findAllByRole('listitem'))[0];
@@ -357,6 +528,57 @@ describe('/terminal route', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'New terminal' })).toBeDisabled()
     );
+
+    // The hub counts running sessions only, so a process that exits on its own
+    // frees a seat, and nothing but the live view sees it happen.
+    fetchScenario.respondWithJson('GET', '/api/terminals/availability?environmentId=local', {
+      body: {
+        environmentId: 'local',
+        available: true,
+        shells: ['bash'],
+        openSessions: 0,
+        maxSessions: 1,
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Open here' }));
+    await user.click(await screen.findByRole('button', { name: 'End process' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New terminal' })).toBeEnabled());
+  });
+
+  it('keeps the view of a session that left the list, and tells it so', async () => {
+    mockLocalEnvironment();
+    const listOf = (ids: string[]) =>
+      fetchScenario.respondWithJson('GET', '/api/terminals?environmentId=local', {
+        body: {
+          sessions: ids.map((id) => ({
+            id,
+            environmentId: 'local',
+            chatId: null,
+            title: 'Terminal 1',
+            shell: 'bash',
+            cwd: null,
+            cols: 80,
+            rows: 24,
+            status: 'running',
+            attached: true,
+            createdAt: 1,
+            lastActivityAt: 1,
+          })),
+        },
+      });
+    listOf(['term-1']);
+    const user = userEvent.setup();
+    render(<TerminalIndexPage />);
+    await user.click(await screen.findByRole('button', { name: 'Open here' }));
+    const view = await screen.findByTestId('terminal-view-stub');
+    expect(view.dataset.unlisted, 'unlisted while the session is listed').toBe('false');
+
+    listOf([]);
+    await user.click(screen.getByRole('button', { name: 'End process' }));
+
+    await waitFor(() => expect(view.dataset.unlisted).toBe('true'));
+    expect(view).toHaveTextContent('term-1');
   });
 });
 

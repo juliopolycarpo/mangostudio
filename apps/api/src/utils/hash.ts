@@ -7,6 +7,11 @@ export function computeHash(input: string): string {
   return createHash('sha256').update(input).digest('hex');
 }
 
+/** SHA-256 hex digest of a value's JSON, so key order is part of the identity. */
+export function hashJson(value: unknown): string {
+  return computeHash(JSON.stringify(value));
+}
+
 /**
  * Compares two secrets without leaking their contents through timing.
  *

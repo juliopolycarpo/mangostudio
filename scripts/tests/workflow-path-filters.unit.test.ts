@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
+import { createScratchDirs } from './support/scratch-dirs';
 import {
   pathFilterMatches,
   relativeImportClosure,
@@ -10,18 +11,14 @@ import {
   workflowPathFilters,
 } from './support/workflow-path-filters';
 
-const directories: string[] = [];
-afterEach(() => {
-  for (const directory of directories.splice(0))
-    rmSync(directory, { recursive: true, force: true });
-});
+const ARTIFACTS_DIR = join(ROOT_DIR, '.mango', 'artifacts');
+const scratch = createScratchDirs(() => ARTIFACTS_DIR);
+afterEach(() => scratch.removeAll());
 
 /** Writes named sources under a scratch root and returns that root (posix separators). */
 function sourceTree(files: Record<string, string>): string {
-  const parent = join(ROOT_DIR, '.mango', 'artifacts');
-  mkdirSync(parent, { recursive: true });
-  const root = mkdtempSync(join(parent, 'workflow-path-filters-'));
-  directories.push(root);
+  mkdirSync(ARTIFACTS_DIR, { recursive: true });
+  const root = scratch.make('workflow-path-filters-');
   for (const [file, source] of Object.entries(files)) {
     const path = join(root, file);
     mkdirSync(dirname(path), { recursive: true });

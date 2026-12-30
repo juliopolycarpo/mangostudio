@@ -16,7 +16,7 @@ if (args.length)
 
 exitWithResults(
   await runProtocolTasks(
-    protocolCheckTasks(['--ts-only'], undefined, undefined, { typecheck: false }),
+    protocolCheckTasks(['--ts-only'], undefined, { typecheck: false }),
     (task) =>
       runCommand(task.label, task.cmd, { cwd: ROOT_DIR, ...(task.env ? { env: task.env } : {}) })
   )

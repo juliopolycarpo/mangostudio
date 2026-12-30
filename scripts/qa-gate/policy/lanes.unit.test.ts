@@ -58,13 +58,13 @@ describe('laneFailureItem', () => {
   it('lists each failing lane with its own count', () => {
     const head = withLanes(
       makeLanes(API, {
-        'api-unit': measured(makeLaneResult({ failed: 2 })),
+        'api-unit': measured(makeLaneResult({ failed: 2, errors: 1 })),
         'api-integration': measured(makeLaneResult({ failed: 1, timedOut: 1 })),
       })
     );
 
     expect(laneFailureItem(head)).toBe(
-      'test lanes failing: `api-unit` 2 failed tests; `api-integration` 1 failed test, timed out in 1 shard'
+      'test lanes failing: `api-unit` 1 unhandled error, 2 failed tests; `api-integration` 1 failed test, timed out in 1 shard'
     );
   });
 

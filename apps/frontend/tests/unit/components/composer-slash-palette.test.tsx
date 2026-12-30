@@ -8,11 +8,7 @@
 
 import { describe, expect, it, jest } from 'bun:test';
 
-import type {
-  ExternalAgentCommand,
-  ExternalAgentDescriptor,
-} from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
+import type { ExternalAgentCommand } from '@mangostudio/shared/external-agents';
 import { useQueryClient } from '@tanstack/react-query';
 import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -21,19 +17,13 @@ import { useEffect } from 'react';
 import { InputBar } from '../../../src/features/chat/components/InputBar';
 import { setComposerDraft } from '../../../src/features/chat/lib/composer-draft-store';
 import { publishExternalCommands } from '../../../src/features/external-agents/command-catalog';
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { render } from '../../support/harness/render';
 
 const CHAT_ID = 'chat-1';
 const RUNNER = { kind: 'external', targetId: 'cursor' } as const;
 
-const DESCRIPTOR: ExternalAgentDescriptor = {
-  targetId: 'cursor',
-  environmentId: 'local',
-  installed: true,
-  authState: 'signed-in',
-  capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-  supportedConfigurations: [],
-};
+const DESCRIPTOR = externalAgentDescriptor({ targetId: 'cursor' });
 
 const CATALOG: readonly ExternalAgentCommand[] = [
   { name: 'test-command', description: 'Accessibility Audit (user)' },

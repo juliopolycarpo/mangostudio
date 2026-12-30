@@ -1,16 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { archiveMembers, writeArchive } from '../lib/archive-creation';
@@ -29,8 +27,11 @@ import {
   runBounded,
   selectRunArtifact,
 } from '../lib/run-artifact';
+import { useScratchDirs } from './support/scratch-dirs';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
 import { extractStepBlocksUsing } from './support/workflow-blocks';
+
+const makeDir = useScratchDirs();
 
 const DIGEST = `sha256:${'a'.repeat(64)}`;
 const RUN_ID = 42;
@@ -303,9 +304,8 @@ describe('download-run-artifact composite', () => {
 describe('downloadRunArtifact', () => {
   let directory: string;
   beforeEach(() => {
-    directory = mkdtempSync(join(tmpdir(), 'fix-run-artifact-'));
+    directory = makeDir('fix-run-artifact-');
   });
-  afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
   async function writeZip(zipPath: string, files: Record<string, string>): Promise<string> {
     const staging = join(directory, 'zip-staging');

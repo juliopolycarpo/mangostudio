@@ -9,7 +9,11 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import type { LibraryInstance, LibraryLocationId } from '@mangostudio/shared/library';
+import {
+  type LibraryInstance,
+  type LibraryLocationId,
+  SKILL_SOURCE_TO_LOCATION_ID,
+} from '@mangostudio/shared/library';
 import { getLibraryLocation } from '@mangostudio/shared/library/host';
 import { parseMarkdownFrontmatter } from '@mangostudio/shared/markdown';
 import { isUsableSkill, type SkillDescriptor, type SkillSource } from '@mangostudio/shared/skills';
@@ -34,11 +38,9 @@ export const SKILL_FILE_NAME = 'SKILL.md';
 /** Highest precedence first for legacy MangoStudio skill consumers. */
 const SKILL_SOURCE_PRECEDENCE: ReadonlyArray<SkillSource> = ['mango', 'agents', 'claude'];
 
-const SOURCE_BY_LOCATION_ID: Readonly<Partial<Record<LibraryLocationId, SkillSource>>> = {
-  'mango-skills': 'mango',
-  'agents-skills': 'agents',
-  'claude-skills': 'claude',
-};
+const SOURCE_BY_LOCATION_ID = new Map<LibraryLocationId, SkillSource>(
+  SKILL_SOURCE_PRECEDENCE.map((source) => [SKILL_SOURCE_TO_LOCATION_ID[source], source])
+);
 
 export type ThirdPartySkillSource = Exclude<SkillSource, 'mango'>;
 
@@ -50,9 +52,8 @@ let thirdPartyDirOverrides: Partial<Record<ThirdPartySkillSource, string>> | nul
  * `CLAUDE_CONFIG_DIR`, which a hardcoded `~/.claude/skills` would ignore.
  */
 function registrySkillDir(source: ThirdPartySkillSource, ...fallbackParts: string[]): string {
-  const locationId = source === 'agents' ? 'agents-skills' : 'claude-skills';
   return (
-    getLibraryLocation(locationId)?.resolvePath(createLibraryPathEnv()) ??
+    getLibraryLocation(SKILL_SOURCE_TO_LOCATION_ID[source])?.resolvePath(createLibraryPathEnv()) ??
     join(homedir(), ...fallbackParts)
   );
 }
@@ -112,8 +113,7 @@ export async function discoverHubSkills(
   ]);
 
   const scanIncomplete = scan.locationDiagnostics?.some(
-    ({ locationId, reason }) =>
-      reason !== 'not-directory' && SOURCE_BY_LOCATION_ID[locationId] !== undefined
+    ({ locationId, reason }) => reason !== 'not-directory' && SOURCE_BY_LOCATION_ID.has(locationId)
   );
   const verifiedNamesDuringIncompleteScan = scanIncomplete ? new Set<string>() : undefined;
   const skills = scan.resources
@@ -130,7 +130,7 @@ export async function discoverHubSkills(
         mangoCoverage?.effectiveLocationId === undefined &&
         !!mangoCoverage?.unscannedLocationIds?.length;
       return resource.instances.flatMap((instance) => {
-        const source = SOURCE_BY_LOCATION_ID[instance.locationId];
+        const source = SOURCE_BY_LOCATION_ID.get(instance.locationId);
         if (!source || (!instance.valid && instance.invalidReason === 'unexpected-entry-type')) {
           return [];
         }

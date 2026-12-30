@@ -6,6 +6,27 @@
 
 export type GithubFetch = (url: string, init: RequestInit) => Promise<Response>;
 
+/**
+ * Checks the repository and token a REST client is built with, and returns the
+ * headers all its requests carry. Throws before any request is made.
+ * @example const headers = githubRequestHeaders('owner/repo', token, '2022-11-28');
+ */
+export function githubRequestHeaders(
+  repository: string,
+  token: string,
+  apiVersion: string
+): Readonly<Record<string, string>> {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\/[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(repository)) {
+    throw new Error(`Invalid repository ${JSON.stringify(repository)}; expected owner/repo`);
+  }
+  if (!token) throw new Error('Invalid GITHUB_TOKEN ""; expected a nonempty Actions token');
+  return {
+    accept: 'application/vnd.github+json',
+    authorization: `Bearer ${token}`,
+    'x-github-api-version': apiVersion,
+  };
+}
+
 /** What a policy allows. Attempts are `backoffMs.length + 1`. */
 export interface RetryPolicy {
   /** Waits before attempt 2, 3, ...; a server-requested wait can only lengthen one. */

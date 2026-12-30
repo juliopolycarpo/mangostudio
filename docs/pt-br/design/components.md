@@ -749,6 +749,14 @@ chip que faz algo mostra o cursor de ponteiro e um estático não, e é isso que
 sem valor ao lado (`thinking`) de um fato. Os preenchimentos de hover dos chips só se aplicam num
 ponteiro que consegue fazer hover.
 
+A caixa continua editável enquanto uma resposta roda, e um envio deixa o foco nela (um toque em
+Send não, para o teclado virtual continuar fechado): a próxima mensagem é digitada ali, e o Enter
+a segura até a resposta terminar. Ela fica `disabled` só para
+um runner que não pode iniciar um turno, e `readOnly` enquanto um steer está a caminho.
+
+Um chat escolhido por teclado ou leitor de tela, na barra lateral ou na paleta de comandos, põe o
+foco na caixa. Um ponteiro mantém o lugar onde estava, e uma tela de toque não abre o teclado.
+
 ### `ComposerPopover`
 
 A superfície que todo menu sobre o composer usa (os menus de modelo, de permissão, de MCP e de

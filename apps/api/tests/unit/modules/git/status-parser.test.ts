@@ -40,6 +40,26 @@ describe('parseGitStatus', () => {
     expect(status.clean).toBe(false);
   });
 
+  it.each([
+    ['S.M.', 'own-changes'],
+    ['S..U', 'own-changes'],
+    ['S.MU', 'own-changes'],
+    ['SC..', 'new-commits'],
+    ['SCMU', 'new-commits'],
+    // Deleted or replaced as a whole: like any other path.
+    ['S...', undefined],
+    ['N...', undefined],
+  ] as const)('reads the submodule field %s as %p', (field, submodule) => {
+    const record = `1 MM ${field} 160000 160000 160000 ${HASH} ${HASH} vendor/lib`;
+    const status = parseGitStatus(fixture(...branch(record)));
+
+    expect(status.unstaged).toEqual([
+      { path: 'vendor/lib', status: 'modified', ...(submodule && { submodule }) },
+    ]);
+    // The staged side is a commit the index names, whatever is inside the submodule now.
+    expect(status.staged).toEqual([{ path: 'vendor/lib', status: 'modified' }]);
+  });
+
   it('pairs NUL-delimited rename paths', () => {
     const status = parseGitStatus(
       fixture(...branch(renamed('R.', 'src/new name.ts'), 'src/old name.ts'))
@@ -100,6 +120,26 @@ describe('parseGitStatus', () => {
       ahead: 3,
       behind: 2,
     });
+  });
+
+  it('reports an upstream Git could not compare with as gone', () => {
+    const status = parseGitStatus(fixture(...branch('# branch.upstream origin/main')));
+
+    expect(status.branch).toMatchObject({ upstream: 'origin/main', upstreamGone: true });
+  });
+
+  it.each([
+    // `status.aheadBehind=false`
+    [
+      'Git was told not to count',
+      [...branch('# branch.upstream origin/main', '# branch.ab +? -?')],
+    ],
+    [
+      'the repository has no commits',
+      ['# branch.oid (initial)', '# branch.head main', '# branch.upstream origin/main'],
+    ],
+  ])('does not call the upstream gone when %s', (_case, records) => {
+    expect(parseGitStatus(fixture(...records)).branch).not.toHaveProperty('upstreamGone');
   });
 
   it('marks an untracked-only tree as dirty', () => {

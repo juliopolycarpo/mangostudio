@@ -4,21 +4,28 @@
  * Shared by the foreground `serve` and the detached `__serve` startup paths.
  */
 
+import { dirname } from 'node:path';
+
 import { app } from '../app';
 import { acquireCaptureLock } from '../backup/capture-lock';
+import { CliError } from '../cli/errors';
 import { closeDb, getDb } from '../db/database';
+import { eraseDeletedText } from '../db/erase-deleted-text';
 import { getBuildInfo } from '../lib/build-info';
 import {
   assertValidAuthSecret,
-  displayHost,
   getConfig,
   getVersion,
   isTestRuntime,
   reloadSecretEnv,
 } from '../lib/config';
+import { isDiskFull } from '../lib/disk-full';
 import { hubListenOptions } from '../lib/hub-connection-limits';
 import { issueHubControlToken } from '../lib/hub-control';
-import { ensureRuntimeDirs } from '../lib/mango-paths';
+import { HUB_LOG_FILE_ENV, HUB_SERVICE_UNIT_ENV } from '../lib/hub-launch-env';
+import { browserHost, listenTarget } from '../lib/ip-address';
+import { ensureRuntimeDirs, getLogsDir, getPidFilePath } from '../lib/mango-paths';
+import { closePrivateDataToOtherAccounts } from '../lib/private-files';
 import { readProcessStartToken } from '../lib/process-start-token';
 import { getSourceFrontendDir } from '../lib/runtime-paths';
 import {
@@ -28,18 +35,21 @@ import {
   type ServerState,
   writeState,
 } from '../lib/server-state';
+import { unclaimedHubWarning } from '../lib/unclaimed-hub';
+import { storageRefusal } from '../lib/unwritable-storage';
 import { warmUpLibraryLocationDefaults } from '../modules/app-settings/application/app-settings-service';
+import { markPrivateConfigFileKeys } from '../modules/connectors/infrastructure/secret-persistence';
 import { onEnvironmentWithdrawn } from '../modules/environments/application/environment-service';
 import { externalSessionManager } from '../modules/external-agents/application/external-session-manager';
 import {
   reconcileExternalTurns,
   sealOrphanedExternalTurnAttempts,
 } from '../modules/external-agents/application/external-turn-recovery';
-import { sweepUnreferencedGeneratedImages } from '../modules/generated-images/application/reclaim-generated-images';
 import { isActiveTurn } from '../modules/generation/application/active-turn-registry';
+import { stopRunningReplies } from '../modules/generation/application/reply-shutdown';
 import { reconcileStaleTurns } from '../modules/generation/application/turn-recovery';
-import { HUB_SERVICE_UNIT_ENV } from '../modules/machine/domain/hub-service-identity';
 import { drainProductOperationWork } from '../modules/operations/application/product-operation-work';
+import { finishPendingRemovals } from '../modules/removals/application/pending-removals';
 import { terminalSessionService } from '../modules/terminals/application/terminal-session-service';
 import { runPruneRetry } from '../modules/updates/application/prune-retry';
 import { updateChecker } from '../modules/updates/application/update-check';
@@ -55,14 +65,13 @@ import {
 import { getDevFrontendDir } from './dev-frontend-dir';
 import { EMBEDDED_FRONTEND_DIR, getEmbeddedFrontend } from './embedded-frontend';
 import { registerFrontend } from './frontend-static';
-import { type GeneratedImageSweep, startGeneratedImageSweep } from './generated-image-sweep';
+import { startHousekeepingSweep } from './housekeeping-sweep';
+import { pruneServerLogs } from './hub-log-rotation';
 import { runMigrations } from './migrations';
+import type { PeriodicSweep } from './periodic-sweep';
 import { subscribeRuntimeScopeReaps } from './runtime-scope-reaps';
 import { registerShutdownHandler, requestShutdown } from './shutdown-request';
-import {
-  type StaleTurnReconcileSweep,
-  startStaleTurnReconcileSweep,
-} from './stale-turn-reconcile-sweep';
+import { startStaleTurnReconcileSweep } from './stale-turn-reconcile-sweep';
 
 export interface ServerHandle {
   port: number;
@@ -77,19 +86,21 @@ export interface StartOptions {
 
 let releaseCaptureLock: (() => Promise<void>) | undefined;
 
-let staleTurnReconcileSweep: StaleTurnReconcileSweep | null = null;
-let generatedImageSweep: GeneratedImageSweep | null = null;
+let staleTurnReconcileSweep: PeriodicSweep | null = null;
+let housekeepingSweep: PeriodicSweep | null = null;
 let stopTerminalIdleReaper: (() => void) | null = null;
 let stopUpdateChecks: (() => void) | null = null;
 let stopRuntimeScopeReaps: (() => void) | null = null;
 
 /** Start the API server and return a handle. // Usage: await startServer({ writeStateFile: true }) */
 export async function startServer(options: StartOptions = {}): Promise<ServerHandle> {
+  // Before anything opens the database: see the note on locks there.
+  closePrivateDataToOtherAccounts(getConfig());
   const path = getConfig().database.path;
-  if (path !== ':memory:') {
-    releaseCaptureLock = await acquireCaptureLock(path);
-  }
   try {
+    if (path !== ':memory:') {
+      releaseCaptureLock = await acquireCaptureLock(path);
+    }
     return await startServerWithLock(options);
   } catch (error) {
     // Once listening began, in-flight writes may still be settling. Keep the
@@ -98,7 +109,7 @@ export async function startServer(options: StartOptions = {}): Promise<ServerHan
       await releaseCaptureLock?.();
       releaseCaptureLock = undefined;
     }
-    throw error;
+    throw storageRefusal(error, path);
   }
 }
 
@@ -113,6 +124,7 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   const { port, host } = cfg.server;
 
   await runMigrations();
+  await markPrivateConfigFileKeys();
   // External turns first: they carry their own terminal vocabulary, and the
   // generic sweep below would clear the same rows without recording why.
   await reconcileExternalTurns({ reason: 'hub-restarted' }, getDb());
@@ -139,14 +151,11 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   staleTurnReconcileSweep = startStaleTurnReconcileSweep(() =>
     reconcileStaleTurns({ reasonCode: 'unknown', isActive: isActiveTurn }, getDb())
   );
-  // Reclaims generated images no row references (a turn that died before it
-  // recorded them, a deleted user's files). It waits for one reconcile pass
-  // first: that pass folds streaming checkpoint deltas, which can be the only
-  // thing naming an image, into their message rows. The first sweep runs in the
-  // background; it never delays listening.
-  generatedImageSweep = startGeneratedImageSweep(() => sweepUnreferencedGeneratedImages(getDb()), {
-    after: staleTurnReconcileSweep.run(),
-  });
+  housekeepingSweep = startHousekeepingSweep(getDb(), process.env[HUB_LOG_FILE_ENV] ?? '');
+  void housekeepingSweep.run();
+  void pruneServerLogs(getLogsDir(), process.env[HUB_LOG_FILE_ENV] ?? '');
+  // What a chat or account deletion could not remove before the hub stopped.
+  void finishPendingRemovals(getDb()).then(() => eraseDeletedText(getDb()));
   stopTerminalIdleReaper = terminalSessionService.startIdleReaper();
   // Never under `bun test`: a check hits a real host, and nothing in the test
   // suite should depend on GitHub being reachable or on a 24h timer outliving
@@ -170,10 +179,20 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   registerShutdown(stop);
 
   if (options.writeStateFile !== false) {
-    await persistState(port, host, frontendDir);
+    try {
+      await persistState(port, host, frontendDir);
+    } catch (error) {
+      // `stop` and `status` could not find a hub without the file, so it must not serve.
+      await stop().catch((stopError: unknown) => {
+        console.warn('[api] Could not stop cleanly:', stopError);
+      });
+      throw stateFileRefusal(error, getPidFilePath());
+    }
   }
 
   logRunning(host, port, devFrontendDir !== null);
+  const warning = await unclaimedHubWarning(host, getDb());
+  if (warning) console.warn(`[api] WARNING: ${warning}`);
 
   return { port, host, stop };
 }
@@ -187,7 +206,7 @@ export function listenOrExit(port: number, host: string): void {
     app.listen(hubListenOptions(host, port));
   } catch (error) {
     if (isAddressInUse(error)) {
-      console.error(`[api] Address ${host}:${port} is already in use.`);
+      console.error(`[api] Address ${listenTarget(host, port)} is already in use.`);
       process.exit(1);
     }
     throw error;
@@ -196,6 +215,20 @@ export function listenOrExit(port: number, host: string): void {
 
 function isAddressInUse(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'EADDRINUSE';
+}
+
+/** Why the hub ends when it cannot record itself. Exported for its test. */
+export function stateFileRefusal(error: unknown, path: string): CliError {
+  const folder = dirname(path);
+  if (isDiskFull(error)) {
+    return new CliError(
+      `The disk is full, so MangoStudio could not write ${path}. Free some space on the disk that holds ${folder}, then start it again.`
+    );
+  }
+  const reason = error instanceof Error ? error.message : String(error);
+  return new CliError(
+    `MangoStudio could not write ${path}: ${reason}. Make ${folder} writable, then start it again.`
+  );
 }
 
 /** Record the running instance so status/stop/killserver can manage it. */
@@ -207,7 +240,7 @@ async function persistState(port: number, host: string, frontendDir: string): Pr
     host,
     startedAt: Date.now(),
     // Set by the detached parent so `status` can surface the log path; empty in foreground.
-    logFile: process.env.MANGO_LOG_FILE ?? '',
+    logFile: process.env[HUB_LOG_FILE_ENV] ?? '',
     version: getVersion(),
     buildInfo: getBuildInfo(),
     frontendDir,
@@ -237,7 +270,7 @@ async function persistState(port: number, host: string, frontendDir: string): Pr
 }
 
 function logRunning(host: string, port: number, devFrontend: boolean): void {
-  const shown = displayHost(host);
+  const shown = browserHost(host);
   console.warn(`[api] MangoStudio API running on http://${shown}:${port}`);
   console.warn(`[api] Scalar UI available at http://${shown}:${port}/scalar`);
   if (devFrontend) {
@@ -246,8 +279,8 @@ function logRunning(host: string, port: number, devFrontend: boolean): void {
 }
 
 /**
- * Flush observability, close MCP sessions and runtime children, drop the state
- * file, and close the database.
+ * End the running replies, flush observability, close MCP sessions and runtime
+ * children, drop the state file, and close the database.
  */
 async function gracefulStop(): Promise<void> {
   // A failed step must not skip the ones after it: each runs, its error is kept, and the first
@@ -266,12 +299,15 @@ async function gracefulStop(): Promise<void> {
   // Observe a rejection now and report it after cleanup, without releasing
   // data ownership before HTTP writers have settled.
   const httpStopped = drainHttp();
+  // While MCP servers, vendor sessions and runtimes are all still up: a reply in
+  // its grace needs its tools, and one that is cut off must be stored first.
+  await attempt(stopRunningReplies);
   const sweep = staleTurnReconcileSweep;
   staleTurnReconcileSweep = null;
   await attempt(() => sweep?.stop());
-  const imageSweep = generatedImageSweep;
-  generatedImageSweep = null;
-  await attempt(() => imageSweep?.stop());
+  const housekeeping = housekeepingSweep;
+  housekeepingSweep = null;
+  await attempt(() => housekeeping?.stop());
   const idleReaperStop = stopTerminalIdleReaper;
   stopTerminalIdleReaper = null;
   await attempt(() => idleReaperStop?.());

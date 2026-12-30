@@ -1,3 +1,8 @@
+import type { ProviderProbeOperation } from '@mangostudio/shared/observability';
+import type { ProviderType } from '@mangostudio/shared/types';
+
+import { recordProviderProbeTimeout } from './provider-observability';
+
 export const PROVIDER_PROBE_TIMEOUT_MS = 5_000;
 
 export async function withAbortTimeout<T>(
@@ -46,4 +51,29 @@ export async function withPromiseTimeout<T>(
       clearTimeout(timeoutId);
     }
   }
+}
+
+/**
+ * {@link withAbortTimeout} for a vendor probe: a timeout is also counted
+ * against the provider, under the message it rejects with.
+ *
+ * @example
+ * await withProviderProbe(
+ *   { provider: 'openai', operation: 'healthcheck', message: 'OpenAI API validation timed out.' },
+ *   (signal) => client.models.list({ signal })
+ * );
+ */
+export function withProviderProbe<T>(
+  probe: {
+    provider: ProviderType;
+    operation: ProviderProbeOperation;
+    message: string;
+    timeoutMs?: number;
+  },
+  run: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const { provider, operation, message, timeoutMs } = probe;
+  return withAbortTimeout(run, message, timeoutMs, () =>
+    recordProviderProbeTimeout({ provider, operation, message })
+  );
 }

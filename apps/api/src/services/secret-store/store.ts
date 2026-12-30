@@ -26,7 +26,30 @@ export interface SecretStore {
   deleteSecret(secret: SecretDescriptor): Promise<boolean>;
 }
 
-type BunSecretsApi = Pick<typeof Bun.secrets, 'get' | 'set' | 'delete'>;
+/** The calls a secret store makes on the OS keychain; `Bun.secrets` answers them. */
+export interface OsKeychain {
+  get(secret: SecretDescriptor): Promise<string | null>;
+  set(entry: SecretDescriptor & { value: string }): Promise<void>;
+  delete(secret: SecretDescriptor): Promise<boolean>;
+}
+
+let osKeychain: OsKeychain = Bun.secrets;
+
+/** Follows `replaceOsKeychainForTest`, also for stores built before it was called. */
+const currentOsKeychain: OsKeychain = {
+  get: (secret) => osKeychain.get(secret),
+  set: (entry) => osKeychain.set(entry),
+  delete: (secret) => osKeychain.delete(secret),
+};
+
+/**
+ * Puts `keychain` where the OS keychain is, for every store that was not given one of its
+ * own. The API test preload calls it, so that no test reaches the developer's keychain.
+ */
+export function replaceOsKeychainForTest(keychain: OsKeychain): void {
+  osKeychain = keychain;
+}
+
 type SecretBackend = 'native' | 'file';
 
 /**
@@ -64,7 +87,7 @@ export class SecretStorageUnavailableError extends Error {
  * @param secretsApi - Bun secrets API implementation to use.
  * @returns A typed secret store wrapper.
  */
-export function createBunSecretStore(secretsApi: BunSecretsApi = Bun.secrets): SecretStore {
+export function createBunSecretStore(secretsApi: OsKeychain = currentOsKeychain): SecretStore {
   const resolveBackend = async (): Promise<SecretBackend> => {
     if (resolveUnsafeFallbackPath()) return 'file';
 
@@ -182,6 +205,11 @@ export const bunSecretStore = createBunSecretStore();
 function resolveUnsafeFallbackPath(): string | null {
   const dir = getConfig().secretStore.unsafeFileFallbackDir.trim();
   return dir ? join(dir, 'secrets.json') : null;
+}
+
+/** Which of the two places of `StoredSecretsLeft` the hub uses. */
+export function secretStorePlace(): 'keychain' | 'file' {
+  return resolveUnsafeFallbackPath() ? 'file' : 'keychain';
 }
 
 function secretKey(secret: SecretDescriptor): string {

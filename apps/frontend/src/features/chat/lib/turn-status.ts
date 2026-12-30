@@ -76,7 +76,8 @@ function streamedIntoKind(
  * the feed threaded `onQuestionSubmit` in — which is not knowable from here.
  *
  * A vendor approval is read off the trailing part, because the vendor drives
- * one turn at a time and the approval is the last thing it wrote. An
+ * one turn at a time and the approval is the last thing it wrote; text the
+ * user steered in since is not the vendor's and is passed over. An
  * elicitation is read off the whole transcript instead: parallel tool calls
  * mean the call that came back *after* the form was raised appends its
  * `tool_result` behind it, and the form is still blocking either way. An
@@ -84,8 +85,9 @@ function streamedIntoKind(
  * cannot mask one another.
  */
 function awaitsUserDecision(parts: readonly MessagePart[]): boolean {
-  const trailingPart = trailingContentPart(parts);
-  if (trailingPart?.type === 'external_approval' && trailingPart.decisionSource === undefined) {
+  // Text typed while an approval waits answers nothing: the turn still waits.
+  const vendorPart = trailingContentPart(parts.filter((part) => part.type !== 'external_steer'));
+  if (vendorPart?.type === 'external_approval' && vendorPart.decisionSource === undefined) {
     return true;
   }
   // The internal turn's counterpart. An elicitation blocks the tool call that

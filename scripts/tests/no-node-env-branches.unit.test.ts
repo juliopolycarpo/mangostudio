@@ -1,30 +1,23 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
   assertNoProductionNodeEnvBranches,
   findDisallowedNodeEnvReads,
 } from '../lib/no-node-env-branches';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const tempDirs: string[] = [];
+const makeScratchDir = useScratchDirs();
 
 /** A root the tree scan can glob, holding one production source file. */
 const makeSourceTree = (relativePath: string, content: string): string => {
-  const root = mkdtempSync(join(tmpdir(), 'mango-node-env-guard-'));
-  tempDirs.push(root);
+  const root = makeScratchDir('mango-node-env-guard-');
   const absolute = join(root, relativePath);
   mkdirSync(join(absolute, '..'), { recursive: true });
   writeFileSync(absolute, content);
   return root;
 };
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop() as string, { recursive: true, force: true });
-  }
-});
 
 describe('production NODE_ENV guard', () => {
   it('rejects direct and bracket access outside the allowlist', () => {

@@ -1,12 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 import { LOCAL_ENVIRONMENT_ID, renderShellCommand } from '@mangostudio/shared/environments';
-import { isShellAvailable } from '@mangostudio/shared/process/host';
 import type { RuntimeShellKind as ShellKind } from '@mangostudio/shared/runtime-contract';
 
+import { getDb } from '../../../../src/db/database';
 import { environmentToolchainRepository } from '../../../../src/modules/environments/infrastructure/environment-toolchain-repository';
 import {
   buildShellTool,
@@ -17,16 +17,12 @@ import {
   SHELL_MIN_TIMEOUT_SECONDS,
 } from '../../../../src/services/tools/builtin/_shell-tool';
 import { TOOL_EXECUTION_TIMEOUT_PARAM } from '../../../../src/services/tools/execution-timeout';
-import {
-  clearRegistry,
-  executeTool,
-  getAllTools,
-  getTool,
-  registerTool,
-} from '../../../../src/services/tools/registry';
+import { executeTool, getTool, registerTool } from '../../../../src/services/tools/registry';
 import { mergeToolSettings } from '../../../../src/services/tools/settings-policy';
-import type { RegisteredTool, ToolContext } from '../../../../src/services/tools/types';
+import type { ToolContext } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
+import { isShellAvailable } from '../../../support/shell-availability';
 import { waitUntil } from '../../../support/wait-until';
 
 const hasBash = isShellAvailable('bash');
@@ -35,22 +31,6 @@ const bunExecutable =
 const cwdCommand = renderShellCommand([bunExecutable, '-e', 'console.log(process.cwd())']);
 const outsideDir = tmpdir();
 const SHELL_KINDS: ShellKind[] = ['bash', 'zsh', 'powershell'];
-
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => ({
-    definition: { ...tool.definition },
-    settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-    execute: tool.execute,
-    buildDefinition: tool.buildDefinition,
-  }));
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
 
 function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
   return { userId: 'u1', chatId: 'c1', parameters };
@@ -62,6 +42,8 @@ describe('buildShellTool', () => {
 
     expect(tool.definition.name).toBe(kind);
     expect(tool.settings.category).toBe('system');
+    // The model plans before it sees a result, so the limit has to be stated up front too.
+    expect(tool.definition.description).toContain('ended when the command returns');
     expect(tool.settings.enabledByDefault).toBe(false);
     expect(tool.settings.canDisable).toBe(true);
     expect(tool.definition.parameters).toMatchObject({
@@ -69,6 +51,18 @@ describe('buildShellTool', () => {
       required: ['command'],
       additionalProperties: false,
     });
+  });
+
+  it('tells the model the time limit in force, not only the default', () => {
+    const tool = buildShellTool('bash');
+    const describeWith = (parameters: Record<string, unknown>) =>
+      tool.buildDefinition?.({ enabled: true, parameters }).description;
+
+    expect(tool.definition.description).toContain('after 30 seconds is ended');
+    expect(describeWith({ timeoutSeconds: 120 })).toContain('after 120 seconds is ended');
+    expect(describeWith({ timeoutSeconds: 9_999 })).toContain(
+      `after ${SHELL_MAX_TIMEOUT_SECONDS} seconds is ended`
+    );
   });
 
   it('exposes timeout, output-size, and env-policy parameters', () => {
@@ -156,17 +150,7 @@ describe('mergeToolSettings legacy shell timeout migration', () => {
 });
 
 describe('shell tool registration and execution', () => {
-  let snapshot: RegisteredTool[];
-
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-    registerTool(buildShellTool('bash'));
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
+  useIsolatedToolRegistry(() => registerTool(buildShellTool('bash')));
 
   it('registers the bash tool with expected metadata', () => {
     const tool = getTool('bash');
@@ -225,7 +209,11 @@ describe('shell tool registration and execution', () => {
           pathEntries.indexOf(nodeDir)
         );
       } finally {
-        await environmentToolchainRepository.remove(context.userId, LOCAL_ENVIRONMENT_ID);
+        await getDb()
+          .deleteFrom('environment_toolchains')
+          .where('userId', '=', context.userId)
+          .where('environmentId', '=', LOCAL_ENVIRONMENT_ID)
+          .execute();
         removeFixtureDirSync({ role: 'shell-tools', path: toolchainDir });
       }
     }

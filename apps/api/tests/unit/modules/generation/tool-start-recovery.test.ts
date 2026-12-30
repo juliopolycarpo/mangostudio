@@ -5,7 +5,7 @@
  * entered: the test runs the startup reconcile pass against the database as it
  * stands then, which is all a restarted hub would have.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { isTurnCheckpointPart } from '@mangostudio/shared/turn-recovery';
 import type { MessagePart } from '@mangostudio/shared/types';
@@ -23,29 +23,15 @@ import {
 } from '../../../../src/modules/generation/application/turn-checkpoint';
 import { reconcileStaleTurns } from '../../../../src/modules/generation/application/turn-recovery';
 import { insertMessage } from '../../../../src/modules/messages/infrastructure/message-repository';
-import { clearRegistry, getAllTools, registerTool } from '../../../../src/services/tools/registry';
-import type { RegisteredTool } from '../../../../src/services/tools/types';
+import { registerTool } from '../../../../src/services/tools/registry';
 import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 const CALL_ID = 'call-push';
 const TOOL_NAME = 'write_file';
 
 describe('recovery of a mutating tool killed before its result', () => {
-  let registrySnapshot: RegisteredTool[];
-
-  beforeEach(() => {
-    registrySnapshot = getAllTools().map((tool) => ({
-      definition: { ...tool.definition },
-      settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-      execute: tool.execute,
-      buildDefinition: tool.buildDefinition,
-    }));
-  });
-
-  afterEach(() => {
-    clearRegistry();
-    for (const tool of registrySnapshot) registerTool(tool);
-  });
+  useIsolatedToolRegistry();
 
   it('reports the call as started with an unknown outcome, not as interrupted before it ran', async () => {
     const user = await insertTestUser();
@@ -93,7 +79,6 @@ describe('recovery of a mutating tool killed before its result', () => {
     };
 
     let recoveredAtToolStart: MessagePart[] | undefined;
-    clearRegistry();
     registerTool({
       definition: { name: TOOL_NAME, description: 'Stands in for a write', parameters: {} },
       settings: {
@@ -157,18 +142,12 @@ describe('recovery of a mutating tool killed before its result', () => {
 });
 
 describe('a start marker for a turn that was already finalized', () => {
-  let registrySnapshot: RegisteredTool[];
   let toolStarts: string[];
+
+  useIsolatedToolRegistry();
 
   beforeEach(() => {
     toolStarts = [];
-    registrySnapshot = getAllTools().map((tool) => ({
-      definition: { ...tool.definition },
-      settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-      execute: tool.execute,
-      buildDefinition: tool.buildDefinition,
-    }));
-    clearRegistry();
     registerTool({
       definition: { name: TOOL_NAME, description: 'Stands in for a write', parameters: {} },
       settings: {
@@ -185,11 +164,6 @@ describe('a start marker for a turn that was already finalized', () => {
         return Promise.resolve({ ok: true });
       },
     });
-  });
-
-  afterEach(() => {
-    clearRegistry();
-    for (const tool of registrySnapshot) registerTool(tool);
   });
 
   /** A turn whose message row was already finalized, as after a stop or a restart reconcile. */

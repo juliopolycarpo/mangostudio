@@ -4,8 +4,11 @@
 //! The hub decides everything about *whether* — which recipes exist, which are allowed, the argv
 //! and the audit row. This module owns only what has to happen where the software is going:
 //! launching the argv through the shared process supervisor, capturing bounded output into the
-//! run's log, and recording how the step ended. It mirrors `apps/runtime/src/services/install.ts`
-//! except for the cancellation corrections below.
+//! run's log, and recording how the step ended.
+//!
+//! A run may also carry a script the hub downloaded and verified. It is written to a private
+//! temporary directory here just before the launch, its path becomes the argv's last argument, and
+//! it is removed when the step ends. Only a runtime that is killed mid-step can leave one behind.
 //!
 //! # Chains, steps and stopping
 //!
@@ -41,6 +44,7 @@ mod log;
 mod outcome;
 mod output;
 mod runs;
+mod script;
 mod service;
 
 pub(crate) use service::register;

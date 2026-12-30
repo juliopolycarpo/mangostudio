@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 
-import { createHash } from 'node:crypto';
-import { appendFileSync, createReadStream, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { archiveMembers, writeArchive } from '../lib/archive-creation';
@@ -14,6 +13,7 @@ import {
 import { archiveConcurrency, mapWithConcurrency } from '../lib/exec';
 import { assertSafeToDelete } from '../lib/fs-assert';
 import { error, header, success } from '../lib/runner';
+import { sha256OfFileStream } from '../lib/script-guards';
 
 const BUNDLE_DIR = join(ROOT_DIR, '.distribution-bundles');
 
@@ -90,16 +90,8 @@ export function targetBundleMembers(target: { readonly archive: string }): reado
   return [DISTRIBUTION_MANIFEST_FILE, target.archive, 'release-assets/SHA256SUMS'];
 }
 
-// Streamed rather than readFileSync: bundles are hashed concurrently, so buffering
-// each whole tarball would multiply peak memory by the concurrency limit.
-async function digest(path: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) {
-    hash.update(chunk);
-  }
-  return hash.digest('hex');
-}
-
+// Bundles are hashed concurrently, so they are streamed: buffering each whole
+// tarball would multiply peak memory by the concurrency limit.
 async function main(): Promise<void> {
   header('Bundle distribution artifacts');
   const manifest = readDistributionManifest(join(ROOT_DIR, DISTRIBUTION_MANIFEST_FILE));
@@ -120,7 +112,7 @@ async function main(): Promise<void> {
           scope,
           manifest.sourceSha,
           manifest.packageVersion,
-          await digest(bundlePath)
+          await sha256OfFileStream(bundlePath)
         ),
       ] as const;
     }
@@ -142,7 +134,7 @@ async function main(): Promise<void> {
           target.id,
           manifest.sourceSha,
           manifest.packageVersion,
-          await digest(bundlePath)
+          await sha256OfFileStream(bundlePath)
         ),
       ] as const;
     }

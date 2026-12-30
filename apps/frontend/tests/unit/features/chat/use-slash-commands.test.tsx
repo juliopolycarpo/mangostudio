@@ -8,7 +8,7 @@
  * that said no, fails open until it does.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import type { ChatCapabilitiesResponse } from '@mangostudio/shared/capabilities';
 import type { ChatRunnerConfiguration } from '@mangostudio/shared/chat';
@@ -22,7 +22,7 @@ import { waitFor } from '@testing-library/react';
 
 import { useSlashCommands } from '../../../../src/features/chat/hooks/use-slash-commands';
 import { renderHook } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const RUNNER: ChatRunnerConfiguration = { kind: 'mangostudio', agentId: 'default' };
 const CLAUDE_RUNNER: ChatRunnerConfiguration = { kind: 'external', targetId: 'claude' };
@@ -89,7 +89,7 @@ function capabilities(state: 'enabled' | 'unavailable'): ChatCapabilitiesRespons
   };
 }
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 function renderPalette(chatId: string | null) {
   return renderHook(() =>
@@ -98,12 +98,7 @@ function renderPalette(chatId: string | null) {
 }
 
 beforeEach(() => {
-  scenario.install();
   scenario.respondWithJson('GET', '/api/skills', { body: SKILLS });
-});
-
-afterEach(() => {
-  scenario.restore();
 });
 
 describe('useSlashCommands — skills', () => {

@@ -11,6 +11,7 @@ import {
   type CreateMessageData,
   insertMessage,
 } from '../../messages/infrastructure/message-repository';
+import { saveProviderCursor } from '../../messages/infrastructure/provider-cursor';
 
 const logger = createDiagnosticLogger('conversation-persistence');
 
@@ -47,7 +48,6 @@ export interface PersistUserMessageInput {
   expandedPrompt?: string;
   attachmentIds?: string[];
   timestamp: number;
-  interactionMode?: InteractionMode;
 }
 
 /** The expansion worth storing: only a prompt that differs from what was typed. */
@@ -55,10 +55,11 @@ function expandedTextFor(typed: string, expanded: string | undefined): string | 
   return expanded !== undefined && expanded !== typed ? expanded : undefined;
 }
 
+/** Stores the prompt and returns its files and the time it sorts under. */
 export async function persistUserMessage(
   input: PersistUserMessageInput,
   db: Kysely<Database>
-): Promise<ChatAttachment[]> {
+): Promise<{ attachments: ChatAttachment[]; timestamp: number }> {
   const message: CreateMessageData = {
     id: input.id,
     chatId: input.chatId,
@@ -67,13 +68,12 @@ export async function persistUserMessage(
     expandedText: expandedTextFor(input.text, input.expandedPrompt),
     timestamp: input.timestamp,
     isGenerating: false,
-    interactionMode: input.interactionMode ?? 'chat',
+    interactionMode: 'chat',
   };
   const attachmentIds = input.attachmentIds ?? [];
 
   if (attachmentIds.length === 0 && !input.admittedRunnerKind) {
-    await insertMessage(message, db);
-    return [];
+    return { attachments: [], timestamp: await insertMessage(message, db) };
   }
 
   if (!input.userId) {
@@ -85,9 +85,9 @@ export async function persistUserMessage(
     if (input.admittedRunnerKind) {
       await assertCurrentRunnerKind(input.chatId, userId, input.admittedRunnerKind, trx);
     }
-    await insertMessage(message, trx);
-    if (attachmentIds.length === 0) return [];
-    return linkAttachmentsToMessage(
+    const timestamp = await insertMessage(message, trx);
+    if (attachmentIds.length === 0) return { attachments: [], timestamp };
+    const attachments = await linkAttachmentsToMessage(
       {
         attachmentIds,
         userId,
@@ -97,6 +97,7 @@ export async function persistUserMessage(
       },
       trx
     );
+    return { attachments, timestamp };
   });
 }
 
@@ -107,8 +108,8 @@ export interface PersistTextTurnStartInput {
   assistantMessageId: string;
   chatId: string;
   displayPrompt: string;
-  /** The prompt the model receives when `displayPrompt` is a slash command; see `expandedText`. */
-  effectivePrompt?: string;
+  /** The prompt later turns replay when it differs from `displayPrompt`; see `expandedText`. */
+  replayPrompt?: string;
   attachmentIds?: string[];
   timestamp: number;
   interactionMode: Exclude<InteractionMode, 'image'>;
@@ -116,8 +117,22 @@ export interface PersistTextTurnStartInput {
   assistantParts: MessagePart[];
 }
 
-/** Inserts the user message and durable assistant placeholder atomically. */
-export function persistTextTurnStart(
+/**
+ * Inserts the user message and durable assistant placeholder atomically, then tells every
+ * tab of the user, so one that did not send the message shows the question and that the
+ * chat is answering. Pass a connection, not an open transaction: the frame must not outrun
+ * the commit.
+ */
+export async function persistTextTurnStart(
+  input: PersistTextTurnStartInput,
+  db: Kysely<Database>
+): Promise<ChatAttachment[]> {
+  const attachments = await insertTextTurnStart(input, db);
+  publishChatListInvalidation(input.userId);
+  return attachments;
+}
+
+function insertTextTurnStart(
   input: PersistTextTurnStartInput,
   db: Kysely<Database>
 ): Promise<ChatAttachment[]> {
@@ -125,13 +140,13 @@ export function persistTextTurnStart(
     if (input.admittedRunnerKind) {
       await assertCurrentRunnerKind(input.chatId, input.userId, input.admittedRunnerKind, trx);
     }
-    await insertMessage(
+    const askedAt = await insertMessage(
       {
         id: input.userMessageId,
         chatId: input.chatId,
         role: 'user',
         text: input.displayPrompt,
-        expandedText: expandedTextFor(input.displayPrompt, input.effectivePrompt),
+        expandedText: expandedTextFor(input.displayPrompt, input.replayPrompt),
         timestamp: input.timestamp,
         isGenerating: false,
         interactionMode: input.interactionMode,
@@ -160,7 +175,7 @@ export function persistTextTurnStart(
         chatId: input.chatId,
         role: 'ai',
         text: '',
-        timestamp: input.timestamp + 1,
+        timestamp: askedAt + 1,
         isGenerating: true,
         modelName: input.modelName,
         interactionMode: input.interactionMode,
@@ -175,7 +190,6 @@ export function persistTextTurnStart(
 
 export interface PersistAiResponseInput {
   id: string;
-  userId?: string;
   chatId: string;
   text: string;
   parts?: MessagePart[] | null;
@@ -183,8 +197,6 @@ export interface PersistAiResponseInput {
   timestamp: number;
   generationTime: string;
   modelName: string;
-  generatedImages?: PersistedGeneratedImageInput[];
-  interactionMode?: InteractionMode;
 }
 
 export interface PersistedGeneratedImageInput {
@@ -198,11 +210,13 @@ export interface PersistedGeneratedImageInput {
   metadata?: Record<string, unknown> | null;
 }
 
-export async function persistAiResponse(
+/** Stores a finished reply and returns the time it sorts under. */
+export function persistAiResponse(
   input: PersistAiResponseInput,
-  db: Kysely<Database>
-): Promise<void> {
-  await insertAiMessageWithGeneratedImages(
+  db: Kysely<Database>,
+  options: Parameters<typeof insertMessage>[2] = {}
+): Promise<number> {
+  return insertMessage(
     {
       id: input.id,
       chatId: input.chatId,
@@ -214,10 +228,10 @@ export async function persistAiResponse(
       isGenerating: false,
       generationTime: input.generationTime,
       modelName: input.modelName,
-      interactionMode: input.interactionMode ?? 'chat',
+      interactionMode: 'chat',
     },
-    input,
-    db
+    db,
+    options
   );
 }
 
@@ -228,6 +242,8 @@ export interface FinalizeCheckpointedAiResponseInput {
   text: string;
   parts: MessagePart[];
   providerState?: string | null;
+  /** The cursor the chat's next turn continues from; only a turn that finished has one. */
+  providerCursor?: string | null;
   generationTime: string;
   modelName: string;
   generatedImages?: PersistedGeneratedImageInput[];
@@ -258,21 +274,18 @@ export function finalizeCheckpointedAiResponse(
 
     if (result.numUpdatedRows === 0n) return false;
 
-    for (const generatedImage of input.generatedImages ?? []) {
-      await insertGeneratedImageArtifact(
-        {
-          id: generatedImage.id,
-          userId: input.userId,
-          chatId: input.chatId,
-          messageId: input.id,
-          prompt: generatedImage.prompt,
-          imageUrl: generatedImage.imageUrl,
-          createdAt: generatedImage.createdAt,
-          toolCallId: generatedImage.toolCallId ?? null,
-          modelName: generatedImage.modelName ?? null,
-          generationTime: generatedImage.generationTime ?? null,
-          metadata: generatedImage.metadata ?? null,
-        },
+    await insertGeneratedImageArtifacts(
+      {
+        userId: input.userId,
+        chatId: input.chatId,
+        messageId: input.id,
+        images: input.generatedImages ?? [],
+      },
+      trx
+    );
+    if (input.providerCursor) {
+      await saveProviderCursor(
+        { chatId: input.chatId, messageId: input.id, cursor: input.providerCursor },
         trx
       );
     }
@@ -358,12 +371,13 @@ export interface PersistImageMessageInput {
   aiTimestamp: number;
 }
 
+/** Stores both sides of an image turn and returns the times they sort under. */
 export async function persistImageTurn(
   input: PersistImageMessageInput,
   db: Kysely<Database>
-): Promise<void> {
-  await db.transaction().execute(async (trx) => {
-    await insertMessage(
+): Promise<{ userTimestamp: number; aiTimestamp: number }> {
+  const stored = await db.transaction().execute(async (trx) => {
+    const userTimestamp = await insertMessage(
       {
         id: input.userMsgId,
         chatId: input.chatId,
@@ -377,7 +391,7 @@ export async function persistImageTurn(
       trx
     );
 
-    await insertMessage(
+    const aiTimestamp = await insertMessage(
       {
         id: input.aiMsgId,
         chatId: input.chatId,
@@ -394,74 +408,89 @@ export async function persistImageTurn(
       trx
     );
 
-    for (const generatedImage of input.generatedImages) {
-      await insertGeneratedImageArtifact(
-        {
-          id: generatedImage.id,
-          userId: input.userId,
-          chatId: input.chatId,
-          messageId: input.aiMsgId,
-          prompt: input.prompt,
-          imageUrl: generatedImage.imageUrl,
-          createdAt: generatedImage.createdAt,
-          toolCallId: generatedImage.toolCallId ?? null,
-          modelName: generatedImage.modelName,
-          generationTime: generatedImage.generationTime,
-          metadata: generatedImage.metadata ?? null,
-        },
-        trx
-      );
-    }
+    await insertGeneratedImageArtifacts(
+      {
+        userId: input.userId,
+        chatId: input.chatId,
+        messageId: input.aiMsgId,
+        images: input.generatedImages.map((image) => ({ ...image, prompt: input.prompt })),
+      },
+      trx
+    );
 
-    await writeChatUpdatedAt(input.chatId, input.aiTimestamp, trx);
+    await writeChatUpdatedAt(input.chatId, aiTimestamp, trx);
+    return { userTimestamp, aiTimestamp };
   });
   // After the commit, not beside the write: a frame sent from inside the
   // transaction could reach a tab whose refetch still reads the old ordering,
   // and a rolled-back turn would announce a move that never happened.
   publishChatListInvalidation(input.userId);
+  return stored;
 }
 
-async function insertAiMessageWithGeneratedImages(
-  message: CreateMessageData,
-  input: {
-    id: string;
-    userId?: string;
-    chatId: string;
-    generatedImages?: PersistedGeneratedImageInput[];
-  },
-  db: Kysely<Database>
+/**
+ * Lists the finished images of a message whose turn never reached its final write,
+ * as after a crash. Their own creation times are lost, so they get the message's.
+ * Pass the transaction that settles the message.
+ *
+ * // Usage: await recordRecoveredImages({ messageId, parts }, trx);
+ */
+export async function recordRecoveredImages(
+  { messageId, parts }: { messageId: string; parts: readonly MessagePart[] },
+  trx: Kysely<Database>
 ): Promise<void> {
-  const generatedImages = input.generatedImages ?? [];
-  if (generatedImages.length === 0) {
-    await insertMessage(message, db);
-    return;
+  const images = parts.flatMap((part) =>
+    // The parts come from storage: one without these values has no valid gallery row.
+    part.type === 'generated_image' &&
+    part.status === 'completed' &&
+    part.imageId &&
+    part.imageUrl &&
+    typeof part.prompt === 'string'
+      ? [{ ...part, id: part.imageId, imageUrl: part.imageUrl }]
+      : []
+  );
+  if (images.length === 0) return;
+  const message = await trx
+    .selectFrom('messages')
+    .innerJoin('chats', 'chats.id', 'messages.chatId')
+    .select(['messages.chatId', 'messages.timestamp', 'chats.userId'])
+    .where('messages.id', '=', messageId)
+    .executeTakeFirst();
+  if (!message?.userId) return;
+  const { userId, chatId, timestamp: createdAt } = message;
+  await insertGeneratedImageArtifacts(
+    { userId, chatId, messageId, images: images.map((image) => ({ ...image, createdAt })) },
+    trx
+  );
+}
+
+/** Records a message's images. Pass the transaction that writes the message. */
+async function insertGeneratedImageArtifacts(
+  input: {
+    userId: string;
+    chatId: string;
+    messageId: string;
+    images: readonly PersistedGeneratedImageInput[];
+  },
+  trx: Kysely<Database>
+): Promise<void> {
+  const { userId, chatId, messageId } = input;
+  for (const image of input.images) {
+    await insertGeneratedImageArtifact(
+      {
+        id: image.id,
+        userId,
+        chatId,
+        messageId,
+        prompt: image.prompt,
+        imageUrl: image.imageUrl,
+        createdAt: image.createdAt,
+        toolCallId: image.toolCallId ?? null,
+        modelName: image.modelName ?? null,
+        generationTime: image.generationTime ?? null,
+        metadata: image.metadata ?? null,
+      },
+      trx
+    );
   }
-
-  if (!input.userId) {
-    throw new Error('userId is required to persist generated image artifacts.');
-  }
-  const artifactUserId = input.userId;
-
-  await db.transaction().execute(async (trx) => {
-    await insertMessage(message, trx);
-
-    for (const generatedImage of generatedImages) {
-      await insertGeneratedImageArtifact(
-        {
-          id: generatedImage.id,
-          userId: artifactUserId,
-          chatId: input.chatId,
-          messageId: input.id,
-          prompt: generatedImage.prompt,
-          imageUrl: generatedImage.imageUrl,
-          createdAt: generatedImage.createdAt,
-          toolCallId: generatedImage.toolCallId ?? null,
-          modelName: generatedImage.modelName ?? null,
-          generationTime: generatedImage.generationTime ?? null,
-          metadata: generatedImage.metadata ?? null,
-        },
-        trx
-      );
-    }
-  });
 }

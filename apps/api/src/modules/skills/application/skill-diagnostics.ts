@@ -128,9 +128,23 @@ function scanSource(
   }
 
   const skills = entries
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() || isSkillFolderLink(dir, entry))
     .map((entry) => describeSkill(source, entry.name, join(dir, entry.name)));
   return { health: 'ok', skills, couldHideCopy: false };
+}
+
+/**
+ * Whether the skill list the app serves reads this entry through a link: it skips
+ * dot names, links to nothing and links to files. A link it cannot follow for any
+ * other reason stays, so that it is reported as unreadable.
+ */
+function isSkillFolderLink(dir: string, entry: Dirent): boolean {
+  if (!entry.isSymbolicLink() || entry.name.startsWith('.')) return false;
+  try {
+    return statSync(join(dir, entry.name)).isDirectory();
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
 }
 
 function sourceReadFailure(

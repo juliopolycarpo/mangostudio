@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -11,6 +10,9 @@ import {
   staleCodeHealthCaches,
 } from '../lib/code-health';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 // A local `bun run check` reuses Knip's per-file cache. CI never does, and a
 // new Knip or a new configuration starts a fresh cache instead of trusting an
@@ -21,11 +23,7 @@ const GENERATION = codeHealthCacheGeneration('6.44.2', '{"workspaces":{}}');
 let root: string;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'mango-code-health-cache-'));
-});
-
-afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
+  root = makeDir('mango-code-health-cache-');
 });
 
 /** A repository root holding only what the cache plan reads. */

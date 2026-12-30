@@ -39,8 +39,10 @@ commands introduced after that stable release.
 | `stop`                                                                                                                | Gracefully stop the running server (SIGTERM; a loopback shutdown request on Windows).                    |
 | `restart`                                                                                                             | Restart the running server the way it was started.                                                       |
 | `killserver [--force]`                                                                                                | Force-kill the running server (SIGKILL). `--force` skips the check that the recorded PID is MangoStudio. |
+| `reset-password [<email>]`                                                                                            | Set a new password for an account and end its sessions, with the hub running or stopped.                 |
 | `service <action> [host\|port\|host:port] [--json]`                                                                   | Keep the server running across logout and reboot.                                                        |
 | `logs [-f] [-n <count>]`                                                                                              | Print the tail of the server log; `-f` follows it.                                                       |
+| `backup <archive.tar.gz> [--no-checkpoints] [--include-secrets]`                                                      | Write the hub's data to one archive; see [backup](../operations/backup.md).                              |
 | `open`                                                                                                                | Open the running server in the default browser.                                                          |
 | `doctor`                                                                                                              | Run environment and configuration diagnostics.                                                           |
 | `doctor --all`                                                                                                        | Include ChatGPT connector checks even without a configured connector.                                    |
@@ -63,6 +65,9 @@ order, e.g. `mangostudio serve 127.0.0.1:3000 -d`.
 
 Host aliases: `lan`, `all`, `any`, and `public` bind `0.0.0.0`; `local` binds
 `127.0.0.1`.
+
+An IPv6 address is taken as it is (`::1`, `::`) or in brackets when a port
+follows (`[::1]:3001`). `::` listens on every address, like `0.0.0.0`.
 
 `status` probes `/api/health` and prints `ok`, `unreachable` or `unprobed`
 beside the URL and the launch mode. The probe only ever fetches loopback — it
@@ -137,8 +142,10 @@ same set a detached start forwards: `DATABASE_PATH`, `PUBLIC_URL`,
 `ALLOWED_ORIGINS`, the storage directories and the rest, but never
 `BETTER_AUTH_SECRET`), `PATH` (except on Windows, where the task
 inherits the logon session's), `MANGO_HOME`, `TZ`, `LANG`, `LC_ALL`,
-`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, and the proxy variables
-with any `user:password@` stripped — plus `MANGO_LOG_FILE` and
+`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, the proxy variables
+with any `user:password@` stripped, and where your tools keep their files
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `CURSOR_CONFIG_DIR`, `NVM_DIR`, the `XDG_*_HOME` directories,
+Git's certificate files and the like) — plus `MANGO_LOG_FILE` and
 `MANGOSTUDIO_SERVICE_UNIT`, and `API_HOST`/`API_PORT` when `install` was given a
 target. Everything else, the
 auth secret and connector credentials included, loads from `~/.mango/.env` at
@@ -165,7 +172,7 @@ unit is up, the hand-over happens: an instance you started by hand is stopped
 (the unit's own `serve` waits for whoever holds the state file rather than
 refusing, so it takes the port as soon as that pid is gone), and one the service
 already runs is restarted so it picks up the new unit. When the hand-started
-instance will not stop within 10 s, `install` says the unit is installed and
+instance will not stop within 15.5 s, `install` says the unit is installed and
 asks for `mangostudio killserver`; the service takes over once that pid ends.
 
 Restart policy follows each supervisor: `Restart=on-failure` with `RestartSec=5`
@@ -207,7 +214,7 @@ mangostudio service restart
 `mangostudio restart` brings the server back the way it was started:
 
 - **Started by the service** — the supervisor bounces the unit, and the CLI waits
-  up to 20 s for a different, healthy pid to own the state file. "Healthy" is
+  up to 35.5 s for a different, healthy pid to own the state file. "Healthy" is
   the `/api/health` answer where it can be reached; for a hub bound to one
   explicit LAN address the probe only ever fetches loopback, so a live pid
   owning the state file is the signal instead — the file is written once the
@@ -220,6 +227,34 @@ mangostudio service restart
 - **Nothing running** — the installed unit is started. With no unit installed,
   the error names `mangostudio serve -d` and `mangostudio service install`.
 
+### reset-password
+
+For an account whose password is lost. Being able to run the command on the hub's machine,
+as the user that runs the hub, is the proof; it does not ask for the old password.
+
+```bash
+mangostudio reset-password                    # the only account
+mangostudio reset-password me@example.com     # one of several
+pass show hub | mangostudio reset-password    # from a password manager
+docker exec -it <container> mangostudio reset-password
+```
+
+It asks for the new password twice without showing it. When stdin is not a terminal it reads
+one line of UTF-8 from it instead. The password is never an argument, because arguments show
+in the shell's history and the process list. It has 8 to 128 characters.
+
+With several accounts and no email, it lists them and exits with `1`.
+
+Every session of the account ends, so each browser has to sign in again. API keys keep
+working, and the command says how many there are. An account that has no password record,
+such as one in a hub restored from a [backup](../operations/backup.md), gets one.
+
+With the hub running, the command asks it to make the change over loopback, with the control
+token from the [state file](#single-instance), and the hub closes the account's open
+connections at once. A hub that cannot be asked (it listens on one non-loopback address, or is
+older than this command) is left alone: the command says to stop it and run again. With the hub
+stopped, the command writes the database itself, under the lock that a starting hub takes.
+
 ### logs
 
 `mangostudio logs` prints the tail of the log file recorded in
@@ -229,6 +264,13 @@ last run is still readable. The default is the last 100 lines; `-n` takes up to
 10 000. `-f` follows the file, polling twice a second, and re-reads from the
 start when it is rotated or truncated. A foreground `serve` writes to its
 terminal, so there is nothing to tail.
+
+A background hub keeps its own log below 10 MiB, checking once a minute: what the
+file held moves to `<name>.1`, replacing the one there, so attach both to a bug
+report. Only the logs of the newest five `-d` starts are kept. On Windows a
+service's `service.log` is rotated when the service starts, not while it runs,
+and a service installed by an earlier version gets this after
+`mangostudio service install`.
 
 ### env install / env update
 
@@ -250,7 +292,7 @@ mangostudio env update bun.update --json
 | `--environment <id>` | Accepted for parity with the API; currently always refused (see below) — the CLI has no session to check a paired environment's `allowInstalls` against.                                                                          |
 | `--version <spec>`   | `lts`, `latest`, or a numeric version, for a recipe that takes a Node spec.                                                                                                                                                       |
 | `--user <email>`     | The account the run is recorded under and whose toolchain selection the installer starts with; omitted means the hub's only account, or the reserved system owner (`local`, no credentials, cannot sign in) when none exists yet. |
-| `--json`             | Print the final `InstallRun` audit row instead of a plain summary.                                                                                                                                                                |
+| `--json`             | Print only the final `InstallRun` audit row on stdout. The preview and the installer's log go to stderr. A recipe that never started prints nothing on stdout.                                                                    |
 
 ### upgrade
 
@@ -263,15 +305,24 @@ own path. A source checkout (`dev`) and a container refuse whatever launched
 them. `status` prints the answer as `Installed via:`; `doctor` has an
 `Installed via` row.
 
-| Installed via                        | Stable                                   | Canary (latest)                                   | Canary `<sha7>`                                       |
-| ------------------------------------ | ---------------------------------------- | ------------------------------------------------- | ----------------------------------------------------- |
-| install script (`install.sh`/`.ps1`) | archive + embedded script                | newest canary release's archive + embedded script | npm platform tarball + embedded script; musl: refused |
-| npm / bun / pnpm                     | `<pm> … mangostudio@latest`              | `<pm> … mangostudio@canary`                       | `<pm> … mangostudio@<root>-canary.<sha7>`             |
-| Homebrew                             | `brew upgrade mangostudio`               | refused → shell installer `--canary`              | refused                                               |
-| Scoop                                | `scoop update mangostudio`               | refused → `install.ps1 -Canary`                   | refused                                               |
-| Cargo                                | `cargo install mangostudio --locked`     | refused → shell installer `--canary`              | refused                                               |
-| Docker                               | prints `docker pull ghcr.io/…:<version>` | prints `docker pull ghcr.io/…:canary`             | prints `docker pull ghcr.io/…:<root>-canary.<sha7>`   |
-| source checkout                      | `git pull && bun run build`              | same                                              | same                                                  |
+| Installed via                        | Stable                                                 | Canary (latest)                                   | Canary `<sha7>`                                            |
+| ------------------------------------ | ------------------------------------------------------ | ------------------------------------------------- | ---------------------------------------------------------- |
+| install script (`install.sh`/`.ps1`) | archive + embedded script                              | newest canary release's archive + embedded script | npm platform tarball + embedded script; musl: refused      |
+| npm / bun / pnpm                     | `<pm> … mangostudio@latest`                            | `<pm> … mangostudio@canary`                       | refused → prints the command that lists published versions |
+| Homebrew                             | `brew upgrade mangostudio`                             | refused → shell installer `--canary`              | refused → shell installer `--canary`                       |
+| Scoop                                | `scoop update mangostudio`                             | refused → `install.ps1 -Canary`                   | refused → `install.ps1 -Canary`                            |
+| Cargo                                | `cargo install mangostudio --locked`                   | refused → shell installer `--canary`              | refused → shell installer `--canary`                       |
+| Docker                               | prints `docker pull ghcr.io/…:<version>`, or `:latest` | refused → `npm install -g mangostudio@canary`     | refused → prints the command that lists published versions |
+| source checkout                      | `git pull && bun run build`                            | same                                              | same                                                       |
+
+A canary is published as `<root>-canary.<sha7>`, and the root belongs to its
+commit, so a package manager cannot turn a bare `<sha7>` into a version. Find the
+version that ends in it in the published list and pass it to `--version`. The
+install scripts take a version but no commit: after the script installed the
+newest canary, `mangostudio upgrade --canary <sha7>` installs the commit.
+`--version <x.y.z>` goes to npm, bun, pnpm, Cargo and the Docker tag; Homebrew and
+Scoop cannot pin one, so the refusal prints the install script with that version.
+Docker images are published for tagged releases only.
 
 For an install-script layout the hub does the work itself: resolve the target
 (no channel flag means the channel this build came from), download the archive
@@ -284,7 +335,13 @@ Windows). The script extracts, smokes `mangostudio --version`, replaces the
 version directory while holding the per-version lock the Cargo launcher takes
 (`.launcher-<version>.lock` in the dist root), so a script and a launcher
 installing one version take turns, moves the `current` pointer, rewrites
-`install-origin.json` with `origin: upgrade`, and prunes. A prune takes the same
+`install-origin.json` with `origin: upgrade`, and prunes. The prune keeps the
+current version, the previous one, and any version a process still runs from: with
+`--no-restart` that is the running hub, which starts its runtime from its own version
+directory. Such a version goes with a later upgrade, or on Windows when the hub
+next starts. The prune waits at most 5 seconds for a lock, and one that fails is
+reported without failing the upgrade. An install you run yourself, `--use` and
+`--rollback` do not prune. A prune takes the same
 lock before it removes a version, which creates that version's lock file if it
 was missing and leaves it behind: the empty `.launcher-<version>.lock` files of
 pruned versions stay in the dist root. They are harmless and are not deleted,
@@ -299,10 +356,12 @@ script sees them. The script receives `MANGOSTUDIO_INSTALL_ORIGIN=upgrade`,
 `MANGOSTUDIO_INSTALL_DIR` (the detected dist root) and, when the origin record
 names one, `MANGOSTUDIO_BIN_DIR`. A legacy layout (version directories with no
 `current` and no origin record) is migrated by that first run. `--rollback`
-runs the script with `--use <previousVersion>`; `--check` resolves and reports
-without downloading. The two are refused together: a rollback resolves
-nothing, so there is no preview to give, and running one under `--check` would
-move the pointer.
+runs the script with its own `--rollback`, which picks the version from the origin
+record; `--check` resolves and reports without downloading. The two are refused
+together: a rollback resolves nothing, so there is no preview to give, and running
+one under `--check` would move the pointer. A rollback never changes the database. When the
+previous version cannot open it, `--rollback` first prints a warning on stderr with the
+[copies made before an update](../operations/backup.md#database-copies-made-before-an-update).
 
 Delegated commands (the package-manager rows) are **printed** by default. With
 `--yes` they are **run** on macOS and Linux with the hub's allowlisted env
@@ -360,6 +419,10 @@ one is cached; `doctor` on a terminal performs the check itself when the cache
 is stale or absent. The same answer feeds `GET /api/machine/update` and the
 banner on the "This machine" page, whose Upgrade button streams
 `POST /api/machine/upgrade` (loopback-only, like the other machine actions).
+
+The commands that use the database (`env install`, `env update` and `env toolchain`) also work
+before the first `serve`: they create the database, or update it, under the same lock the hub
+holds. If an older hub is running and its database needs an update, they ask you to stop it first.
 
 ### env toolchain
 
@@ -422,6 +485,11 @@ as the main binary — that is how MangoStudio finds it. On another machine you 
 
 `stdio` also works as a bare word (`mangostudio-runtime stdio`).
 
+A runtime you downloaded or the hub pushed is on no `PATH`: write its path where the
+examples below say `mangostudio-runtime`, for example `./mangostudio-runtime` or
+`.\mangostudio-runtime.exe`. See
+[How to call the runtime](../operations/remote-runtimes.md#how-to-call-the-runtime).
+
 In `--stdio` mode stdout carries protocol frames and nothing else; every diagnostic
 goes to stderr, which MangoStudio collects into its own logs. The hub launches Local
 as this binary. `mangostudio doctor` reports the one Local would run —
@@ -438,6 +506,10 @@ and is not reported against a development hub, which has no release to match.
 | ------------- | ------------------------------------------------------------------------- |
 | `--hub <url>` | Hub endpoint, e.g. `wss://hub.example.com/api/runtime`. Remembered after. |
 | `--token -`   | Read the pairing token from stdin.                                        |
+
+`http://` and `https://` addresses work too: they are dialed, and remembered, as the `ws://`
+and `wss://` they stand for. An address without a path gets `/api/runtime`. A runtime from an older
+release needs `ws://` or `wss://` and the whole path.
 
 Both come from the environment's card in MangoStudio, which issues the token and
 prints the exact command. The token has no argv spelling on purpose — a command
@@ -461,6 +533,8 @@ printf %s "$TOKEN" | mangostudio-runtime connect --hub wss://hub.example.com/api
 mangostudio-runtime connect   # afterwards: reuses the stored hub URL and token
 mangostudio-runtime service install --mode connect
 ```
+
+The last line needs the runtime in its slot ([`install`](#install)) and `connect` stopped.
 
 `printf` and single quotes are neither `cmd.exe` nor PowerShell. On Windows, use
 the environment variable, which keeps the secret out of argv the same way:
@@ -552,6 +626,7 @@ what the Windows Scheduled Task looks like.
 | `status`                | Report installed, enabled, running, linger (Linux), and whether `ExecStart` uses `current`. |
 | `start` / `stop`        | Drive the installed unit through its supervisor.                                            |
 | `restart`               | Bounce the installed unit.                                                                  |
+| `--force`               | `stop` only: do not wait for a clean shutdown (Windows: for an active update).              |
 | `--mode connect\|serve` | Required when both modes are configured; otherwise inferred.                                |
 | `--json`                | Machine-readable output (`status` only).                                                    |
 
@@ -560,6 +635,9 @@ what the Windows Scheduled Task looks like.
 | Linux   | `~/.config/systemd/user/mangostudio-runtime.service`   |
 | macOS   | `~/Library/LaunchAgents/com.mangostudio.runtime.plist` |
 | Windows | Scheduled Task `MangoStudio Runtime` (no unit file)    |
+
+`stop` leaves the runtime stopped until you start it again, with or without `--force`. On macOS
+both boot the job out of launchd, and `start` loads it back.
 
 ```bash
 mangostudio-runtime service install --mode connect
@@ -579,6 +657,9 @@ the address in a browser.
   the command, and skipping one silently would leave a scripted install with a
   hub that dies at logout while reporting success.
 - `--no-open` prints the URL instead of opening anything.
+- Without a terminal, a missing auth secret is generated and stored in
+  `~/.mango/.env`. A stored secret is never replaced, one from the environment
+  is not stored, and an empty `BETTER_AUTH_SECRET` in the environment is an error.
 - Where no browser can be opened — a Linux session with no `DISPLAY`, typically
   over SSH — the URL and an `ssh -L` port-forward line are printed instead of a
   claim that a window appeared.
@@ -615,6 +696,22 @@ mangostudio status
 mangostudio stop
 ```
 
+## Serving other machines
+
+`serve lan` and any host other than loopback let other machines open the hub. If the hub has no
+account yet, `serve` prints a warning: whoever opens it first gets the first account, and an
+account can run commands on this machine. After the first account, sign-up is closed unless
+`ALLOW_SIGN_UP=true` or `allowSignUp = true` under `[security]` opens it. See
+[Accounts](../operations/deployment.md#accounts).
+
+Open such a hub by its IP address (`http://192.168.1.20:3001`). Sign-in at a host name is refused
+until its origin is listed, because the owner of a domain can point it at your hub:
+
+```toml
+[server]
+allowedOrigins = ["http://studio.local:3001"]
+```
+
 ## How background mode works
 
 `serve -d` re-executes the same binary with a hidden `__serve` subcommand as a
@@ -623,9 +720,14 @@ redirects the child's stdout/stderr to a timestamped log file, waits for the
 server to report healthy, prints the PID and log path, then exits. The child
 keeps running independently.
 
+When the child refuses to start, the parent prints the reason from the child's log, beside the
+log's path. The parent waits 5 s for a healthy child. While the child
+[copies and updates its database](../operations/backup.md#database-copies-made-before-an-update)
+that limit does not run, for up to 30 minutes.
+
 The detached child does **not** inherit the parent shell's full environment: it
-is launched with a minimal allowlist (runtime config plus the system/networking
-variables the server needs) so connector secrets never land in a long-lived
+is launched with an allowlist (runtime config, the system/networking variables
+the server needs, and where your tools keep their files) so connector secrets never land in a long-lived
 process environment. The child instead loads provider keys from `~/.mango/.env`
 on startup. Set provider keys such as `GEMINI_API_KEY` in `~/.mango/.env` rather
 than exporting them in your shell — a shell-only export reaches a foreground
@@ -643,15 +745,16 @@ Only one server may run at a time. On startup the server writes a state file at
 (`{ pid, port, host, startedAt, logFile, version, buildInfo, frontendDir, service, startToken, controlToken }`)
 once the port is bound, and removes it on graceful shutdown. A second
 `serve` / `serve -d` reads that file and refuses to start if the recorded
-process is still alive. A state file whose process has died is treated as stale
-and cleaned up automatically.
+process is still alive. A state file whose process has died, or whose PID now
+belongs to another process, is treated as stale and cleaned up automatically.
 
 The file also records `startToken`, the server's own process start token (on
 Linux the boot id plus the process start tick, on macOS the `ps -o lstart=`
 text, on Windows the creation time as .NET ticks from a native `GetProcessTimes`
 call), added a moment after startup. `stop`, `killserver`, `restart` and `service install`
 compare it for equality with the token of the recorded PID before they signal it,
-so they never signal an unrelated process that reused the PID. A different token
+so they never signal an unrelated process that reused the PID. `serve` and `setup`
+compare it too, so a reused PID does not keep a new server from starting. A different token
 means the file is stale and it is removed. No wall-clock time is compared, so a
 clock step cannot change the answer.
 
@@ -669,19 +772,22 @@ a credential: the file is written owner-only (mode 0600 where the OS has one), a
 `process.kill` is `TerminateProcess` and the hub cannot catch it, `stop` (and the
 stop half of `restart`, `service install` and `upgrade`) uses the token to send
 `POST /api/control/shutdown` to the hub over loopback. The hub answers `202` and
-runs the same graceful stop as SIGTERM, so in-flight turns finish, runtime
-children are reaped and the SQLite handle closes, and it exits with code 0. The
+runs the same graceful stop as SIGTERM and exits with code 0: it starts no new reply
+and gives running ones up to 5 s to finish with their tools still available. It then
+aborts what is left, which the transcript shows as interrupted by a restart, reaps the
+runtime children and closes the SQLite handle. The
 route accepts only a direct loopback peer (a request carrying `X-Forwarded-For`
 or another proxy header is refused with 403) and a matching
 `x-mangostudio-control-token` header (otherwise 401). If the hub cannot be asked
 (an older hub with no token, a bind to one non-loopback address), declines, or is
-still running 12.5 s after the request (the hub's own 12 s stop watchdog plus a
+still running 15.5 s after the request (the hub's own 15 s stop watchdog plus a
 margin to exit, so the CLI never ends a hub still inside its budget), `stop` says
 so and falls back to the hard kill, giving it 1 s more. The request, the wait and
-the hard stop share one 14.5 s deadline, under the 15 s a successor waits for its
+the hard stop share one 17.5 s deadline, under the 20 s a successor waits for its
 predecessor. Where `restart`, `service install` or `upgrade` ended the hub hard,
 they remove the state file it left behind, as `stop` does, unless a successor has
-already written its own. POSIX keeps SIGTERM.
+already written its own. POSIX keeps SIGTERM
+and waits the same 15.5 s for the hub to exit.
 
 ## Runtime files
 
@@ -729,6 +835,11 @@ MangoStudio doctor
 
 1 warning(s), 0 failure(s).
 ```
+
+The command exits with 1 when a check fails, and with 0 when there are only
+warnings. The rows for runtimes, version managers, agent CLIs and library
+folders are never failures: the hub runs without them, so a missing or broken
+one is a warning.
 
 ### ChatGPT connector checks
 
@@ -826,4 +937,5 @@ reads its config. See
 
 If no auth secret is configured, interactive `mangostudio serve` generates a
 strong `BETTER_AUTH_SECRET` and asks whether to persist it in `~/.mango/.env`
-or `~/.mango/config.toml` before starting.
+or `~/.mango/config.toml` before starting. Without a terminal, `serve` and
+`service install` report the missing secret and stop; `setup` stores one.

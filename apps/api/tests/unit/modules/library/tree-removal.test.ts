@@ -1,17 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { getLibraryLocation } from '@mangostudio/shared/library/host';
-import type { PathEnv } from '@mangostudio/shared/runtime-env';
-
 import {
   findStagedRemovalLeftovers,
   findStagedRemovalsForLocations,
   stagedRemovalDirectory,
-  stageResourceRemoval,
-} from '../../../../src/modules/library/infrastructure/tree-removal';
+} from '@mangostudio/shared/library/machine';
+import type { PathEnv } from '@mangostudio/shared/runtime-env';
+
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 let root: string;
@@ -39,49 +38,6 @@ function locationOf(id: string) {
 }
 
 const env: PathEnv = { homeDir: '/home/test', platform: 'linux', env: {} };
-
-describe('stageResourceRemoval', () => {
-  it('moves the whole tree aside in one step, leaving nothing at the destination', async () => {
-    const path = seedTree('gh');
-
-    const staged = await stageResourceRemoval({ resolvedPath: path, suffix: 'abc' });
-
-    expect(existsSync(path)).toBe(false);
-    expect(existsSync(join(staged.stagePath, 'nested', 'asset.txt'))).toBe(true);
-  });
-
-  it('puts the tree back byte-for-byte on rollback', async () => {
-    const path = seedTree('gh');
-    const staged = await stageResourceRemoval({ resolvedPath: path, suffix: 'abc' });
-
-    await staged.rollback();
-
-    expect(readFileSync(join(path, 'nested', 'asset.txt'), 'utf8')).toBe('asset\n');
-    expect(existsSync(staged.stagePath)).toBe(false);
-  });
-
-  it('deletes the staged tree on commit', async () => {
-    const path = seedTree('gh');
-    const staged = await stageResourceRemoval({ resolvedPath: path, suffix: 'abc' });
-
-    await staged.commit();
-
-    expect(existsSync(staged.stagePath)).toBe(false);
-    expect(existsSync(path)).toBe(false);
-  });
-
-  it('refuses to stage over a temp path that is already occupied', async () => {
-    const path = seedTree('gh');
-    mkdirSync(join(root, '.gh.abc.removing'), { recursive: true });
-
-    await expect(stageResourceRemoval({ resolvedPath: path, suffix: 'abc' })).rejects.toThrow(
-      /already exists/
-    );
-    // The occupied temp tree still holds someone's data, so the destination is
-    // left exactly as it was rather than being moved on top of it.
-    expect(existsSync(path)).toBe(true);
-  });
-});
 
 describe('findStagedRemovalLeftovers', () => {
   it('reports a temp tree an interrupted removal left behind', async () => {

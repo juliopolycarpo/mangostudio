@@ -61,6 +61,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (app?.server) await app.stop();
   clearFrontendFallback();
+  // eslint-disable-next-line no-restricted-syntax -- removeFixtureDir would resolve the node:fs mock; this is the unmocked one.
   originalFs.rmSync(frontendDir, { recursive: true, force: true });
 });
 

@@ -1,19 +1,27 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 import {
+  CANARY_RERUN_WINDOW_DAYS,
   type CanaryApprovalApi,
   type CanaryApprovalAttestation,
   type CanaryApprovalDependencies,
   type CanaryApprovalPointer,
   loadCanaryApproval,
 } from '../lib/canary-approval';
+import {
+  type CanaryApprovalCommands,
+  createCanaryApprovalServices,
+} from '../lib/canary-approval-services';
 import type { CanaryDistribution } from '../lib/canary-promotion';
 import type { CanaryPromotionReceipt } from '../lib/canary-publication-evidence';
 import type { CanarySource } from '../lib/canary-source';
 import type { DistributionManifest } from '../lib/distribution-manifest';
-import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const REPO = 'owner/repo';
 const SHA = 'a'.repeat(40);
@@ -21,6 +29,14 @@ const VERSION = '1.0.0-canary.aaaaaaa';
 const EXECUTION = 'e'.repeat(40);
 const ORIGIN = 'd'.repeat(40);
 const BASE = `repos/${REPO}`;
+const SOURCE_RUNS = `${BASE}/actions/workflows/5/runs?branch=main&event=push&head_sha=${SHA}&per_page=100`;
+const CANARY_RUNS = `${BASE}/actions/workflows/20/runs?branch=main&per_page=100`;
+const SOURCE_CREATED = '2026-11-04T09:00:00Z';
+/** The fixture source's creation time moved back by whole days, in the API's second precision. */
+function daysBeforeSource(days: number, seconds = 0): string {
+  const time = Date.parse(SOURCE_CREATED) - days * 86_400_000 - seconds * 1000;
+  return new Date(time).toISOString().replace('.000Z', 'Z');
+}
 const source: CanarySource = {
   repository: REPO,
   sourceSha: SHA,
@@ -53,7 +69,8 @@ class FakeApprovalApi implements CanaryApprovalApi {
       status: 200,
       body: { id: 20, path: '.github/workflows/canary.yml', state: 'active' },
     });
-    this.pages.set(`${BASE}/actions/workflows/20/runs?branch=main&per_page=100|workflow_runs`, []);
+    this.pages.set(`${CANARY_RUNS}|workflow_runs`, []);
+    this.pages.set(`${SOURCE_RUNS}|workflow_runs`, [{ id: 11, created_at: SOURCE_CREATED }]);
   }
   async getJson(path: string) {
     this.calls.push(path);
@@ -63,13 +80,21 @@ class FakeApprovalApi implements CanaryApprovalApi {
     if (!response) throw new Error(`Unexpected fake JSON ${path}`);
     return await Promise.resolve(response);
   }
+  /** Applies a trailing `created=>=` filter to the stored listing, as GitHub does. */
   async list(path: string, key?: string) {
     this.calls.push(path);
-    const error = this.failures.get(path);
+    const [listing = path, since] = path.split('&created=>=');
+    const error = this.failures.get(listing);
     if (error) throw error;
-    const response = this.pages.get(`${path}|${key ?? ''}`);
+    const response = this.pages.get(`${listing}|${key ?? ''}`);
     if (!response) throw new Error(`Unexpected fake list ${path}|${key}`);
-    return await Promise.resolve(response);
+    return await Promise.resolve(
+      since === undefined
+        ? response
+        : response.filter(
+            (entry) => Date.parse((entry as { created_at: string }).created_at) >= Date.parse(since)
+          )
+    );
   }
   async readBytes(path: string) {
     this.calls.push(path);
@@ -252,6 +277,7 @@ function addApproval(
     conclusion?: string;
     jobName?: string;
     execution?: string;
+    created?: string;
   } = {}
 ) {
   const id = options.id ?? 200;
@@ -272,8 +298,9 @@ function addApproval(
     head_repository: { id: 1, full_name: REPO },
     status: 'completed',
     conclusion: 'failure',
+    created_at: options.created ?? '2026-11-04T09:55:00Z',
   };
-  const runPath = `${BASE}/actions/workflows/20/runs?branch=main&per_page=100|workflow_runs`;
+  const runPath = `${CANARY_RUNS}|workflow_runs`;
   deps.github.pages.set(runPath, [...(deps.github.pages.get(runPath) ?? []), run]);
   const job: Record<string, unknown> = {
     id: id * 10,
@@ -286,7 +313,7 @@ function addApproval(
     started_at: '2026-11-04T10:00:00Z',
     completed_at: '2026-11-04T10:05:00Z',
   };
-  deps.github.pages.set(`${BASE}/actions/runs/${id}/jobs?filter=all&per_page=100|jobs`, [job]);
+  deps.github.pages.set(`${BASE}/actions/runs/${id}/jobs?filter=all&per_page=30|jobs`, [job]);
   deps.github.values.set(`${BASE}/actions/runs/${id}/attempts/${attempt}`, {
     status: 200,
     body: { ...run, run_attempt: attempt },
@@ -437,6 +464,61 @@ test('deleted earliest index cannot be replaced by a later approval', async () =
     'successful version reservation has no artifact index'
   );
 });
+test('recovery reads no jobs of canary runs too old to have approved the source', async () => {
+  const { deps, payload } = await fixture();
+  // The jobs of every listed run cost a request, so runs of other versions stand in for history.
+  const history = [40, 100, 400].map((days, index) => {
+    const id = 300 + index;
+    addApproval(deps, payload, {
+      id,
+      number: 10 + index,
+      jobName: `Approve canary 1.0.0-canary.${String(index).repeat(7)} from ${ORIGIN}`,
+      created: daysBeforeSource(days),
+    });
+    return id;
+  });
+  addApproval(deps, payload, { id: 200, number: 20 });
+  const result = await loadCanaryApproval(source, VERSION, EXECUTION, deps);
+  expect(result.approvalPointer?.runId).toBe(200);
+  const walked = history.filter((id) =>
+    deps.github.calls.some((path) => path.includes(`/actions/runs/${id}/jobs`))
+  );
+  expect(walked, 'canary runs older than the re-run window whose jobs were read').toEqual([]);
+});
+test('a canary run created before its source and re-run later still reserves the version', async () => {
+  for (const missing of [false, true]) {
+    const { deps, payload } = await fixture();
+    // Its source job failed at first; the re-run on GitHub's last allowed day chose this source.
+    addApproval(deps, payload, {
+      id: 201,
+      number: 1,
+      attempt: 2,
+      missing,
+      created: daysBeforeSource(30, 3600),
+    });
+    const loading = loadCanaryApproval(source, VERSION, EXECUTION, deps);
+    if (missing) await expect(loading).rejects.toThrow('successful version reservation has no');
+    else expect((await loading).approvalPointer?.runId).toBe(201);
+    expect(deps.resolveCalls).toBe(0);
+  }
+});
+test('the window starts at the first CI run of the commit, not at the selected one', async () => {
+  const { deps, payload } = await fixture();
+  deps.github.pages.set(`${SOURCE_RUNS}|workflow_runs`, [
+    { id: 11, created_at: SOURCE_CREATED },
+    { id: 10, created_at: daysBeforeSource(20) },
+  ]);
+  addApproval(deps, payload, { created: daysBeforeSource(20 + CANARY_RERUN_WINDOW_DAYS) });
+  expect((await loadCanaryApproval(source, VERSION, EXECUTION, deps)).origin).toBe('actions');
+});
+test('a CI listing without the selected run fails before any approval is judged absent', async () => {
+  const { deps } = await fixture();
+  deps.github.pages.set(`${SOURCE_RUNS}|workflow_runs`, [{ id: 12, created_at: SOURCE_CREATED }]);
+  await expect(loadCanaryApproval(source, VERSION, EXECUTION, deps)).rejects.toThrow(
+    `Invalid source CI runs: expected run 11 for ${SHA}; received [12]`
+  );
+  expect(deps.resolveCalls).toBe(0);
+});
 test('an unrelated version deleted approval never blocks a new version', async () => {
   const { deps, payload } = await fixture();
   addApproval(deps, payload, {
@@ -584,10 +666,7 @@ test.each([401, 403, 500])('release HTTP%i never becomes missing evidence', asyn
 });
 test('network and incomplete index errors remain fatal', async () => {
   const { deps } = await fixture();
-  deps.github.failures.set(
-    `${BASE}/actions/workflows/20/runs?branch=main&per_page=100`,
-    new Error('Named fake incomplete1000run index')
-  );
+  deps.github.failures.set(CANARY_RUNS, new Error('Named fake incomplete1000run index'));
   await expect(loadCanaryApproval(source, VERSION, EXECUTION, deps)).rejects.toThrow(
     'incomplete1000run index'
   );
@@ -721,110 +800,107 @@ test('approval ZIP authentication failure never becomes an unavailable-copy fall
   expect(deps.unzipped).toEqual([]);
 });
 
-const fakeGhApprovalExecutable = `#!/usr/bin/env bun
-import {appendFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
-const args=process.argv.slice(2);appendFileSync(process.env.FAKE_GH_TRACE,JSON.stringify(args)+'\\n');
-const fixture=await Bun.file(process.env.FAKE_GH_FIXTURE).json();
-if(args[0]==='attestation'&&args[1]==='verify'){
- const bytes=await Bun.file(args[2]).bytes();const digest=createHash('sha256').update(bytes).digest('hex');const expected=fixture.attestations[digest];
- const flag=name=>args[args.indexOf(name)+1];
- if(!expected||flag('--repo')!==fixture.repository||flag('--signer-workflow')!==fixture.repository+'/.github/workflows/'+expected.workflow||flag('--source-digest')!==expected.sha||flag('--signer-digest')!==expected.sha||flag('--source-ref')!=='refs/heads/main'){console.error('Unexpected fake attestation policy');process.exit(99);}
- process.exit(0);
-}
-const response=fixture.responses[JSON.stringify(args)];if(!response){console.error('Unexpected fake gh command');process.exit(99);}process.stdout.write(Buffer.from(response.stdout,'base64'));process.exit(response.exitCode);
-`;
-test('CLI recovers exact durable payload and manifests with explicit provenance policy and no Actions fallback', async () => {
-  const { mkdtempSync, readFileSync, writeFileSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const directory = mkdtempSync(join(tmpdir(), 'fix-canary-approval-acquisition-cli-'));
-  try {
-    const { deps, payload, promotion, builderBundle, manifestRaw } = await fixture();
-    durable(deps, payload, promotion, builderBundle);
-    const responses: Record<string, { exitCode: number; stdout: string }> = {};
-    const headers = (bytes: Uint8Array) =>
-      Buffer.concat([Buffer.from('HTTP/2.0 200 OK\r\n\r\n'), bytes]);
-    const respond = (args: string[], bytes: Uint8Array) => {
-      responses[JSON.stringify(args)] = {
-        exitCode: 0,
-        stdout: Buffer.from(bytes).toString('base64'),
-      };
-    };
-    respond(
-      ['api', '--include', `${BASE}/releases/tags/v${VERSION}`],
-      headers(json(deps.github.release.body))
-    );
-    respond(
-      ['api', '--include', `${BASE}/git/ref/tags/v${VERSION}`],
-      headers(json({ object: { type: 'commit', sha: SHA } }))
-    );
-    respond(
-      ['api', '--paginate', '--slurp', `${BASE}/releases/50/assets?per_page=100`],
-      json([deps.github.assets])
-    );
-    for (const [id, response] of deps.github.releaseAssets)
-      respond(
-        [
-          'api',
-          '--include',
-          '--header',
-          'Accept: application/octet-stream',
-          `${BASE}/releases/assets/${id}`,
-        ],
-        headers(response.body)
-      );
-    const checksum = deps.github.assets.find(
-      (asset) =>
-        asset !== null &&
-        typeof asset === 'object' &&
-        'name' in asset &&
-        asset.name === 'SHA256SUMS'
-    ) as { id: number } | undefined;
-    const checksumBytes = checksum ? deps.github.releaseAssets.get(checksum.id)?.body : undefined;
-    if (!checksumBytes) throw new Error('Expected publisher checksum fixture');
-    const attestations = {
-      [hash(checksumBytes)]: { workflow: 'canary.yml', sha: ORIGIN },
-      [hash(payload)]: { workflow: 'canary.yml', sha: ORIGIN },
-      [hash(builderBundle)]: { workflow: 'distribution-build.yml', sha: SHA },
-    };
-    const fixtureFile = join(directory, 'fake-gh.json');
-    writeFileSync(fixtureFile, JSON.stringify({ repository: REPO, responses, attestations }));
-    installFakeCli(directory, 'gh', fakeGhApprovalExecutable);
-    const output = join(directory, 'output');
-    const trace = join(directory, 'trace');
-    const outputs = join(directory, 'github-output');
-    const proc = Bun.spawnSync(['bun', './scripts/ci/load-canary-approval.ts'], {
-      env: {
-        ...fakeCliEnvironment(directory),
-        REPO,
-        SOURCE_SHA: SHA,
-        SOURCE_RUN_ID: String(source.runId),
-        SOURCE_RUN_ATTEMPT: String(source.runAttempt),
-        SOURCE_RUN_NUMBER: String(source.runNumber),
-        SOURCE_RUN_URL: source.runUrl,
-        WORKFLOW_ID: String(source.workflowId),
-        WORKFLOW_PATH: source.workflowPath,
-        VERSION,
-        GITHUB_SHA: EXECUTION,
-        OUTPUT_DIR: output,
-        GITHUB_OUTPUT: outputs,
-        FAKE_GH_TRACE: trace,
-        FAKE_GH_FIXTURE: fixtureFile,
-      },
+/** Named fake of `gh` and `unzip` that answers exact commands and holds attestations to their policy. */
+class FakeRecoveryCommands implements CanaryApprovalCommands {
+  readonly calls: string[][] = [];
+  readonly responses = new Map<string, { exitCode: number; stdout: Uint8Array }>();
+  /** The workflow and commit that signed each subject, by the subject's SHA256. */
+  readonly attestations = new Map<string, { workflow: string; sha: string }>();
+  zipMembers = 'approval.tar.gz\n';
+  zipPayload: Uint8Array = new Uint8Array();
+
+  respond(args: readonly string[], status: number, body: Uint8Array, include = true): void {
+    this.responses.set(JSON.stringify(['gh', ...args]), {
+      exitCode: status >= 400 ? 1 : 0,
+      stdout: Buffer.concat([
+        include ? Buffer.from(`HTTP/2.0 ${status} Status\r\n\r\n`) : new Uint8Array(),
+        body,
+      ]),
     });
-    expect(proc.stderr.toString()).toBe('');
-    expect(proc.exitCode).toBe(0);
-    expect(JSON.parse(readFileSync(join(output, 'acquisition.json'), 'utf8')).origin).toBe(
-      'release'
-    );
-    expect(new Uint8Array(readFileSync(join(output, 'approval.tar.gz')))).toEqual(payload);
-    expect(readFileSync(join(output, 'distribution-manifest.json'), 'utf8')).toBe(manifestRaw);
-    expect(readFileSync(outputs, 'utf8')).toContain('approval_origin=release');
-    expect(readFileSync(trace, 'utf8')).not.toContain('/actions/');
-  } finally {
-    removeFakeCliDirectory(directory);
   }
+
+  run(command: readonly string[]) {
+    this.calls.push([...command]);
+    if (command[0] === 'unzip') {
+      const stdout = command[1] === '-Z1' ? Buffer.from(this.zipMembers) : this.zipPayload;
+      return { exitCode: 0, stdout, stderr: '' };
+    }
+    if (command[1] === 'attestation') {
+      const subject = command[3] ?? '';
+      const signer = this.attestations.get(hash(readFileSync(subject)));
+      expect(command, `attestation policy for ${subject}`).toEqual([
+        'gh',
+        'attestation',
+        'verify',
+        subject,
+        '--repo',
+        REPO,
+        '--signer-workflow',
+        `${REPO}/.github/workflows/${signer?.workflow}`,
+        '--source-digest',
+        signer?.sha ?? 'an attested subject',
+        '--source-ref',
+        'refs/heads/main',
+        '--signer-digest',
+        signer?.sha ?? 'an attested subject',
+      ]);
+      return { exitCode: 0, stdout: new Uint8Array(), stderr: '' };
+    }
+    const response = this.responses.get(JSON.stringify(command));
+    if (!response) throw new Error(`Unexpected fake approval command: ${JSON.stringify(command)}`);
+    return { ...response, stderr: '' };
+  }
+}
+test('acquisition recovers exact durable payload and manifests with explicit provenance policy and no Actions fallback', async () => {
+  const { deps, payload, promotion, builderBundle, manifestRaw } = await fixture();
+  durable(deps, payload, promotion, builderBundle);
+  const commands = new FakeRecoveryCommands();
+  commands.respond(
+    ['api', '--include', `${BASE}/releases/tags/v${VERSION}`],
+    200,
+    json(deps.github.release.body)
+  );
+  commands.respond(
+    ['api', '--include', `${BASE}/git/ref/tags/v${VERSION}`],
+    200,
+    json({ object: { type: 'commit', sha: SHA } })
+  );
+  commands.respond(
+    ['api', '--paginate', '--slurp', `${BASE}/releases/50/assets?per_page=100`],
+    200,
+    json([deps.github.assets]),
+    false
+  );
+  for (const [id, response] of deps.github.releaseAssets)
+    commands.respond(
+      [
+        'api',
+        '--include',
+        '--header',
+        'Accept: application/octet-stream',
+        `${BASE}/releases/assets/${id}`,
+      ],
+      200,
+      response.body
+    );
+  const checksum = deps.github.assets.find(
+    (asset) =>
+      asset !== null && typeof asset === 'object' && 'name' in asset && asset.name === 'SHA256SUMS'
+  ) as { id: number } | undefined;
+  const checksumBytes = checksum ? deps.github.releaseAssets.get(checksum.id)?.body : undefined;
+  if (!checksumBytes) throw new Error('Expected publisher checksum fixture');
+  commands.attestations.set(hash(checksumBytes), { workflow: 'canary.yml', sha: ORIGIN });
+  commands.attestations.set(hash(payload), { workflow: 'canary.yml', sha: ORIGIN });
+  commands.attestations.set(hash(builderBundle), { workflow: 'distribution-build.yml', sha: SHA });
+
+  const services = createCanaryApprovalServices(REPO, makeDir('canary-recovery-'), commands);
+  const acquired = await services.acquire(source, VERSION, EXECUTION);
+
+  expect(acquired.origin).toBe('release');
+  expect(acquired.approvalPayload).toEqual(payload);
+  expect(acquired.manifestRaw).toBe(manifestRaw);
+  expect(commands.calls.filter((call) => call[1] === 'attestation')).toHaveLength(3);
+  expect(commands.calls.filter((call) => call.at(-1)?.includes('/actions/'))).toEqual([]);
 });
 
 test('recovery retains the exact original promotion JSON serialization', async () => {
@@ -838,95 +914,58 @@ test('recovery retains the exact original promotion JSON serialization', async (
   expect((await loadCanaryApproval(source, VERSION, EXECUTION, deps)).promotionRaw).toBe(raw);
 });
 
-test('approval CLI rejects an extra whitespace-only ZIP member', async () => {
-  const { mkdtempSync, writeFileSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const directory = mkdtempSync(join(tmpdir(), 'fix-canary-approval-acquisition-extra-member-'));
-  try {
-    const { deps, payload, builderBundle } = await fixture();
-    addApproval(deps, payload);
-    const responses: Record<string, { exitCode: number; stdout: string }> = {};
-    const respond = (args: string[], status: number, body: Uint8Array, include = true) => {
-      responses[JSON.stringify(args)] = {
-        exitCode: status >= 400 ? 1 : 0,
-        stdout: Buffer.concat([
-          include ? Buffer.from(`HTTP/2.0 ${status} Status\r\n\r\n`) : new Uint8Array(),
-          body,
-        ]).toString('base64'),
-      };
-    };
-    respond(
-      ['api', '--include', `${BASE}/releases/tags/v${VERSION}`],
-      404,
-      json({ message: 'Not Found' })
-    );
-    respond(
-      ['api', '--paginate', '--slurp', `${BASE}/releases?per_page=100`],
+/** `gh` answers for a version that has an approval artifact and no release. */
+function approvalArtifactCommands(deps: FakeApprovalDependencies): FakeRecoveryCommands {
+  const commands = new FakeRecoveryCommands();
+  commands.respond(
+    ['api', '--include', `${BASE}/releases/tags/v${VERSION}`],
+    404,
+    json({ message: 'Not Found' })
+  );
+  commands.respond(
+    ['api', '--paginate', '--slurp', `${BASE}/releases?per_page=100`],
+    200,
+    json([[]]),
+    false
+  );
+  for (const [path, response] of deps.github.values)
+    commands.respond(['api', '--include', path], response.status, json(response.body));
+  for (const [pageKey, values] of deps.github.pages) {
+    const separator = pageKey.lastIndexOf('|');
+    const listing = pageKey.slice(0, separator);
+    const path =
+      listing === CANARY_RUNS
+        ? `${listing}&created=>=${daysBeforeSource(CANARY_RERUN_WINDOW_DAYS)}`
+        : listing;
+    commands.respond(
+      ['api', '--paginate', '--slurp', path],
       200,
-      json([[]]),
+      json([{ total_count: values.length, [pageKey.slice(separator + 1)]: values }]),
       false
     );
-    for (const [path, response] of deps.github.values)
-      respond(['api', '--include', path], response.status, json(response.body));
-    for (const [pageKey, values] of deps.github.pages) {
-      const separator = pageKey.lastIndexOf('|');
-      const path = pageKey.slice(0, separator);
-      const key = pageKey.slice(separator + 1);
-      respond(
-        ['api', '--paginate', '--slurp', path],
-        200,
-        json([{ total_count: values.length, [key]: values }]),
-        false
-      );
-    }
-    for (const [path, response] of deps.github.binaries)
-      respond(['api', '--include', path], response.status, response.body);
-    const fixtureFile = join(directory, 'fake-gh.json');
-    writeFileSync(
-      fixtureFile,
-      JSON.stringify({
-        repository: REPO,
-        responses,
-        attestations: {
-          [hash(payload)]: { workflow: 'canary.yml', sha: EXECUTION },
-          [hash(builderBundle)]: { workflow: 'distribution-build.yml', sha: SHA },
-        },
-      })
-    );
-    installFakeCli(directory, 'gh', fakeGhApprovalExecutable);
-    const payloadPath = join(directory, 'original-payload');
-    writeFileSync(payloadPath, payload);
-    installFakeCli(
-      directory,
-      'unzip',
-      `#!/usr/bin/env bun\nconst args=process.argv.slice(2);if(args[0]==='-Z1')process.stdout.write('approval.tar.gz\\n \\n');else if(args[0]==='-p'&&args[2]==='approval.tar.gz')process.stdout.write(await Bun.file(process.env.FAKE_APPROVAL_PAYLOAD).bytes());else process.exit(99);\n`
-    );
-    const result = Bun.spawnSync(['bun', './scripts/ci/load-canary-approval.ts'], {
-      env: {
-        ...fakeCliEnvironment(directory),
-        REPO,
-        SOURCE_SHA: SHA,
-        SOURCE_RUN_ID: String(source.runId),
-        SOURCE_RUN_ATTEMPT: String(source.runAttempt),
-        SOURCE_RUN_NUMBER: String(source.runNumber),
-        SOURCE_RUN_URL: source.runUrl,
-        WORKFLOW_ID: String(source.workflowId),
-        WORKFLOW_PATH: source.workflowPath,
-        VERSION,
-        GITHUB_SHA: EXECUTION,
-        OUTPUT_DIR: join(directory, 'output'),
-        GITHUB_OUTPUT: join(directory, 'outputs'),
-        FAKE_GH_TRACE: join(directory, 'trace'),
-        FAKE_GH_FIXTURE: fixtureFile,
-        FAKE_APPROVAL_PAYLOAD: payloadPath,
-      },
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain('expected sole flat approval.tar.gz');
-  } finally {
-    removeFakeCliDirectory(directory);
   }
+  for (const [path, response] of deps.github.binaries)
+    commands.respond(['api', '--include', path], response.status, response.body);
+  return commands;
+}
+
+test('acquisition reads the approval out of its ZIP and rejects an extra whitespace-only member', async () => {
+  const { deps, payload, builderBundle } = await fixture();
+  addApproval(deps, payload);
+  const commands = approvalArtifactCommands(deps);
+  commands.zipPayload = payload;
+  commands.attestations.set(hash(payload), { workflow: 'canary.yml', sha: EXECUTION });
+  commands.attestations.set(hash(builderBundle), { workflow: 'distribution-build.yml', sha: SHA });
+  const services = createCanaryApprovalServices(REPO, makeDir('canary-zip-member-'), commands);
+
+  const acquired = await services.acquire(source, VERSION, EXECUTION);
+  expect(acquired.origin).toBe('actions');
+  expect(acquired.approvalPayload).toEqual(payload);
+
+  commands.zipMembers = 'approval.tar.gz\n \n';
+  await expect(services.acquire(source, VERSION, EXECUTION)).rejects.toThrow(
+    'expected sole flat approval.tar.gz'
+  );
 });
 
 test('explicit approval pin refuses missing evidence before fresh CI resolution', async () => {
@@ -998,6 +1037,6 @@ test('rejects an approval artifact digest and job timestamp that are malformed, 
   const timestampCase = await fixture();
   addApproval(timestampCase.deps, timestampCase.payload).job.started_at = '2026-11-04 10:00:00';
   await expect(loadCanaryApproval(source, VERSION, EXECUTION, timestampCase.deps)).rejects.toThrow(
-    'Invalid approval start: expected canonical UTC ISO timestamp; received "2026-11-04 10:00:00"'
+    'approval start: expected UTC ISO timestamp; received "2026-11-04 10:00:00"'
   );
 });

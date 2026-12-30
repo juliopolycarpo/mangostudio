@@ -3,7 +3,7 @@
  * Includes robust file validation using magic bytes detection.
  */
 
-import { extname, join } from 'node:path';
+import { join } from 'node:path';
 
 import { UploadChatAttachmentResponseSchema } from '@mangostudio/shared/chat';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
@@ -12,40 +12,23 @@ import { type Elysia, status, t } from 'elysia';
 import { getDb } from '../db/database';
 import { getConfig } from '../lib/config';
 import { detectFileType, registerFileTypeDetector } from '../lib/file-type-detector';
-import { createDiagnosticLogger } from '../lib/logger';
-import {
-  buildAttachmentStoragePath,
-  removeAttachmentFile,
-  writeAttachmentFile,
-} from '../modules/attachments/application/attachment-storage';
+import { writeAttachmentFile } from '../modules/attachments/application/attachment-storage';
 import {
   CHAT_ATTACHMENT_MAX_SIZE,
+  IMAGE_MIME_TYPES,
+  imageExtensionFor,
   InvalidAttachmentError,
   validateChatAttachmentFile,
 } from '../modules/attachments/application/attachment-validation';
-import { insertChatAttachment } from '../modules/attachments/infrastructure/attachment-repository';
+import { storeChatAttachment } from '../modules/attachments/application/store-chat-attachment';
 import { getById } from '../modules/chats/infrastructure/chat-repository';
 import { requireAuth } from '../plugins/auth-middleware';
-import { generateId } from '../utils/id';
 
 // `t.File({ type })` below cannot verify bytes until Elysia has a detector,
 // and rejects every typed upload with 422 while it does not have one.
 registerFileTypeDetector();
 
 const UPLOADS_DIR = getConfig().uploads.dir;
-const uploadLogger = createDiagnosticLogger('upload');
-
-/** Remove the file this request wrote; a failure is logged, never thrown. */
-async function discardUploadedFile(absolutePath: string): Promise<void> {
-  try {
-    await removeAttachmentFile(absolutePath);
-  } catch (cleanupError) {
-    uploadLogger.error('orphan_cleanup_failed', {
-      path: absolutePath,
-      error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-    });
-  }
-}
 
 export const uploadRoutes = (app: Elysia) =>
   app.group('/upload', (app) =>
@@ -56,7 +39,7 @@ export const uploadRoutes = (app: Elysia) =>
         '/',
         {
           body: t.Object({
-            image: t.File({ type: 'image/*', maxSize: '20m' }),
+            image: t.File({ type: 'image/*', maxSize: CHAT_ATTACHMENT_MAX_SIZE }),
           }),
           response: {
             200: t.Object({ imageUrl: t.String() }),
@@ -64,13 +47,7 @@ export const uploadRoutes = (app: Elysia) =>
           },
         },
         async ({ body }) => {
-          const file = body.image;
-          const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-          const ext = extname(file.name || '.png') || '.png';
-          const filename = `${uniqueSuffix}${ext}`;
-          const filePath = join(UPLOADS_DIR, filename);
-
-          const buffer = await file.arrayBuffer();
+          const buffer = await body.image.arrayBuffer();
 
           // Validate file content using magic bytes
           const fileType = await detectFileType(buffer);
@@ -81,42 +58,18 @@ export const uploadRoutes = (app: Elysia) =>
             });
           }
 
-          // Allow only specific image MIME types
-          const allowedMimeTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/gif',
-            'image/webp',
-            'image/avif',
-            'image/heic',
-            'image/heif',
-          ];
-
-          if (!allowedMimeTypes.includes(fileType.mime)) {
+          const extension = imageExtensionFor(fileType.mime);
+          if (!extension) {
             return status(400, {
-              error: `Invalid file type: ${fileType.mime}. Allowed types: ${allowedMimeTypes.join(', ')}`,
+              error: `Invalid file type: ${fileType.mime}. Allowed types: ${IMAGE_MIME_TYPES.join(', ')}`,
               code: ERROR_CODES.VALIDATION,
             });
           }
 
-          // Additional security: ensure file extension matches detected type
-          const expectedExtensions: Record<string, string[]> = {
-            'image/jpeg': ['.jpg', '.jpeg'],
-            'image/png': ['.png'],
-            'image/gif': ['.gif'],
-            'image/webp': ['.webp'],
-            'image/avif': ['.avif'],
-            'image/heic': ['.heic', '.heif'],
-            'image/heif': ['.heic', '.heif'],
-          };
-
-          const expectedExts = expectedExtensions[fileType.mime] || [];
-          if (expectedExts.length > 0 && !expectedExts.includes(ext.toLowerCase())) {
-            uploadLogger.warn('extension_mismatch', {
-              detectedMime: fileType.mime,
-              extension: ext,
-            });
-          }
+          // Named from the detected type: the client's file name is never trusted.
+          const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+          const filename = `${uniqueSuffix}.${extension}`;
+          const filePath = join(UPLOADS_DIR, filename);
 
           await writeAttachmentFile(filePath, buffer);
 
@@ -149,39 +102,13 @@ export const uploadRoutes = (app: Elysia) =>
           }
 
           try {
-            const attachmentId = generateId();
-            const uploadedAt = Date.now();
-            const validatedFile = await validateChatAttachmentFile(body.file);
-            const storagePath = buildAttachmentStoragePath({
-              chatId: chat.id,
-              chatTitle: chat.title,
-              attachmentId,
-              originalName: body.file.name,
-              extension: validatedFile.extension,
-              uploadedAt,
-            });
-
-            await writeAttachmentFile(storagePath.absolutePath, validatedFile.buffer);
-
-            const attachment = await insertChatAttachment(
-              {
-                id: attachmentId,
-                userId,
-                chatId: chat.id,
-                originalName: body.file.name,
-                storedName: storagePath.storedName,
-                relativePath: storagePath.relativePath,
-                url: storagePath.url,
-                mimeType: validatedFile.mimeType,
-                sizeBytes: validatedFile.sizeBytes,
-                kind: validatedFile.kind,
-                createdAt: uploadedAt,
-              },
-              db
-            ).catch(async (insertError: unknown) => {
-              await discardUploadedFile(storagePath.absolutePath);
-              throw insertError;
-            });
+            const { buffer, mimeType, extension, kind } = await validateChatAttachmentFile(
+              body.file
+            );
+            const attachment = await storeChatAttachment(
+              { data: buffer, mimeType, originalName: body.file.name, extension, kind },
+              { db, userId, chatId: chat.id, chatTitle: chat.title }
+            );
 
             return { attachment };
           } catch (err) {

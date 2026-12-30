@@ -154,13 +154,10 @@ describe('stdio transport', () => {
   });
 
   it('answers a back-to-back burst of requests from inside the child stdin callback', async () => {
-    // The child answers from its `process.stdin` `data` callback and the parent
-    // sends the next request the moment a reply lands, the shape in which Bun
-    // for Windows lost a pipe write made from a read callback (see `deferReads`
-    // in node-stream.ts). Each request is bounded, so a lost reply fails here
-    // as the missing one rather than as a suite timeout. Run on `windows-latest`
-    // in the Interop job to measure whether the stdio transport needs the same
-    // deferral.
+    // Both sides write from inside a read callback, the shape in which Bun for
+    // Windows lost a pipe write before 1.5.0 (#1461). Each request
+    // is bounded, so a lost reply fails here as the missing one rather than as a
+    // suite timeout.
     const child = spawnPort({ argv: [BUN, ECHO_CHILD] });
     try {
       const session = new Session(child.port, { peer: CONFORMANCE_A, livenessIntervalMs: false });

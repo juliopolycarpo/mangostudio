@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { rejectionOf } from '@mangostudio/protocol/testing';
-import { createBackupStoreDeps } from '@mangostudio/shared/library/machine';
 
 import { undoLibraryPropagation } from '../../../../src/modules/library/application/propagation-apply';
 import { removeFixtureDir } from '../../../support/remove-fixture-dir';
@@ -51,11 +50,11 @@ describe('library.undo against the real runtime', () => {
         await rejectionOf(
           undoLibraryPropagation('2020-01-01T00-00-00.000Z-deadbeef', {
             pathEnv: () => ({ platform: 'linux', homeDir: '/tmp', env: {} }),
-            backup: createBackupStoreDeps({
-              backupRoot: () => root,
+            backup: {
+              backupDir: () => root,
               retentionCount: () => 10,
               retentionBytes: () => 1024 * 1024,
-            }),
+            },
             resetCaches: () => undefined,
             runtimeUndo: (params) => client.library.undo(params, { timeoutMs: 5_000 }),
           })

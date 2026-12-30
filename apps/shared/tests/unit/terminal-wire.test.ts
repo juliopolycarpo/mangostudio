@@ -100,6 +100,18 @@ describe('terminal wire codec', () => {
     ).toEqual({ type: 'error', error });
   });
 
+  it('round-trips a replay frame and refuses one that covers nothing', () => {
+    const replay = { bytes: 262_144 };
+    expect(
+      decodeTerminalServerMessage(encodeTerminalServerMessage({ type: 'replay', replay }))
+    ).toEqual({ type: 'replay', replay });
+    expect(() =>
+      decodeTerminalServerMessage(
+        encodeTerminalServerMessage({ type: 'replay', replay: { bytes: 0 } })
+      )
+    ).toThrow('replay body does not match its schema; received {"bytes":0}');
+  });
+
   it('refuses a client message above the socket payload limit', () => {
     const oversized = new Uint8Array(TERMINAL_CLIENT_MESSAGE_MAX_BYTES + 1);
     expect(() => decodeTerminalClientMessage(oversized)).toThrow(TerminalWireError);
@@ -114,7 +126,7 @@ describe('terminal wire codec', () => {
       'type must be 0..3; received 9'
     );
     expect(() => decodeTerminalServerMessage(new Uint8Array([7]))).toThrow(
-      'type must be 0..4; received 7'
+      'type must be 0..5; received 7'
     );
     expect(() =>
       decodeTerminalServerMessage(

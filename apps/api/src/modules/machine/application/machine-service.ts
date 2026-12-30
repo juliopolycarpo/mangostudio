@@ -50,6 +50,7 @@ import {
 } from '@mangostudio/shared/updates';
 
 import { restartExecutableOptions, spawnServeChild } from '../../../cli/detach';
+import { countDoctorWarnings } from '../../../cli/doctor-checks';
 import { canProbeHealth, probeHealth, probeHubHealth } from '../../../cli/health';
 import {
   latestHubLogFile,
@@ -61,12 +62,13 @@ import { createProcessController, type ProcessController } from '../../../cli/pr
 import { probeRuntimeBinary, type RuntimeBinaryProbe } from '../../../cli/runtime-binary-probe';
 import { probeRuntimeSlots, type RuntimeSlotProbe } from '../../../cli/runtime-slot-probe';
 import {
+  findConfigProblem,
   getConfig,
   getHomeMangoDir,
   getRuntimeHomeMangoDir,
   getVersion,
   isDevelopmentVersion,
-  resetConfig,
+  reloadConfig,
 } from '../../../lib/config';
 import { bridgeEmitter } from '../../../lib/emit-bridge';
 import { createDiagnosticLogger } from '../../../lib/logger';
@@ -74,7 +76,8 @@ import { getLogsDir, getServerLogPath } from '../../../lib/mango-paths';
 import { isStandaloneExecutable } from '../../../lib/runtime-paths';
 import { writeFileAtomic } from '../../../lib/safe-file';
 import { readLiveState, readState, type ServerState } from '../../../lib/server-state';
-import { readTomlDocument, setTomlSectionValue, stringifyTomlDocument } from '../../../lib/toml';
+import { readTomlSource } from '../../../lib/toml';
+import { editTomlFile } from '../../../lib/toml-edit';
 import { requestShutdown } from '../../../server/shutdown-request';
 import {
   resolveInstallStatus,
@@ -158,6 +161,7 @@ export class UpgradeUnavailableError extends Error {
 
 /** What a caller refused with `'in-progress'` should run instead, to see how the running upgrade ends. */
 const STATUS_COMMAND = 'mangostudio status';
+const DOCTOR_COMMAND = 'mangostudio doctor';
 
 export interface MachineRequestContext {
   readonly clientIp: string | undefined;
@@ -205,7 +209,7 @@ export interface MachineServiceDeps {
   readonly configFilePath: () => string;
   /** Follows a symlinked `config.toml` (dotfiles) so the read and the write name the same file. */
   readonly resolveConfigPath: (path: string) => string;
-  readonly readConfigDocument: (path: string) => Record<string, unknown>;
+  readonly readConfigSource: (path: string) => string;
   readonly writeConfigFile: (path: string, contents: string) => void;
   /**
    * Reloads the in-process config from disk and reports the effective
@@ -215,6 +219,8 @@ export interface MachineServiceDeps {
    * way (`getConfig()` never touches disk under `bun test`).
    */
   readonly reloadEffectiveInstallsEnabled: () => boolean;
+  /** Why the configuration on disk cannot be loaded, if it cannot. */
+  readonly configProblem: () => string | undefined;
   /** Spawn the detached successor that waits for this process before binding. */
   readonly spawnSuccessor: (state: ServerState) => void;
   /** Let go of the port and the state file, then exit. */
@@ -292,6 +298,7 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
     service,
     guard: d.evaluateGuard(clientIp),
     secretPersisted: d.secretPersisted(),
+    configLoads: d.configProblem() === undefined,
   });
 
   const actionsInput = async (
@@ -363,7 +370,7 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
       const checks = fitDoctorChecks(await d.collectDoctor(sections, userId));
       return {
         checks,
-        warnings: checks.filter((check) => check.status === 'warn').length,
+        warnings: countDoctorWarnings(checks),
         failures: checks.filter((check) => check.status === 'fail').length,
       };
     },
@@ -376,9 +383,8 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
       const count = Math.min(Math.max(1, tail || MACHINE_LOG_TAIL_DEFAULT), MACHINE_LOG_TAIL_MAX);
       const file = await resolveHubLogFile(() => d.readState(), d.latestLogFile);
       if (!file) return { file: null, lines: [], truncated: false };
-      // A bounded suffix, not the whole file: `service.log` is append-only and
-      // nothing rotates it, so a long-lived hub's log is not something a page
-      // visit should read into memory end to end.
+      // A bounded suffix, not the whole file: rotation lets a hub log reach
+      // megabytes, which a page visit should not read into memory end to end.
       const recent = await d.readLogTail(file, count);
       if (recent === null) return { file, lines: [], truncated: false };
       return { file, lines: recent.lines, truncated: recent.truncated };
@@ -448,7 +454,7 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
       // `MachineEnvironment` (config, home/logs dirs, runtime slot dir) to read
       // one string off it is work this request has no other use for.
       const probe = d.installOriginProbe();
-      const status = resolveInstallStatus(probe, configuredChannel, probe.version);
+      const status = resolveInstallStatus(probe, configuredChannel);
       if (checksEnabled) {
         // The cache the response reads below; the checker itself decides
         // whether it is still fresh enough to skip the network.
@@ -496,7 +502,7 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
 
     const { channel: configuredChannel } = d.updatesConfig();
     const probe = d.installOriginProbe();
-    const status = resolveInstallStatus(probe, configuredChannel, probe.version, {
+    const status = resolveInstallStatus(probe, configuredChannel, {
       channel: body.channel,
       version: body.version,
       sha: body.sha,
@@ -521,13 +527,17 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
     // switch that turns it on.
     const guard = d.evaluateGuard(context.clientIp);
     if (!guard.allowed) throw new MachineActionBlockedError(guard);
+    // Refused before the write: a file being edited by hand is left as it is.
+    if (d.configProblem() !== undefined) {
+      throw new MachineActionUnavailableError('config-unreadable', DOCTOR_COMMAND);
+    }
 
     // A symlinked config.toml (dotfiles) is read through the link's target
     // and written there too; the bounded reader refuses to follow links.
     const configFile = d.resolveConfigPath(d.configFilePath());
-    const doc = d.readConfigDocument(configFile);
-    setTomlSectionValue(doc, 'environments', 'installs_enabled', body.environments.installsEnabled);
-    d.writeConfigFile(configFile, stringifyTomlDocument(doc));
+    const { installsEnabled: value } = body.environments;
+    const edits = [{ section: 'environments', key: 'installs_enabled', value }];
+    d.writeConfigFile(configFile, editTomlFile(configFile, edits, d.readConfigSource));
 
     // The write always happens — even under an env override, the file is
     // meant to say `true` from now on — but the response never claims
@@ -805,14 +815,11 @@ function resolveDeps(deps: Partial<MachineServiceDeps>): MachineServiceDeps {
     secretPersisted: deps.secretPersisted ?? (() => isAuthSecretPersisted()),
     configFilePath: deps.configFilePath ?? (() => getConfig().configFilePath),
     resolveConfigPath: deps.resolveConfigPath ?? realPathOrSelf,
-    readConfigDocument: deps.readConfigDocument ?? readTomlDocument,
+    readConfigSource: deps.readConfigSource ?? readTomlSource,
     writeConfigFile: deps.writeConfigFile ?? ((path, contents) => writeFileAtomic(path, contents)),
     reloadEffectiveInstallsEnabled:
-      deps.reloadEffectiveInstallsEnabled ??
-      (() => {
-        resetConfig();
-        return getConfig().environments.installsEnabled;
-      }),
+      deps.reloadEffectiveInstallsEnabled ?? (() => reloadConfig().environments.installsEnabled),
+    configProblem: deps.configProblem ?? findConfigProblem,
     spawnSuccessor:
       deps.spawnSuccessor ??
       ((state) => {

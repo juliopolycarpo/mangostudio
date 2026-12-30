@@ -44,7 +44,6 @@ export function GithubRowMenu({ chatId, target, children }: GithubRowMenuProps) 
     <Menu
       open={open}
       onOpenChange={setOpen}
-      panelClassName="w-60"
       trigger={(props) => (
         <IconButton
           label={t.common.openMenu}

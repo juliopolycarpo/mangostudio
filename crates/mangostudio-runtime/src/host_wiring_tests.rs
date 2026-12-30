@@ -72,9 +72,8 @@ async fn runtime_discover_answers_the_finished_registry_including_itself() {
     let home = scratch_dir("discovery-answer");
     let host = crate::transport::build_host(RuntimeSlot::Host, &home, "9.9.9");
     let expected = discovery_of(&host.registry);
-    assert_eq!(
+    assert!(
         expected.features.terminal,
-        cfg!(any(unix, windows)),
         "expected the production build to implement the whole terminal.* family"
     );
     assert!(

@@ -6,17 +6,21 @@ import type {
   FileCheckpointRowSource,
   FileCheckpointSelect,
 } from '../../../db/types';
-import { checkpointBlobSize, deleteCheckpointBlobIfUnreferenced } from './checkpoint-blob-store';
-import { deleteMessageUncheckpointedSources } from './uncheckpointed-source-repository';
+import { createDiagnosticLogger } from '../../../lib/logger';
+import { pathWithAbove, separatorOf } from '../domain/nested-paths';
+import { deleteCheckpointBlobIfUnreferenced } from './checkpoint-blob-store';
 
-const MAX_CHECKPOINT_MESSAGES_PER_CHAT = 50;
-const MAX_CHECKPOINT_BYTES_PER_CHAT = 256 * 1024 * 1024;
+const logger = createDiagnosticLogger('checkpoint-repository');
 
 /**
  * The message's snapshot of what currently sits at `path`, or undefined when
- * nothing does. The last mutation to start there wins, and a `movedTo` row
- * carried its content away — that hands the path back, so the next mutation on
- * it needs a snapshot of its own.
+ * nothing does. The last mutation to touch it wins. A move carried content away
+ * from the path or put another file there, so the next mutation on it needs a
+ * snapshot of its own. So does one after a mutation above or below the path: the
+ * path was a directory then, or its parent was a file, and an undo in the wrong
+ * order finds the name taken. And so does one after a revert, when a retried call
+ * writes for the message again: a reverted row is never listed, whatever is added
+ * to it.
  */
 export async function findCheckpointRow(
   db: Kysely<Database>,
@@ -24,15 +28,27 @@ export async function findCheckpointRow(
   messageId: string,
   path: string
 ): Promise<FileCheckpointSelect | undefined> {
+  const separator = separatorOf(path);
+  // Every path below this one sorts between these two.
+  const belowFrom = path + separator;
+  const belowUntil = path + String.fromCharCode(separator.charCodeAt(0) + 1);
   const latest = await db
     .selectFrom('file_checkpoints')
     .selectAll()
     .where('chatId', '=', chatId)
     .where('messageId', '=', messageId)
-    .where('path', '=', path)
+    .where('revertedAt', 'is', null)
+    .where((eb) =>
+      eb.or(
+        (['path', 'movedTo'] as const).flatMap((column) => [
+          eb(column, 'in', pathWithAbove(path)),
+          eb.and([eb(column, '>=', belowFrom), eb(column, '<', belowUntil)]),
+        ])
+      )
+    )
     .orderBy('id', 'desc')
     .executeTakeFirst();
-  return latest?.movedTo === null ? latest : undefined;
+  return latest?.path === path && latest.movedTo === null ? latest : undefined;
 }
 
 /** Opens a manifest row, returning the id its after-hash will be recorded against. */
@@ -96,19 +112,26 @@ export async function listActiveCheckpointsForMessage(
     .execute();
 }
 
-export async function markMessageCheckpointsReverted(
+/**
+ * Marks the rows a revert undid. A retried call can write while the revert runs:
+ * a row it added, or one it moved on to another `afterHash`, was not undone and
+ * stays revertable.
+ */
+export async function markCheckpointsReverted(
   db: Kysely<Database>,
-  chatId: string,
-  messageId: string,
+  undoneRows: readonly Pick<FileCheckpointSelect, 'id' | 'afterHash'>[],
   revertedAt: number
 ): Promise<void> {
-  await db
-    .updateTable('file_checkpoints')
-    .set({ revertedAt })
-    .where('chatId', '=', chatId)
-    .where('messageId', '=', messageId)
-    .where('revertedAt', 'is', null)
-    .execute();
+  await db.transaction().execute(async (transaction) => {
+    for (const { id, afterHash } of undoneRows) {
+      await transaction
+        .updateTable('file_checkpoints')
+        .set({ revertedAt })
+        .where('id', '=', id)
+        .where('afterHash', 'is', afterHash)
+        .execute();
+    }
+  });
 }
 
 async function isBlobKeyReferenced(db: Kysely<Database>, blobKey: string): Promise<boolean> {
@@ -137,83 +160,25 @@ export async function listChatCheckpointBlobKeys(
 /**
  * Drops blobs no surviving row points at. Callers must delete the rows first:
  * a blob is only unreferenced once its last manifest row is gone.
+ *
+ * @returns the keys whose blob could not be removed
  */
 export async function releaseCheckpointBlobs(
   db: Kysely<Database>,
   blobKeys: readonly string[]
-): Promise<void> {
+): Promise<string[]> {
+  const left: string[] = [];
   for (const blobKey of blobKeys) {
-    await deleteCheckpointBlobIfUnreferenced(blobKey, (key) => isBlobKeyReferenced(db, key));
-  }
-}
-
-export async function enforceChatRetention(db: Kysely<Database>, chatId: string): Promise<void> {
-  // Every message, reverted or not: reverted rows still pin blobs on disk, so
-  // leaving them out would make the byte budget unreclaimable.
-  const rows = await db
-    .selectFrom('file_checkpoints')
-    .select(['messageId', 'createdAt'])
-    .where('chatId', '=', chatId)
-    .execute();
-
-  const earliestByMessage = new Map<string, number>();
-  for (const row of rows) {
-    const prev = earliestByMessage.get(row.messageId);
-    if (prev === undefined || row.createdAt < prev) {
-      earliestByMessage.set(row.messageId, row.createdAt);
+    try {
+      await deleteCheckpointBlobIfUnreferenced(blobKey, (key) => isBlobKeyReferenced(db, key));
+    } catch (error) {
+      // One stuck blob must not keep the rest on disk.
+      logger.warn('release_failed', {
+        blobKey,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      left.push(blobKey);
     }
   }
-
-  const messagesByAge = [...earliestByMessage.entries()]
-    .sort((left, right) => left[1] - right[1])
-    .map(([messageId]) => messageId);
-
-  if (messagesByAge.length > MAX_CHECKPOINT_MESSAGES_PER_CHAT) {
-    const toDrop = messagesByAge.slice(0, messagesByAge.length - MAX_CHECKPOINT_MESSAGES_PER_CHAT);
-    for (const messageId of toDrop) {
-      await deleteMessageCheckpoints(db, chatId, messageId);
-    }
-  }
-
-  let totalBytes = await sumChatBlobBytes(db, chatId);
-  if (totalBytes <= MAX_CHECKPOINT_BYTES_PER_CHAT) return;
-
-  for (const messageId of messagesByAge) {
-    if (totalBytes <= MAX_CHECKPOINT_BYTES_PER_CHAT) break;
-    await deleteMessageCheckpoints(db, chatId, messageId);
-    totalBytes = await sumChatBlobBytes(db, chatId);
-  }
-}
-
-async function sumChatBlobBytes(db: Kysely<Database>, chatId: string): Promise<number> {
-  const keys = await listChatCheckpointBlobKeys(db, chatId);
-  let totalBytes = 0;
-  for (const blobKey of keys) totalBytes += checkpointBlobSize(blobKey);
-  return totalBytes;
-}
-
-async function deleteMessageCheckpoints(
-  db: Kysely<Database>,
-  chatId: string,
-  messageId: string
-): Promise<void> {
-  // Every row for the message, not just the revertable ones: the delete below is
-  // unfiltered, so any blob left out here would be orphaned on disk forever.
-  const rows = await db
-    .selectFrom('file_checkpoints')
-    .select('blobKey')
-    .where('chatId', '=', chatId)
-    .where('messageId', '=', messageId)
-    .where('blobKey', 'is not', null)
-    .execute();
-  const blobKeys = [...new Set(rows.map((r) => r.blobKey).filter((k): k is string => !!k))];
-  await db
-    .deleteFrom('file_checkpoints')
-    .where('chatId', '=', chatId)
-    .where('messageId', '=', messageId)
-    .execute();
-  // The uncheckpointed sources exist to qualify this manifest. Once it is gone
-  // there is no revert left for them to qualify, so they go with it.
-  await deleteMessageUncheckpointedSources(db, chatId, messageId);
-  await releaseCheckpointBlobs(db, blobKeys);
+  return left;
 }

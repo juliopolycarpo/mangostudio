@@ -9,13 +9,14 @@ import {
 } from '@mangostudio/shared/app-settings';
 import { ApiErrorResponseSchema } from '@mangostudio/shared/errors';
 import { DEFAULT_ONBOARDING_STATE } from '@mangostudio/shared/onboarding';
+import { fixtures } from '@mangostudio/shared/test-utils';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { createAppSettingsRoutes } from '../../../src/modules/app-settings/http/app-settings-routes';
 import {
   getSavedAppSettings,
-  patchAppSettings,
+  patchAppSettingsSnapshot,
 } from '../../../src/modules/app-settings/infrastructure/app-settings-repository';
 import { grantWorkspaceTrust } from '../../../src/modules/external-agents/application/external-workspace-trust';
 import { settingsRoutes } from '../../../src/routes/settings';
@@ -51,6 +52,11 @@ let releaseInvalidations: (() => void) | undefined;
  * What a new user reads. Never pending here: the test preload pins the
  * library-location defaults, so no agent-CLI detection is ever outstanding.
  */
+const LONGER_TITLES = {
+  ...DEFAULT_APP_SETTINGS.chatTitleSettings,
+  promptPrefixLength: 44,
+};
+
 const DEFAULT_ANSWER: AppSettingsResponse = {
   ...DEFAULT_APP_SETTINGS,
   libraryLocationDefaultsPending: false,
@@ -119,14 +125,10 @@ describe('settings app settings routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...DEFAULT_APP_SETTINGS,
-          globalImageQuality: '4K',
-          thinkingEnabled: true,
-          reasoningEffort: 'high',
-          maxToolIterations: 1_000,
+          chatTitleSettings: LONGER_TITLES,
           contextSettings: {
             ...DEFAULT_APP_SETTINGS.contextSettings,
             compactionBehavior: 'off',
-            providerCompactionEnabled: false,
           },
           workspaceSettings: {
             ...DEFAULT_APP_SETTINGS.workspaceSettings,
@@ -162,13 +164,9 @@ describe('settings app settings routes', () => {
     expect(response.status).toBe(200);
     expect(Value.Check(AppSettingsResponseSchema, payload)).toBe(true);
     expect(payload).toMatchObject({
-      globalImageQuality: '4K',
-      thinkingEnabled: true,
-      reasoningEffort: 'high',
-      maxToolIterations: 1_000,
+      chatTitleSettings: LONGER_TITLES,
       contextSettings: {
         compactionBehavior: 'off',
-        providerCompactionEnabled: false,
       },
       workspaceSettings: {
         sidePanel: {
@@ -275,15 +273,50 @@ describe('settings app settings partial updates', () => {
     const user = makeTestIdentity('partial-app-settings-user', 'Partial App Settings User');
     const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
+    const chatDisplaySettings = {
+      diffPreviewsEnabled: false,
+      diffPreviewMode: 'expanded',
+    } as const;
 
-    await put(app, { globalImageQuality: '4K', reasoningEffort: 'high' });
-    const response = await put(app, { thinkingEnabled: true });
+    await put(app, { chatTitleSettings: LONGER_TITLES, chatDisplaySettings });
+    const response = await put(app, { externalApiSettings: { enabled: true } });
     const payload = (await response.json()) as AppSettings;
 
     expect(response.status).toBe(200);
-    expect(payload.globalImageQuality).toBe('4K');
-    expect(payload.reasoningEffort).toBe('high');
-    expect(payload.thinkingEnabled).toBe(true);
+    expect(payload.chatTitleSettings).toEqual(LONGER_TITLES);
+    expect(payload.chatDisplaySettings).toEqual(chatDisplaySettings);
+    expect(payload.externalApiSettings.enabled).toBe(true);
+  });
+
+  // A tab opened before these fields were retired sends all of them on every save.
+  it('accepts the retired turn settings and stores none of them', async () => {
+    const user = makeTestIdentity('retired-app-settings-user', 'Retired App Settings User');
+    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
+    restoreAuth = restore;
+
+    const response = await put(app, {
+      chatTitleSettings: LONGER_TITLES,
+      globalImageQuality: '4K',
+      thinkingEnabled: true,
+      reasoningEffort: 'high',
+      maxToolIterations: 4,
+      contextSettings: {
+        ...DEFAULT_APP_SETTINGS.contextSettings,
+        providerCompactionEnabled: false,
+      },
+    });
+    const payload = (await response.json()) as AppSettings;
+
+    expect(response.status).toBe(200);
+    expect(payload.chatTitleSettings).toEqual(LONGER_TITLES);
+    expect(payload.contextSettings).toEqual(DEFAULT_APP_SETTINGS.contextSettings);
+    const saved = await getSavedAppSettings(getDb(), user.id);
+    for (const settings of [payload, saved]) {
+      expect(settings).not.toHaveProperty('globalImageQuality');
+      expect(settings).not.toHaveProperty('thinkingEnabled');
+      expect(settings).not.toHaveProperty('reasoningEffort');
+      expect(settings).not.toHaveProperty('maxToolIterations');
+    }
   });
 
   it('requires a supplied subtree to be complete', async () => {
@@ -356,7 +389,7 @@ describe('settings app settings partial updates', () => {
     // pre-completion object. Its next save must carry only what it edits.
     const { profileSettings: _staleProfiles, ...staleSnapshot } = {
       ...DEFAULT_APP_SETTINGS,
-      thinkingEnabled: true,
+      externalApiSettings: { enabled: true },
     };
 
     await put(app, {
@@ -367,7 +400,7 @@ describe('settings app settings partial updates', () => {
     const response = await put(app, staleSnapshot);
     const payload = (await response.json()) as AppSettings;
 
-    expect(payload.thinkingEnabled).toBe(true);
+    expect(payload.externalApiSettings.enabled).toBe(true);
     expect(onboardingFor(payload).completedAt).toBe(42);
   });
 
@@ -483,7 +516,7 @@ describe('settings app settings conflict response', () => {
       new Request('http://localhost/settings/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'If-Match': first.revision },
-        body: JSON.stringify({ thinkingEnabled: true }),
+        body: JSON.stringify({ externalApiSettings: { enabled: true } }),
       })
     );
     const saved = (await response.json()) as AppSettingsResponse;
@@ -495,7 +528,7 @@ describe('settings app settings conflict response', () => {
       new Request('http://localhost/settings/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'If-Match': saved.revision },
-        body: JSON.stringify({ thinkingEnabled: true }),
+        body: JSON.stringify({ externalApiSettings: { enabled: true } }),
       })
     );
     const repeatedSaved = (await repeated.json()) as AppSettingsResponse;
@@ -523,20 +556,22 @@ describe('settings app settings conflict response', () => {
       new Request('http://localhost/settings/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ thinkingEnabled: true }),
+        body: JSON.stringify({ externalApiSettings: { enabled: true } }),
       })
     );
     const stale = await app.handle(
       new Request('http://localhost/settings/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'If-Match': snapshot.revision },
-        body: JSON.stringify({ thinkingEnabled: false }),
+        body: JSON.stringify({ externalApiSettings: { enabled: false } }),
       })
     );
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ code: 'CONFLICT' });
     expect(invalidations).toHaveLength(1);
-    expect((await getSavedAppSettings(getDb(), testUser.id)).thinkingEnabled).toBe(true);
+    expect((await getSavedAppSettings(getDb(), testUser.id)).externalApiSettings.enabled).toBe(
+      true
+    );
   });
 
   it('returns a typed 409 instead of overwriting a winning patch', async () => {
@@ -551,12 +586,12 @@ describe('settings app settings conflict response', () => {
       new Request('http://localhost/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ thinkingEnabled: true }),
+        body: JSON.stringify({ externalApiSettings: { enabled: true } }),
       })
     );
     try {
       await barrier.read;
-      await patchAppSettings(db, testUser.id, { globalImageQuality: '4K' });
+      await patchAppSettingsSnapshot(db, testUser.id, { chatTitleSettings: LONGER_TITLES });
     } finally {
       barrier.release();
     }
@@ -566,8 +601,66 @@ describe('settings app settings conflict response', () => {
     expect(Value.Check(ApiErrorResponseSchema, payload)).toBe(true);
     expect(payload).toMatchObject({ code: 'CONFLICT' });
     const stored = await getSavedAppSettings(db, testUser.id);
-    expect(stored.globalImageQuality).toBe('4K');
-    expect(stored.thinkingEnabled).toBe(false);
+    expect(stored.chatTitleSettings).toEqual(LONGER_TITLES);
+    expect(stored.externalApiSettings.enabled).toBe(false);
+  });
+});
+
+describe('settings app settings retired disclosures', () => {
+  it('saves from a tab that still sends them and removes them from the stored row', async () => {
+    const user = makeTestIdentity('retired-disclosures', 'Retired Disclosures');
+    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
+    restoreAuth = restore;
+    const disclosures = {
+      cursor: { version: 1, acceptedAt: 1, capabilitiesFingerprint: 'fingerprint' },
+    };
+    await getDb()
+      .insertInto('user_app_settings')
+      .values({
+        id: fixtures.uuid(),
+        userId: user.id,
+        settingsJson: JSON.stringify({
+          externalAgentSettings: {
+            disclosures,
+            workspaceTrust: [],
+            defaults: { codex: { model: 'gpt-5-codex' } },
+          },
+        }),
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .execute();
+
+    const read = await app.handle(new Request('http://localhost/settings/app'));
+    expect(read.status).toBe(200);
+    expect(((await read.json()) as AppSettings).externalAgentSettings).toEqual({
+      workspaceTrust: [],
+      defaults: { codex: { model: 'gpt-5-codex' } },
+    });
+
+    const saved = await app.handle(
+      new Request('http://localhost/settings/app', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          externalAgentSettings: {
+            disclosures,
+            workspaceTrust: [],
+            defaults: { cursor: { model: 'auto' } },
+          },
+        }),
+      })
+    );
+    expect(saved.status).toBe(200);
+    const row = await getDb()
+      .selectFrom('user_app_settings')
+      .select('settingsJson')
+      .where('userId', '=', user.id)
+      .executeTakeFirstOrThrow();
+    expect((JSON.parse(row.settingsJson) as AppSettings).externalAgentSettings).toEqual({
+      workspaceTrust: [],
+      defaults: { cursor: { model: 'auto' } },
+    });
   });
 });
 
@@ -630,7 +723,7 @@ describe('settings app settings server-owned workspace trust', () => {
     restoreAuth = restore;
 
     await putBody(app, {
-      externalAgentSettings: { disclosures: {}, workspaceTrust: [] },
+      externalAgentSettings: { workspaceTrust: [] },
     });
 
     expect(await grantedPaths(user.id)).toEqual(['/work/kept']);
@@ -643,14 +736,13 @@ describe('settings app settings server-owned workspace trust', () => {
 
     const withoutField = await putBody(app, {
       externalAgentSettings: {
-        disclosures: {},
         defaults: { cursor: { model: 'auto' } },
       },
     });
     expect(withoutField.status).toBe(200);
     expect(await grantedPaths(user.id)).toEqual(['/work/omitted']);
 
-    const withoutSubtree = await putBody(app, { thinkingEnabled: true });
+    const withoutSubtree = await putBody(app, { externalApiSettings: { enabled: true } });
     expect(withoutSubtree.status).toBe(200);
     expect(await grantedPaths(user.id)).toEqual(['/work/omitted']);
     // The rest of the subtree is still the client's to change.
@@ -666,7 +758,6 @@ describe('settings app settings server-owned workspace trust', () => {
 
     await putBody(app, {
       externalAgentSettings: {
-        disclosures: {},
         workspaceTrust: [
           {
             targetId: 'cursor',

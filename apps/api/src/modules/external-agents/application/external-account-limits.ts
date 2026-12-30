@@ -1,17 +1,12 @@
 /**
  * Hub-side account-quota refresh and cache read.
  *
- * No-live-session policy: open a short-lived runtime probe via
- * `external-agent.refresh-account-usage` rather than reporting unknown. The
- * selector refresh button has to work before any turn starts — that is when
- * the user most needs to see remaining quota. When the caller already has a
- * live hub session id, that session is preferred so the baseline stays shared.
+ * A refresh asks an open session of the account. The agent SDK has no quota read
+ * without one, so with none open the runtime answers nothing and the page says
+ * when the number will move.
  */
 
-import type {
-  ExternalAccountLimits,
-  ExternalAgentTargetId,
-} from '@mangostudio/shared/external-agents';
+import type { ExternalAccountLimits } from '@mangostudio/shared/external-agents';
 
 import { getDb } from '../../../db/database';
 import { createDiagnosticLogger } from '../../../lib/logger';
@@ -23,72 +18,47 @@ import {
   readExternalAccountLimitsCache,
   writeExternalAccountLimitsCache,
 } from '../infrastructure/external-account-limits-cache';
+import { externalSessionManager } from './external-session-manager';
 
 const logger = createDiagnosticLogger('external-account-limits');
 
-/** Bound for a manual refresh: cold app-server start on a remote machine. */
+/** Bound for a manual refresh, the vendor's own request included. */
 const REFRESH_TIMEOUT_MS = 30_000;
 
-export interface ReadCachedAccountLimitsInput {
-  readonly userId: string;
-  readonly environmentId: string;
-  readonly targetId: ExternalAgentTargetId;
-  readonly vendorAccountFingerprint: string | null;
-}
-
 export async function readCachedExternalAccountLimits(
-  input: ReadCachedAccountLimitsInput
+  key: ExternalAccountLimitsCacheKey
 ): Promise<ExternalAccountLimits | undefined> {
-  return await readExternalAccountLimitsCache(input, getDb());
-}
-
-export interface RefreshExternalAccountLimitsInput {
-  readonly userId: string;
-  readonly environmentId: string;
-  readonly targetId: ExternalAgentTargetId;
-  readonly vendorAccountFingerprint: string | null;
-  /** Optional live hub session to refresh against instead of a short-lived probe. */
-  readonly sessionId?: string;
+  return await readExternalAccountLimitsCache(key, getDb());
 }
 
 export async function refreshExternalAccountLimits(
-  input: RefreshExternalAccountLimitsInput
+  key: ExternalAccountLimitsCacheKey
 ): Promise<ExternalAccountLimits | undefined> {
   try {
-    const runtime = await getRuntimeClient(input.userId, input.environmentId);
+    const runtime = await getRuntimeClient(key.userId, key.environmentId);
+    const sessionId = externalSessionManager.sessionOfAccount(key);
     const result = await runtime.externalAgents.refreshAccountUsage(
       {
-        targetId: input.targetId,
-        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        targetId: key.targetId,
+        ...(sessionId ? { sessionId } : {}),
         timeoutMs: REFRESH_TIMEOUT_MS,
       },
       { timeoutMs: REFRESH_TIMEOUT_MS + 5_000 }
     );
     if (!result.limits) return undefined;
-    const key: ExternalAccountLimitsCacheKey = {
-      userId: input.userId,
-      environmentId: input.environmentId,
-      targetId: input.targetId,
-      vendorAccountFingerprint: input.vendorAccountFingerprint,
-    };
-    await persistExternalAccountLimits(key, result.limits);
-    return result.limits;
+    // Read during this call, but stamped with the runtime machine's clock, which staleness
+    // cannot be judged against.
+    const limits = { ...result.limits, observedAtMs: Date.now() };
+    await persistExternalAccountLimits(key, limits);
+    return limits;
   } catch (error) {
     logger.warn('Account-limits refresh failed', {
-      targetId: input.targetId,
-      environmentId: input.environmentId,
+      targetId: key.targetId,
+      environmentId: key.environmentId,
       error: error instanceof Error ? error.message : String(error),
     });
     return undefined;
   }
-}
-
-/** Persist a snapshot observed on a live turn stream. */
-export async function cacheExternalAccountLimits(
-  key: ExternalAccountLimitsCacheKey,
-  limits: ExternalAccountLimits
-): Promise<void> {
-  await persistExternalAccountLimits(key, limits);
 }
 
 /**
@@ -128,7 +98,7 @@ export function cacheExternalAccountLimitsBestEffort(
   limits: ExternalAccountLimits,
   context: { readonly sessionId: string }
 ): void {
-  void cacheExternalAccountLimits(key, limits).catch((error: unknown) => {
+  void persistExternalAccountLimits(key, limits).catch((error: unknown) => {
     logger.warn('account_limits_cache_failed', {
       sessionId: context.sessionId,
       error: String(error),

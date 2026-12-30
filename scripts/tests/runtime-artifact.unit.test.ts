@@ -1,13 +1,15 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { ALL_BINARY_TARGETS } from '../lib/release-targets';
 import { readRuntimeArtifactReceipt, writeRuntimeArtifactReceipt } from '../lib/runtime-artifact';
 import { prebuiltRuntimePath } from '../lib/runtime-build';
 import { fakeElf, fakeMachO } from './support/executable-fixtures';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const target = ALL_BINARY_TARGETS.find((candidate) => candidate.arch === 'linux-x64');
 if (!target) throw new Error('expected linux-x64 release target');
@@ -22,14 +24,12 @@ let binary: string;
 let receiptFile: string;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'runtime-artifact-'));
+  root = makeDir('runtime-artifact-');
   binary = prebuiltRuntimePath(root, target);
   mkdirSync(dirname(binary), { recursive: true });
   writeFileSync(binary, runtime);
   receiptFile = join(dirname(binary), 'runtime-build.json');
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
-
 describe('runtime artifact receipts', () => {
   test.each(['1.0.0\n', null])(
     'binds source, version, profile, and verified bytes (%j)',

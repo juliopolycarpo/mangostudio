@@ -2,24 +2,9 @@ import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, parse, resolve, sep } from 'node:path';
 
 import { PathAccessError } from '../runtime-contract/service-errors';
-import { expandWorkspacePathHome, resolveWorkspacePath } from './path';
 
 /** Bounds symlink traversal, including chains whose final target exists. */
 const MAX_SYMLINK_HOPS = 32;
-
-/**
- * True when an already-resolved `candidate` is `root` or a strict descendant.
- * Exact component spelling is part of resolved filesystem identity: on
- * Windows, `realpathSync` canonicalizes ordinary case-insensitive ancestors
- * while preserving distinct names below a case-sensitive directory.
- * // Usage: isPathPrefix('/workspace', '/workspace/src') === true
- */
-export function isPathPrefix(root: string, candidate: string): boolean {
-  if (candidate === root) {
-    return true;
-  }
-  return candidate.startsWith(`${root}${sep}`);
-}
 
 interface PathParts {
   readonly root: string;
@@ -41,15 +26,12 @@ function splitAbsolutePath(path: string, physicalParents: boolean): PathParts {
 /**
  * Resolve a path through its nearest existing ancestor with a bounded symlink walk.
  * POSIX applies parent steps after expanding preceding links. Windows keeps
- * its native path normalization, including drive-relative paths. Callers
- * planning a directory may allow a missing terminal directory requirement.
- * // Usage: resolvePathThroughExistingAncestor('/workspace/new/', { allowMissingDirectory: true })
+ * its native path normalization, including drive-relative paths. `~` is not
+ * expanded: the result is the file that opening `inputPath` would reach.
+ * // Usage: resolvePathThroughExistingAncestor('/workspace/link/new-file.txt')
  */
-export function resolvePathThroughExistingAncestor(
-  inputPath: string,
-  { allowMissingDirectory = false }: { allowMissingDirectory?: boolean } = {}
-): string {
-  return resolvePath(inputPath, sep === '/', allowMissingDirectory);
+export function resolvePathThroughExistingAncestor(inputPath: string): string {
+  return resolvePath(inputPath, sep === '/');
 }
 
 /**
@@ -61,11 +43,7 @@ export function resolveLegacyLexicalWritePath(inputPath: string): string {
   return resolvePath(inputPath, false);
 }
 
-function resolvePath(
-  inputPath: string,
-  physicalParents: boolean,
-  allowMissingDirectory = false
-): string {
+function resolvePath(inputPath: string, physicalParents: boolean): string {
   const absolutePath = physicalParents
     ? isAbsolute(inputPath)
       ? inputPath
@@ -94,10 +72,7 @@ function resolvePath(
       // A parent step can erase a required directory. A terminal dot still
       // requires a directory, which cannot be created by a planned file write.
       const missingDirectory = pending.at(-1) === '.';
-      if (
-        physicalParents &&
-        (pending.includes('..') || (missingDirectory && !allowMissingDirectory))
-      ) {
+      if (physicalParents && (pending.includes('..') || missingDirectory)) {
         throw error;
       }
       return resolve(realpathSync(resolvedPath), segment, ...pending);
@@ -127,41 +102,4 @@ function resolvePath(
   }
 
   return realpathSync(resolvedPath);
-}
-
-/**
- * Resolves a path for containment checks. Existing paths are canonicalized with
- * realpath; missing leaf paths walk up to the nearest existing ancestor so
- * planned writes are checked against the intended location.
- *
- * Deliberately lexical about `~`: candidates are checked exactly as the
- * filesystem will interpret them. Expanding here would approve `~/x` as
- * `$HOME/x` while the write landed in a directory literally named `~`. Callers
- * that accept user input expand it before asking (see the hub's
- * `resolveWorkdirRelativePath`); roots still expand via `resolveContainmentRoot`
- * because those are configured values, not paths anyone opens.
- */
-export function resolvePathForContainment(inputPath: string): string {
-  return resolvePathThroughExistingAncestor(inputPath);
-}
-
-/**
- * Canonicalize an existing root once so per-candidate checks can reuse it.
- * // Usage: const root = resolveContainmentRoot('~/workspace');
- */
-export function resolveContainmentRoot(root: string): string {
-  // Bun's default realpathSync normalizes parent steps on POSIX before
-  // following links. Use the native operation on the original spelling.
-  return sep === '/'
-    ? realpathSync.native(expandWorkspacePathHome(root))
-    : realpathSync(resolveWorkspacePath(root));
-}
-
-/** Containment check against an already-canonical root, for hot loops. */
-function isInsideResolvedRoot(resolvedRoot: string, candidate: string): boolean {
-  return isPathPrefix(resolvedRoot, resolvePathForContainment(candidate));
-}
-
-export function isInside(root: string, candidate: string): boolean {
-  return isInsideResolvedRoot(resolveContainmentRoot(root), candidate);
 }

@@ -1,3 +1,4 @@
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { GitBranchInfo } from '@mangostudio/shared/git';
 import { Check, History, Sparkles } from 'lucide-react';
 import { useState } from 'react';
@@ -8,10 +9,13 @@ import { SplitButton } from '@/components/ui/SplitButton';
 import { useToast } from '@/components/ui/Toast';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
+import { commitErrorMessage } from './commit-error-message';
 import { useCommit, useGitPull, useGitPush, useStagePaths } from './hooks/use-git-state';
+import { remoteFailureGuidance } from './remote-failure-guidance';
 import { shortHash } from './short-hash';
 
 export type CommitAction =
@@ -22,8 +26,11 @@ interface CommitActionsInput {
   readonly title: string;
   readonly body: string;
   readonly amend: boolean;
+  /** The commit whose message the form shows; undefined until it is read. */
+  readonly amendedHash: string | undefined;
   readonly onCommitted: () => void;
   readonly onEnterAmend: () => void;
+  readonly onExitAmend: () => void;
   /** Surfaces a failed push to the shared remote guidance banner. */
   readonly onRemoteFailure: (error: unknown) => void;
 }
@@ -43,8 +50,10 @@ export function useCommitActions({
   title,
   body,
   amend,
+  amendedHash,
   onCommitted,
   onEnterAmend,
+  onExitAmend,
   onRemoteFailure,
 }: CommitActionsInput): CommitActionsController {
   const { t } = useI18n(gitMessages);
@@ -56,6 +65,16 @@ export function useCommitActions({
   const pullMutation = useGitPull(chatId);
   const pushMutation = useGitPush(chatId);
 
+  // Without the hash there is nothing to name as the commit to replace.
+  const awaitingAmendTarget = amend && amendedHash === undefined;
+
+  /** `outcome` says which step failed and whether there is a commit; the reason goes below it. */
+  const reportRemoteFailure = (outcome: string, error: unknown) => {
+    onRemoteFailure(error);
+    const reason = remoteFailureGuidance(error, t.git.remote) ?? apiErrorReason(error);
+    toast(reason ? `${outcome}\n${reason}` : outcome, 'error');
+  };
+
   const run = async (action: CommitAction) => {
     if (action === 'amend') {
       onEnterAmend();
@@ -63,14 +82,37 @@ export function useCommitActions({
     }
 
     const trimmedTitle = title.trim();
-    if (!trimmedTitle) return;
+    if (!trimmedTitle || awaitingAmendTarget) return;
 
     if (action === 'stage-all-and-commit') {
       try {
         await stageMutation.mutateAsync({ all: true });
       } catch (error) {
-        toast(resolveApiErrorMessage(error, labels.stageFailed), 'error');
+        const marked = error instanceof ApiError && error.code === ERROR_CODES.CONFLICT_MARKERS;
+        toast(
+          marked
+            ? `${labels.stageFailed}\n${t.git.conflicts.markersTitle}`
+            : resolveApiErrorMessage(error, labels.stageFailed),
+          'error'
+        );
         return;
+      }
+    }
+
+    // A sync pulls first: with a new remote commit, committing first makes the
+    // branch diverge from it, and no fast-forward can bring it in after that.
+    let pullAfterCommit = false;
+    if (action === 'commit-and-sync') {
+      try {
+        await pullMutation.mutateAsync({});
+      } catch (error) {
+        // Git does not pull into an unfinished merge, and this commit finishes it.
+        pullAfterCommit =
+          error instanceof ApiError && error.code === ERROR_CODES.GIT_OPERATION_UNFINISHED;
+        if (!pullAfterCommit) {
+          reportRemoteFailure(labels.pullFailedFirst, error);
+          return;
+        }
       }
     }
 
@@ -79,52 +121,71 @@ export function useCommitActions({
       const response = await commitMutation.mutateAsync({
         title: trimmedTitle,
         body: body.trim(),
-        amend,
+        ...(amend && { amend: amendedHash }),
       });
       committed = shortHash(response.hash);
     } catch (error) {
-      toast(resolveApiErrorMessage(error, commitLabels.error), 'error');
+      if (error instanceof ApiError && error.code === ERROR_CODES.HEAD_CHANGED) {
+        // The form keeps its text; entering amend again reads the new commit.
+        onExitAmend();
+        toast(commitLabels.amendTargetChanged, 'error');
+        return;
+      }
+      toast(commitErrorMessage(error, commitLabels), 'error');
       return;
     }
     onCommitted();
 
-    if (action === 'commit') {
-      toast(commitLabels.success.replace('{hash}', committed), 'success');
+    if (action === 'commit' || action === 'stage-all-and-commit') {
+      toast(formatMessage(commitLabels.success, { hash: committed }), 'success');
       return;
     }
 
-    if (action === 'commit-and-sync') {
+    if (pullAfterCommit) {
       try {
         await pullMutation.mutateAsync({});
       } catch (error) {
-        onRemoteFailure(error);
-        toast(resolveApiErrorMessage(error, labels.pullFailed), 'error');
+        reportRemoteFailure(labels.pullFailed, error);
         return;
       }
     }
 
+    let pushedTo: string | undefined;
     try {
-      await pushMutation.mutateAsync({});
+      ({ pushedTo } = await pushMutation.mutateAsync({}));
     } catch (error) {
-      onRemoteFailure(error);
-      toast(resolveApiErrorMessage(error, labels.pushFailed), 'error');
+      reportRemoteFailure(labels.pushFailed, error);
       return;
     }
     // The banner describes a remote operation that failed; a push that just
     // succeeded retires it, exactly as the branch-row buttons do.
     onRemoteFailure(null);
-    const success = action === 'commit-and-sync' ? labels.synced : labels.pushed;
-    toast(success.replace('{hash}', committed), 'success');
+    const synced = action === 'commit-and-sync';
+    if (pushedTo) {
+      const { committedAndPushed, committedAndSynced } = t.git.pushTarget;
+      const success = synced ? committedAndSynced : committedAndPushed;
+      toast(formatMessage(success, { hash: committed, remote: pushedTo }), 'success');
+      return;
+    }
+    toast(formatMessage(synced ? labels.synced : labels.pushed, { hash: committed }), 'success');
   };
 
   return {
     run,
     pending:
+      awaitingAmendTarget ||
       stageMutation.isPending ||
       commitMutation.isPending ||
       pullMutation.isPending ||
       pushMutation.isPending,
   };
+}
+
+/** What the hub or Git says about a failure, without the hub's bare "Pushing changes failed.". */
+function apiErrorReason(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.code === ERROR_CODES.GIT_COMMAND_FAILED) return error.details?.stderr ?? null;
+  return error.serverMessage;
 }
 
 export function CommitActions({
@@ -133,7 +194,7 @@ export function CommitActions({
   amend,
   hasTitle,
   hasStagedChanges,
-  hasUnstagedWork,
+  canStageAll,
   generating,
   canGenerate,
   onGenerate,
@@ -143,7 +204,7 @@ export function CommitActions({
   readonly amend: boolean;
   readonly hasTitle: boolean;
   readonly hasStagedChanges: boolean;
-  readonly hasUnstagedWork: boolean;
+  readonly canStageAll: boolean;
   readonly generating: boolean;
   readonly canGenerate: boolean;
   readonly onGenerate: () => void;
@@ -159,7 +220,7 @@ export function CommitActions({
   // A filled form and a dead primary button, with nothing in the panel saying
   // why: say it, and name the menu entry that is the way forward. Without a
   // title the empty field already explains the button.
-  const showStageHint = hasTitle && !hasStagedChanges && !amend && hasUnstagedWork;
+  const showStageHint = hasTitle && !hasStagedChanges && !amend && canStageAll;
   const select = (action: CommitAction) => {
     setMenuOpen(false);
     void actions.run(action);
@@ -195,7 +256,7 @@ export function CommitActions({
                 {labels.commit}
               </MenuItem>
               <MenuItem
-                disabled={!hasTitle || !hasUnstagedWork}
+                disabled={!hasTitle || !canStageAll}
                 onSelect={() => select('stage-all-and-commit')}
               >
                 {labels.stageAllAndCommit}
@@ -207,7 +268,7 @@ export function CommitActions({
                 {labels.commitAndPush}
               </MenuItem>
               <MenuItem
-                disabled={!canCommit || !branch.upstream}
+                disabled={!canCommit || !branch.upstream || branch.upstreamGone}
                 onSelect={() => select('commit-and-sync')}
               >
                 {labels.commitAndSync}
@@ -227,7 +288,7 @@ export function CommitActions({
       </div>
       {showStageHint ? (
         <p className="text-xs text-fg-muted">
-          {labels.nothingStagedHint.replace('{action}', labels.stageAllAndCommit)}
+          {formatMessage(labels.nothingStagedHint, { action: labels.stageAllAndCommit })}
         </p>
       ) : null}
     </div>

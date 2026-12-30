@@ -6,6 +6,7 @@ import { getDb } from '../../../../src/db/database';
 import {
   claimOperation,
   OperationExpiredError,
+  operationFingerprint,
   readOperation,
   releaseOperation,
 } from '../../../../src/modules/operations/application/product-operation';
@@ -52,6 +53,23 @@ function recordUpdates() {
   };
   return { plugin, queries };
 }
+
+describe('operationFingerprint', () => {
+  it('keeps the digest stored with existing operations, whatever the key order', () => {
+    const storedDigest = '4fb5c094c6943eb5baa683289ff72f7864bf6e52c9fd1b4305825b3e3504b52b';
+    const nested = { b: [2, 1], a: null };
+
+    expect([
+      operationFingerprint('submit-turn', { prompt: 'olá', chatId: 'c1', nested }),
+      operationFingerprint('submit-turn', {
+        nested: { a: null, b: [2, 1] },
+        skipped: undefined,
+        chatId: 'c1',
+        prompt: 'olá',
+      }),
+    ]).toEqual([storedDigest, storedDigest]);
+  });
+});
 
 describe('product operation storage', () => {
   it('retries an identical admission after the conflicting reservation is released', async () => {

@@ -3,16 +3,18 @@
  * transport switching, test-connection results, and delete confirmation.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
+import { en, ptBR } from '@mangostudio/shared/i18n';
 import type { McpServer } from '@mangostudio/shared/mcp';
 import userEvent from '@testing-library/user-event';
 
 import { McpSettingsPage } from '../../../src/features/settings/mcp/components/McpSettingsPage';
-import { fireEvent, render, screen, waitFor, within } from '../../support/harness/render';
+import { fireEvent, screen, waitFor, within } from '../../support/harness/render';
+import { renderWithRouter } from '../../support/harness/render-with-router';
 import { chooseOption } from '../../support/harness/select';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const STDIO_SERVER: McpServer = {
   id: 'srv-stdio',
@@ -31,6 +33,7 @@ const STDIO_SERVER: McpServer = {
   status: 'connected',
   createdAt: 1,
   updatedAt: 1,
+  revision: '"1"',
 };
 
 const HTTP_SERVER: McpServer = {
@@ -51,23 +54,16 @@ const HTTP_SERVER: McpServer = {
   statusError: 'connect ECONNREFUSED',
   createdAt: 1,
   updatedAt: 1,
+  revision: '"1"',
 };
 
 describe('McpSettingsPage', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('shows the empty state with its own Add, and no header twin, when no servers exist', async () => {
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     expect(await screen.findByText(/no mcp servers yet/i)).toBeInTheDocument();
     const addButtons = screen.getAllByRole('button', { name: /add server/i });
@@ -80,7 +76,7 @@ describe('McpSettingsPage', () => {
       body: { servers: [STDIO_SERVER] },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Everything');
     expect(screen.getByRole('button', { name: /add server/i })).toHaveClass('bg-control');
@@ -92,7 +88,7 @@ describe('McpSettingsPage', () => {
       body: { error: 'boom' },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     expect(await screen.findByText(/retry/i)).toBeInTheDocument();
   });
@@ -102,7 +98,7 @@ describe('McpSettingsPage', () => {
       body: { servers: [STDIO_SERVER, HTTP_SERVER] },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     expect(await screen.findByText('Everything')).toBeInTheDocument();
     expect(screen.getByText('Remote')).toBeInTheDocument();
@@ -122,7 +118,7 @@ describe('McpSettingsPage', () => {
       },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Booting');
     const connecting = screen.getByText('Connecting');
@@ -144,7 +140,7 @@ describe('McpSettingsPage', () => {
       body: { servers: [STDIO_SERVER] },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Everything');
     const testButton = screen.getByRole('button', { name: /^test$/i });
@@ -165,7 +161,7 @@ describe('McpSettingsPage', () => {
     const user = userEvent.setup();
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await user.click(await screen.findByRole('button', { name: /add server/i }));
 
@@ -182,7 +178,7 @@ describe('McpSettingsPage', () => {
     const user = userEvent.setup();
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await user.click(await screen.findByRole('button', { name: /add server/i }));
 
@@ -195,16 +191,31 @@ describe('McpSettingsPage', () => {
     expect(screen.getByText(/write-only/i)).toBeInTheDocument();
   });
 
+  it('fills the slug from the name until one is typed', async () => {
+    const user = userEvent.setup();
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
+    await renderWithRouter(<McpSettingsPage />);
+    await user.click(await screen.findByRole('button', { name: /add server/i }));
+
+    await user.type(screen.getByLabelText('Name'), 'My Server');
+    expect(screen.getByLabelText('Slug')).toHaveValue('my-server');
+
+    await user.clear(screen.getByLabelText('Slug'));
+    await user.type(screen.getByLabelText('Slug'), 'mine');
+    await user.type(screen.getByLabelText('Name'), ' two');
+    expect(screen.getByLabelText('Slug')).toHaveValue('mine');
+  });
+
   it('submits a new stdio server via POST', async () => {
     const user = userEvent.setup();
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
     fetchScenario.respondWithJson('POST', '/api/mcp/servers', { status: 201, body: STDIO_SERVER });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await user.click(await screen.findByRole('button', { name: /add server/i }));
     await user.type(screen.getByLabelText('Name'), 'Everything');
-    await user.type(screen.getByLabelText('Slug'), 'everything');
+    expect(screen.getByLabelText('Slug')).toHaveValue('everything');
     await user.type(screen.getByLabelText('Command'), 'bunx server');
     await user.click(screen.getByRole('button', { name: /^save$/i }));
 
@@ -228,7 +239,7 @@ describe('McpSettingsPage', () => {
       body: { servers: [STDIO_SERVER] },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Everything');
     // No loose Edit or Delete button beside the menu.
@@ -247,7 +258,7 @@ describe('McpSettingsPage', () => {
       body: { servers: [HTTP_SERVER] },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Remote');
     await user.click(screen.getByRole('button', { name: /more actions for remote/i }));
@@ -257,6 +268,47 @@ describe('McpSettingsPage', () => {
     expect(screen.getByText('value saved')).toBeInTheDocument();
     // The stored value itself never appears in an input.
     expect(screen.queryByDisplayValue(/bearer/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the edits when the hub refuses them, and saves them over the newer version', async () => {
+    const user = userEvent.setup();
+    const theirs = { ...STDIO_SERVER, command: 'node', revision: '"2"' };
+    const url = '/api/mcp/servers/srv-stdio';
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', {
+      body: { servers: [STDIO_SERVER] },
+    });
+    await renderWithRouter(<McpSettingsPage />);
+    await screen.findByText('Everything');
+    await user.click(screen.getByRole('button', { name: /more actions for everything/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^edit$/i }));
+    const name = screen.getByDisplayValue('Everything');
+    await user.clear(name);
+    await user.type(name, 'Mine');
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [theirs] } });
+    fetchScenario.respondWithJson('PUT', url, {
+      status: 409,
+      body: { error: 'The MCP server changed.', code: 'CONFLICT' },
+    });
+    await user.click(screen.getByRole('button', { name: /^save/i }));
+
+    await user.click(await screen.findByRole('button', { name: 'Keep my edits' }));
+    expect(name).toHaveValue('Mine');
+    expect(screen.getByDisplayValue('node')).toBeInTheDocument();
+    expect(screen.queryByText('The MCP server changed.')).not.toBeInTheDocument();
+    fetchScenario.respondWithJson('PUT', url, { body: { ...theirs, name: 'Mine' } });
+    await user.click(screen.getByRole('button', { name: /^save/i }));
+
+    const puts = () =>
+      fetchScenario.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(puts().map(([, init]) => new Headers(init?.headers).get('if-match'))).toEqual([
+      '"1"',
+      '"2"',
+    ]);
+    expect(JSON.parse(puts()[1]?.[1]?.body as string)).toMatchObject({
+      name: 'Mine',
+      command: 'node',
+    });
   });
 
   it('runs an explicit connection test and renders the tool count inline', async () => {
@@ -270,13 +322,13 @@ describe('McpSettingsPage', () => {
         ok: true,
         status: 'connected',
         tools: [
-          { name: 'echo', description: '', inputSchema: {} },
-          { name: 'add', description: '', inputSchema: {} },
+          { name: 'echo', description: '', inputSchema: {}, enabled: true },
+          { name: 'add', description: '', inputSchema: {}, enabled: true },
         ],
       },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Everything');
     await user.click(screen.getByRole('button', { name: /^test$/i }));
@@ -284,12 +336,90 @@ describe('McpSettingsPage', () => {
     expect(await screen.findByText(/2 tools available/i)).toBeInTheDocument();
   });
 
+  /** How often the page asked for `path`, which for a tool list starts the server. */
+  function requestsTo(method: string, path: string): number {
+    return fetchScenario.fetchMock.mock.calls.filter(([input, init]) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const used = (input instanceof Request ? input.method : init?.method) ?? 'GET';
+      return used === method && new URL(url, 'http://localhost').pathname === path;
+    }).length;
+  }
+
+  it('connects an added server once and shows why it failed, without a reload', async () => {
+    const user = userEvent.setup();
+    const failed = { ...STDIO_SERVER, status: 'error' as const, statusError: 'no such command' };
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: { tools: [] } });
+    await renderWithRouter(<McpSettingsPage />);
+    await user.click(await screen.findByRole('button', { name: /add server/i }));
+    await user.type(screen.getByLabelText('Name'), 'Everything');
+    await user.type(screen.getByLabelText('Slug'), 'everything');
+    await user.type(screen.getByLabelText('Command'), 'bunx');
+    fetchScenario
+      .respondWithJson('POST', '/api/mcp/servers', { status: 201, body: STDIO_SERVER })
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [failed] } })
+      .respondWithJson('GET', '/api/mcp/servers/srv-stdio/tools', {
+        status: 502,
+        body: { error: 'no such command', code: 'PROVIDER_ERROR' },
+      });
+    await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+    expect(await screen.findByText('no such command')).toBeInTheDocument();
+    await waitFor(() => expect(requestsTo('GET', '/api/mcp/servers')).toBeGreaterThanOrEqual(3));
+    expect(requestsTo('GET', '/api/mcp/servers/srv-stdio/tools')).toBe(1);
+  });
+
+  it('connects a server that is switched on, and not one that is switched off', async () => {
+    const user = userEvent.setup();
+    const off = { ...STDIO_SERVER, enabled: false, status: 'disconnected' as const };
+    fetchScenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [STDIO_SERVER] } })
+      .respondWithJson('GET', '/api/settings/tools', { body: { tools: [] } })
+      .respondWithJson('GET', '/api/mcp/servers/srv-stdio/tools', { body: { tools: [] } })
+      .respondWithJson('PUT', '/api/mcp/servers/srv-stdio', { body: off });
+    await renderWithRouter(<McpSettingsPage />);
+    const toggle = await screen.findByRole('switch');
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [off] } });
+    await user.click(toggle);
+    await waitFor(() => expect(screen.getByRole('switch')).not.toBeChecked());
+    expect(requestsTo('GET', '/api/mcp/servers/srv-stdio/tools')).toBe(0);
+
+    fetchScenario
+      .respondWithJson('PUT', '/api/mcp/servers/srv-stdio', { body: STDIO_SERVER })
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [STDIO_SERVER] } });
+    await waitFor(() => expect(screen.getByRole('switch')).toBeEnabled());
+    await user.click(screen.getByRole('switch'));
+    await waitFor(() => expect(requestsTo('GET', '/api/mcp/servers/srv-stdio/tools')).toBe(1));
+  });
+
+  it('drops the answer of a test once the server was edited', async () => {
+    const user = userEvent.setup();
+    const edited = { ...STDIO_SERVER, updatedAt: 2, revision: '"2"' };
+    fetchScenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [STDIO_SERVER] } })
+      .respondWithJson('GET', '/api/settings/tools', { body: { tools: [] } })
+      .respondWithJson('GET', '/api/mcp/servers/srv-stdio/tools', { body: { tools: [] } })
+      .respondWithJson('POST', '/api/mcp/servers/srv-stdio/test', {
+        body: { ok: false, status: 'error', error: 'old command is missing' },
+      })
+      .respondWithJson('PUT', '/api/mcp/servers/srv-stdio', { body: edited });
+    await renderWithRouter(<McpSettingsPage />);
+    await user.click(await screen.findByRole('button', { name: /^test$/i }));
+    await screen.findByText('old command is missing');
+
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [edited] } });
+    await user.click(screen.getByRole('button', { name: /^edit$/i }));
+    await user.click(await screen.findByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(screen.queryByText('old command is missing')).toBeNull());
+  });
+
   it('writes the cause of an error status on the card instead of only in a tooltip', async () => {
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', {
       body: { servers: [HTTP_SERVER] },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     expect(await screen.findByText('connect ECONNREFUSED')).toBeInTheDocument();
     // Stored state rather than an answer the user just asked for: not announced.
@@ -309,7 +439,7 @@ describe('McpSettingsPage', () => {
       body: { ok: false, status: 'error', error: 'Handshake timed out' },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('connect ECONNREFUSED');
     await user.click(screen.getByRole('button', { name: /^test$/i }));
@@ -317,6 +447,41 @@ describe('McpSettingsPage', () => {
     expect(await screen.findByText('Handshake timed out')).toBeInTheDocument();
     expect(screen.queryByText('connect ECONNREFUSED')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Handshake timed out');
+  });
+
+  it('blames the command, not the address, when a stdio server does not start', async () => {
+    fetchScenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [STDIO_SERVER] } })
+      .respondWithJson('POST', '/api/mcp/servers/srv-stdio/test', {
+        body: { ok: false, status: 'error', error: 'No such file or directory (os error 2)' },
+      });
+    await renderWithRouter(<McpSettingsPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /^test$/i }));
+
+    const note = await screen.findByRole('status');
+    expect(note).toHaveTextContent(en.settings.mcp.testFailedCommandHint);
+    expect(note).not.toHaveTextContent(en.settings.mcp.testFailedHint);
+  });
+
+  // The whole text is one program name, so an example with an argument cannot start.
+  it.each([en, ptBR])(
+    'suggests a command with no arguments, and says where they go',
+    ({ settings }) => {
+      const [, ...command] = settings.mcp.commandPlaceholder.split(' ');
+      expect(command).toEqual(['bunx']);
+      expect(settings.mcp.argPlaceholder).toContain('@modelcontextprotocol/server-everything');
+    }
+  );
+
+  it('describes the command field to a screen reader', async () => {
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
+    await renderWithRouter(<McpSettingsPage />);
+    await userEvent.click(await screen.findByRole('button', { name: en.settings.mcp.addServer }));
+
+    expect(
+      screen.getByRole('textbox', { name: en.settings.mcp.commandLabel })
+    ).toHaveAccessibleDescription(en.settings.mcp.commandHint);
   });
 
   it('deletes a server after confirmation', async () => {
@@ -328,7 +493,7 @@ describe('McpSettingsPage', () => {
       body: { ok: true },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Everything');
     await user.click(screen.getByRole('button', { name: /more actions for everything/i }));
@@ -365,7 +530,7 @@ describe('McpSettingsPage', () => {
       },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Everything');
     await user.click(screen.getByRole('button', { name: /^export$/i }));
@@ -401,6 +566,8 @@ describe('McpSettingsPage', () => {
                 slug: 'remote',
                 keys: ['slug', 'name'],
                 exact: false,
+                removedSecretEnvNames: [],
+                removedHeaderNames: [],
               },
             ],
             allowedDecisions: ['skip', 'replace', 'copy'],
@@ -425,7 +592,7 @@ describe('McpSettingsPage', () => {
       },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Remote');
     await user.click(screen.getByRole('button', { name: /^import$/i }));
@@ -472,6 +639,8 @@ describe('McpSettingsPage', () => {
                 slug: 'bar',
                 keys: ['url'],
                 exact: false,
+                removedSecretEnvNames: [],
+                removedHeaderNames: [],
                 replaceBlockedBySlug: { slug: 'foo', holderName: 'Foo owner' },
               },
               {
@@ -480,6 +649,8 @@ describe('McpSettingsPage', () => {
                 slug: 'foo',
                 keys: ['slug'],
                 exact: false,
+                removedSecretEnvNames: [],
+                removedHeaderNames: [],
               },
             ],
             allowedDecisions: ['skip', 'replace', 'copy'],
@@ -492,7 +663,7 @@ describe('McpSettingsPage', () => {
       },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Remote');
     await user.click(screen.getByRole('button', { name: /^import$/i }));
@@ -527,7 +698,9 @@ describe('McpSettingsPage', () => {
       body: { servers: [STDIO_SERVER] },
     });
     fetchScenario.respondWithJson('GET', '/api/mcp/servers/srv-stdio/tools', {
-      body: { tools: [{ name: 'echo', description: 'Echoes input.', inputSchema: {} }] },
+      body: {
+        tools: [{ name: 'echo', description: 'Echoes input.', inputSchema: {}, enabled: true }],
+      },
     });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', {
       body: {
@@ -558,7 +731,7 @@ describe('McpSettingsPage', () => {
       },
     });
 
-    render(<McpSettingsPage />);
+    await renderWithRouter(<McpSettingsPage />);
 
     await screen.findByText('Everything');
     await user.click(screen.getByRole('button', { name: /show tools/i }));
@@ -583,4 +756,24 @@ describe('McpSettingsPage', () => {
       expect(putCalls.length).toBe(1);
     });
   });
+
+  it.each([[en.settings.mcp.addArgument], [en.settings.mcp.addVariable]])(
+    'moves the focus to the field that "%s" adds',
+    async (addLabel) => {
+      fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
+      const user = userEvent.setup();
+      await renderWithRouter(<McpSettingsPage />);
+      await user.click(await screen.findByRole('button', { name: /add server/i }));
+      const add = screen.getAllByRole('button', { name: addLabel })[0] as HTMLElement;
+      const before = screen.getAllByRole('textbox');
+
+      await user.click(add);
+      await user.click(add);
+
+      const added = screen.getAllByRole('textbox').filter((field) => !before.includes(field));
+      // The first field of the newest row: an argument has one, a variable two.
+      expect(added.length).toBeGreaterThan(1);
+      expect(document.activeElement).toBe(added[added.length / 2] as HTMLElement);
+    }
+  );
 });

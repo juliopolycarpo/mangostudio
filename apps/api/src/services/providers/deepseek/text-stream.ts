@@ -2,10 +2,11 @@ import type OpenAI from 'openai';
 
 import { throwOnChatCompletionsFailure } from '../core/chat-completions-errors';
 import { TEXT_GENERATION_TIMEOUT_MS } from '../core/generation-deadline';
+import { describeProviderFailure } from '../core/model-not-offered';
+import { asCredentialRejection } from '../core/provider-credential-rejected';
 import { extractReasoningChunks } from '../openai/normalizers';
 import type { StreamingChunk, TextGenerationRequest, TextGenerationResult } from '../types';
-import { buildDeepSeekRequestBody } from './message-mapper';
-import { buildDeepSeekChatMessages, toErrorMessage } from './normalizers';
+import { buildDeepSeekChatMessages, buildDeepSeekThinkingParams } from './normalizers';
 
 type DeepSeekChatClient = Pick<OpenAI, 'chat'>;
 
@@ -17,8 +18,9 @@ interface DeepSeekTextOptions {
 /**
  * Streams a plain (tool-less) DeepSeek chat reply as text and thinking chunks.
  *
- * Failures end the stream with one `error` chunk instead of throwing, and the
- * caller's abort ends it quietly with the usual `done` chunk.
+ * Failures end the stream with one `error` chunk instead of throwing, except a
+ * rejected key, which throws its shared error. The caller's abort ends the stream
+ * quietly with the usual `done` chunk.
  *
  * // Usage: for await (const chunk of streamDeepSeekText(client, req)) render(chunk);
  */
@@ -30,12 +32,15 @@ export async function* streamDeepSeekText(
   const timeoutMs = options.timeoutMs ?? req.timeoutMs ?? TEXT_GENERATION_TIMEOUT_MS;
   const deadline = AbortSignal.timeout(timeoutMs);
   const signal = req.signal ? AbortSignal.any([req.signal, deadline]) : deadline;
-  const body = buildDeepSeekRequestBody({
-    modelName: req.modelName,
+  const maxOutputTokens = req.generationConfig?.maxOutputTokens;
+  const body = {
+    model: req.modelName,
     messages: buildDeepSeekChatMessages(req),
-    thinkingEnabled: req.generationConfig?.thinkingEnabled ?? false,
-    reasoningEffort: req.generationConfig?.reasoningEffort,
-  });
+    stream: true,
+    stream_options: { include_usage: true },
+    ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
+    ...buildDeepSeekThinkingParams(req.modelName, req.generationConfig),
+  };
 
   try {
     const stream = await client.chat.completions.create(
@@ -44,14 +49,16 @@ export async function* streamDeepSeekText(
     );
     for await (const chunk of stream) {
       if (req.signal?.aborted) break;
-      throwOnChatCompletionsFailure(chunk.choices[0]?.finish_reason);
       yield* toStreamingChunks(chunk);
+      throwOnChatCompletionsFailure(chunk.choices[0]?.finish_reason);
     }
   } catch (error) {
     if (!req.signal?.aborted) {
+      const rejection = asCredentialRejection('deepseek', error);
+      if (rejection) throw rejection;
       const content = deadline.aborted
         ? `DeepSeek response exceeded the ${timeoutMs} ms deadline.`
-        : toErrorMessage(error, 'DeepSeek stream failed');
+        : describeProviderFailure(req.modelName, error, 'DeepSeek stream failed');
       yield { type: 'error', content, done: true };
       return;
     }
@@ -71,8 +78,13 @@ export async function generateDeepSeekText(
   req: TextGenerationRequest,
   options: DeepSeekTextOptions = {}
 ): Promise<TextGenerationResult> {
+  // `generateText` calls ignore the limit, see GenerationConfig.maxOutputTokens.
+  const generationConfig = req.generationConfig && {
+    ...req.generationConfig,
+    maxOutputTokens: undefined,
+  };
   let text = '';
-  for await (const chunk of streamDeepSeekText(client, req, options)) {
+  for await (const chunk of streamDeepSeekText(client, { ...req, generationConfig }, options)) {
     if (chunk.type === 'error') throw new Error(chunk.content);
     if (chunk.type === 'text') text += chunk.text ?? '';
   }

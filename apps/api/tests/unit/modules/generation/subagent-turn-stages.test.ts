@@ -1,68 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 
+import type { AgentProfile } from '@mangostudio/shared/agents';
 import type { AgentEvent } from '@mangostudio/shared/types';
 
 import {
   assembleSubagentResult,
-  runPlainSubagentText,
+  createFailedResult,
+  recoverSubagentSummary,
   runSubagentStreamLoop,
   type SubagentTurnSession,
 } from '../../../../src/modules/generation/application/subagent-turn-stages';
-import {
-  SUBAGENT_FAILED_CODE,
-  SubagentDelegationError,
-} from '../../../../src/modules/generation/application/subagent-turn-types';
-import type { StreamingChunk } from '../../../../src/services/providers/types';
-
-function createPlainTextSession(chunks: StreamingChunk[]): SubagentTurnSession {
-  const signal = new AbortController().signal;
-
-  return {
-    input: { userId: 'user-subagent-stream', signal },
-    resolvedModel: {
-      modelId: 'cursor-model',
-      capabilities: { text: true, image: false, streaming: true },
-    },
-    provider: {
-      providerType: 'cursor',
-      generateText: () => Promise.resolve({ text: '' }),
-      generateTextStream: async function* () {
-        await Promise.resolve();
-        for (const chunk of chunks) yield chunk;
-      },
-      listModels: () => Promise.resolve([]),
-      validateApiKey: () => Promise.resolve(),
-      resolveApiKey: () => Promise.resolve('cursor-key'),
-    },
-    runtime: { effectiveSystemPrompt: undefined, runtimeSettings: {} },
-    toolDefinitions: [],
-    allowedToolNames: new Set(),
-    prompt: 'Summarize this task.',
-    transcript: [],
-    tools: [],
-    summary: '',
-  } as unknown as SubagentTurnSession;
-}
-
-describe('runPlainSubagentText', () => {
-  test('throws provider error chunks instead of returning partial text', async () => {
-    const session = createPlainTextSession([
-      { type: 'text', text: 'partial', done: false },
-      { type: 'error', content: 'Provider stream failed.', done: true },
-    ]);
-
-    let caught: unknown;
-    try {
-      await runPlainSubagentText(session);
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(SubagentDelegationError);
-    expect((caught as SubagentDelegationError).message).toBe('Provider stream failed.');
-    expect((caught as SubagentDelegationError).code).toBe(SUBAGENT_FAILED_CODE);
-  });
-});
+import { normalizeProviderRuntimeSettings } from '../../../../src/services/providers/core/provider-settings-policy';
+import type { AgentTurnRequest, GenerationConfig } from '../../../../src/services/providers/types';
+import { registerTool } from '../../../../src/services/tools';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 /**
  * A provider whose agent stream replays one scripted event list per turn, in
@@ -72,11 +23,10 @@ describe('runPlainSubagentText', () => {
  */
 function createScriptedAgentSession(turns: AgentEvent[][]): SubagentTurnSession {
   let turnIndex = 0;
-  const session = createPlainTextSession([]);
   return {
-    ...session,
     input: {
-      ...session.input,
+      userId: 'user-subagent-stream',
+      signal: new AbortController().signal,
       chatId: 'chat-subagent-trace',
       environmentId: 'env-subagent-trace',
       request: { agentId: 'agent-subagent-trace', task: 'Think out loud.' },
@@ -88,13 +38,23 @@ function createScriptedAgentSession(turns: AgentEvent[][]): SubagentTurnSession 
       runtimeSettings: {},
       toolSettingsByName: new Map(),
     },
+    resolvedModel: {
+      modelId: 'cursor-model',
+      capabilities: { text: true, image: false, streaming: true },
+    },
     provider: {
-      ...session.provider,
+      providerType: 'cursor',
       generateAgentTurnStream: async function* () {
         await Promise.resolve();
         for (const event of turns[turnIndex++] ?? []) yield event;
       },
     },
+    toolDefinitions: [],
+    allowedToolNames: new Set(),
+    prompt: 'Summarize this task.',
+    transcript: [],
+    tools: [],
+    summary: '',
   } as unknown as SubagentTurnSession;
 }
 
@@ -222,5 +182,188 @@ describe('runSubagentStreamLoop reasoning transcript', () => {
 
     expect(result.trace.messages.map((message) => message.role)).toEqual(['system', 'assistant']);
     expect(result.trace.lastMessage).toBe('All done.');
+  });
+});
+
+describe('subagent provider settings', () => {
+  function captureConfigs() {
+    const configs: Array<GenerationConfig | undefined> = [];
+    const session = createScriptedAgentSession([]);
+    Object.assign(session.runtime, {
+      runtimeSettings: normalizeProviderRuntimeSettings('openai', {
+        providerCompactionEnabled: false,
+        parallelToolCallsEnabled: true,
+      }),
+    });
+    session.provider.generateAgentTurnStream = async function* (req: AgentTurnRequest) {
+      await Promise.resolve();
+      configs.push(req.generationConfig);
+      yield { type: 'turn_completed' };
+    };
+    return { configs, session };
+  }
+
+  test("the tool loop honours the provider's compaction setting", async () => {
+    const { configs, session } = captureConfigs();
+
+    await runSubagentStreamLoop(session);
+
+    expect(configs).toHaveLength(1);
+    expect(configs[0]?.enableProviderCompaction).toBe(false);
+    expect(configs[0]?.parallelToolCallsEnabled).toBe(true);
+  });
+
+  test("the summarize turn honours the provider's compaction setting", async () => {
+    const { configs, session } = captureConfigs();
+
+    await recoverSubagentSummary(session, {
+      providerState: null,
+      unansweredToolResults: undefined,
+    });
+
+    expect(configs).toHaveLength(1);
+    expect(configs[0]?.enableProviderCompaction).toBe(false);
+    // It may not call tools, so the parallel-call setting does not apply.
+    expect(configs[0]?.parallelToolCallsEnabled).toBe(false);
+  });
+});
+
+describe('subagent tool results at the end of the loop', () => {
+  const TOOL_ROUND: AgentEvent[] = [
+    { type: 'tool_call_started', callId: 'call-1', name: 'tool_not_allowed' },
+    { type: 'tool_call_completed', callId: 'call-1', name: 'tool_not_allowed', arguments: '{}' },
+    { type: 'turn_completed', providerState: 'state-with-call-1' },
+  ];
+
+  test('hands back the results the model did not see before the turn limit', async () => {
+    const session = createScriptedAgentSession([TOOL_ROUND]);
+    Object.assign(session.input.settings, { defaultMaxTurns: 1 });
+
+    expect(await runSubagentStreamLoop(session)).toEqual({
+      providerState: 'state-with-call-1',
+      unansweredToolResults: [
+        expect.objectContaining({ callId: 'call-1', name: 'tool_not_allowed', isError: true }),
+      ],
+    });
+  });
+
+  test('hands back none once the model has answered them', async () => {
+    const session = createScriptedAgentSession([
+      TOOL_ROUND,
+      [{ type: 'turn_completed', providerState: 'state-after-results' }],
+    ]);
+
+    expect(await runSubagentStreamLoop(session)).toEqual({
+      providerState: 'state-after-results',
+      unansweredToolResults: undefined,
+    });
+  });
+
+  test('words a failed summary turn as the chat does', async () => {
+    const session = createScriptedAgentSession([
+      [
+        { type: 'assistant_text_delta', text: 'half' },
+        { type: 'turn_error', error: 'Key sk-live-1234 refused' },
+      ],
+    ]);
+
+    expect(
+      await recoverSubagentSummary(session, {
+        providerState: null,
+        unansweredToolResults: undefined,
+      })
+    ).toEqual({ text: 'half', error: 'Key [key] refused' });
+  });
+
+  test('a stop during the summary turn does not count as a finished run', async () => {
+    const stop = new AbortController();
+    const session = createScriptedAgentSession([]);
+    Object.assign(session.input, { signal: stop.signal });
+    session.provider.generateAgentTurnStream = async function* () {
+      await Promise.resolve();
+      stop.abort();
+      yield { type: 'assistant_text_delta', text: 'half' };
+    };
+
+    const recovery = recoverSubagentSummary(session, {
+      providerState: null,
+      unansweredToolResults: undefined,
+    });
+
+    expect(await recovery.catch((error: unknown) => error)).toMatchObject({ code: 'ABORTED' });
+  });
+});
+
+describe('createFailedResult', () => {
+  const failure = {
+    profile: { id: 'agent-subagent-trace', name: 'Tracer' } as unknown as AgentProfile,
+    status: 'timeout',
+    code: 'TIMEOUT',
+    message: 'Out of time.',
+    durationMs: 1,
+  } as const;
+
+  test('does not change when the abandoned child goes on', () => {
+    const session = createScriptedAgentSession([]);
+    session.tools.push({ callId: 'call-1', name: 'slow_tool' });
+    session.transcript.push({ role: 'system', text: 'thinking' });
+    const result = createFailedResult({ ...failure, session });
+
+    Object.assign(session.tools[0] ?? {}, { isError: true });
+    session.tools.push({ callId: 'call-2', name: 'late_tool' });
+    session.transcript.push({ role: 'system', text: 'late thought' });
+
+    expect(result.tools).toEqual([{ callId: 'call-1', name: 'slow_tool' }]);
+    expect(result.toolCallCount).toBe(1);
+    expect(result.messages).toEqual([
+      { role: 'system', text: 'thinking' },
+      { role: 'assistant', text: 'Out of time.\nTools executed: slow_tool.' },
+    ]);
+  });
+
+  test('gives only the reason when the run failed before its first model call', () => {
+    const result = createFailedResult(failure);
+
+    expect(result).toMatchObject({ summary: 'Out of time.', toolCallCount: 0, tools: [] });
+  });
+});
+
+describe('the tools of a session', () => {
+  useIsolatedToolRegistry();
+
+  test('include a call that is still running, which a time limit can cut off', async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    registerTool({
+      definition: { name: 'slow_tool', description: 'Waits.', parameters: { type: 'object' } },
+      settings: {
+        title: 'Slow tool',
+        description: 'Waits.',
+        category: 'system',
+        enabledByDefault: true,
+        canDisable: true,
+        retrySafety: 'unknown',
+        defaultParameters: {},
+        parameterDescriptors: [],
+      },
+      execute: async () => {
+        started.resolve();
+        await release.promise;
+        return 'done';
+      },
+    });
+    const session = createScriptedAgentSession([
+      [
+        { type: 'tool_call_completed', callId: 'call-1', name: 'slow_tool', arguments: '{}' },
+        { type: 'turn_completed' },
+      ],
+    ]);
+    session.allowedToolNames.add('slow_tool');
+
+    const loop = runSubagentStreamLoop(session);
+    await started.promise;
+    expect(session.tools).toEqual([{ callId: 'call-1', name: 'slow_tool' }]);
+    release.resolve();
+    await loop;
   });
 });

@@ -6,6 +6,10 @@ import { getApiBaseUrl } from './api-base-url';
 import { scheduleLoginRedirect } from './auth-navigate';
 
 export const client = treaty<App>(getApiBaseUrl(), {
+  // Eden turns any string that reads as an ISO date into a `Date`, while the
+  // contracts, and so the inferred types, say `string`. A chat or terminal the
+  // user named "2026-12-23" would reach React as an object and fail to render.
+  parseDate: false,
   fetcher: (async (url, init) => {
     // Opt into RFC 9457 problem details for failures. Only error bodies are
     // negotiated, so successful responses are byte-identical to before; every

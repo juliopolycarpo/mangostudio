@@ -1,6 +1,7 @@
 import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
-import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
+import { newSignedInContext } from './support/own-account';
 import { type RealtimeProbe, watchRealtime } from './support/realtime-probe';
 import { dismissWorkdirPicker } from './support/workdir-picker';
 
@@ -19,7 +20,6 @@ const SYNC_TIMEOUT_MS = 15_000;
 const NO_RELOAD_MARKER = '__twoTabRenameNoReload';
 const QUIET_MS = 2_500;
 const QUIET_LIMIT_MS = 20_000;
-const SMOKE_PASSWORD = 'smoke-pass-123';
 
 /** The chat-list row whose title is exactly `title`, in the page's sidebar. */
 function sidebarRow(page: Page, title: string) {
@@ -29,32 +29,7 @@ function sidebarRow(page: Page, title: string) {
     .filter({ has: page.getByTitle(title, { exact: true }) });
 }
 
-/**
- * Signs up an account of the spec's own in a context of its own and finishes
- * its first-run setup, so its pages open on the chat shell rather than on
- * `/welcome`. The suite's shared account is not used: another spec running in
- * parallel (workers are not limited outside CI) would publish activity signals
- * to its sockets, which could satisfy the positive check without the rename.
- */
-async function newSignedInContext(browser: Browser, name: string): Promise<BrowserContext> {
-  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
-  const signup = await context.request.post('/api/auth/sign-up/email', {
-    data: { name, email: `${name}-${Date.now()}@test.local`, password: SMOKE_PASSWORD },
-  });
-  expect(signup.ok(), `expected second user signup: 2xx | received: ${signup.status()}`).toBe(true);
-  const setup = await context.request.put('/api/settings/app', {
-    data: {
-      profileSettings: {
-        default: {
-          onboarding: { welcomeAcknowledged: true, skippedSteps: [], completedAt: Date.now() },
-        },
-      },
-    },
-  });
-  expect(setup.ok(), `expected second user setup: 2xx | received: ${setup.status()}`).toBe(true);
-  return context;
-}
-
+/** Bound to no working directory: nothing here reads one, and the shell's picker is dismissed. */
 async function createChat(page: Page, title: string): Promise<string> {
   const created = await page.request.post('/api/chats', { data: { title } });
   expect(created.ok(), `expected chat create: 2xx | received: ${created.status()}`).toBe(true);
@@ -120,10 +95,12 @@ test('a rename in one tab reaches the same user’s other tab, and no other user
   const renamedTitle = `Two-tab renamed ${stamp}`;
   const strangerTitle = `Other user chat ${stamp}`;
 
-  const owner = await newSignedInContext(browser, 'rename-owner');
+  // Accounts of the spec's own: on the shared one, a spec running in parallel
+  // would signal these sockets and could satisfy the check without the rename.
+  const owner = await newSignedInContext(browser, 'rename-owner', `${stamp}`);
   const first = await owner.newPage();
   const second = await owner.newPage();
-  const stranger = await newSignedInContext(browser, 'other-user');
+  const stranger = await newSignedInContext(browser, 'other-user', `${stamp}`);
   const strangerPage = await stranger.newPage();
   const probes = {
     first: watchRealtime(first, { topic: CHATS_TOPIC }),

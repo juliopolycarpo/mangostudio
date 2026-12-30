@@ -9,14 +9,14 @@
 
 import { Elysia } from 'elysia';
 
-import { type GuardIpPolicy, resolveGuardClientIp } from '../lib/client-ip';
+import { type ClientIpPolicy, resolveClientIp } from '../lib/client-ip';
 import { getConfig } from '../lib/config';
 
 /**
  * Attach the guard's view of the caller's address.
  * // Usage: new Elysia().use(guardClientIp()).get('/x', ({ guardClientIp }) => …)
  */
-export function guardClientIp(policy: () => GuardIpPolicy = () => getConfig().security) {
+export function guardClientIp(policy: () => ClientIpPolicy = () => getConfig().security) {
   // Deliberately unnamed: Elysia deduplicates named plugins, and each caller
   // injects its own `policy`. A shared name would silently give the second
   // mount the first one's policy.
@@ -29,7 +29,7 @@ export function guardClientIp(policy: () => GuardIpPolicy = () => getConfig().se
       // the operator has trusted the proxy, the hop that proxy appended is the
       // stricter answer; where they have not, a forged header changes nothing.
       return {
-        guardClientIp: resolveGuardClientIp(
+        guardClientIp: resolveClientIp(
           request.headers,
           server?.requestIP(request)?.address,
           policy()

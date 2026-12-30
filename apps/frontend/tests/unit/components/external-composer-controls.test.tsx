@@ -9,7 +9,6 @@
 import { describe, expect, it, jest } from 'bun:test';
 
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -17,22 +16,14 @@ import {
   ExternalComposerControls,
   hasExternalComposerControls,
 } from '../../../src/features/external-agents/ExternalComposerControls';
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { render } from '../../support/harness/render';
 
 function descriptor(
   models: ExternalAgentDescriptor['models'],
   overrides: Partial<ExternalAgentDescriptor> = {}
 ): ExternalAgentDescriptor {
-  return {
-    targetId: 'codex',
-    environmentId: 'local',
-    installed: true,
-    authState: 'signed-in',
-    capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-    supportedConfigurations: [],
-    ...(models && { models }),
-    ...overrides,
-  };
+  return externalAgentDescriptor({ ...(models && { models }), ...overrides });
 }
 
 function renderControls(

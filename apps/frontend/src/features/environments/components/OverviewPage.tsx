@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { environmentsMessages } from '@/features/environments/environments-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { catalogQueryOptions } from '@/hooks/use-model-catalog';
 
 import {
   useAgentCliStatuses,
@@ -36,16 +37,18 @@ export function OverviewPage() {
   const agents = useAgentCliStatuses();
   const recipes = useInstallRecipes();
   const machine = useQuery(machineStatusQueryOptions());
+  const modelCatalog = useQuery(catalogQueryOptions());
 
   return (
     <div className="space-y-8">
       <EnvironmentScopeHeader description={t.environments.overview.description} />
 
       <SetupChecklist
-        runtimes={runtimes.data ?? []}
-        agents={agents.data ?? []}
+        runtimes={runtimes.data}
+        agents={agents.data}
         recipes={recipes.data ?? []}
         machine={machine.data}
+        hasModel={modelCatalog.data && modelCatalog.data.textModels.length > 0}
       />
 
       <EnvironmentEntitiesOverview />

@@ -411,10 +411,57 @@ describe('usage snapshot store', () => {
     expect(getChatGptUsageSnapshot('acct')?.source).toBe('headers');
   });
 
-  it('reports staleness after the freshness window', () => {
-    const snapshot = { capturedAt: NOW, source: 'endpoint' as const };
-    expect(isChatGptUsageStale(snapshot, NOW + 60_000)).toBe(false);
-    expect(isChatGptUsageStale(snapshot, NOW + 6 * 60_000)).toBe(true);
+  it('reports staleness from the last endpoint snapshot, not from headers', () => {
+    recordChatGptUsageSnapshot('acct', { capturedAt: NOW, source: 'endpoint' });
+    expect(isChatGptUsageStale('acct', NOW + 60_000)).toBe(false);
+
+    recordChatGptUsageSnapshot('acct', { capturedAt: NOW + 5 * 60_000, source: 'headers' });
+    expect(isChatGptUsageStale('acct', NOW + 6 * 60_000)).toBe(true);
+  });
+
+  it('keeps the endpoint-only fields when the reply that hits the limit brings headers', () => {
+    const endpointOnly = {
+      planType: 'plus',
+      resetCredits: { availableCount: 2 },
+      additionalLimits: [{ limitName: 'images' }],
+    };
+    recordChatGptUsageSnapshot('acct', {
+      capturedAt: NOW,
+      source: 'endpoint',
+      primary: { usedPercent: 98 },
+      limitReached: false,
+      ...endpointOnly,
+    });
+    recordChatGptUsageSnapshot('acct', {
+      capturedAt: NOW + 1000,
+      source: 'headers',
+      primary: { usedPercent: 100 },
+      limitReached: true,
+    });
+
+    expect(getChatGptUsageSnapshot('acct')).toEqual({
+      capturedAt: NOW + 1000,
+      source: 'headers',
+      primary: { usedPercent: 100 },
+      limitReached: true,
+      ...endpointOnly,
+    });
+  });
+
+  it('takes the reset credits of a fetch that a reply overtook', () => {
+    recordChatGptUsageSnapshot('acct', { capturedAt: NOW + 1000, source: 'headers' });
+    recordChatGptUsageSnapshot('acct', {
+      capturedAt: NOW,
+      source: 'endpoint',
+      resetCredits: { availableCount: 1 },
+      limitReached: true,
+    });
+
+    expect(getChatGptUsageSnapshot('acct')).toEqual({
+      capturedAt: NOW + 1000,
+      source: 'headers',
+      resetCredits: { availableCount: 1 },
+    });
   });
 
   it('keeps the last promo message when a newer snapshot omits it', () => {

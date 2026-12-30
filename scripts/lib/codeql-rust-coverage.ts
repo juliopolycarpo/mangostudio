@@ -13,7 +13,7 @@
 //
 // Dependency-free: codeql.yml runs it before `bun install`.
 import { codeqlRustRelevant } from './ci-lanes';
-import { isJsonRecord } from './script-guards';
+import { isCommitSha, isJsonRecord } from './script-guards';
 
 /** Analysis key code scanning records for the `analyze-rust` job of codeql.yml. */
 export const CODEQL_RUST_ANALYSIS_KEY = '.github/workflows/codeql.yml:analyze-rust';
@@ -72,8 +72,7 @@ function validRustAnalyses(analyses: readonly unknown[]): ValidRustAnalysis[] {
       entry.analysis_key !== CODEQL_RUST_ANALYSIS_KEY ||
       entry.tool.name !== 'CodeQL' ||
       entry.error !== '' ||
-      typeof sha !== 'string' ||
-      !/^[a-f0-9]{40}$/.test(sha) ||
+      !isCommitSha(sha) ||
       typeof category !== 'string' ||
       !CODEQL_RUST_CATEGORIES.includes(category) ||
       typeof createdAt !== 'string' ||

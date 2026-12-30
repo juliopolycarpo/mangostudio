@@ -67,7 +67,7 @@ describe('canonical production frontend handoff', () => {
     expect(qa).toContain('needs.check.outputs.invocation_id');
     const workflow = readText('.github/workflows/qa-metrics.yml');
     expect(workflow).toContain('QA_FRONTEND_DIST:');
-    expect(workflow).toContain('./frontend-dist');
+    expect(workflow).toContain('./frontend-unavailable');
     // Missing outputs select a missing artifact directory, never a local build.
     expect(workflow).not.toContain('bun run build');
   });

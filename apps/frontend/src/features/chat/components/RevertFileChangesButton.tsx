@@ -1,5 +1,9 @@
 import { ERROR_CODES } from '@mangostudio/shared/errors';
-import type { UncheckpointedWriteSource } from '@mangostudio/shared/file-checkpoints';
+import type {
+  RevertConflictDetails,
+  RevertConflictReason,
+  UncheckpointedWriteSource,
+} from '@mangostudio/shared/file-checkpoints';
 import { useState } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
@@ -19,18 +23,22 @@ interface RevertFileChangesButtonProps {
    * place before the user confirms.
    */
   uncheckpointedSources?: ReadonlyArray<UncheckpointedWriteSource>;
+  /** From the preview: what a file tool could have changed without a stored copy. */
+  unrecordedPaths?: ReadonlyArray<string>;
+  /** From the preview: no file of this message has a stored copy. */
+  nothingRecorded?: boolean;
   /** From the preview: at least one row came from a shell workspace capture. */
   includesShellCapture?: boolean;
+  /** From the preview: files the user or another program also changed during the turn. */
+  pathsChangedByOthers?: ReadonlyArray<string>;
 }
 
-type RevertErrorMessages = { conflict: string; outsideWorkdir: string; failed: string };
+type RevertErrorMessages = { outsideWorkdir: string; failed: string };
 
 export function revertErrorMessage(error: unknown, labels: RevertErrorMessages): string {
   if (!(error instanceof ApiError)) return labels.failed;
 
   switch (error.code) {
-    case ERROR_CODES.CONFLICT:
-      return labels.conflict;
     // Revert re-checks containment against the chat workdir, so a turn that ran
     // before the restriction was enabled can fail here.
     case ERROR_CODES.PERMISSION_DENIED:
@@ -40,12 +48,26 @@ export function revertErrorMessage(error: unknown, labels: RevertErrorMessages):
   }
 }
 
+/** The path that stopped a revert and why, or null for any other failure. */
+function revertConflict(
+  error: unknown,
+  conflicts: Record<RevertConflictReason, unknown>
+): RevertConflictDetails | null {
+  if (!(error instanceof ApiError) || error.code !== ERROR_CODES.CONFLICT) return null;
+  const { path, reason } = error.details ?? {};
+  if (!path || !reason || !Object.hasOwn(conflicts, reason)) return null;
+  return { path, reason: reason as RevertConflictReason };
+}
+
 /** Reverts filesystem mutations recorded for one assistant message. */
 export function RevertFileChangesButton({
   chatId,
   messageId,
   uncheckpointedSources,
+  unrecordedPaths,
+  nothingRecorded,
   includesShellCapture,
+  pathsChangedByOthers,
 }: RevertFileChangesButtonProps) {
   const { t, locale } = useI18n();
   const { toast } = useToast();
@@ -70,6 +92,9 @@ export function RevertFileChangesButton({
         );
       },
       onError: (error) => {
+        // The dialog stays open to name the path: a toast is gone before the
+        // person has found the file.
+        if (revertConflict(error, labels.conflicts)) return;
         setIsConfirming(false);
         // The code is the contract; the server's own message is English-only and
         // must not reach the UI.
@@ -96,9 +121,16 @@ export function RevertFileChangesButton({
         <RevertFileChangesDialog
           isReverting={revert.isPending}
           uncheckpointedSources={uncheckpointedSources}
+          unrecordedPaths={unrecordedPaths}
+          nothingRecorded={nothingRecorded}
           includesShellCapture={includesShellCapture}
+          pathsChangedByOthers={pathsChangedByOthers}
+          conflict={revertConflict(revert.error, labels.conflicts)}
           onConfirm={handleConfirm}
-          onCancel={() => setIsConfirming(false)}
+          onCancel={() => {
+            setIsConfirming(false);
+            revert.reset();
+          }}
         />
       )}
     </>

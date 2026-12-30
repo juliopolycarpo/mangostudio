@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
-import { DEFAULT_APP_SETTINGS, withOnboarding } from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
+import { withOnboarding } from '@mangostudio/shared/test-utils';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useLocationSettings } from '../../../../src/features/library/hooks/use-location-settings';
@@ -12,9 +13,9 @@ import {
 import { useToggleSkillSource } from '../../../../src/features/settings/skills/hooks/use-skill-settings';
 import { useGlobalSettings } from '../../../../src/hooks/use-global-settings';
 import { act, renderHook, waitFor } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const initial = {
   ...DEFAULT_APP_SETTINGS,
   revision: '"r1"',
@@ -51,10 +52,7 @@ beforeEach(() => {
   scenario.respondWithJson('GET', '/api/settings/app', { body: initial });
   scenario.respondWithJson('PUT', '/api/settings/app', { body: saved });
   scenario.respondWithJson('GET', '/api/library/locations', { body: [] });
-  scenario.install();
 });
-
-afterEach(() => scenario.restore());
 
 describe('app settings mutation revision owners', () => {
   it('keeps another mutation owner newer confirmed cache when an older response arrives', async () => {

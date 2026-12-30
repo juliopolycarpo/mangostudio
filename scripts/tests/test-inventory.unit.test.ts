@@ -1,15 +1,7 @@
 // A real Bun/Turbo fixture characterizes ignored and untracked files rather
 // than approximating either tool's walk with Git's tracked-file inventory.
-import { afterEach, describe, expect, it } from 'bun:test';
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import apiTurboConfig from '../../apps/api/turbo.json';
@@ -18,12 +10,10 @@ import rootTurboConfig from '../../turbo.jsonc';
 import { ROOT_DIR } from '../lib/config';
 import { parseJunitXml } from '../lib/junit-report';
 import { discoverTestFiles } from '../lib/test-workers';
+import { useScratchDirs } from './support/scratch-dirs';
 import { hermeticTurboEnv } from './support/turbo-run';
 
-const scratch: string[] = [];
-afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
 
 const files = [
   'tests/tracked.test.ts',
@@ -40,8 +30,7 @@ const testSource = (file: string, pass = true): string =>
 const command = (cwd: string, cmd: string[]) => Bun.spawnSync({ cwd, cmd, timeout: 10_000 });
 
 function fixture(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'mango-test-inventory-'));
-  scratch.push(dir);
+  const dir = makeScratchDir('mango-test-inventory-');
   expect(command(dir, ['git', 'init', '-q']).exitCode).toBe(0);
   for (const file of files) {
     mkdirSync(join(dir, file, '..'), { recursive: true });

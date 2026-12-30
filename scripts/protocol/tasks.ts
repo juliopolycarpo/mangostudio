@@ -7,31 +7,16 @@
  * protocolCheckTasks(['--ts-only']).map((task) => task.label);
  */
 
-import { join } from 'node:path';
-
 import { TURBO_CHECK_TASKS } from '../lib/check';
-import { ROOT_DIR } from '../lib/config';
 import { createImportCycleCommand } from '../lib/import-cycle-command';
-import { cargoTargetDir } from '../lib/runtime-build';
 import { hasCargo, hasCargoHack, warnNoCargo, warnNoCargoHack } from './toolchain';
-
-/**
- * One slice of a command that is run as `count` slices at once. The command
- * only counts as run when every slice from 1 to `count` ran and passed, which
- * `run-tasks.ts` enforces.
- */
-interface ProtocolPartition {
-  readonly group: string;
-  /** 1-based, so it reads the same as cargo-hack's `--partition <index>/<count>`. */
-  readonly index: number;
-  readonly count: number;
-}
 
 export interface ProtocolTask {
   readonly label: string;
   readonly cmd: string[];
   readonly env?: Record<string, string>;
-  readonly partition?: ProtocolPartition;
+  /** Runs after the other tasks and with none of them; see `run-tasks.ts`. */
+  readonly runsAlone?: boolean;
 }
 
 /**
@@ -142,50 +127,32 @@ function typescriptCheckTasks(tsOnly: boolean, cargo: boolean, typecheck = true)
   ];
 }
 
-/** The label the partitioned feature-powerset run is reported under. */
-const FEATURE_POWERSET_LABEL = 'protocol:feature-powerset';
-
-/** How many slices the feature powerset is cut into, each with a target directory of its own. */
-const FEATURE_POWERSET_PARTITIONS = 2;
-
 /**
- * The feature powerset as `FEATURE_POWERSET_PARTITIONS` disjoint cargo-hack
- * partitions that run at the same time. Each builds into its own directory under
- * `targetRoot`: partitions sharing one target queue on its build-directory lock
- * and finish barely sooner than the single command did.
- *
- * @example
- * featurePowersetTasks('/repo/target').map((task) => task.env?.CARGO_TARGET_DIR);
- * // → ['/repo/target/protocol-powerset-1', '/repo/target/protocol-powerset-2']
+ * Clippy over every combination of the crate's features, the command CI runs.
+ * cargo-hack rewrites `Cargo.lock` in place with what it read at the start when
+ * rustup's `stable` is newer than the pinned toolchain. A second one at the same
+ * time can read the file half written and leave it empty, and any other cargo
+ * lane can trip over it, so it runs alone.
  */
-function featurePowersetTasks(targetRoot: string): ProtocolTask[] {
-  const count = FEATURE_POWERSET_PARTITIONS;
-  return Array.from({ length: count }, (_, slot) => {
-    const index = slot + 1;
-    return {
-      label: `${FEATURE_POWERSET_LABEL} (${index}/${count})`,
-      cmd: [
-        'cargo',
-        'hack',
-        'clippy',
-        '-p',
-        'mango-protocol',
-        '--feature-powerset',
-        '--all-targets',
-        '--locked',
-        '--partition',
-        `${index}/${count}`,
-        '--',
-        '-D',
-        'warnings',
-      ],
-      env: { CARGO_TARGET_DIR: join(targetRoot, `protocol-powerset-${index}`) },
-      partition: { group: FEATURE_POWERSET_LABEL, index, count },
-    };
-  });
-}
+const FEATURE_POWERSET_TASK: ProtocolTask = {
+  label: 'protocol:feature-powerset',
+  cmd: [
+    'cargo',
+    'hack',
+    'clippy',
+    '-p',
+    'mango-protocol',
+    '--feature-powerset',
+    '--all-targets',
+    '--locked',
+    '--',
+    '-D',
+    'warnings',
+  ],
+  runsAlone: true,
+};
 
-function rustCheckTasks(format: boolean, cargoHack: boolean, targetRoot: string): ProtocolTask[] {
+function rustCheckTasks(format: boolean, cargoHack: boolean): ProtocolTask[] {
   const tasks: ProtocolTask[] = [];
   if (format)
     tasks.push({ label: 'protocol:rustfmt', cmd: ['cargo', 'fmt', '--all', '--', '--check'] });
@@ -195,7 +162,7 @@ function rustCheckTasks(format: boolean, cargoHack: boolean, targetRoot: string)
     cmd: ['cargo', 'doc', '-p', 'mango-protocol', '--no-deps', '--all-features', '--locked'],
     env: { RUSTDOCFLAGS: '-D warnings' },
   });
-  if (cargoHack) tasks.push(...featurePowersetTasks(targetRoot));
+  if (cargoHack) tasks.push(FEATURE_POWERSET_TASK);
   return tasks;
 }
 
@@ -204,9 +171,6 @@ function rustCheckTasks(format: boolean, cargoHack: boolean, targetRoot: string)
  * with a warning when no toolchain is present, so a contributor without Cargo
  * still gets the TypeScript half rather than a failure — unless `--rs-only`
  * asked for that half alone, which is refused rather than passing on nothing.
- * `targetRoot` is where the feature-powerset partitions put their own Cargo
- * target directories; it defaults to the checkout's (`CARGO_TARGET_DIR` or
- * `target/`).
  * `options.typecheck = false` is reserved for the canonical Check companion,
  * whose component workers already capture the TypeScript diagnostics.
  *
@@ -216,7 +180,6 @@ function rustCheckTasks(format: boolean, cargoHack: boolean, targetRoot: string)
 export function protocolCheckTasks(
   args: readonly string[],
   probe: ToolchainProbe = probeToolchain(),
-  targetRoot: string = cargoTargetDir(ROOT_DIR, process.env),
   options: { readonly typecheck?: boolean } = {}
 ): ProtocolTask[] {
   const { typescript, rust, format } = selectLanes(args);
@@ -233,7 +196,7 @@ export function protocolCheckTasks(
   }
 
   if (!cargoHack) warnNoCargoHack();
-  tasks.push(...rustCheckTasks(format, cargoHack, targetRoot));
+  tasks.push(...rustCheckTasks(format, cargoHack));
   // The round trip drives the Rust decoder from the TypeScript encoder, so it
   // belongs to neither half alone and is skipped whenever one was narrowed out.
   if (typescript) {

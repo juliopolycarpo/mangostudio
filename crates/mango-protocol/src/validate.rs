@@ -94,22 +94,18 @@ fn describe(value: &str) -> String {
     format!("{head:?}… ({count} characters)")
 }
 
-/// True when every character is a lowercase letter, a digit or a dash, the
-/// first is a letter and the last is not a dash.
+/// True when the label matches `^[a-z][a-z0-9-]*$`: the `peer.role` grammar of
+/// §5.1, and all of a method segment's except how it may end.
+fn is_valid_label(label: &str) -> bool {
+    label.starts_with(|first: char| first.is_ascii_lowercase())
+        && label.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+        })
+}
+
+/// True when `segment` is a label that does not end with a dash (§6.1).
 fn is_valid_segment(segment: &str) -> bool {
-    let mut characters = segment.chars();
-    let Some(first) = characters.next() else {
-        return false;
-    };
-    if !first.is_ascii_lowercase() {
-        return false;
-    }
-    if segment.ends_with('-') {
-        return false;
-    }
-    segment.chars().all(|character| {
-        character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
-    })
+    is_valid_label(segment) && !segment.ends_with('-')
 }
 
 /// True when the name matches the method and topic grammar of §6.1.
@@ -128,24 +124,9 @@ fn is_valid_segment(segment: &str) -> bool {
 /// ```
 #[must_use]
 pub fn is_valid_method_name(name: &str) -> bool {
-    if name.chars().count() > MAX_NAME_CHARS {
-        return false;
-    }
-    let mut segments = name.split('.');
-    let Some(first) = segments.next() else {
-        return false;
-    };
-    let mut count = 1;
-    if !is_valid_segment(first) {
-        return false;
-    }
-    for segment in segments {
-        if !is_valid_segment(segment) {
-            return false;
-        }
-        count += 1;
-    }
-    count >= 2
+    name.chars().count() <= MAX_NAME_CHARS
+        && name.contains('.')
+        && name.split('.').all(is_valid_segment)
 }
 
 /// True when `name` sits under the reserved `rpc.` segment.
@@ -205,8 +186,7 @@ pub fn is_defined_reserved_method(name: &str, effective_minor: u32) -> bool {
 /// ```
 #[must_use]
 pub fn is_valid_role(role: &str) -> bool {
-    let count = role.chars().count();
-    (1..=MAX_CODE_CHARS).contains(&count) && is_valid_segment(role)
+    role.chars().count() <= MAX_CODE_CHARS && is_valid_label(role)
 }
 
 /// True when the code matches `^[A-Z][A-Z0-9_]*$` and fits [`MAX_CODE_CHARS`].
@@ -239,7 +219,12 @@ pub fn is_valid_error_code(code: &str) -> bool {
 }
 
 /// Checks a string member's character count against an inclusive range.
-fn check_length(field: &str, value: &str, min: usize, max: usize) -> Result<(), ValidationError> {
+pub(crate) fn check_length(
+    field: &str,
+    value: &str,
+    min: usize,
+    max: usize,
+) -> Result<(), ValidationError> {
     let count = value.chars().count();
     if (min..=max).contains(&count) {
         return Ok(());
@@ -257,7 +242,7 @@ fn check_id(field: &str, value: &str) -> Result<(), ValidationError> {
 }
 
 /// Checks a `method` or a `topic` against the grammar of §6.1.
-fn check_method_name(field: &str, value: &str) -> Result<(), ValidationError> {
+pub(crate) fn check_method_name(field: &str, value: &str) -> Result<(), ValidationError> {
     if is_valid_method_name(value) {
         return Ok(());
     }
@@ -470,12 +455,16 @@ mod tests {
     }
 
     #[test]
-    fn role_is_a_single_lowercase_segment() {
+    fn role_is_a_single_lowercase_label() {
         assert!(is_valid_role("runtime"));
         assert!(is_valid_role("mango-hub"));
         assert!(!is_valid_role("Runtime"));
         assert!(!is_valid_role(""));
-        assert!(!is_valid_role("hub-"));
+        // Only a method segment may not end with a dash.
+        assert!(is_valid_role("hub-"));
+        assert!(!is_valid_role("-hub"));
+        assert!(!is_valid_role("2hub"));
+        assert!(!is_valid_role("hub.a"));
         assert!(!is_valid_role(&"a".repeat(65)));
     }
 

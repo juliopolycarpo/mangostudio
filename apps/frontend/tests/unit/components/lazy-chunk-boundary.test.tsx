@@ -10,8 +10,8 @@ import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 import { Component, type ReactNode, Suspense, useRef } from 'react';
 
+import { HubNotice } from '../../../src/components/layout/HubNotice';
 import { LazyChunkBoundary } from '../../../src/components/layout/LazyChunkBoundary';
-import { StaleBuildNotice } from '../../../src/components/layout/StaleBuildNotice';
 import { retryableLazy } from '../../../src/lib/retryable-lazy';
 import { createStaleBuildMonitor, type StaleBuildMonitor } from '../../../src/lib/stale-build';
 import { act, render, screen, waitFor } from '../../support/harness/render';
@@ -286,7 +286,7 @@ describe('LazyChunkBoundary after a hub upgrade', () => {
     render(
       <>
         <FailingSurface monitor={hub.monitor} name="terminal" />
-        <StaleBuildNotice monitor={hub.monitor} />
+        <HubNotice monitor={hub.monitor} />
       </>
     );
 
@@ -297,7 +297,7 @@ describe('LazyChunkBoundary after a hub upgrade', () => {
       screen.getAllByRole('button', { name: en.errors.lazyChunk.reload }),
       'expected exactly one Reload on the page, in the notice'
     ).toHaveLength(1);
-    expect(screen.getByTestId('stale-build-notice')).toContainElement(
+    expect(screen.getByTestId('hub-notice')).toContainElement(
       screen.getByRole('button', { name: en.errors.lazyChunk.reload })
     );
   });
@@ -309,12 +309,12 @@ describe('LazyChunkBoundary after a hub upgrade', () => {
       <>
         <FailingSurface monitor={hub.monitor} name="terminal" />
         <FailingSurface monitor={hub.monitor} name="diff" />
-        <StaleBuildNotice monitor={hub.monitor} />
+        <HubNotice monitor={hub.monitor} />
       </>
     );
 
     await waitFor(() => expect(screen.getAllByTestId('lazy-chunk-failure')).toHaveLength(2));
-    await screen.findByTestId('stale-build-notice');
+    await screen.findByTestId('hub-notice');
     expect(screen.getAllByRole('button', { name: en.errors.lazyChunk.reload })).toHaveLength(1);
     expect(hub.shellFetches, 'index.html fetches for two failing surfaces').toBe(1);
   });
@@ -325,7 +325,7 @@ describe('LazyChunkBoundary after a hub upgrade', () => {
     render(
       <>
         <FailingSurface monitor={hub.monitor} name="terminal" />
-        <StaleBuildNotice monitor={hub.monitor} />
+        <HubNotice monitor={hub.monitor} />
       </>
     );
 
@@ -333,7 +333,7 @@ describe('LazyChunkBoundary after a hub upgrade', () => {
     await waitFor(() => expect(hub.shellFetches).toBe(1));
     expect(screen.getByRole('button', { name: en.common.retry })).toBeInTheDocument();
     expect(screen.getByTestId('lazy-chunk-failure')).toHaveTextContent(en.errors.lazyChunk.title);
-    expect(screen.queryByTestId('stale-build-notice')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('hub-notice')).not.toBeInTheDocument();
   });
 
   it('moves focus to the notice Reload when the probe removes the Retry button under the keyboard', async () => {
@@ -350,7 +350,7 @@ describe('LazyChunkBoundary after a hub upgrade', () => {
     render(
       <>
         <FailingSurface monitor={slowMonitor} name="terminal" />
-        <StaleBuildNotice monitor={slowMonitor} />
+        <HubNotice monitor={slowMonitor} />
       </>
     );
     const retry = await screen.findByRole('button', { name: en.common.retry });
@@ -385,12 +385,12 @@ describe('LazyChunkBoundary with a graceful form', () => {
             <lazyBody.Component />
           </Suspense>
         </LazyChunkBoundary>
-        <StaleBuildNotice monitor={hub.monitor} />
+        <HubNotice monitor={hub.monitor} />
       </>
     );
 
     expect(await screen.findByText('plain text stays')).toBeInTheDocument();
     expect(screen.queryByTestId('lazy-chunk-failure')).not.toBeInTheDocument();
-    expect(await screen.findByTestId('stale-build-notice')).toBeInTheDocument();
+    expect(await screen.findByTestId('hub-notice')).toBeInTheDocument();
   });
 });

@@ -1,7 +1,13 @@
 import { type CanaryDistribution, resolveCanaryDistribution } from './canary-promotion';
 import { type ApprovedArtifact, type ArtifactEvidence } from './distribution-artifact';
 import { parseGitHubTimestamp } from './github-timestamp';
-import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+} from './script-guards';
+import { workflowRunJobsPath } from './workflow-run-jobs';
 
 /** Frozen CI identity selected before resolving any distribution metadata. */
 export type CanaryPromotionSelection = Pick<
@@ -24,10 +30,10 @@ export function resolveCanaryPromotionSource(
   version: string,
   api: CanaryPromotionApi
 ): CanaryDistribution {
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(source.repository)) {
+  if (!isGitHubRepository(source.repository)) {
     throw new Error(`Promotion repository: expected owner/repo; received ${source.repository}`);
   }
-  if (!/^[a-f0-9]{40}$/.test(source.sourceSha)) {
+  if (!isCommitSha(source.sourceSha)) {
     throw new Error(
       `Promotion source SHA: expected full lowercase SHA; received ${source.sourceSha}`
     );
@@ -71,7 +77,7 @@ export function resolveCanaryPromotionSource(
       `Frozen CI attempt: expected successful ${source.repository} ci.yml main push ${source.sourceSha}, run ${source.runId} attempt ${source.runAttempt} at ${expectedUrl}; received ${JSON.stringify(rawRun)}`
     );
   }
-  const jobs = api.list(`${base}/runs/${source.runId}/jobs?filter=all&per_page=100`, 'jobs');
+  const jobs = api.list(workflowRunJobsPath(source.repository, source.runId), 'jobs');
   const producers = jobs
     .map((job) => requireJsonRecord(job, 'CI job'))
     .filter((job) => job.name === 'Distribution / Build immutable distribution');

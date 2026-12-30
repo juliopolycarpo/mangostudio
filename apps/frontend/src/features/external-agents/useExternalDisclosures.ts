@@ -31,7 +31,9 @@ const DISCLOSURES_KEY = ['external-agent-disclosures'] as const;
 export interface ExternalDisclosuresView {
   readonly records: readonly ExternalDisclosureRecord[];
   readonly isLoading: boolean;
-  forTarget: (targetId: ExternalAgentTargetId) => ExternalDisclosureRecord | undefined;
+  /** Whether the record could not be read. An empty list is then not an answer. */
+  readonly isError: boolean;
+  readonly retry: () => void;
   /**
    * Resolves once the acknowledgement is stored, and rejects when it is not.
    *
@@ -78,7 +80,8 @@ export function useExternalDisclosures(): ExternalDisclosuresView {
   return {
     records,
     isLoading: query.isLoading,
-    forTarget: (targetId) => records.find((record) => record.targetId === targetId),
+    isError: query.isError,
+    retry: () => void query.refetch(),
     accept: async (targetId, environmentId) => {
       await acceptMutation.mutateAsync({ targetId, environmentId });
     },

@@ -4,6 +4,11 @@ import { type AppSettings, DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-
 
 import { rebaseAppSettingsDraft } from '@/features/settings/app/rebase-draft';
 
+const EXPANDED_DIFFS = {
+  ...DEFAULT_APP_SETTINGS.chatDisplaySettings,
+  diffPreviewMode: 'expanded',
+} as const;
+
 const BASE: AppSettings = DEFAULT_APP_SETTINGS;
 
 function withPrompt(settings: AppSettings, textSystemPrompt: string): AppSettings {
@@ -13,12 +18,12 @@ function withPrompt(settings: AppSettings, textSystemPrompt: string): AppSetting
 describe('rebaseAppSettingsDraft', () => {
   it('lays the edited field over the fetched value and keeps the fetched rest', () => {
     const draft = withPrompt(BASE, 'typed');
-    const fetched: AppSettings = { ...BASE, globalImageQuality: '4K' };
+    const fetched: AppSettings = { ...BASE, chatDisplaySettings: EXPANDED_DIFFS };
 
     const rebased = rebaseAppSettingsDraft(BASE, draft, fetched);
 
     expect(rebased.promptSettings.textSystemPrompt).toBe('typed');
-    expect(rebased.globalImageQuality).toBe('4K');
+    expect(rebased.chatDisplaySettings).toEqual(EXPANDED_DIFFS);
   });
 
   it('lets the edit win a field both sides changed', () => {
@@ -31,7 +36,7 @@ describe('rebaseAppSettingsDraft', () => {
   });
 
   it('returns the fetched settings when nothing was edited', () => {
-    const fetched: AppSettings = { ...BASE, globalImageQuality: '4K' };
+    const fetched: AppSettings = { ...BASE, chatDisplaySettings: EXPANDED_DIFFS };
 
     expect(rebaseAppSettingsDraft(BASE, { ...BASE }, fetched)).toEqual(fetched);
   });
@@ -47,7 +52,7 @@ describe('rebaseAppSettingsDraft', () => {
 
   it('does not mutate its inputs', () => {
     const draft = withPrompt(BASE, 'typed');
-    const fetched: AppSettings = { ...BASE, globalImageQuality: '4K' };
+    const fetched: AppSettings = { ...BASE, chatDisplaySettings: EXPANDED_DIFFS };
     const fetchedBefore = structuredClone(fetched);
 
     rebaseAppSettingsDraft(BASE, draft, fetched);

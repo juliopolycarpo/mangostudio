@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'bun:test';
 
-import type { ExternalAccountLimits, ExternalUsage } from '@mangostudio/shared/external-agents';
+import type {
+  ExternalAccountLimits,
+  ExternalAgentDescriptor,
+  ExternalUsage,
+} from '@mangostudio/shared/external-agents';
+import { en } from '@mangostudio/shared/i18n';
 
-import { ExternalAccountLimitsChip } from '@/features/external-agents/ExternalAccountLimitsChip';
+import {
+  ExternalAccountLimitsChip,
+  ExternalAccountLimitsChipFor,
+} from '@/features/external-agents/ExternalAccountLimitsChip';
 import { ExternalUsageDisplay } from '@/features/external-agents/ExternalUsageDisplay';
 
-import { render } from '../../../support/harness/render';
+import { fireEvent, render, screen } from '../../../support/harness/render';
+import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const NOW = 1_700_000_000_000;
 
@@ -115,6 +124,45 @@ describe('ExternalUsageDisplay', () => {
     expect(container.querySelector('[data-testid="external-usage"]')).toBeNull();
     expect(container.querySelector('[data-testid="external-usage-unknown"]')).toBeNull();
     expect(container.textContent).toBe('');
+  });
+});
+
+describe('ExternalAccountLimitsChipFor', () => {
+  it('loads the quota of its descriptor and refreshes it on request', async () => {
+    const now = Date.now();
+    const quota = (usedPercent: number, observedAtMs: number) => ({
+      body: {
+        limits: { targetId: 'codex', windows: [{ usedPercent }], observedAtMs },
+      },
+    });
+    const query = 'environmentId=local&vendorAccountFingerprint=account-a';
+    const scenario = createFetchScenario()
+      .respondWithJson(
+        'GET',
+        `/api/external-agents/codex/account-limits?${query}`,
+        quota(40, now - 1000)
+      )
+      .respondWithJson(
+        'POST',
+        `/api/external-agents/codex/account-limits/refresh?${query}`,
+        quota(70, now)
+      )
+      .install();
+
+    try {
+      const descriptor = {
+        targetId: 'codex',
+        environmentId: 'local',
+        account: { fingerprint: 'account-a' },
+      } as unknown as ExternalAgentDescriptor;
+      render(<ExternalAccountLimitsChipFor descriptor={descriptor} />);
+
+      expect(await screen.findByText(/60%/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: en.externalAgents.limits.refresh }));
+      expect(await screen.findByText(/30%/)).toBeInTheDocument();
+    } finally {
+      scenario.restore();
+    }
   });
 });
 

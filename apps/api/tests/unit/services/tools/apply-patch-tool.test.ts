@@ -11,30 +11,27 @@ import {
 
 import {
   executeApplyPatch,
-  normalizeApplyPatchToolSettings,
   register as registerApplyPatchTool,
 } from '../../../../src/services/tools/builtin/apply-patch';
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
 import { executeReplaceRange } from '../../../../src/services/tools/builtin/replace-range';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
-import { registerTools } from '../../../../src/services/tools/register-tools';
-import { clearRegistry, executeTool } from '../../../../src/services/tools/registry';
+import { executeTool } from '../../../../src/services/tools/registry';
 import type { ToolContext } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 let tempDir: string;
 
+useIsolatedToolRegistry(registerApplyPatchTool);
+
 beforeEach(() => {
-  clearRegistry();
-  registerApplyPatchTool();
   // A fresh directory per case is what isolates read freshness: the runtime
   // keys it by chat and path and keeps it as long as its process lives.
   tempDir = mkdtempSync(join(tmpdir(), 'apply-patch-test-'));
 });
 
 afterEach(() => {
-  clearRegistry();
-  registerTools();
   removeFixtureDirSync({ role: 'apply-patch-tool', path: tempDir });
 });
 
@@ -48,23 +45,6 @@ async function seedAndRead(relativePath: string, content: string): Promise<strin
   await executeReadFile({ path: filePath, maxLines: 5000 }, makeContext());
   return filePath;
 }
-
-describe('normalizeApplyPatchToolSettings', () => {
-  it('normalizes current and legacy path lists', () => {
-    expect(
-      normalizeApplyPatchToolSettings({
-        allowedPaths: [{ path: tempDir, enabled: true }],
-        deniedPaths: '/etc\n/root',
-      })
-    ).toEqual({
-      allowedPaths: [{ path: tempDir, enabled: true }],
-      deniedPaths: [
-        { path: '/etc', enabled: true },
-        { path: '/root', enabled: true },
-      ],
-    });
-  });
-});
 
 describe('executeApplyPatch', () => {
   it('applies add, multi-hunk update, and delete operations together', async () => {

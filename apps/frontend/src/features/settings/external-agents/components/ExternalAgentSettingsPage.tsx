@@ -24,19 +24,20 @@ import { useState } from 'react';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Skeleton } from '@/components/ui/Skeleton';
 import { useToast } from '@/components/ui/Toast';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { useExternalDisclosures } from '@/features/external-agents/useExternalDisclosures';
 import { useExternalWorkspaceTrust } from '@/features/external-agents/useExternalWorkspaceTrust';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { formatMessage } from '@/lib/i18n-format';
+import { formatDateTime, formatMessage } from '@/lib/i18n-format';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 export function ExternalAgentSettingsPage() {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const { toast } = useToast();
   const disclosures = useExternalDisclosures();
   const labels = t.externalAgents.disclosure;
@@ -65,13 +66,12 @@ export function ExternalAgentSettingsPage() {
           consents are gone every time the page opens.
         */}
         {disclosures.isLoading ? (
-          <div
-            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-            role="status"
-            className="px-4 py-3"
-          >
-            <Skeleton className="h-8 w-full" />
-            <span className="sr-only">{t.common.loading}</span>
+          <div className="px-4 py-3">
+            <SettingsLoading count={1} />
+          </div>
+        ) : disclosures.isError && disclosures.records.length === 0 ? (
+          <div className="p-4">
+            <SettingsLoadError message={labels.manageLoadFailed} onRetry={disclosures.retry} />
           </div>
         ) : disclosures.records.length === 0 ? (
           <EmptyState
@@ -105,7 +105,7 @@ export function ExternalAgentSettingsPage() {
  * on that folder is affected, and a turn already running is not stopped.
  */
 function WorkspaceTrustSection({ locale }: { readonly locale: string }) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const trust = useExternalWorkspaceTrust();
   const environments = useEnvironmentEntitiesQuery();
@@ -126,13 +126,12 @@ function WorkspaceTrustSection({ locale }: { readonly locale: string }) {
       description={trust.grants.length > 0 ? labels.manageHint : labels.manageDescription}
     >
       {trust.isLoading ? (
-        <div
-          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-          role="status"
-          className="px-4 py-3"
-        >
-          <Skeleton className="h-8 w-full" />
-          <span className="sr-only">{t.common.loading}</span>
+        <div className="px-4 py-3">
+          <SettingsLoading count={1} />
+        </div>
+      ) : trust.isError && trust.grants.length === 0 ? (
+        <div className="p-4">
+          <SettingsLoadError message={labels.manageLoadFailed} onRetry={trust.retry} />
         </div>
       ) : trust.grants.length === 0 ? (
         <EmptyState
@@ -190,7 +189,7 @@ interface DisclosureRowProps {
 }
 
 function DisclosureRow({ targetId, acknowledgedAt, locale, busy, onRevoke }: DisclosureRowProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const labels = t.externalAgents.disclosure;
   // A row the client has no vendor name for is still a consent on record, so it
   // is shown under its stored id rather than hidden. A target this build does
@@ -223,5 +222,5 @@ function DisclosureRow({ targetId, acknowledgedAt, locale, busy, onRevoke }: Dis
 function formatAcknowledgedAt(value: number, locale: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return formatDateTime(date, locale);
 }

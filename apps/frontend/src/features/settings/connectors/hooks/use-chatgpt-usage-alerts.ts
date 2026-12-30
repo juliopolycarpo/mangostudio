@@ -10,7 +10,10 @@ import type { Connector } from '@mangostudio/shared/connectors';
 import { useCallback, useEffect, useState } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { readBrowserStorage, writeBrowserStorage } from '@/lib/browser-storage';
+import { formatMessage } from '@/lib/i18n-format';
 
 import {
   DEFAULT_USAGE_ALERT_THRESHOLD,
@@ -25,7 +28,7 @@ const STORAGE_KEY = 'mango.chatgpt-usage-alert-threshold';
 let alertState: UsageAlertState = EMPTY_USAGE_ALERT_STATE;
 
 function readStoredThreshold(): UsageAlertThreshold {
-  switch (window.localStorage.getItem(STORAGE_KEY)) {
+  switch (readBrowserStorage('localStorage', STORAGE_KEY)) {
     case 'off':
       return null;
     case '75':
@@ -38,7 +41,7 @@ function readStoredThreshold(): UsageAlertThreshold {
 }
 
 export function useChatGptUsageAlerts(connectors: Connector[]) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const [threshold, setThreshold] = useState<UsageAlertThreshold>(readStoredThreshold);
 
@@ -54,17 +57,19 @@ export function useChatGptUsageAlerts(connectors: Connector[]) {
           : s.chatgptUsageSecondaryFallback;
       if (event.kind === 'reset') {
         toast(
-          s.chatgptAlertWindowReset
-            .replace('{name}', event.connectorName)
-            .replace('{window}', windowName),
+          formatMessage(s.chatgptAlertWindowReset, {
+            name: event.connectorName,
+            window: windowName,
+          }),
           'success'
         );
       } else {
         toast(
-          s.chatgptAlertThresholdCrossed
-            .replace('{name}', event.connectorName)
-            .replace('{window}', windowName)
-            .replace('{percent}', String(Math.round(event.usedPercent))),
+          formatMessage(s.chatgptAlertThresholdCrossed, {
+            name: event.connectorName,
+            window: windowName,
+            percent: String(Math.round(event.usedPercent)),
+          }),
           'info'
         );
       }
@@ -73,7 +78,7 @@ export function useChatGptUsageAlerts(connectors: Connector[]) {
 
   const updateThreshold = useCallback((value: UsageAlertThreshold) => {
     setThreshold(value);
-    window.localStorage.setItem(STORAGE_KEY, value === null ? 'off' : String(value));
+    writeBrowserStorage('localStorage', STORAGE_KEY, value === null ? 'off' : String(value));
   }, []);
 
   return { threshold, updateThreshold };

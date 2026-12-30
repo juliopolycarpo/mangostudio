@@ -1,19 +1,20 @@
 /**
  * Feature namespaces in the locale dictionary: the eager English dictionary
- * holds only part of `library`, `git`, `github` and `environments`, a feature's
- * lazy chunk brings the rest as a value (no request), and a dictionary that is
+ * holds only part of `library`, `git`, `github` and `environments` and nothing of
+ * `settings` and `onboarding`, a feature's lazy chunk brings the rest as a value (no request), and a dictionary that is
  * already complete is never overwritten with English.
  */
 
 import { describe, expect, it } from 'bun:test';
 
 import { en, ptBR } from '@mangostudio/shared/i18n';
+import { messages as eager } from '@mangostudio/shared/i18n/en';
 import { messages as environmentsMessages } from '@mangostudio/shared/i18n/en-environments';
 import { messages as gitMessages } from '@mangostudio/shared/i18n/en-git';
 import { messages as libraryMessages } from '@mangostudio/shared/i18n/en-library';
+import { messages as settingsMessages } from '@mangostudio/shared/i18n/en-settings';
 
 import { carriesFeatureKeys, withFeatureMessages } from '../../../src/lib/locale-dictionaries';
-import { englishWithoutDeferredNamespaces as eager } from '../../support/mocks/fake-locale-dictionaries';
 
 describe('the eager English dictionary and the feature namespaces', () => {
   it('holds the keys the first paint reads and leaves the feature-only ones out', () => {
@@ -41,6 +42,16 @@ describe('withFeatureMessages', () => {
     expect(loaded.library.removal).toEqual(en.library.removal);
     expect(loaded.library.targets).toBe(eager.library.targets);
     expect(loaded.auth).toBe(eager.auth);
+  });
+
+  it('adds a namespace that has no eager key at all', () => {
+    expect('settings' in eager, 'expected no settings key in the eager dictionary').toBe(false);
+
+    const loaded = withFeatureMessages(eager, settingsMessages);
+
+    expect(loaded.settings).toEqual(en.settings);
+    expect(loaded.auth).toBe(eager.auth);
+    expect(withFeatureMessages(ptBR, settingsMessages)).toBe(ptBR);
   });
 
   it('leaves the eager dictionary itself untouched', () => {
@@ -86,8 +97,6 @@ describe('withFeatureMessages', () => {
         'ssh' in eager.environments.entities,
         'expected the eager dictionary to leave environments.entities.ssh to the Environments chunk | received: present'
       ).toBe(false);
-      expect('hub' in eager.environments.machine).toBe(false);
-      expect(eager.environments.machine.update).toBe(en.environments.machine.update);
     });
 
     it('joins the lazy sub-keys into the eager half instead of replacing it', () => {
@@ -95,8 +104,6 @@ describe('withFeatureMessages', () => {
 
       expect(loaded.environments.entities.ssh).toEqual(en.environments.entities.ssh);
       expect(loaded.environments.entities.status).toBe(eager.environments.entities.status);
-      expect(loaded.environments.machine.hub).toEqual(en.environments.machine.hub);
-      expect(loaded.environments.machine.update).toBe(eager.environments.machine.update);
       expect(loaded.environments).toEqual(en.environments);
     });
 

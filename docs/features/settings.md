@@ -16,16 +16,14 @@ Controls global preferences that apply across all providers and tools.
 
 **Selected stored fields** (the complete contract is [`AppSettingsSchema`](../../apps/shared/src/app-settings/schemas.ts), with [defaults](../../apps/shared/src/app-settings/defaults.ts)):
 
-| Field                | Type                              | Default                |
-| -------------------- | --------------------------------- | ---------------------- |
-| `promptSettings`     | `PromptSettings`                  | Default system prompts |
-| `globalImageQuality` | `'512px' \| '1K' \| '2K' \| '4K'` | `'1K'`                 |
-| `thinkingEnabled`    | `boolean`                         | `false`                |
-| `reasoningEffort`    | `ReasoningEffort`                 | `'medium'`             |
-| `maxToolIterations`  | `number` (1–1000)                 | `1000`                 |
-| `contextSettings`    | `ContextSettings`                 | Compaction defaults    |
+| Field             | Type              | Default                |
+| ----------------- | ----------------- | ---------------------- |
+| `promptSettings`  | `PromptSettings`  | Default system prompts |
+| `contextSettings` | `ContextSettings` | Compaction defaults    |
 
 Theme and language are frontend preferences stored in browser `localStorage`, owned by `apps/frontend/src/hooks/use-theme.tsx` and `use-i18n.tsx`. They are outside `AppSettings`. Other stored groups include multi-agent, chat-title, workspace, Git, chat-display, external API, external-agent and profile settings; use the schema for their shapes.
+
+`thinkingEnabled`, `reasoningEffort` and `maxToolIterations` are retired here: [provider settings](#runtime-settings-shape) hold them. `globalImageQuality` is retired too, because no image request read it: the `generate_image` tool's `defaultQuality` is the default that acts. `PUT` still accepts them from tabs opened before the change and stores nothing.
 
 **API:**
 
@@ -107,10 +105,37 @@ the frontend sends.
 Controls system prompts and rule file configuration:
 
 - `textSystemPrompt` — System prompt for text generation.
-- `imageSystemPrompt` — System prompt for image generation.
+- `imageSystemPrompt` — Instructions sent with every image the `generate_image` tool makes, before the image's own prompt.
 - `agentsMd` — Content from `AGENTS.md` used as prompt injection.
 - `claudeMd` — Content from `CLAUDE.md` used as prompt injection.
 - `customRules` — User-defined rule files with path, enabled state, injection role, and send frequency.
+
+In a text chat the base is the selected agent's own system prompt. The built-in Default agent
+uses `textSystemPrompt` while its own prompt is empty. It is read on every turn, so a change
+reaches the next message, whatever else was saved on the agent. A prompt written on the Default
+agent replaces `textSystemPrompt` until it is cleared, and the Prompts page says so. The agent
+endpoints return only the agent's own prompt: an empty `systemPrompt` on `default` means it
+follows the setting. No other agent uses `textSystemPrompt`.
+
+Versions before this rule copied `textSystemPrompt` into the Default agent whenever the agent was
+saved. Such a copy counts as the agent's own prompt; clear it once to follow the setting again.
+
+The enabled rule files are added to whichever agent runs the chat. A rule sent in the system
+prompt goes with every message: a system prompt is not part of the history, so its send frequency
+is not used and the page does not offer it. A rule sent as a user message can be sent every time
+or only with the first prompt, which the history then replays. "First prompt" means the first user
+message of the chat, image requests included, and again the first one after a compaction, which
+drops the earlier messages from the history.
+
+A custom rule's path must be absolute or start with `~`, and name a readable `.md` file. The path
+is saved either way; the Prompts page shows why the hub cannot use it, from
+`POST /api/settings/rule-files/preview`, once the field is left.
+
+Rule files are not added to:
+
+- external agents (Claude Code, Codex and the others), which read their own instruction files;
+- subagents, which get their own prompt and the task the main agent wrote for them;
+- `POST /api/respond`, which takes no `promptSettings`.
 
 ### Context Settings (sub-object)
 
@@ -142,15 +167,48 @@ These flags describe MangoStudio configuration support, not all vendor-side beha
 | OpenAI              | Yes             | Yes            | Yes   | Yes               |
 | OpenAI-compatible   | No              | No             | Yes   | Yes               |
 | Anthropic           | Yes             | Yes            | Yes   | No                |
-| DeepSeek            | Yes             | No             | Yes   | No                |
+| DeepSeek            | Yes             | Yes            | Yes   | No                |
 | Cursor (deprecated) | Yes             | No             | Yes   | No                |
 | ChatGPT             | Yes             | No             | Yes   | No                |
+
+`promptCachePreferences` lists the cache choices a request can carry out, and the settings page offers only those:
+
+| Provider  | Choices                        | What is sent                                                                                                      |
+| --------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Anthropic | `auto`, `stable-prefix`, `off` | `cache_control` on the system prompt, tools and conversation; on the first two only; on nothing                   |
+| OpenAI    | `auto`, `off`                  | `off` sends `prompt_cache_options.mode: 'explicit'` with no breakpoint from GPT-5.6 on; older models always cache |
+| Others    | none                           | Nothing. Gemini documents a `cache_control` opt-out that takes effect on 2027-01-12                               |
 
 Settings are normalized against the provider policy on every read and write. For example, Anthropic will always return `structuredOutputSupported: false` regardless of saved data.
 
 ### Runtime Settings Shape
 
-Use the schema-derived `ProviderRuntimeSettings` from `@mangostudio/shared/provider-settings`; the canonical [schema](../../apps/shared/src/provider-settings/schemas.ts) includes required `provider` and optional `thinkingEnabled`, `reasoningEffort`, `maxOutputTokens`, `maxToolIterations`, `providerCompactionEnabled`, `promptCachePreference` (`auto` / `stable-prefix` / `off`) and `parallelToolCallsEnabled`.
+Use the schema-derived `ProviderRuntimeSettings` from `@mangostudio/shared/provider-settings`; the canonical [schema](../../apps/shared/src/provider-settings/schemas.ts) includes required `provider`, `thinkingEnabled`, `reasoningEffort`, `maxToolIterations` and `providerCompactionEnabled`, and optional `maxOutputTokens`, `promptCachePreference` (`auto` / `stable-prefix` / `off`) and `parallelToolCallsEnabled`. The hub fills the required ones with defaults, so every response has them; a `PUT` body may leave out any field, which keeps the stored value. `maxOutputTokens: null` removes the limit.
+
+The descriptor says which of these a provider's requests carry, and the provider's page shows only those:
+
+| Field                       | Sent for                                | Descriptor flag               |
+| --------------------------- | --------------------------------------- | ----------------------------- |
+| `reasoningEffort`           | every provider but OpenAI-compatible    | `reasoningEffortSupported`    |
+| `parallelToolCallsEnabled`  | OpenAI and ChatGPT (Responses protocol) | `parallelToolCallsSupported`  |
+| `providerCompactionEnabled` | OpenAI                                  | `providerCompactionSupported` |
+
+`maxOutputTokens` is sent with each agent turn. For Anthropic it covers thinking as well: the thinking budget takes at most half of the limit, and thinking is left out under 2048. ChatGPT takes no limit, so its descriptor has `maxOutputTokensLimit: null` and the settings page hides the field.
+
+A turn takes thinking, reasoning effort and the tool iteration limit from the first of these that sets a value:
+
+1. The selected agent, when the user saved a value on it.
+2. The request (`thinkingEnabled`, `reasoningEffort`, `maxToolIterations`).
+3. The provider's setting.
+
+A built-in agent nobody saved carries none of the three. The other fields, provider compaction included, come from the provider's setting. `buildGenerationConfig()` turns the result into the provider call options for streamed turns, `/api/respond` and subagents.
+
+Without a saved value, thinking is off for every provider, provider compaction is on and a turn may take 1,000 tool iterations. The default effort is `medium`, or `high` for DeepSeek.
+
+Migration `072_carry_app_turn_settings_to_providers` moved the retired app-level values here. A provider with no saved settings received the values that differed from the defaults. Where the provider had saved settings, thinking and compaction stayed on only if both places had them on, and the lower iteration limit was kept. The app-level effort replaced a provider effort that was at its default or higher.
+
+The built-in agents may use every tool until the user unticks one; see
+[tool namespacing and per-agent allowlists](../reference/mcp.md#tool-namespacing-and-per-agent-allowlists).
 
 ## Tool Settings
 
@@ -171,16 +229,21 @@ Each tool declares its configurable parameters:
 
 ```typescript
 interface ToolParameterDescriptor {
-  key: string;
-  type: 'string' | 'number' | 'boolean' | 'select';
+  name: string;
   label: string;
-  description: string;
+  description?: string;
+  type: 'string' | 'number' | 'boolean' | 'select' | 'string_list' | 'path_list';
   required: boolean;
-  defaultValue: unknown;
-  options?: Array<{ label: string; value: unknown }>;
+  defaultValue?: string | number | boolean | string[] | PathListItem[];
   min?: number;
   max?: number;
+  options?: Array<{ value: string; label: string }>;
   modelType?: 'image'; // for catalog-backed model selectors
+}
+
+interface PathListItem {
+  path: string;
+  enabled: boolean;
 }
 ```
 
@@ -210,6 +273,21 @@ Response (typed via shared contracts)
 
 All settings queries use 30-second `staleTime` in TanStack Query. Mutations auto-invalidate their respective list queries on success.
 
+## The same form in two tabs
+
+A saved change is announced to the user's other tabs, which refetch that section whichever page they
+are on. An open chat offers a new agent, and drops a model that was switched off, without a reload.
+
+- **Agents and MCP servers** save the whole form, so a save names the `revision` it was made on and
+  the hub refuses an old one with 409 `CONFLICT`. A form with nothing unsaved shows the newer version.
+  A form with edits keeps them and offers two ways out: keep the edited fields over the newer
+  version, or load the newer version.
+- **Provider and tool settings** save by themselves and have no save button to refuse. They send only
+  the fields the user edited, and the hub merges them, so tabs that edit different fields both keep
+  their change. When both edit the same field, the last save wins.
+- **Connectors** and their enabled models are announced too, and other tabs read the model list again.
+- **Skills** have one switch per skill. A skill switch is not announced to other tabs.
+
 ## Migration: localStorage → Database
 
 App settings were originally persisted in the browser's `localStorage` via `useGlobalSettings()`. PR #210 migrated them to a database-backed API:
@@ -222,10 +300,10 @@ Provider and tool settings were always database-backed from their introduction (
 
 ## Adding a New Setting
 
-1. Define the type and schema in `apps/shared/src/<module>/`.
-2. Add the field to the shared contract and defaults.
-3. Update the API repository to read/write the new field.
-4. Update the application service normalization to handle partial data.
-5. Add the API route if needed.
-6. Add the frontend hook and UI component.
-7. If the setting affects behavior at generation time, wire it into the appropriate service (e.g., `stream-text-turn.ts` reads from `getAppSettings()` / `getEnabledToolRuntime()`).
+For a preference of the account (app settings):
+
+1. Add the field to `apps/shared/src/app-settings/schemas.ts` and its default to `defaults.ts`. The API
+   stores the settings as one document, so its route, service and repository need no change.
+2. Add the setter to `apps/frontend/src/hooks/use-global-settings.ts` and the row to the settings page.
+3. Add the row's text to every language in `apps/shared/src/i18n/`.
+4. If the setting affects behavior at generation time, wire it into the appropriate service (e.g., `resolve-turn-context.ts`, which every text turn goes through).

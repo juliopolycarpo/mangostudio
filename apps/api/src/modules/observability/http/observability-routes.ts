@@ -13,8 +13,8 @@ import {
 export const observabilityRoutes = new Elysia()
   .use(requireAuth)
 
-  .get('/metrics', (): ProviderObservabilityMetricsResponse => {
-    return getProviderObservabilityMetrics();
+  .get('/metrics', ({ user }): ProviderObservabilityMetricsResponse => {
+    return getProviderObservabilityMetrics(user?.id ?? '');
   })
 
   .get('/logs', (): ProviderObservabilityLogsResponse => {

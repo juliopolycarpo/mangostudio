@@ -26,16 +26,6 @@ export class TomlParseError extends Error {
 }
 
 /**
- * Project the string-valued entries of a parsed TOML document into sections.
- *
- * @example
- * const sections = parseTomlStringSections('[auth]\nsecret = "s"');
- */
-export function parseTomlStringSections(content: string): TomlStringSections {
-  return projectTomlStringSections(parseTomlDocument(content));
-}
-
-/**
  * Select string entries without changing the complete document's value types.
  *
  * @example
@@ -84,10 +74,29 @@ export function readTomlStringSections(filePath: string): TomlStringSections {
  * const doc = readTomlDocument(configPath);
  */
 export function readTomlDocument(filePath: string): Record<string, unknown> {
-  const content = readUtf8FileOrNull(filePath);
-  if (content === null) return {};
+  const source = readTomlSource(filePath);
+  return withTomlFilePath(filePath, () => parseTomlDocument(source));
+}
+
+/**
+ * The text of a TOML file, empty when the file is missing.
+ *
+ * @example
+ * const source = readTomlSource(configPath);
+ */
+export function readTomlSource(filePath: string): string {
+  return readUtf8FileOrNull(filePath) ?? '';
+}
+
+/**
+ * Run `parse` and name the file in the error when its TOML is invalid.
+ *
+ * @example
+ * withTomlFilePath(configPath, () => parseTomlDocument(source));
+ */
+export function withTomlFilePath<Result>(filePath: string, parse: () => Result): Result {
   try {
-    return parseTomlDocument(content);
+    return parse();
   } catch (error) {
     const parserError = error as Error;
     throw new Error(
@@ -113,7 +122,7 @@ export function readTomlDocument(filePath: string): Record<string, unknown> {
  */
 export function parseTomlDocument(content: string): Record<string, unknown> {
   try {
-    const parsed = Bun.TOML.parse(content);
+    const parsed = nativeParse(content);
     return isTomlTable(parsed) ? parsed : {};
   } catch {
     // Deliberately drops the parser's error, cause included.
@@ -121,8 +130,42 @@ export function parseTomlDocument(content: string): Record<string, unknown> {
   }
 }
 
+/** The one call into the parser, shared by the boundary and by the config.toml diagnostic. */
+const nativeParse = (content: string): unknown => Bun.TOML.parse(content);
+
+/** Bun's message for a document that does not parse, or undefined for one that does. */
+function parserReason(content: string): string | undefined {
+  try {
+    nativeParse(content);
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 /**
- * Serialize a document to TOML text, the write half of a read-modify-write.
+ * Why a document does not parse, with its line, for the operator of the hub's own config.toml.
+ * Unlike {@link TomlParseError} it carries the parser's words, so everything the parser quotes is
+ * cut out first: a quoted run can be a secret. Bun reports no position, so the line is the first
+ * one at which the file fails the same way.
+ *
+ * @example
+ * describeTomlError('a = 1\nb = True\n'); // 'line 2: Strings must be quoted: "..."'
+ */
+export function describeTomlError(content: string): string {
+  const reason = parserReason(content);
+  if (reason === undefined) return 'the document is not a TOML table';
+  const safe = reason.replace(/^TOML Parse error: /, '').replace(/(["'`]).{3,}\1/gs, '$1...$1');
+  const lines = content.split('\n');
+  const end = lines.findIndex(
+    (_, index) => parserReason(`${lines.slice(0, index + 1).join('\n')}\n`) === reason
+  );
+  return end === -1 ? safe : `line ${end + 1}: ${safe}`;
+}
+
+/**
+ * Serialize a document to TOML text. It has no comments: change a file the user edits with
+ * `editTomlFile` from `./toml-edit`.
  *
  * @example
  * const toml = stringifyTomlDocument({ auth: { secret: 's' } });

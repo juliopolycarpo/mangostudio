@@ -61,6 +61,40 @@ export async function readVersionProcess(
   }
 }
 
+export interface VersionProbeOptions {
+  /** The version is the output's first line, which on a non-zero exit is the error instead. */
+  readonly banner?: boolean;
+}
+
+/**
+ * Spawns a version command and returns the version it printed, or why there is
+ * none. A path that exists can still be a directory or not executable;
+ * `Bun.spawn` throws for those, and that is reported like any other failure.
+ *
+ * @example
+ * await probeVersion(() => spawnSsh(path), (child) => child.stderr, 'ssh -V', { banner: true });
+ * // { version: 'OpenSSH_9.6p1' } or { error: 'exited with code 255' }
+ */
+export async function probeVersion<P extends VersionProbeProcess>(
+  spawn: () => P,
+  outputOf: (child: P) => ReadableStream<Uint8Array>,
+  command: string,
+  { banner = false }: VersionProbeOptions = {}
+): Promise<{ readonly version: string } | { readonly error: string }> {
+  try {
+    const child = spawn();
+    const { text, exitCode } = await readVersionProcess(child, outputOf(child), command);
+    const output = text.trim();
+    const version = banner ? (output.split(/\r?\n/)[0]?.trim() ?? '') : output;
+    if (exitCode !== 0) {
+      return { error: (banner && version) || `exited with code ${exitCode}` };
+    }
+    return version ? { version } : { error: 'printed no version' };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 async function readProbeOutput(
   reader: Pick<ReadableStreamDefaultReader<Uint8Array>, 'read'>
 ): Promise<string> {

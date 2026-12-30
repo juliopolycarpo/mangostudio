@@ -56,6 +56,15 @@ describe('WizardFrame', () => {
     await userEvent.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  // No layout engine here, so the classes are what can be pinned: beside the
+  // buttons at 390 px the note was a few characters wide and broke inside words.
+  it('gives the notes a row of their own on a narrow screen', () => {
+    frame();
+
+    const notes = screen.getByTestId('note').parentElement;
+    expect(notes).toHaveClass('basis-full', 'sm:flex-1', 'sm:basis-0', 'empty:hidden');
+  });
 });
 
 describe('ChoiceRow', () => {

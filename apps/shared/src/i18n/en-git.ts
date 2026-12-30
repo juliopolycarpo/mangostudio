@@ -7,6 +7,26 @@ import type { FeatureMessages } from './types';
  */
 export const messages: FeatureMessages<'git'> = {
   git: {
+    renameDiff: {
+      renamedUnchanged: 'Renamed without changes to its content.',
+      copiedUnchanged: 'Copied without changes to its content.',
+    },
+    conflictDiff: {
+      'both-modified': 'Conflict: both sides changed this file.',
+      'both-added': 'Conflict: both sides added this file.',
+      'deleted-by-us':
+        'Conflict: the current side (HEAD) deleted this file and the incoming side changed it.',
+      'deleted-by-them':
+        'Conflict: the incoming side deleted this file and the current side (HEAD) changed it.',
+      'added-by-us':
+        'Conflict: only the current side (HEAD) added a file here. This happens when both sides rename the same file.',
+      'added-by-them':
+        'Conflict: only the incoming side added a file here. This happens when both sides rename the same file.',
+      'both-deleted':
+        'Conflict: neither side kept a file at this path. This happens when both sides rename the same file.',
+      sameAsOurs: 'The file on disk is the same as on the current side (HEAD).',
+      sameAsTheirs: 'The file on disk is the same as on the incoming side.',
+    },
     loading: 'Reading repository…',
     loadError: 'The repository state could not be read.',
     unavailableTitle: 'Git is unavailable',
@@ -19,6 +39,39 @@ export const messages: FeatureMessages<'git'> = {
     initializeFailed: 'The repository could not be initialized.',
     cleanTitle: 'Working tree clean',
     cleanHint: 'No local changes to review.',
+    mergePendingTitle: 'Merge not finished',
+    mergePendingHint:
+      'The merged files are the same as on this branch, so none is listed. Write a summary and commit to finish the merge.',
+    mergePendingChangesHint:
+      'Nothing is staged for the merge. If you commit now, it finishes with the files as they are on this branch. If a change below belongs to the merge, stage it first.',
+    operation: {
+      titles: {
+        merge: 'Merge not finished',
+        'cherry-pick': 'Cherry-pick not finished',
+        revert: 'Revert not finished',
+        rebase: 'Rebase not finished',
+        am: 'Patches not fully applied',
+      },
+      merge: 'Commit to finish the merge, or give it up with "git merge --abort" in a terminal.',
+      cherryPick:
+        'Until it is finished, a commit made here can take the picked commit’s author, even for other work. Run "git cherry-pick --continue" in a terminal to finish it, or "git cherry-pick --abort" to give it up.',
+      cherryPickNothingStaged:
+        'Nothing is staged for it, and a commit made here can take the picked commit’s author, even for other work. If nothing of it is left to commit, run "git cherry-pick --skip" in a terminal, or "git cherry-pick --abort" to give it up.',
+      revert:
+        'Commit or run "git revert --continue" to finish it, or "git revert --abort" to give it up.',
+      revertNothingStaged:
+        'Nothing is staged for it. If nothing of it is left to commit, run "git revert --skip" in a terminal, or "git revert --abort" to give it up.',
+      replaying:
+        'Resolve and stage any conflicts, then run "git {operation} --continue" in a terminal. It keeps the author and message of the commit being applied, so there is no commit box here. "git {operation} --abort" gives it up.',
+      paused:
+        'Git stopped here so you can change things. Commit what you need, then run "git rebase --continue" in a terminal. "git rebase --abort" goes back to where it started.',
+      betweenCommits:
+        'This step is committed, and more commits are waiting. Run "git {operation} --continue" in a terminal to go on, or "git {operation} --abort" to give up the rest.',
+      appliedByHand:
+        'This step is committed. Run "git {operation} --skip" in a terminal to go on. It keeps your commit.',
+      switchRefused:
+        'Branches cannot be switched while "git {operation}" is in progress. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
+    },
     detachedAt: 'Detached at {commit}',
     navigation: {
       changes: 'Changes',
@@ -34,12 +87,10 @@ export const messages: FeatureMessages<'git'> = {
       menu: 'Change branch',
       itemMenu: 'More actions for {branch}',
       tracking: 'Tracking {upstream}',
-      current: 'Current',
       switchTo: 'Switch to {branch}',
       checkoutRemote: 'Check out {branch}',
       create: 'Create branch',
       createPlaceholder: 'feat/branch-name',
-      creating: 'Creating…',
       created: 'Created and switched to {branch}.',
       switched: 'Switched to {branch}.',
       actionError: 'The branch could not be changed.',
@@ -69,6 +120,18 @@ export const messages: FeatureMessages<'git'> = {
       deleteNotMergedHint:
         'Commits on this branch exist nowhere else. Deleting it anyway discards that work.',
       deleteNotMergedConfirm: 'Delete anyway',
+      deleteChanged:
+        'Nothing was deleted: {branch} changed after you were asked. Delete it again to see where it is now.',
+    },
+    keepCommits: {
+      title: 'These commits are on no branch',
+      hint: 'HEAD is detached, and no branch or tag has the commits up to this one. If you go on without a branch, you can no longer reach them from here, and Git deletes them in time.',
+      nameLabel: 'Name of the branch that keeps them',
+      create: 'Create branch and go on',
+      created: 'Created {branch} to keep the commits.',
+      createFailed: 'The branch could not be created.',
+      abandon: 'Go on without a branch',
+      cancel: 'Cancel',
     },
     history: {
       loading: 'Reading history…',
@@ -87,6 +150,7 @@ export const messages: FeatureMessages<'git'> = {
       binary: 'Binary',
       commitDetails: 'Commit details',
     },
+    newFolder: 'New folder. Stage it to see its files.',
     groups: {
       staged: 'Staged',
       changes: 'Changes',
@@ -101,6 +165,11 @@ export const messages: FeatureMessages<'git'> = {
       untracked: 'Untracked',
       conflicted: 'Conflicted',
       typeChanged: 'Type changed',
+    },
+    submodule: {
+      ownChanges: 'Files changed inside this submodule. Commit or discard them there.',
+      newCommits:
+        'On another commit. Stage it to record that commit, or run "git submodule update" in a terminal to go back.',
     },
     actions: {
       stage: 'Stage {path}',
@@ -133,10 +202,14 @@ export const messages: FeatureMessages<'git'> = {
       deleted: 'Untracked files deleted.',
     },
     conflicts: {
-      hint: 'Resolve conflict markers in the working tree, then stage the fixed files. Merge and rebase stay in the terminal for now.',
+      hint: 'Resolve conflict markers in the working tree, then stage the fixed files.',
+      markersTitle: 'Conflict markers are still there',
+      markersHint:
+        'These files still have lines such as <<<<<<< or =======. Staging marks the conflict as resolved, and a commit would include those lines.',
+      markersConfirm: 'Stage anyway',
+      markersCancel: 'Keep resolving',
     },
     commit: {
-      title: 'Commit',
       titleLabel: 'Summary',
       titlePlaceholder: 'e.g. Fix redirect after sign-in',
       titleCount: '{count}/72',
@@ -145,14 +218,22 @@ export const messages: FeatureMessages<'git'> = {
       generate: 'Generate message',
       generating: 'Generating message…',
       generateError: 'The commit message could not be generated.',
+      generateEmpty: 'The model answered without a title.',
       truncatedNotice: 'The diff was large and was truncated before generation.',
       amendLabel: 'Amend latest commit',
       amendHint: 'Replaces the latest local commit.',
       amendExit: 'Leave amend mode',
+      replaying:
+        'Nothing was committed: "git {operation}" is applying a commit. Stage the resolved files, then run "git {operation} --continue" in a terminal.',
+      amendTargetChanged:
+        'Nothing was amended: the latest commit changed since you started. Start again to see it.',
       submit: 'Commit changes',
       submitting: 'Committing…',
       success: 'Committed {hash}',
       error: 'The commit could not be created.',
+      signingFailed: 'Git could not sign the commit. Check your GPG or SSH signing key.',
+      signingKeyLocked:
+        'Git could not sign the commit: the key needs its passphrase, and Git cannot ask for it here. Unlock the key in your SSH or GPG agent, then commit again.',
     },
     commitActions: {
       menu: 'More commit actions',
@@ -162,10 +243,23 @@ export const messages: FeatureMessages<'git'> = {
       commitAndPush: 'Commit and push',
       commitAndSync: 'Commit and sync',
       stageFailed: 'The changes could not be staged. No commit was created.',
+      pullFailedFirst: 'The changes could not be pulled. No commit was created.',
       pullFailed: 'Committed, but the changes could not be pulled.',
       pushFailed: 'Committed, but the push failed.',
       pushed: 'Committed and pushed {hash}',
       synced: 'Committed and synced {hash}',
+    },
+    pushTarget: {
+      destination: 'Pushes to {remote}',
+      push: 'Push branch to {remote}',
+      pushCountOne: 'Push {count} commit to {remote}',
+      pushCountOther: 'Push {count} commits to {remote}',
+      pushed: 'Branch pushed to {remote}.',
+      forcePushed: 'Branch pushed to {remote} with force-with-lease.',
+      committedAndPushed: 'Committed {hash} and pushed to {remote}',
+      committedAndSynced: 'Committed {hash}, pulled, and pushed to {remote}',
+      upstreamGone: '{upstream} no longer exists on the remote',
+      publishAgain: 'Publish branch again',
     },
     headMessage: {
       loading: 'Reading the latest commit…',
@@ -206,10 +300,21 @@ export const messages: FeatureMessages<'git'> = {
       dropConfirm: 'Drop stash',
       dropCancel: 'Keep stash',
       saveSuccess: 'Work saved to a stash.',
+      nothingSaved: 'Nothing was stashed: there are no changes.',
+      nothingSavedTracked:
+        'Nothing was stashed: tracked files have no changes. To stash new files, turn on "{option}".',
+      operationUnfinished:
+        'Nothing was stashed: "git {operation}" is not finished, and a stash would drop it. Finish it first, or give it up with "git {operation} --abort" in a terminal.',
+      operationReplaying:
+        'Nothing was stashed: "git {operation}" is applying a commit, and a stash would leave it out. Run "git {operation} --continue" or "git {operation} --abort" in a terminal first.',
+      conflictsUnresolved:
+        'Nothing was stashed: files are still in conflict. Resolve and stage them first.',
       popSuccess: 'Stash restored and removed.',
       applySuccess: 'Stash applied. The entry is still saved.',
       dropSuccess: 'Stash dropped.',
       actionError: 'The stash action failed.',
+      changedError:
+        'Nothing was changed: this stash is gone, or the list has it more than once. The list was refreshed.',
       close: 'Close stashes',
     },
     worktrees: {
@@ -220,7 +325,7 @@ export const messages: FeatureMessages<'git'> = {
       add: 'Add worktree',
       addTitle: 'New worktree',
       pathLabel: 'Worktree path',
-      pathHint: 'Absolute, or relative to the repository root.',
+      pathHint: 'Absolute, starting with ~, or relative to the repository root.',
       pathPlaceholder: '../feature-panel',
       branchLabel: 'Branch',
       branchPlaceholder: 'feat/panel',
@@ -232,16 +337,22 @@ export const messages: FeatureMessages<'git'> = {
       cancel: 'Cancel',
       added: 'Worktree created at {path}.',
       open: 'Worktree at {path}',
-      remove: 'Remove',
       removeLabel: 'Remove the worktree at {path}',
       removeTitle: 'Remove this worktree?',
       removeHint:
         'Deletes the working directory from disk. The branch and its commits stay in the repository.',
+      removeDetachedHint:
+        'Deletes the working directory from disk. If it has commits that no branch or tag has, you are asked first.',
       removeConfirm: 'Remove worktree',
       removeCancel: 'Keep worktree',
       removed: 'Worktree removed.',
       force: 'Discard uncommitted work in that worktree',
+      submodulesTitle: 'This worktree has submodules',
+      submodulesHint:
+        'Git removes it only with "{option}" on. Changes and unpushed commits inside the submodules are then lost.',
       actionError: 'The worktree action failed.',
+      changedError:
+        'Nothing was removed: that worktree is on another commit now. The list was refreshed.',
       badges: {
         main: 'Main',
         current: 'This chat',

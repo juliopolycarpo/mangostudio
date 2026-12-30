@@ -6,6 +6,7 @@
 
 import type { UserServiceManager } from '@mangostudio/shared/machine/service';
 
+import { getConfig } from '../../lib/config';
 import {
   classifyStateProcess,
   readState,
@@ -28,6 +29,7 @@ import { type HubShutdownRequester, requestHubShutdown } from '../hub-shutdown-r
 import { writeLine } from '../output';
 import {
   createProcessController,
+  HUB_SHUTDOWN_WAIT_MS,
   type ProcessController,
   STOP_POLL_INTERVAL_MS,
   stopPidOrThrow,
@@ -61,9 +63,15 @@ export interface RestartDeps {
   pathExists: (path: string) => boolean;
   /** Runs the launcher with `--version` before the old hub is stopped; throws when it cannot run. */
   readTargetVersion: (argv: readonly string[]) => Promise<string>;
+  /** Throws when the configuration cannot be loaded: the hub would not come back. */
+  assertConfig: () => void;
 }
 
-const COMEBACK_TIMEOUT_MS = 20_000;
+/**
+ * launchd and the Task Scheduler answer a restart before the old hub is gone, so this holds a
+ * whole stop and then a start.
+ */
+const COMEBACK_TIMEOUT_MS = HUB_SHUTDOWN_WAIT_MS + 20_000;
 
 /**
  * Restart the running server, or start the service when nothing runs.
@@ -85,6 +93,8 @@ export async function runRestart(deps: Partial<RestartDeps> = {}): Promise<void>
 }
 
 async function restartHub(d: Required<RestartDeps>): Promise<void> {
+  // Before anything is stopped.
+  d.assertConfig();
   const state = await d.readState();
   // A recycled pid (token mismatch) reads as no instance, like a dead one; an unconfirmed pid
   // goes on to `stopPidOrThrow`, which refuses it.
@@ -155,7 +165,7 @@ async function restartDetached(state: ServerState, d: Required<RestartDeps>): Pr
         stopPidOrThrow(
           { ...d, notice: d.log },
           state,
-          `MangoStudio (PID ${state.pid}) did not stop within 10s; try "mangostudio killserver" and then "mangostudio serve -d".`
+          `MangoStudio (PID ${state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s; try "mangostudio killserver" and then "mangostudio serve -d".`
         ),
       spawnDetached: d.spawnDetached,
       readTargetVersion: d.readTargetVersion,
@@ -211,5 +221,6 @@ function resolveDeps(deps: Partial<RestartDeps>): Required<RestartDeps> {
     launcherPath: deps.launcherPath ?? currentLauncherPath,
     pathExists: deps.pathExists ?? currentHubExecutableProbe().pathExists,
     readTargetVersion: deps.readTargetVersion ?? readRestartTargetVersion,
+    assertConfig: deps.assertConfig ?? (() => void getConfig()),
   };
 }

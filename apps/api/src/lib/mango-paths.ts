@@ -10,6 +10,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { getHomeMangoDir } from './config';
+import { PRIVATE_DIR_MODE } from './safe-file';
 
 /** Directory holding background server log files. // Usage: getLogsDir() */
 export function getLogsDir(): string {
@@ -59,8 +60,8 @@ export function getUpgradeLogPath(now: number): string {
 
 /** Create the logs and run directories if missing. // Usage: await ensureRuntimeDirs() */
 export async function ensureRuntimeDirs(): Promise<void> {
-  await mkdir(getLogsDir(), { recursive: true });
-  await mkdir(getRunDir(), { recursive: true });
+  await mkdir(getLogsDir(), { recursive: true, mode: PRIVATE_DIR_MODE });
+  await mkdir(getRunDir(), { recursive: true, mode: PRIVATE_DIR_MODE });
 }
 
 /** Format an epoch timestamp as YYYYMMDD-HHmmss for log filenames. */

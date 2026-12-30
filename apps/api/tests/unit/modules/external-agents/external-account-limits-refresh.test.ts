@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
 import type { ExternalAccountLimits } from '@mangostudio/shared/external-agents';
 
@@ -40,6 +40,9 @@ beforeEach(installFakes);
 const { cacheExternalAccountLimitsBestEffort, refreshExternalAccountLimits } =
   await import('../../../../src/modules/external-agents/application/external-account-limits');
 
+const { externalSessionManager } =
+  await import('../../../../src/modules/external-agents/application/external-session-manager');
+
 const LIMITS: ExternalAccountLimits = {
   targetId: 'codex',
   windows: [{ usedPercent: 42 }],
@@ -53,6 +56,47 @@ afterEach(() => {
 });
 
 describe('refreshExternalAccountLimits', () => {
+  it.each([
+    ['asks the open session of the account', 'session-1', { sessionId: 'session-1' }],
+    ['asks without a session when none is open', undefined, {}],
+  ])('%s', async (_what, open, expected) => {
+    const key = {
+      userId: 'user-1',
+      environmentId: 'local',
+      targetId: 'codex',
+      vendorAccountFingerprint: 'account-a',
+    } as const;
+    const sessionOfAccount = spyOn(externalSessionManager, 'sessionOfAccount').mockReturnValue(
+      open
+    );
+    try {
+      await refreshExternalAccountLimits(key);
+
+      expect(sessionOfAccount).toHaveBeenCalledWith(key);
+      expect(refreshAccountUsage.mock.calls.map(([params]: unknown[]) => params)).toEqual([
+        { targetId: 'codex', timeoutMs: 30_000, ...expected },
+      ]);
+    } finally {
+      sessionOfAccount.mockRestore();
+    }
+  });
+
+  it("stamps a refreshed snapshot with the hub's clock", async () => {
+    refreshAccountUsage.mockImplementationOnce(() => Promise.resolve({ limits: LIMITS }) as never);
+    writeExternalAccountLimitsCache.mockImplementationOnce(() => Promise.resolve() as never);
+    const startedAt = Date.now();
+
+    const result = await refreshExternalAccountLimits({
+      userId: 'user-1',
+      environmentId: 'local',
+      targetId: 'codex',
+      vendorAccountFingerprint: null,
+    });
+
+    expect(result?.observedAtMs).toBeGreaterThanOrEqual(startedAt);
+    expect(result?.windows).toEqual(LIMITS.windows);
+  });
+
   it('returns unknown when runtime-client acquisition fails', async () => {
     getRuntimeClient.mockImplementationOnce(() => Promise.reject(new Error('runtime down')));
 

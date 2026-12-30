@@ -6,7 +6,7 @@ import type {
   McpPortabilityPreviewEntry,
   PreviewMcpPortabilityImportBody,
 } from '@mangostudio/shared/mcp';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 
 import { SettingsField } from '@/components/settings/SettingsField';
 import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
@@ -19,10 +19,15 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { FIELD_CLASS, Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
+import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
+import { secretsLeftMessage } from '@/lib/secrets-left-message';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { useApplyPortableMcpImport, usePreviewPortableMcpImport } from '../hooks/use-mcp-servers';
+import { mcpSaveErrorMessage } from '../lib/save-error';
 
 interface ImportServersDialogProps {
   onClose: () => void;
@@ -48,7 +53,7 @@ type Step =
   | { kind: 'summary'; summary: McpPortabilityApplyResponse };
 
 export function ImportServersDialog({ onClose }: ImportServersDialogProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp;
   const [sourceKind, setSourceKind] = useState<SourceKind>('file');
   const [path, setPath] = useState('');
@@ -152,7 +157,7 @@ export function ImportServersDialog({ onClose }: ImportServersDialogProps) {
       {
         onSuccess: (summary) => setStep({ kind: 'summary', summary }),
         onError: (error) =>
-          setSubmitError(resolveApiErrorMessage(error, s.portability.applyFailed)),
+          setSubmitError(mcpSaveErrorMessage(error, s, s.portability.applyFailed)),
       }
     );
   };
@@ -168,6 +173,7 @@ export function ImportServersDialog({ onClose }: ImportServersDialogProps) {
 
   return (
     <Dialog
+      step={step.kind}
       title={s.import.title}
       description={s.portability.importDescription}
       closeDisabled={busy}
@@ -177,7 +183,7 @@ export function ImportServersDialog({ onClose }: ImportServersDialogProps) {
         <>
           {step.kind === 'source' && (
             <>
-              <Button variant="secondary" onClick={onClose}>
+              <Button variant="secondary" onClick={onClose} disabled={busy}>
                 {s.cancelButton}
               </Button>
               <Button loading={previewMutation.isPending} onClick={handlePreview}>
@@ -189,6 +195,7 @@ export function ImportServersDialog({ onClose }: ImportServersDialogProps) {
             <>
               <Button
                 variant="secondary"
+                disabled={busy}
                 onClick={() => {
                   setSubmitError(null);
                   setStep({ kind: 'source' });
@@ -249,7 +256,7 @@ interface SourceStepProps {
 }
 
 function SourceStep(props: SourceStepProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp;
   const sourceOptions: { value: SourceKind; label: string }[] = [
     { value: 'file', label: s.portability.sourceFile },
@@ -328,7 +335,7 @@ function PreviewStep({
   onReplaceTarget,
   onSecretValue,
 }: PreviewStepProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp;
   if (entries.length === 0) {
     return <EmptyState title={s.import.emptyPreview} className="min-h-0 py-4" />;
@@ -336,6 +343,9 @@ function PreviewStep({
   return (
     <div className="space-y-3">
       <h4 className="text-sm font-semibold text-fg">{s.portability.reviewTitle}</h4>
+      {entries.some((entry) => entry.status === 'ready' && entry.transport === 'stdio') && (
+        <Callout tone="warning">{s.portability.stdioTrustWarning}</Callout>
+      )}
       {entries.map((entry, index) => {
         const state = decisions[entry.key];
         if (!state) return null;
@@ -350,12 +360,16 @@ function PreviewStep({
                   <span className="text-sm font-semibold text-fg">{entry.name}</span>
                   {entry.transport && <Badge>{s.transports[entry.transport]}</Badge>}
                 </div>
-                <p className="truncate font-mono text-xs text-fg-muted">
-                  {entry.slug} · {entry.command ?? entry.url ?? entry.key}
+                {/* Whole, never cut: this is what the import lets run. */}
+                <p className="break-all font-mono text-xs text-fg-muted">
+                  {entry.slug} ·{' '}
+                  {entry.command === undefined
+                    ? (entry.url ?? entry.key)
+                    : [entry.command, ...(entry.args ?? [])].join(' ')}
                 </p>
               </div>
               <Select
-                ariaLabel={s.portability.decisionLabel.replace('{name}', entry.name)}
+                ariaLabel={formatMessage(s.portability.decisionLabel, { name: entry.name })}
                 value={state.decision}
                 disabled={entry.status === 'invalid'}
                 onChange={(value) => onDecision(entry, value as McpPortabilityDecision)}
@@ -441,11 +455,29 @@ function PreviewStep({
               </SettingsField>
             )}
 
+            {state.decision === 'replace' &&
+              entry.conflicts
+                .filter((candidate) => candidate.serverId === state.targetServerId)
+                .map((candidate) => (
+                  <Fragment key={candidate.serverId}>
+                    <ReplacementPlacementNote
+                      environmentId={candidate.environmentId}
+                      switchedOn={entry.enabled ?? candidate.enabled}
+                    />
+                    <RemovedSecretsWarning candidate={candidate} />
+                  </Fragment>
+                ))}
+
+            {(state.decision === 'add' || state.decision === 'copy') && entry.enabled === false && (
+              <StatusNote tone="info">{s.portability.addedOff}</StatusNote>
+            )}
+
             {state.decision === 'copy' && entry.copyName && entry.copySlug && (
               <StatusNote tone="info">
-                {s.portability.copyIdentity
-                  .replace('{name}', entry.copyName)
-                  .replace('{slug}', entry.copySlug)}
+                {formatMessage(s.portability.copyIdentity, {
+                  name: entry.copyName,
+                  slug: entry.copySlug,
+                })}
               </StatusNote>
             )}
 
@@ -455,14 +487,15 @@ function PreviewStep({
                   reference.required ? (
                     <div key={`${reference.kind}:${reference.name}`} className="space-y-1">
                       <p className="text-xs text-fg-muted">
-                        {s.portability.referenceSecretWarning.replace('{name}', reference.name)}
+                        {formatMessage(s.portability.referenceSecretWarning, {
+                          name: reference.name,
+                        })}
                       </p>
                       <Input
                         type="password"
-                        aria-label={s.portability.secretValueLabel.replace(
-                          '{name}',
-                          reference.name
-                        )}
+                        aria-label={formatMessage(s.portability.secretValueLabel, {
+                          name: reference.name,
+                        })}
                         value={
                           reference.kind === 'env'
                             ? (state.secretEnv[reference.name] ?? '')
@@ -484,7 +517,9 @@ function PreviewStep({
                       className="flex flex-wrap items-center gap-2"
                     >
                       <StatusNote tone="info">
-                        {s.portability.literalSecretWarning.replace('{name}', reference.name)}
+                        {formatMessage(s.portability.literalSecretWarning, {
+                          name: reference.name,
+                        })}
                       </StatusNote>
                       <Badge>{s.portability.redactedValue}</Badge>
                     </div>
@@ -499,7 +534,51 @@ function PreviewStep({
   );
 }
 
+/** Where the replacement of a server will run, and whether it will be on. */
+function ReplacementPlacementNote({
+  environmentId,
+  switchedOn,
+}: {
+  environmentId: string;
+  switchedOn: boolean;
+}) {
+  const { t } = useI18n(settingsMessages);
+  const s = t.settings.mcp.portability;
+  const environments = useEnvironmentEntitiesQuery();
+  const environment =
+    environments.data?.find(({ id }) => id === environmentId)?.name ?? environmentId;
+  return (
+    <StatusNote tone="info">
+      {formatMessage(switchedOn ? s.replacementStaysOn : s.replacementStaysOff, { environment })}
+    </StatusNote>
+  );
+}
+
+/** The stored secrets this replacement deletes, by name. */
+function RemovedSecretsWarning({
+  candidate: { removedSecretEnvNames, removedHeaderNames },
+}: {
+  candidate: McpPortabilityPreviewEntry['conflicts'][number];
+}) {
+  const { t } = useI18n(settingsMessages);
+  const s = t.settings.mcp.portability;
+  if (removedSecretEnvNames.length === 0 && removedHeaderNames.length === 0) return null;
+  return (
+    <Callout tone="warning" title={s.removedSecretsTitle} className="break-words">
+      {removedSecretEnvNames.length > 0 && (
+        <p>{formatMessage(s.removedSecretEnvNames, { names: removedSecretEnvNames.join(', ') })}</p>
+      )}
+      {removedHeaderNames.length > 0 && (
+        <p>{formatMessage(s.removedHeaderNames, { names: removedHeaderNames.join(', ') })}</p>
+      )}
+      <p>{s.removedSecretsHint}</p>
+    </Callout>
+  );
+}
+
 function canApplyPreview(step: Extract<Step, { kind: 'preview' }>): boolean {
+  // A file that names no servers has nothing to apply.
+  if (step.entries.length === 0) return false;
   return step.entries.every((entry) => {
     const state = step.decisions[entry.key];
     if (!state || state.decision === 'skip') return true;
@@ -522,26 +601,36 @@ function formatReplaceBlockedBySlug(
   template: string,
   blocker: NonNullable<McpPortabilityPreviewEntry['conflicts'][number]['replaceBlockedBySlug']>
 ): string {
-  return template.replace('{slug}', blocker.slug).replace('{holderName}', blocker.holderName);
+  return formatMessage(template, { slug: blocker.slug, holderName: blocker.holderName });
 }
 
 function SummaryStep({ summary }: { summary: McpPortabilityApplyResponse }) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp.portability;
   const values = [
-    s.summaryAdded.replace('{count}', String(summary.added)),
-    s.summaryReplaced.replace('{count}', String(summary.replaced)),
-    s.summaryCopied.replace('{count}', String(summary.copied)),
-    s.summarySkipped.replace('{count}', String(summary.skipped)),
-    s.summaryInvalid.replace('{count}', String(summary.invalid)),
+    formatMessage(s.summaryAdded, { count: String(summary.added) }),
+    formatMessage(s.summaryReplaced, { count: String(summary.replaced) }),
+    formatMessage(s.summaryCopied, { count: String(summary.copied) }),
+    formatMessage(s.summarySkipped, { count: String(summary.skipped) }),
+    formatMessage(s.summaryInvalid, { count: String(summary.invalid) }),
   ];
   return (
-    <Callout tone="success" title={s.summaryTitle}>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        {values.map((value) => (
-          <li key={value}>{value}</li>
-        ))}
-      </ul>
-    </Callout>
+    <>
+      <Callout tone="success" title={s.summaryTitle}>
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          {values.map((value) => (
+            <li key={value}>{value}</li>
+          ))}
+        </ul>
+      </Callout>
+      {summary.secretsLeft && (
+        <Callout
+          tone={summary.secretsLeft.unconfirmed ? 'info' : 'warning'}
+          className="break-words"
+        >
+          {secretsLeftMessage(summary.secretsLeft, s.secretsLeft)}
+        </Callout>
+      )}
+    </>
   );
 }

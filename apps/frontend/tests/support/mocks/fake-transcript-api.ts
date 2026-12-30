@@ -70,6 +70,23 @@ export class FakeTranscriptApi {
     return message;
   }
 
+  /** Changes the stored message at a 1-based position, as a turn that starts or ends does. */
+  updateMessage(position: number, patch: Partial<Message>): Message {
+    const rows = this.rowsByChat.get(this.chatId) ?? [];
+    const stored = rows[position - 1];
+    if (!stored) {
+      throw new Error(
+        `[fake-transcript-api] expected position: 1..${rows.length} | received: ${position}`
+      );
+    }
+    const message = { ...stored, ...patch };
+    this.rowsByChat.set(
+      this.chatId,
+      rows.map((row) => (row === stored ? message : row))
+    );
+    return message;
+  }
+
   /**
    * Holds responses until {@link release}, so a test can observe an in-flight
    * request: every request, or only those `matches` accepts. A held request

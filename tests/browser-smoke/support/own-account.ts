@@ -11,6 +11,20 @@ import { type Browser, type BrowserContext, expect } from '@playwright/test';
 
 const SMOKE_PASSWORD = 'smoke-pass-123';
 
+let contextCount = 0;
+
+/**
+ * An address of the context's own, as a proxy would report it. The hub limits requests per
+ * address, and one minute of the whole suite on a single one is more than it allows.
+ */
+function nextClientAddress(): string {
+  contextCount += 1;
+  // Still loopback: the machine page answers no other address. By worker too, since each is a
+  // process that counts from one.
+  const worker = (Number(process.env.TEST_WORKER_INDEX ?? 0) % 255) + 1;
+  return `127.${worker}.${contextCount >> 8}.${contextCount & 255}`;
+}
+
 /**
  * Signs up `label-<run>@test.local` in a context of its own and finishes its
  * first-run setup, so its pages open on the chat shell rather than on `/welcome`.
@@ -25,7 +39,10 @@ export async function newSignedInContext(
   label: string,
   run: string
 ): Promise<BrowserContext> {
-  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const context = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+    extraHTTPHeaders: { 'x-forwarded-for': nextClientAddress() },
+  });
   const signup = await context.request.post('/api/auth/sign-up/email', {
     data: { name: label, email: `${label}-${run}@test.local`, password: SMOKE_PASSWORD },
   });

@@ -69,6 +69,15 @@ import { fileCheckpointSource } from './068_file_checkpoint_source';
 import { messageCascadeLookupIndexes } from './069_message_cascade_lookup_indexes';
 import { fileCheckpointBlobKeyIndex } from './070_file_checkpoint_blob_key_index';
 import { systemInstallOwner } from './071_system_install_owner';
+import { carryAppTurnSettingsToProviders } from './072_carry_app_turn_settings_to_providers';
+import { fileCheckpointMode } from './073_file_checkpoint_mode';
+import { accountDeletions } from './074_account_deletions';
+import { storedFileLookupIndexes } from './075_stored_file_lookup_indexes';
+import { fileCheckpointOwner } from './076_file_checkpoint_owner';
+import { forgetDefaultImageTimeout } from './077_forget_default_image_timeout';
+import { mcpServerSecretSlot } from './078_mcp_server_secret_slot';
+import { pendingRemovals } from './079_pending_removals';
+import { messagePendingWrites } from './080_message_pending_writes';
 
 export const allMigrations = {
   '001_initial_schema': initialSchema,
@@ -142,4 +151,13 @@ export const allMigrations = {
   '069_message_cascade_lookup_indexes': messageCascadeLookupIndexes,
   '070_file_checkpoint_blob_key_index': fileCheckpointBlobKeyIndex,
   '071_system_install_owner': systemInstallOwner,
+  '072_carry_app_turn_settings_to_providers': carryAppTurnSettingsToProviders,
+  '073_file_checkpoint_mode': fileCheckpointMode,
+  '074_account_deletions': accountDeletions,
+  '075_stored_file_lookup_indexes': storedFileLookupIndexes,
+  '076_file_checkpoint_owner': fileCheckpointOwner,
+  '077_forget_default_image_timeout': forgetDefaultImageTimeout,
+  '078_mcp_server_secret_slot': mcpServerSecretSlot,
+  '079_pending_removals': pendingRemovals,
+  '080_message_pending_writes': messagePendingWrites,
 };

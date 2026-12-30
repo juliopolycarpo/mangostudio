@@ -1,6 +1,8 @@
 import {
   API_KEY_EXPIRY_MAX_DAYS,
+  API_KEY_HEADER,
   API_KEY_NAME_MAX_LENGTH,
+  API_KEY_PREFIX,
   API_KEY_SCOPES,
   type ApiKeyScope,
   type CreateApiKeyResponse,
@@ -14,6 +16,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useClipboard } from '@/hooks/use-clipboard';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
@@ -28,7 +31,7 @@ interface CreateApiKeyDialogProps {
 }
 
 export function CreateApiKeyDialog({ onClose }: CreateApiKeyDialogProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.externalApi;
   const labels = s.createDialog;
   const reveal = s.reveal;
@@ -119,6 +122,10 @@ export function CreateApiKeyDialog({ onClose }: CreateApiKeyDialogProps) {
           </Button>
         </div>
         {copyFailed && <Callout tone="danger">{reveal.copyFailed}</Callout>}
+        <p className="text-sm text-fg-muted">
+          {reveal.usage}{' '}
+          <code className="font-mono text-xs text-fg">{`${API_KEY_HEADER}: ${API_KEY_PREFIX}…`}</code>
+        </p>
       </Dialog>
     );
   }
@@ -127,6 +134,7 @@ export function CreateApiKeyDialog({ onClose }: CreateApiKeyDialogProps) {
     <Dialog
       title={labels.title}
       description={labels.description}
+      onSubmit={handleSubmit}
       onClose={onClose}
       closeDisabled={pending}
       notice={submitError ? <Callout tone="danger">{submitError}</Callout> : undefined}
@@ -135,7 +143,8 @@ export function CreateApiKeyDialog({ onClose }: CreateApiKeyDialogProps) {
           <Button variant="secondary" disabled={pending} onClick={onClose}>
             {labels.cancelButton}
           </Button>
-          <Button loading={pending} onClick={handleSubmit}>
+          {/* `handleSubmit` checks the days itself, with a message in the app's language. */}
+          <Button type="submit" formNoValidate loading={pending}>
             {pending ? labels.creatingButton : labels.createButton}
           </Button>
         </>

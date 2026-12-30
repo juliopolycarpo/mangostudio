@@ -1,32 +1,17 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createFileHashCache } from '../lib/file-hash-cache';
 import { hashInputContent } from '../lib/pass-stamp';
 import { canonicalPath } from './support/canonical-path';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const directories: string[] = [];
+const makeScratchDir = useScratchDirs();
 
 function createDirectory(): string {
-  const directory = canonicalPath(mkdtempSync(join(tmpdir(), 'mango-file-hash-cache-')));
-  directories.push(directory);
-  return directory;
+  return canonicalPath(makeScratchDir('mango-file-hash-cache-'));
 }
-
-afterEach(() => {
-  for (const directory of directories.splice(0))
-    rmSync(directory, { recursive: true, force: true });
-});
 
 /** A wall clock the test sets. */
 class FakeClock {

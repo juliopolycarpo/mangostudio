@@ -7,8 +7,8 @@ import { createProviderSecretService } from '../../../../src/services/providers/
 import { createCompatibleClient } from '../../../../src/services/providers/openai-compatible/client';
 import { resolveCompatibleClientConfig } from '../../../../src/services/providers/openai-compatible/resolve-client-config';
 import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
-import type { SecretMetadataInput } from '../../../../src/services/secret-store/metadata';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
+import { createMetadataHarness } from '../../../support/mocks/secret-metadata-harness';
 import { collectAgentEvents } from '../../../support/providers/agent-event-collector';
 import { expectTurnCompletedEnvelope } from '../../../support/providers/contract-assertions';
 import {
@@ -25,47 +25,6 @@ const TEST_USER = 'test-user-oai-compat';
 const NO_TOML = join(import.meta.dir, '.mangostudio-test-nonexistent-config.toml');
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1';
-
-/**
- * Creates an in-memory metadata harness for test isolation.
- */
-function createMetadataHarness(initial: SecretMetadataRow[] = []) {
-  let rows: SecretMetadataRow[] = [...initial];
-
-  return {
-    listMetadata: (_provider: string, _userId: string) => Promise.resolve([...rows]),
-    getMetadataById: (id: string, _userId: string) =>
-      Promise.resolve(rows.find((r) => r.id === id) ?? null),
-    upsertMetadata: (input: SecretMetadataInput) => {
-      const idx = rows.findIndex((r) => r.id === input.id);
-      const row: SecretMetadataRow = {
-        id: input.id,
-        name: input.name,
-        provider: input.provider,
-        configured: input.configured ? 1 : 0,
-        source: input.source,
-        maskedSuffix: input.maskedSuffix ?? null,
-        updatedAt: input.updatedAt,
-        lastValidatedAt: input.lastValidatedAt ?? null,
-        lastValidationError: input.lastValidationError ?? null,
-        enabledModels: JSON.stringify(input.enabledModels),
-        userId: input.userId,
-        baseUrl: input.baseUrl ?? null,
-      };
-      if (idx >= 0) {
-        rows[idx] = row;
-      } else {
-        rows.push(row);
-      }
-      return Promise.resolve();
-    },
-    deleteMetadata: (id: string, _userId: string) => {
-      rows = rows.filter((r) => r.id !== id);
-      return Promise.resolve();
-    },
-    getCurrentRows: () => rows,
-  };
-}
 
 /** Builds a configured SecretMetadataRow for the openai-compatible provider. */
 function makeCompatRow(overrides: Partial<SecretMetadataRow> = {}): SecretMetadataRow {
@@ -97,16 +56,11 @@ function createTestService(
         provider: 'openai-compatible',
         tomlSection: 'openai_compatible_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () =>
-          Promise.reject(new Error('Cannot validate an openai-compatible key without a baseUrl.')),
       },
       {
         secretStore,
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     ),
     secretStore,
@@ -198,8 +152,8 @@ describe('openai-compatible-provider', () => {
       await import('../../../../src/services/providers/openai-compatible/index');
     expect(typeof openAICompatibleProvider.generateText).toBe('function');
     expect(typeof openAICompatibleProvider.listModels).toBe('function');
-    expect(typeof openAICompatibleProvider.validateApiKey).toBe('function');
-    expect(typeof openAICompatibleProvider.resolveApiKey).toBe('function');
+    expect(typeof openAICompatibleProvider.generateAgentTurnStream).toBe('function');
+    expect(typeof openAICompatibleProvider.healthcheck).toBe('function');
   });
 });
 
@@ -270,6 +224,27 @@ describe('openai-compatible resolveClientConfig (via secretService)', () => {
     );
 
     expect(resolved).toEqual({ apiKey: 'key-for-compat-b', baseUrl: DEEPSEEK_BASE_URL });
+  });
+
+  it('prefers the connector that enables the model over an earlier one without an allowlist', async () => {
+    const rowWithoutAllowlist = makeCompatRow({
+      id: 'compat-new',
+      baseUrl: OPENROUTER_BASE_URL,
+      enabledModels: JSON.stringify([]),
+    });
+    const rowWithModel = makeCompatRow({
+      id: 'compat-llama',
+      baseUrl: DEEPSEEK_BASE_URL,
+      enabledModels: JSON.stringify(['llama-3']),
+    });
+
+    const resolved = await resolveCompatibleClientConfig(
+      [rowWithoutAllowlist, rowWithModel],
+      (row) => Promise.resolve(`key-for-${row.id}`),
+      'llama-3'
+    );
+
+    expect(resolved).toEqual({ apiKey: 'key-for-compat-llama', baseUrl: DEEPSEEK_BASE_URL });
   });
 
   it('does NOT fall back to https://api.openai.com/v1', async () => {
@@ -458,42 +433,17 @@ describe('openai-compatible chat-completions-stream token accounting', () => {
   });
 });
 
-describe('openai-compatible listModels filtering', () => {
-  it('skips connectors without baseUrl', () => {
-    // Verify the filtering logic that listModelsWithCache uses
-    const rows: SecretMetadataRow[] = [
-      makeCompatRow({ id: 'no-url-list', baseUrl: null }),
-      makeCompatRow({ id: 'has-url-list', baseUrl: OPENROUTER_BASE_URL }),
-      makeCompatRow({ id: 'empty-url-list', baseUrl: '' }),
-    ];
-
-    const validRows = rows.filter((r) => r.configured && r.baseUrl);
-    expect(validRows).toHaveLength(1);
-    expect(validRows[0].id).toBe('has-url-list');
-  });
-
-  it('deduplicates by baseUrl (single API call per unique endpoint)', () => {
-    // Two connectors pointing to the same baseUrl should result in one entry
-    const rows: SecretMetadataRow[] = [
-      makeCompatRow({ id: 'dup-1', name: 'key-1', baseUrl: OPENROUTER_BASE_URL }),
-      makeCompatRow({ id: 'dup-2', name: 'key-2', baseUrl: OPENROUTER_BASE_URL }),
-      makeCompatRow({ id: 'unique', name: 'key-3', baseUrl: DEEPSEEK_BASE_URL }),
-    ];
-
-    // Replicate the deduplication logic from listModelsWithCache
-    const seenBaseUrls = new Map<string, string>();
-    for (const row of rows) {
-      if (!row.configured) continue;
-      if (!row.baseUrl) continue;
-      if (seenBaseUrls.has(row.baseUrl)) continue;
-      seenBaseUrls.set(row.baseUrl, row.id);
-    }
-
-    expect(seenBaseUrls.size).toBe(2);
-    expect(seenBaseUrls.has(OPENROUTER_BASE_URL)).toBe(true);
-    expect(seenBaseUrls.has(DEEPSEEK_BASE_URL)).toBe(true);
-    // The first row for OPENROUTER_BASE_URL wins
-    expect(seenBaseUrls.get(OPENROUTER_BASE_URL)).toBe('dup-1');
+describe('resolveCompatibleClientConfig', () => {
+  it('does not resolve a connector with every model off', async () => {
+    await (expect(
+      resolveCompatibleClientConfig(
+        [makeCompatRow({ enabledModels: '[]' })],
+        () => Promise.resolve('sk-test'),
+        'switched-off-model'
+      )
+    ).rejects.toThrow(
+      'No openai-compatible connector with a valid baseUrl is configured for this model.'
+    ) as unknown as Promise<void>);
   });
 
   it('does not resolve an unconfigured connector', async () => {

@@ -819,10 +819,10 @@ mod unix {
     async fn interrupt_delivers_sigint_to_a_running_child() {
         let directory = scratch_dir("agent-launcher-interrupt");
         let ready = directory.join("ready");
-        let body = format!(
-            "trap 'exit 42' INT\ntouch {}\nwhile :; do sleep 0.05; done",
-            ready.display()
-        );
+        // No trap and no foreground child of the shell: macOS's `/bin/sh` is bash 3.2, which can
+        // drop a trapped SIGINT that arrives between two foreground commands and then run on.
+        // `exec` leaves one process whose default action is to die of the signal.
+        let body = format!(": > {}\nexec sleep 60", ready.display());
         let program = script(&directory, &body);
         let process = start(
             &launcher(),
@@ -837,9 +837,9 @@ mod unix {
         );
         let status = wait(&process).await;
         assert_eq!(
-            status.code,
-            Some(42),
-            "expected the SIGINT trap's exit code 42 | received {status:?}"
+            status.signal,
+            Some(libc::SIGINT),
+            "expected the child ended by SIGINT | received {status:?}"
         );
     }
 
@@ -861,7 +861,7 @@ mod unix {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.success() && stdout.contains("1 passed"),
-            "expected a child to trap the SIGINT sent while the runtime ignores it | received {}:\n{stdout}\n{stderr}",
+            "expected SIGINT to end a child when sent while the runtime ignores it | received {}:\n{stdout}\n{stderr}",
             output.status,
         );
     }
@@ -1044,6 +1044,53 @@ async fn windows_interrupt_is_unsupported_and_kill_ends_the_job() {
     assert!(
         matches!(killed, Ok(Ok(()))),
         "expected the Job to end the child within the bound | received {killed:?}"
+    );
+}
+
+/// Regression: an agent npm installed is a `.cmd` shim that discovery hands to the launch as its
+/// canonical path, `\\?\C:\...`. `cmd.exe` cannot run that spelling, so the agent read as
+/// installed and every launch of it exited 1.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_batch_shim_starts_from_its_canonical_path() {
+    let directory = scratch_dir("agent-launcher-batch-shim");
+    let shim = directory.join("codex.cmd");
+    std::fs::write(&shim, "@echo %~nx0 %~1\r\n").expect("write the shim");
+    let canonical = std::fs::canonicalize(&shim).expect("the shim canonicalises");
+    let program = canonical.to_str().expect("utf-8 scratch path").to_owned();
+    assert!(
+        program.starts_with(r"\\?\"),
+        "expected a verbatim canonical path | received {program}"
+    );
+
+    let mut process = start(
+        &launcher(),
+        LaunchSpec {
+            argv: vec![program.clone(), "app-server".into()],
+            cwd: directory.to_path_buf(),
+            env: BTreeMap::from([("SystemRoot".to_owned(), "C:\\Windows".to_owned())]),
+            stdin: false,
+            hide_window: true,
+        },
+    )
+    .await;
+
+    let mut printed = String::new();
+    while let Some(chunk) = tokio::time::timeout(BOUND, process.stdout.next_chunk())
+        .await
+        .expect("expected the shim to end within the bound")
+        .expect("stdout is readable")
+    {
+        printed.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    let exit = tokio::time::timeout(BOUND, process.control.wait())
+        .await
+        .expect("expected an exit within the bound")
+        .expect("the shim is observable");
+    assert_eq!(
+        (printed.trim(), exit.code),
+        ("codex.cmd app-server", Some(0)),
+        "expected (output, exit code) of the shim at {program}"
     );
 }
 

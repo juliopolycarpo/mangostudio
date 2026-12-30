@@ -144,8 +144,7 @@ fn reads_the_ts_written_remote_slot_and_its_rotated_credentials() {
 #[test]
 fn the_lock_body_shape_matches_what_this_crates_own_lock_protocol_writes() {
     // Not a per-slot file, and not read through the runtime-home API at
-    // all — `withSlotLock` in `runtime-home.ts` writes
-    // `{ pid, host }` directly, which is exactly the shape
+    // all — the TypeScript runtime wrote `{ pid, host }` directly, which is exactly the shape
     // `crate::runtime_home::lock`'s own `LockOwner` (de)serialises. This
     // test proves the field names agree without depending on that private
     // type, by parsing the fixture as a bare JSON object.

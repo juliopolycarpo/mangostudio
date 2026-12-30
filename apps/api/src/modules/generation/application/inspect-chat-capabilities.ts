@@ -24,10 +24,7 @@ import type { Kysely } from 'kysely';
 import type { Database, McpServerSelect } from '../../../db/types';
 import { getMcpRuntimeStatus } from '../../../services/mcp/connection-manager';
 import type { McpBridgeServerSnapshot } from '../../../services/mcp/tool-bridge';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
@@ -43,6 +40,7 @@ import { resolveAgentRuntime } from './resolve-agent-runtime';
 import type { ToolCapabilityCandidate } from './resolve-capability-candidates';
 import { resolveModel } from './resolve-model';
 import { resolveRunnerAgentProfile } from './resolve-runner-agent';
+import { selectTurnModel } from './select-turn-model';
 
 export interface InspectChatCapabilitiesInput {
   readonly db: Kysely<Database>;
@@ -69,13 +67,19 @@ export async function inspectChatCapabilities(
     agentId: input.agentId,
   });
   const resolvedModel = await resolveModel({
-    requestedModel: input.model ?? profile.model,
+    requestedModel: await selectTurnModel(
+      {
+        chat: ownedChat,
+        chatId: input.chatId,
+        requestedModel: input.model,
+        agentModel: profile.model,
+      },
+      input.db
+    ),
     userId: input.userId,
     type: 'text',
   });
-  const provider = resolvedModel.providerType
-    ? getProvider(resolvedModel.providerType)
-    : await getProviderForModel(resolvedModel.modelId, input.userId);
+  const provider = getProvider(resolvedModel.providerType);
   const [runtimeClient, environmentName] = await Promise.all([
     getRuntimeClient(input.userId, ownedChat.environmentId),
     resolveEnvironmentDisplayName(input.userId, ownedChat.environmentId),
@@ -153,14 +157,6 @@ export async function inspectChatCapabilities(
     // before using this value as a staleness signal.
     runtimeHash: agentRuntime.runtimeHash,
   };
-}
-
-/**
- * The exact tool names a turn with this selection would hand the provider.
- * Exposed for the parity test that pins the inspector to the turn pipeline.
- */
-export function effectiveToolNames(response: ChatCapabilitiesResponse): string[] {
-  return response.tools.filter((tool) => tool.state === 'enabled').map((tool) => tool.name);
 }
 
 function toToolEntry(

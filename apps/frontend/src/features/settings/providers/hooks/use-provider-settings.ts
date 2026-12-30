@@ -6,7 +6,12 @@ import type {
   ProviderSettingsDescriptor,
   UpdateProviderRuntimeSettingsBody,
 } from '@mangostudio/shared/provider-settings';
+import type { ProviderType } from '@mangostudio/shared/types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { useToast } from '@/components/ui/Toast';
+import { useI18n } from '@/hooks/use-i18n';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { updateProviderSettings } from '../api';
 import {
@@ -40,21 +45,55 @@ export function useProviderSettingsList() {
 }
 
 export function useProviderSettings(provider: string | null) {
-  const queryClient = useQueryClient();
-
   const { data, isLoading, error, refetch } = useQuery({
     ...providerSettingsDetailQueryOptions(provider ?? ''),
     enabled: !!provider,
   });
 
-  const invalidate = async () => {
-    if (provider) {
-      await queryClient.invalidateQueries({ queryKey: providerSettingsKeys.detail(provider) });
-      await queryClient.invalidateQueries({ queryKey: providerSettingsKeys.list() });
-    }
-  };
+  return { descriptor: data ?? null, isLoading, error, refetch };
+}
 
-  return { descriptor: data ?? null, isLoading, error, refetch, invalidate };
+interface ProviderThinkingChange {
+  readonly provider: ProviderType;
+  readonly change: Pick<UpdateProviderRuntimeSettingsBody, 'thinkingEnabled' | 'reasoningEffort'>;
+}
+
+/**
+ * Saves one thinking field from the composer. The cache takes the change at
+ * once, because the chip and the next turn both read it. Saves run one at a
+ * time, and the last one to finish refetches, which confirms the value or takes
+ * a refused one back.
+ *
+ * // Usage: save({ provider: 'openai', change: { thinkingEnabled: false } });
+ */
+export function useSaveProviderThinking() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const { t } = useI18n();
+  const mutationKey = [...providerSettingsKeys.all, 'thinking'];
+
+  return useMutation({
+    mutationKey,
+    scope: { id: mutationKey.join(':') },
+    mutationFn: ({ provider, change }: ProviderThinkingChange) =>
+      updateProviderSettings(provider, change),
+    onMutate: async ({ provider, change }) => {
+      await queryClient.cancelQueries({ queryKey: providerSettingsKeys.all });
+      const current = queryClient.getQueryData<ProviderSettingsDescriptor>(
+        providerSettingsKeys.detail(provider)
+      );
+      if (!current) return;
+      syncProviderSettingsCaches(queryClient, {
+        ...current,
+        settings: { ...current.settings, ...change },
+      });
+    },
+    onError: (error) => toast(resolveApiErrorMessage(error, t.thinking.saveError), 'error'),
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey }) > 1) return;
+      return queryClient.invalidateQueries({ queryKey: providerSettingsKeys.all });
+    },
+  });
 }
 
 export function useUpdateProviderSettings(provider: string) {

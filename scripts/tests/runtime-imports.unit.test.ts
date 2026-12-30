@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
 import { walkRuntimeImports } from './support/runtime-imports';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const WORKSPACE_SPECIFIER = '@mangostudio/api/test-support/chatgpt/fake-server';
 const LEAF = 'scripts/lib/leaf.ts';
@@ -16,14 +18,10 @@ function writeFixture(path: string, source: string): void {
 }
 
 beforeEach(() => {
-  fixtureRoot = mkdtempSync(join(tmpdir(), 'mangostudio-runtime-imports-'));
+  fixtureRoot = makeDir('mangostudio-runtime-imports-');
   writeFixture('scripts/entry.ts', "import { fixture } from './lib/middle';\n");
   writeFixture('scripts/lib/middle.ts', "export * from './leaf';\n");
   writeFixture(LEAF, 'export const fixture = 1;\n');
-});
-
-afterEach(() => {
-  rmSync(fixtureRoot, { recursive: true, force: true });
 });
 
 describe('runtime import walker', () => {

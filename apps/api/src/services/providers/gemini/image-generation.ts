@@ -2,17 +2,25 @@
  * Gemini image generation service.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
-import { getConfig } from '../../../lib/config';
 import { throwIfAborted } from '../../../modules/environments/domain/cancellation';
 import {
   normalizeGeneratedImageMimeType,
   saveGeneratedImage,
 } from '../../generated-images/generated-image-storage';
+import { IMAGE_REQUEST_TIMEOUT_MS } from '../core/generation-deadline';
+import type { ReferenceImage } from '../types';
 import { createGeminiClient } from './client';
+import { assertGeminiResponse, type GeminiResponseOutcome } from './normalizers';
 import { getResolvedGeminiApiKey } from './secret';
+
+/** https://ai.google.dev/gemini-api/docs/image-understanding#supported-formats */
+export const GEMINI_REFERENCE_IMAGE_TYPES: readonly string[] = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+];
 
 interface GeminiImagePart {
   inlineData?: {
@@ -21,33 +29,12 @@ interface GeminiImagePart {
   };
 }
 
-interface GeminiImageResponse {
-  promptFeedback?: { blockReason?: string };
+interface GeminiImageResponse extends GeminiResponseOutcome {
   candidates?: ReadonlyArray<{
     finishReason?: unknown;
     content?: { parts?: ReadonlyArray<GeminiImagePart> };
   }>;
   text?: string;
-}
-
-function assertGeminiImageResponse(response: GeminiImageResponse): void {
-  if (response.promptFeedback?.blockReason) {
-    throw new Error(`Prompt blocked: ${response.promptFeedback.blockReason}`);
-  }
-
-  const finishReason = response.candidates?.[0]?.finishReason;
-  const finishReasonLabel = formatGeminiFinishReason(finishReason);
-  if (finishReasonLabel && finishReasonLabel !== 'STOP') {
-    throw new Error(`Generation stopped: ${finishReasonLabel}`);
-  }
-}
-
-function formatGeminiFinishReason(finishReason: unknown): string | null {
-  if (typeof finishReason === 'string') return finishReason;
-  if (typeof finishReason === 'number' || typeof finishReason === 'boolean') {
-    return `${finishReason}`;
-  }
-  return null;
 }
 
 function findGeminiInlineImage(
@@ -61,7 +48,7 @@ function findGeminiInlineImage(
 export async function saveGeminiGeneratedImageFromResponse(
   response: GeminiImageResponse
 ): Promise<string> {
-  assertGeminiImageResponse(response);
+  assertGeminiResponse(response);
 
   const inlineImage = findGeminiInlineImage(response);
   if (inlineImage?.data) {
@@ -79,12 +66,68 @@ export async function saveGeminiGeneratedImageFromResponse(
 }
 
 /**
+ * The `imageSize` values each image family accepts, `1K` always among them.
+ * https://ai.google.dev/gemini-api/docs/image-generation#aspect-ratios-and-image-size
+ */
+const IMAGE_SIZES_BY_FAMILY: ReadonlyArray<readonly [family: RegExp, sizes: readonly string[]]> = [
+  [/^gemini-3\.1-flash-lite-image/, ['1K']],
+  [/^gemini-3\.1-flash-image/, ['512', '1K', '2K', '4K']],
+  [/^gemini-(?:3-pro-image|nano-banana)/, ['1K', '2K', '4K']],
+];
+
+/**
+ * The `imageConfig` for a model, or undefined for a family whose options are not
+ * known: Google answers an option a model does not support with an error. A size
+ * the model does not offer becomes its default, `1K`.
+ *
+ * @example
+ * buildGeminiImageConfig('gemini-3-pro-image', '4K'); // { aspectRatio: '1:1', imageSize: '4K' }
+ */
+export function buildGeminiImageConfig(
+  modelName: string,
+  imageQuality: string
+): { aspectRatio: string; imageSize?: string } | undefined {
+  const id = modelName.toLowerCase();
+  if (id.startsWith('gemini-2.5-flash-image')) return { aspectRatio: '1:1' };
+  const sizes = IMAGE_SIZES_BY_FAMILY.find(([family]) => family.test(id))?.[1];
+  if (!sizes) return undefined;
+  // MangoStudio's setting is `512px`; the API's value is `512`.
+  const requested = imageQuality === '512px' ? '512' : imageQuality;
+  return { aspectRatio: '1:1', imageSize: sizes.includes(requested) ? requested : '1K' };
+}
+
+/**
+ * The preset {@link buildGeminiImageConfig} falls back to when the model does not
+ * offer the requested one, or undefined when it does. A family whose sizes are not
+ * known makes its own `default`, taken to be the API's 1K.
+ *
+ * @example
+ * fallbackGeminiImageSize('gemini-3-pro-image', '512px'); // '1K'
+ */
+export function fallbackGeminiImageSize(
+  modelName: string,
+  imageQuality: string
+): string | undefined {
+  const config = buildGeminiImageConfig(modelName, imageQuality);
+  if (!config) return imageQuality === '1K' ? undefined : 'default';
+  const used = config.imageSize === '512' ? '512px' : (config.imageSize ?? '1K');
+  return used === imageQuality ? undefined : used;
+}
+
+/** `fetch` for an image request, with {@link IMAGE_REQUEST_TIMEOUT_MS} in place of Bun's own limit. */
+function fetchGeminiImage(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const deadline = AbortSignal.timeout(IMAGE_REQUEST_TIMEOUT_MS);
+  const signal = init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+  return fetch(input, { ...init, signal, timeout: false });
+}
+
+/**
  * Generates an image using the Gemini API.
  *
  * @param userId - The user ID for key resolution.
  * @param prompt - The user's text prompt.
  * @param systemPrompt - Optional system instruction for the model.
- * @param referenceImageUrl - Optional local URL to a reference image (e.g., /uploads/...).
+ * @param referenceImage - Optional image the model starts from.
  * @param imageSize - Image quality/size setting (512px, 1K, 2K, 4K).
  * @param modelName - Gemini model to use.
  * @param client - Prepared Gemini client; created from a resolved key when absent.
@@ -95,7 +138,7 @@ export async function generateGeminiImage(
   userId: string,
   prompt: string,
   systemPrompt?: string,
-  referenceImageUrl?: string,
+  referenceImage?: ReferenceImage,
   imageSize = '1K',
   modelName?: string,
   client?: ReturnType<typeof createGeminiClient>,
@@ -107,46 +150,18 @@ export async function generateGeminiImage(
 
   const ai = client ?? createGeminiClient(await getResolvedGeminiApiKey(userId, modelName));
 
-  const uploadsDir = getConfig().uploads.dir;
-
   const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [
     { text: prompt },
   ];
 
-  if (referenceImageUrl) {
-    let base64Data: string;
-    let mimeType = 'image/png';
-
-    if (referenceImageUrl.startsWith('/uploads/')) {
-      const filePath = join(uploadsDir, referenceImageUrl.replace('/uploads/', ''));
-      if (existsSync(filePath)) {
-        const buffer = readFileSync(filePath);
-        base64Data = buffer.toString('base64');
-
-        const ext = filePath.split('.').pop()?.toLowerCase();
-        if (ext === 'jpg' || ext === 'jpeg') mimeType = 'image/jpeg';
-        else if (ext === 'webp') mimeType = 'image/webp';
-      } else {
-        console.warn(`[gemini] Reference image not found: ${filePath}`);
-        base64Data = '';
-      }
-    } else if (referenceImageUrl.startsWith('data:image')) {
-      base64Data = referenceImageUrl.includes(',')
-        ? referenceImageUrl.split(',')[1]
-        : referenceImageUrl;
-      mimeType = referenceImageUrl.includes('data:')
-        ? referenceImageUrl.split(';')[0].split(':')[1]
-        : 'image/jpeg';
-    } else {
-      base64Data = '';
-    }
-
-    if (base64Data) {
-      parts.unshift({ inlineData: { data: base64Data, mimeType } });
-    }
+  if (referenceImage) {
+    parts.unshift({
+      inlineData: { data: referenceImage.base64, mimeType: referenceImage.mimeType },
+    });
   }
 
-  const config: Record<string, unknown> = {};
+  // Not `httpOptions.timeout`: the SDK also sends that one to Google as a server limit.
+  const config: Record<string, unknown> = { httpOptions: { fetch: fetchGeminiImage } };
 
   if (signal) {
     config.abortSignal = signal;
@@ -156,18 +171,8 @@ export async function generateGeminiImage(
     config.systemInstruction = systemPrompt;
   }
 
-  if (
-    modelName === 'gemini-3.1-flash-image-preview' ||
-    modelName === 'gemini-3-pro-image-preview'
-  ) {
-    let finalImageSize = imageSize;
-    if (modelName === 'gemini-3-pro-image-preview' && imageSize === '512px') {
-      finalImageSize = '1K';
-    }
-    config.imageConfig = { aspectRatio: '1:1', imageSize: finalImageSize };
-  } else if (modelName === 'gemini-2.5-flash-image') {
-    config.imageConfig = { aspectRatio: '1:1' };
-  }
+  const imageConfig = buildGeminiImageConfig(modelName, imageSize);
+  if (imageConfig) config.imageConfig = imageConfig;
 
   // `@google/genai` 2.x does read `signal.aborted` before dispatch, so this is
   // no longer the only thing standing between a Stop and a paid request — but

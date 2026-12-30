@@ -22,13 +22,15 @@ import {
 } from '@/features/chat/lib/composer-draft-store';
 import { githubMessages } from '@/features/github/github-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { markPullRequestReady } from '../api';
 import { useForceRefresh } from '../hooks/use-force-refresh';
+import { reviewStatusLabel } from '../lib/review-status';
 import { reviewThreadsToTask } from '../lib/review-thread-task';
+import { githubWriteErrorMessage } from '../lib/write-error-message';
 import {
   githubKeys,
   githubPrChecksQueryOptions,
@@ -128,19 +130,20 @@ function DetailBody({
   readonly readForce: () => boolean;
 }) {
   const { t } = useI18n(githubMessages);
+  const plural = usePlural();
 
   if (query.isPending) {
     return <EmptyState icon={<Spinner />} title={t.github.loading} className="min-h-24 py-4" />;
   }
-  if (query.isError || !query.data) {
-    return <Callout tone="danger" title={t.github.errors.prs} />;
-  }
+  const loadError = query.isError ? <Callout tone="danger" title={t.github.errors.prs} /> : null;
+  if (!query.data) return loadError;
   if (query.data.state !== 'ok') return <GithubNotConnected state={query.data.state} />;
 
   const { pr } = query.data;
 
   return (
     <div className="space-y-3">
+      {loadError}
       <div className="space-y-1">
         <a
           href={pr.url}
@@ -151,20 +154,20 @@ function DetailBody({
           {formatMessage(t.github.row.number, { number: String(pr.number) })} {pr.title}
         </a>
         <p className="text-xs text-fg-muted">
-          {formatMessage(t.github.row.diffStat, {
-            additions: String(pr.additions),
-            deletions: String(pr.deletions),
-            files: String(pr.changedFiles),
-          })}
+          {plural(
+            { one: t.github.row.diffStatOne, other: t.github.row.diffStatOther },
+            pr.changedFiles,
+            {
+              additions: String(pr.additions),
+              deletions: String(pr.deletions),
+              files: String(pr.changedFiles),
+            }
+          )}
         </p>
         <p className="text-xs text-fg-muted">
           {t.github.mergeState[pr.mergeStateStatus]} · {t.github.mergeable[pr.mergeable]}
         </p>
-        <p className="text-xs text-fg-muted">
-          {pr.reviewDecision
-            ? t.github.reviewDecision[pr.reviewDecision]
-            : t.github.reviewDecisionNone}
-        </p>
+        <p className="text-xs text-fg-muted">{reviewStatusLabel(pr, t.github)}</p>
       </div>
 
       {/* Not offered where the machine refuses `gh` writes: the runtime would
@@ -194,31 +197,38 @@ function MarkReadyAction({
   const mutation = useMutation({
     mutationFn: () => markPullRequestReady({ chatId, number }),
     onSuccess: async (result) => {
-      // A write can still come back not-connected: the user may have lost
-      // GitHub between opening the panel and pressing the button.
-      if (result.state !== 'ok') {
-        toast(t.github.connection[result.state], 'error');
-        return;
-      }
+      if (result.state !== 'ok') return;
+      toast(t.github.markedReady, 'success');
       await queryClient.invalidateQueries({ queryKey: githubKeys.all });
     },
-    onError: (error) => toast(resolveApiErrorMessage(error, t.github.errors.action), 'error'),
   });
 
   if (!isDraft) return null;
 
+  // Beside the button and not in a toast, so that the next try takes it away.
+  const failure = mutation.isError
+    ? githubWriteErrorMessage(mutation.error, 'ready', t.github)
+    : // A write can still come back not-connected: the user may have lost
+      // GitHub between opening the panel and pressing the button.
+      mutation.data && mutation.data.state !== 'ok'
+      ? t.github.connection[mutation.data.state]
+      : null;
+
   return (
-    <Button
-      type="button"
-      variant="secondary"
-      size="sm"
-      disabled={mutation.isPending}
-      onClick={() => mutation.mutate()}
-      className="w-full"
-    >
-      <CheckCircle2 size={ICON_SM} />
-      {t.github.actions.markReady}
-    </Button>
+    <div className="space-y-2">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        disabled={mutation.isPending}
+        onClick={() => mutation.mutate()}
+        className="w-full"
+      >
+        <CheckCircle2 size={ICON_SM} />
+        {t.github.actions.markReady}
+      </Button>
+      {failure ? <Callout tone="danger" role="alert" title={failure} /> : null}
+    </div>
   );
 }
 
@@ -282,19 +292,20 @@ function ChecksBlock({
   // can rate-limit, lose authorization, or fail in a way this build does not
   // recognize while the detail around it renders fine — and staying silent
   // there is indistinguishable from a pull request that runs no checks.
-  if (query.isError) {
-    return <DetailQueryError label={t.github.errors.checks} onRetry={query.refetch} />;
-  }
+  const loadError = query.isError ? (
+    <DetailQueryError label={t.github.errors.checks} onRetry={query.refetch} />
+  ) : null;
   // Silent while loading and on every not-ok state: the detail view above has
   // already explained a lost connection, and a second copy of that explanation
   // in a 360px rail is noise.
-  if (query.data?.state !== 'ok') return null;
+  if (query.data?.state !== 'ok') return loadError;
   if (query.data.checks.length === 0) {
-    return <p className="text-xs text-fg-muted">{t.github.empty.checks}</p>;
+    return loadError ?? <p className="text-xs text-fg-muted">{t.github.empty.checks}</p>;
   }
 
   return (
     <div className="space-y-1">
+      {loadError}
       <MicroLabel as="h4">{t.github.panel.checks}</MicroLabel>
       <ul className="space-y-0.5">
         {/* Indexed keys because none of gh's own fields identify a row: `name`
@@ -356,10 +367,10 @@ function ReviewThreadsAction({
   // Same reasoning as `ChecksBlock`: this GraphQL read fails independently of
   // the detail above it, and the action this panel exists for silently missing
   // reads as "nothing to address" rather than as a failure.
-  if (query.isError) {
-    return <DetailQueryError label={t.github.errors.threads} onRetry={query.refetch} />;
-  }
-  if (query.data?.state !== 'ok') return null;
+  const loadError = query.isError ? (
+    <DetailQueryError label={t.github.errors.threads} onRetry={query.refetch} />
+  ) : null;
+  if (query.data?.state !== 'ok') return loadError;
 
   const task = reviewThreadsToTask(
     query.data.threads,
@@ -372,7 +383,7 @@ function ReviewThreadsAction({
   // sentence from "this pull request was never reviewed" but reads the same to
   // somebody looking for work to do.
   if (!task) {
-    return <p className="text-xs text-fg-muted">{t.github.empty.threads}</p>;
+    return loadError ?? <p className="text-xs text-fg-muted">{t.github.empty.threads}</p>;
   }
 
   const send = () => {
@@ -384,10 +395,13 @@ function ReviewThreadsAction({
   };
 
   return (
-    <Button type="button" variant="secondary" size="sm" onClick={send} className="w-full">
-      <MessageSquareQuote size={ICON_SM} />
-      {t.github.actions.reviewCommentsToComposer}
-    </Button>
+    <>
+      {loadError}
+      <Button type="button" variant="secondary" size="sm" onClick={send} className="w-full">
+        <MessageSquareQuote size={ICON_SM} />
+        {t.github.actions.reviewCommentsToComposer}
+      </Button>
+    </>
   );
 }
 

@@ -435,7 +435,6 @@ fn approval_requested_becomes_a_card_and_opens_an_approval() {
             option_ids: ["accept", "acceptForSession", "decline", "cancel"]
                 .map(String::from)
                 .to_vec(),
-            expires_at_ms: EXPIRES_AT_MS,
         }),
         "expected the approval recorded with its option ids unchanged"
     );
@@ -485,8 +484,18 @@ fn question_asked_becomes_a_card_whose_options_are_the_choices() {
                 "title": "Branch",
                 "detail": "Which branch should I use?",
                 "options": [
-                    { "id": "main", "rawLabel": "main", "isDestructive": false },
-                    { "id": "develop", "rawLabel": "develop", "isDestructive": false },
+                    {
+                        "id": "main",
+                        "labelKey": "mangostudio:question-choice",
+                        "rawLabel": "main",
+                        "isDestructive": false,
+                    },
+                    {
+                        "id": "develop",
+                        "labelKey": "mangostudio:question-choice",
+                        "rawLabel": "develop",
+                        "isDestructive": false,
+                    },
                 ],
                 "expiresAtMs": EXPIRES_AT_MS,
             },
@@ -501,7 +510,6 @@ fn question_asked_becomes_a_card_whose_options_are_the_choices() {
                 (String::from("main"), String::from("main")),
                 (String::from("develop"), String::from("develop")),
             ],
-            expires_at_ms: EXPIRES_AT_MS,
         }),
         "expected the card recorded as a question, never as an approval"
     );
@@ -1217,7 +1225,6 @@ fn an_approval_with_exactly_the_maximum_options_is_a_card() {
         Some(PendingInteraction::Approval {
             request_id: String::from("item-16"),
             option_ids: ids,
-            expires_at_ms: EXPIRES_AT_MS,
         }),
         "expected the approval pending with all 16 option ids"
     );

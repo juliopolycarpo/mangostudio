@@ -22,6 +22,7 @@ export interface RateLimitClientIdInput {
   bucket: RateLimitBucket;
   request: Request;
   path: string;
+  /** The caller's address as the limits count it, see `countedAddress`. */
   clientIp: string;
 }
 

@@ -1,7 +1,7 @@
-import type { Environment } from '@mangostudio/shared/environments';
+import type { Environment, RuntimeRemoval } from '@mangostudio/shared/environments';
 import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-contract';
 import { Cable, Check, Pencil, Plus, Server, Trash2, Unplug, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -11,24 +11,29 @@ import { Chip } from '@/components/ui/Chip';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FIELD_CLASS } from '@/components/ui/Input';
 import { StatusDot } from '@/components/ui/StatusDot';
+import { useToast } from '@/components/ui/Toast';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
-import { cn, resolveApiErrorMessage } from '@/lib/utils';
+import { isComposingKey } from '@/lib/keyboard';
+import { secretsLeftMessage, secretsLeftTone } from '@/lib/secrets-left-message';
+import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 
-import { toolchainSummary } from '../format';
+import { formatBytes, toolchainSummary } from '../format';
 import { useCachedRuntimeStatuses } from '../hooks/use-runtime-status';
 import { MachineOnboardingWizard } from '../onboarding/MachineOnboardingWizard';
 import {
   useConnectEnvironmentMutation,
   useDisconnectEnvironmentMutation,
   useEnvironmentEntitiesQuery,
+  useEnvironmentUsageQuery,
   useRemoveEnvironmentMutation,
   useRuntimeLifecycleQuery,
   useRuntimeSlotBytesQuery,
   useUpdateEnvironmentMutation,
 } from '../queries';
+import { installedRuntimeCommand } from '../runtime-command';
 import { AddEnvironmentDialog } from './AddEnvironmentDialog';
 import { ContainerPanel } from './ContainerPanel';
 import { CopyLine } from './CopyLine';
@@ -36,6 +41,7 @@ import { DirectUrlPanel } from './DirectUrlPanel';
 import { EntityPanel } from './EntityPanel';
 import { ENVIRONMENT_STATE_TONE } from './environment-status-tone';
 import { EnvironmentPageState } from './EnvironmentPageState';
+import { EnvironmentUsageNote, isEnvironmentUsed } from './EnvironmentUsageNote';
 import { InstallTrustToggle } from './InstallTrustToggle';
 import { RuntimeLifecyclePanel } from './RuntimeLifecyclePanel';
 import { RuntimePairingPanel } from './RuntimePairingPanel';
@@ -95,6 +101,7 @@ export function EnvironmentEntitiesOverview() {
 function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   const { t } = useI18n(environmentsMessages);
   const labels = t.environments.entities;
+  const { toast } = useToast();
   const connect = useConnectEnvironmentMutation();
   const disconnect = useDisconnectEnvironmentMutation();
   const update = useUpdateEnvironmentMutation();
@@ -103,12 +110,31 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   const [name, setName] = useState(environment.name);
   const [actionError, setActionError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [removeRuntime, setRemoveRuntime] = useState(false);
   const removableRuntime =
     environment.transportKind === 'wsl' || environment.transportKind === 'ssh';
-  const slotBytes = useRuntimeSlotBytesQuery(environment.id, removing && removableRuntime);
+  const runtimeRemoval = useRuntimeLifecycleQuery(environment.id, removing && removableRuntime);
+  const slotBytes = useRuntimeSlotBytesQuery(
+    environment.id,
+    removing && runtimeRemoval.data?.runtimeRemoval?.allowed === true
+  );
+  const usage = useEnvironmentUsageQuery(environment.id, removing);
   const busy = connect.isPending || disconnect.isPending || update.isPending || remove.isPending;
+  const editButton = useRef<HTMLButtonElement>(null);
+  const editEnded = useRef(false);
+  // The control that ended the edit is gone with it, which leaves the focus on the page body.
+  // Not before the save has settled: until then the button is disabled and takes no focus.
+  useEffect(() => {
+    if (editing || busy || !editEnded.current) return;
+    editEnded.current = false;
+    if (document.activeElement === document.body) editButton.current?.focus();
+  }, [editing, busy]);
   const state = environment.status.state;
+  // An attempt can take minutes (a cold image pull may run for half an hour), so its button stops
+  // it. The hub answers a Connect only when it settles, which makes a pending one an attempt too.
+  const canDisconnect = state === 'connected' || state === 'connecting' || connect.isPending;
+  const connectStopped = useRef(false);
   const updating = environment.status.updating === true;
   // The flag only means something while the attempt is still open; a stale one
   // on a settled status would read as a hang that is already over.
@@ -117,27 +143,41 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   const runConnectionAction = async () => {
     setActionError(null);
     try {
-      if (state === 'connected') {
+      if (canDisconnect) {
+        connectStopped.current = connect.isPending;
         await disconnect.mutateAsync(environment.id);
-      } else {
-        await connect.mutateAsync(environment.id);
+        return;
       }
+      connectStopped.current = false;
+      await connect.mutateAsync(environment.id).catch((error: unknown) => {
+        // The hub refuses the attempt it was asked to stop; that is not a failure to report.
+        if (!connectStopped.current) throw error;
+      });
     } catch (error) {
-      setActionError(resolveApiErrorMessage(error, labels.actionFailed));
+      connectStopped.current = false;
+      setActionError(
+        error instanceof ApiError && error.details?.reason === 'credential-refused'
+          ? labels.directUrl.tokenRefused
+          : resolveApiErrorMessage(error, labels.actionFailed)
+      );
     }
+  };
+
+  const endEditing = () => {
+    editEnded.current = true;
+    setEditing(false);
   };
 
   const saveName = async () => {
     const nextName = name.trim();
     if (!nextName || nextName === environment.name) {
-      setName(environment.name);
-      setEditing(false);
+      cancelEditing();
       return;
     }
     setActionError(null);
     try {
       await update.mutateAsync({ id: environment.id, updates: { name: nextName } });
-      setEditing(false);
+      endEditing();
     } catch (error) {
       setActionError(resolveApiErrorMessage(error, labels.updateFailed));
     }
@@ -145,22 +185,37 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
 
   const cancelEditing = () => {
     setName(environment.name);
-    setEditing(false);
+    endEditing();
   };
 
   const removeEnvironment = async () => {
-    setActionError(null);
+    setRemoveError(null);
     try {
-      await remove.mutateAsync({ id: environment.id, removeRuntime });
+      const { secretsLeft } = await remove.mutateAsync({ id: environment.id, removeRuntime });
       setRemoving(false);
+      if (secretsLeft) {
+        toast(secretsLeftMessage(secretsLeft, labels.tokenLeft), secretsLeftTone(secretsLeft));
+      }
     } catch (error) {
-      setActionError(resolveApiErrorMessage(error, labels.removeFailed));
+      if (error instanceof ApiError && error.details?.reason === 'runtime-not-removable') {
+        setRemoveRuntime(false);
+        setRemoveError(labels.runtimeNoLongerRemovable);
+        void runtimeRemoval.refetch();
+        return;
+      }
+      if (error instanceof ApiError && error.details?.reason === 'still-used') {
+        // A chat or server took the environment after the dialog had read its uses.
+        const { data } = await usage.refetch();
+        if (isEnvironmentUsed(data)) return;
+      }
+      setRemoveError(resolveApiErrorMessage(error, labels.removeFailed));
     }
   };
 
   return (
     <article
-      className={cn(TOOL_CARD_SURFACE, 'space-y-3 p-4')}
+      // A grid item is as wide as its longest command unless it may shrink.
+      className={cn(TOOL_CARD_SURFACE, 'min-w-0 space-y-3 p-4')}
       data-testid="environment-entity-card"
       data-environment-id={environment.id}
     >
@@ -173,8 +228,11 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
                 <span className="sr-only">{labels.nameLabel}</span>
                 <input
                   value={name}
+                  // eslint-disable-next-line jsx-a11y/no-autofocus -- "Edit name" opens this field at the other end of the card; focus also scrolls to it.
+                  autoFocus
                   onChange={(event) => setName(event.target.value)}
                   onKeyDown={(event) => {
+                    if (isComposingKey(event.nativeEvent)) return;
                     // The field sits outside a form, so Enter and Escape have
                     // to be bound here to reach the Save and Cancel buttons.
                     if (event.key === 'Enter') {
@@ -280,15 +338,24 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 border-t border-stroke pt-3">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void runConnectionAction()}
-          disabled={busy || state === 'connecting' || !environment.enabled}
-        >
-          {state === 'connected' ? <Unplug size={ICON_MD} /> : <Cable size={ICON_MD} />}
-          {state === 'connected' ? labels.disconnect : labels.connect}
-        </Button>
+        {/* A paired runtime dials in by itself: the hub cannot connect it, and one it
+            disconnects is back a second later. Revoking its token is what ends it. */}
+        {environment.transportKind === 'websocket' ? null : (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={(event) => {
+              // The second half of a double click on Connect would stop what the first one started.
+              if (event.detail < 2) void runConnectionAction();
+            }}
+            disabled={
+              disconnect.isPending || update.isPending || remove.isPending || !environment.enabled
+            }
+          >
+            {canDisconnect ? <Unplug size={ICON_MD} /> : <Cable size={ICON_MD} />}
+            {canDisconnect ? labels.disconnect : labels.connect}
+          </Button>
+        )}
 
         {!environment.virtual && editing ? (
           <>
@@ -306,6 +373,7 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
         {!environment.virtual && !editing ? (
           <>
             <Button
+              ref={editButton}
               variant="subtle"
               size="sm"
               onClick={() => {
@@ -322,6 +390,7 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
               size="sm"
               onClick={() => {
                 setRemoveRuntime(false);
+                setRemoveError(null);
                 setRemoving(true);
               }}
               disabled={busy}
@@ -342,10 +411,16 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
           confirmLabel={labels.remove}
           cancelLabel={labels.cancel}
           isPending={remove.isPending}
+          confirmDisabled={isEnvironmentUsed(usage.data)}
           onCancel={() => setRemoving(false)}
           onConfirm={() => void removeEnvironment()}
         >
-          {removableRuntime ? (
+          {isEnvironmentUsed(usage.data) ? (
+            <EnvironmentUsageNote usage={usage.data} />
+          ) : (
+            <RuntimeKeptNote removal={runtimeRemoval.data?.runtimeRemoval} />
+          )}
+          {runtimeRemoval.data?.runtimeRemoval?.allowed && !isEnvironmentUsed(usage.data) ? (
             <label className="flex cursor-pointer items-start gap-2 rounded-sm bg-control px-3 py-2 text-left text-sm text-fg">
               <Checkbox
                 checked={removeRuntime}
@@ -354,10 +429,15 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
               />
               <span>
                 {formatMessage(labels.removeRuntimeBytes, {
-                  bytes: formatSlotBytes(slotBytes.data ?? null),
+                  bytes: slotBytes.data ? formatBytes(slotBytes.data) : '—',
                 })}
               </span>
             </label>
+          ) : null}
+          {removeError ? (
+            <Callout tone="danger" role="alert">
+              {removeError}
+            </Callout>
           ) : null}
         </ConfirmDialog>
       ) : null}
@@ -365,11 +445,21 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   );
 }
 
-function formatSlotBytes(bytes: number | null): string {
-  if (bytes === null || bytes <= 0) return '—';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+/** Why the runtime stays on the machine, where removing it is not on offer. */
+function RuntimeKeptNote({ removal }: { removal: RuntimeRemoval | undefined }) {
+  const { t } = useI18n(environmentsMessages);
+  const labels = t.environments.entities;
+  if (!removal || removal.allowed) return null;
+  const text =
+    removal.reason === 'custom-path'
+      ? formatMessage(labels.runtimeKeptCustomPath, { path: removal.runtimePath })
+      : formatMessage(labels.runtimeKeptShared, {
+          environments: [
+            ...removal.environments,
+            ...(removal.otherAccounts ? [labels.runtimeKeptOtherAccounts] : []),
+          ].join(', '),
+        });
+  return <Callout className="break-words text-left">{text}</Callout>;
 }
 
 /**
@@ -477,7 +567,12 @@ function PermissionsRow({ environment }: { environment: Environment }) {
   const narrowed = (profile !== undefined && profile !== 'full') || denied.length > 0;
   if (!narrowed) return null;
 
-  const setupCommand = `mangostudio-runtime setup --slot ${setupSlotFor(environment)}`;
+  // The path the runtime itself reports: it is on no `PATH` over there, and an
+  // SSH environment may keep it anywhere.
+  const setupCommand = installedRuntimeCommand(
+    lifecycle.data?.health?.binaryPath ?? 'mangostudio-runtime',
+    `setup --slot ${setupSlotFor(environment)}`
+  );
   const stale = lifecycle.data?.stale === true;
 
   return (
@@ -511,9 +606,11 @@ function PermissionsRow({ environment }: { environment: Environment }) {
         </div>
       ) : null}
 
-      <Callout tone="warning">{labels.allowShellHonesty}</Callout>
+      {denied.includes('shell') ? null : (
+        <Callout tone="warning">{labels.allowShellHonesty}</Callout>
+      )}
 
-      <CopyLine label={labels.setupCommand} value={setupCommand} />
+      {lifecycle.isPending ? null : <CopyLine label={labels.setupCommand} value={setupCommand} />}
     </EntityPanel>
   );
 }

@@ -2,14 +2,18 @@
  * Unit tests for ProviderSettingsPage component.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { providerSettingsKeys } from '../../../src/features/settings/providers/queries';
 import { render } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import {
+  advanceTimersByTimeAsync,
+  useFakeTimers as installFakeTimers,
+} from '../../support/harness/timers';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 const routeParams = { provider: 'deepseek' };
@@ -35,7 +39,11 @@ const DEEPSEEK_DESCRIPTOR = {
     reasoningWithToolsSupported: true,
   },
   promptCachingSupported: false,
+  promptCachePreferences: [],
   toolUseSupported: true,
+  reasoningEffortSupported: true,
+  parallelToolCallsSupported: true,
+  providerCompactionSupported: true,
   structuredOutputSupported: false,
   maxOutputTokensLimit: 64000,
   settings: {
@@ -43,6 +51,7 @@ const DEEPSEEK_DESCRIPTOR = {
     thinkingEnabled: true,
     reasoningEffort: 'high',
     maxToolIterations: 15,
+    providerCompactionEnabled: true,
   },
   deprecated: false,
 };
@@ -59,15 +68,10 @@ function ProviderSettingsPageProbe() {
 }
 
 describe('ProviderSettingsPage', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
     routeParams.provider = 'deepseek';
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
   });
 
   it('shows loading state', () => {
@@ -97,6 +101,68 @@ describe('ProviderSettingsPage', () => {
 
     await screen.findByText('DeepSeek');
     expect(screen.getByText(/back to providers/i)).toBeInTheDocument();
+  });
+
+  it('shows no switch for a field the provider requests do not carry', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: {
+        ...DEEPSEEK_DESCRIPTOR,
+        reasoning: { ...DEEPSEEK_DESCRIPTOR.reasoning, thinkingToggleSupported: false },
+        reasoningEffortSupported: false,
+        parallelToolCallsSupported: false,
+        providerCompactionSupported: false,
+      },
+    });
+
+    render(<ProviderSettingsPage />);
+
+    await screen.findByRole('spinbutton', { name: /max tool iterations/i });
+    for (const text of ['Reasoning effort', 'Parallel tool calls', 'Provider-side compaction']) {
+      expect(screen.queryByText(text)).not.toBeInTheDocument();
+    }
+    // A section with nothing left in it has no heading either.
+    expect(screen.queryByText('Reasoning and thinking')).not.toBeInTheDocument();
+    expect(screen.queryByText('Compaction')).not.toBeInTheDocument();
+  });
+
+  it('shows parallel tool calls as on while nothing was chosen', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: DEEPSEEK_DESCRIPTOR,
+    });
+
+    render(<ProviderSettingsPage />);
+
+    expect(await screen.findByRole('switch', { name: /parallel tool calls/i })).toBeChecked();
+  });
+
+  it('offers no cache preference when the provider leaves no choice', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: { ...DEEPSEEK_DESCRIPTOR, promptCachingSupported: true, promptCachePreferences: [] },
+    });
+
+    render(<ProviderSettingsPage />);
+
+    await screen.findByText('Provider-side compaction');
+    expect(screen.queryByRole('combobox', { name: 'Prompt cache preference' })).toBeNull();
+  });
+
+  it('offers only the cache preferences the provider can honour, and says what "off" misses', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: {
+        ...DEEPSEEK_DESCRIPTOR,
+        promptCachePreferences: ['auto', 'off'],
+        promptCacheAlwaysOnForSomeModels: true,
+      },
+    });
+
+    render(<ProviderSettingsPage />);
+
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Prompt cache preference' }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Auto',
+      'Off',
+    ]);
+    expect(screen.getByText(/some models always cache/i)).toBeInTheDocument();
   });
 
   it('renders reasoning effort options from descriptor', async () => {
@@ -136,6 +202,25 @@ describe('ProviderSettingsPage', () => {
     expect(screen.getByLabelText(/enable thinking/i)).toBeInTheDocument();
   });
 
+  it('says that some models keep thinking only when the descriptor does', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: {
+        ...DEEPSEEK_DESCRIPTOR,
+        reasoning: { ...DEEPSEEK_DESCRIPTOR.reasoning, thinkingAlwaysOnForSomeModels: true },
+      },
+    });
+    const { unmount } = render(<ProviderSettingsPage />);
+    expect(await screen.findByText(/some models always think/i)).toBeInTheDocument();
+    unmount();
+
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: DEEPSEEK_DESCRIPTOR,
+    });
+    render(<ProviderSettingsPage />);
+    await screen.findByLabelText(/enable thinking/i);
+    expect(screen.queryByText(/some models always think/i)).not.toBeInTheDocument();
+  });
+
   it('renders tool configuration when tools are supported', async () => {
     fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
       body: DEEPSEEK_DESCRIPTOR,
@@ -146,6 +231,31 @@ describe('ProviderSettingsPage', () => {
     await screen.findByText('DeepSeek');
     const iterInputs = screen.getAllByLabelText(/max tool iterations/i);
     expect(iterInputs.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('hides max output tokens for a provider that takes no limit', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: { ...DEEPSEEK_DESCRIPTOR, maxOutputTokensLimit: null },
+    });
+
+    render(<ProviderSettingsPage />);
+
+    await screen.findByText('DeepSeek');
+    expect(screen.getByLabelText(/max tool iterations/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/max output tokens/i)).not.toBeInTheDocument();
+  });
+
+  it('renders max output tokens for a provider that takes a limit', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: DEEPSEEK_DESCRIPTOR,
+    });
+
+    render(<ProviderSettingsPage />);
+
+    await screen.findByText('DeepSeek');
+    expect(screen.getByLabelText(/max output tokens/i)).toBeInTheDocument();
+    expect(screen.getByText('Reasoning and thinking')).toBeInTheDocument();
+    expect(screen.getByText('Tool configuration')).toBeInTheDocument();
   });
 
   it('does not render explicit save actions', async () => {
@@ -248,6 +358,131 @@ describe('ProviderSettingsPage', () => {
       // Adopting the remote form wholesale would put the toggle back on under
       // the user's hand.
       expect(screen.getByLabelText(/enable thinking/i)).not.toBeChecked();
+    });
+  });
+
+  /**
+   * The whole form is one PUT, sent 300 ms after the last edit. The flush on
+   * unmount used to run on every render, which sent each edit at once and then
+   * again when the timer fired.
+   */
+  describe('autosave', () => {
+    /** PUT bodies in the order they were sent; each PUT waits for `answer()`. */
+    function holdPuts() {
+      const bodies: Array<Partial<typeof DEEPSEEK_DESCRIPTOR.settings>> = [];
+      let settings = DEEPSEEK_DESCRIPTOR.settings;
+      const answers: Array<() => void> = [];
+      const scenarioFetch = globalThis.fetch;
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method !== 'PUT') return scenarioFetch(input, init);
+        const body = JSON.parse(init.body as string) as Partial<typeof settings>;
+        bodies.push(body);
+        // The hub merges the body into what it holds.
+        settings = { ...settings, ...body };
+        const stored = settings;
+        return new Promise<Response>((resolve) => {
+          answers.push(() => resolve(Response.json({ ...DEEPSEEK_DESCRIPTOR, settings: stored })));
+        });
+      }) as typeof fetch;
+      return {
+        bodies,
+        async answer() {
+          const next = answers.shift();
+          if (!next) throw new Error('(autosave): expected an open PUT | received: none');
+          await act(async () => {
+            next();
+            await advanceTimersByTimeAsync(10);
+          });
+        },
+      };
+    }
+
+    async function renderLoadedPage() {
+      fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+        body: DEEPSEEK_DESCRIPTOR,
+      });
+      const puts = holdPuts();
+      const view = render(<ProviderSettingsPage />);
+      await screen.findByText('DeepSeek');
+      installFakeTimers();
+      return { ...view, puts };
+    }
+
+    const waitOutDebounce = () => act(() => advanceTimersByTimeAsync(350));
+
+    it('sends one PUT for one toggle, after the debounce', async () => {
+      const { puts, unmount } = await renderLoadedPage();
+
+      fireEvent.click(screen.getByLabelText(/enable thinking/i));
+      expect(puts.bodies).toHaveLength(0);
+      await waitOutDebounce();
+      expect(puts.bodies).toHaveLength(1);
+      await puts.answer();
+      await waitOutDebounce();
+      unmount();
+
+      expect(puts.bodies.map((body) => body.thinkingEnabled)).toEqual([false]);
+    });
+
+    it('saves a typed number once it is complete', async () => {
+      const { puts } = await renderLoadedPage();
+      const iterations = screen.getByLabelText(/max tool iterations/i);
+
+      for (const value of ['', '1', '12', '120']) {
+        fireEvent.change(iterations, { target: { value } });
+        await waitOutDebounce();
+      }
+      expect(puts.bodies).toHaveLength(0);
+      fireEvent.blur(iterations);
+      await waitOutDebounce();
+
+      expect(puts.bodies.map((body) => body.maxToolIterations)).toEqual([120]);
+      await puts.answer();
+    });
+
+    it('treats an emptied output token limit as no limit', async () => {
+      const { puts } = await renderLoadedPage();
+      const limit = screen.getByLabelText(/max output tokens/i);
+
+      fireEvent.change(limit, { target: { value: '99999999' } });
+      fireEvent.blur(limit);
+      await waitOutDebounce();
+      await puts.answer();
+      fireEvent.change(limit, { target: { value: '' } });
+      fireEvent.blur(limit);
+      await waitOutDebounce();
+      await puts.answer();
+
+      expect(
+        puts.bodies.map((body) => (body as { maxOutputTokens?: number | null }).maxOutputTokens)
+      ).toEqual([DEEPSEEK_DESCRIPTOR.maxOutputTokensLimit, null]);
+    });
+
+    it('flushes an edit on unmount without waiting for the debounce', async () => {
+      const { puts, unmount } = await renderLoadedPage();
+
+      fireEvent.click(screen.getByLabelText(/enable thinking/i));
+      unmount();
+      // The request leaves a few microtasks after the flush, long before 300 ms.
+      await advanceTimersByTimeAsync(1);
+
+      expect(puts.bodies.map((body) => body.thinkingEnabled)).toEqual([false]);
+    });
+
+    it('sends an edit made during a save after that save when the page closes', async () => {
+      const { puts, unmount } = await renderLoadedPage();
+
+      fireEvent.click(screen.getByLabelText(/enable thinking/i));
+      await waitOutDebounce();
+      fireEvent.click(screen.getByText('Maximum'));
+      unmount();
+      expect(puts.bodies).toHaveLength(1);
+      await puts.answer();
+
+      expect(puts.bodies).toEqual([
+        { thinkingEnabled: false },
+        { thinkingEnabled: false, reasoningEffort: 'max' },
+      ]);
     });
   });
 

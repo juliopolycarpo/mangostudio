@@ -7,7 +7,11 @@ import type {
   ExternalAgentEvent,
   ExternalAgentSteerResult,
 } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
+import {
+  EXTERNAL_TURN_PAYLOAD_MAX_BYTES,
+  NO_EXTERNAL_AGENT_CAPABILITIES,
+} from '@mangostudio/shared/external-agents';
+import { gitTopic, type RealtimeInvalidateEvent } from '@mangostudio/shared/realtime';
 import { RuntimeConsentDeniedError } from '@mangostudio/shared/runtime-contract';
 import type {
   ExternalApprovalPart,
@@ -38,7 +42,19 @@ import { reconcileExternalTurns } from '../../../../src/modules/external-agents/
 import type { CancellableSleep } from '../../../../src/modules/external-agents/application/external-turn-submission';
 import { readContinuation } from '../../../../src/modules/external-agents/infrastructure/external-session-continuation-repository';
 import { listAttemptsForMessage } from '../../../../src/modules/external-agents/infrastructure/external-turn-attempt-repository';
-import { cancelActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
+import {
+  cancelActiveTurn,
+  listChatActivity,
+} from '../../../../src/modules/generation/application/active-turn-registry';
+import {
+  resetReplyShutdownForTest,
+  stopRunningReplies,
+} from '../../../../src/modules/generation/application/reply-shutdown';
+import { foldCheckpointDeltasIntoRows } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
+import {
+  createRealtimeBus,
+  setRealtimeBusForTests,
+} from '../../../../src/services/realtime/realtime-bus';
 import {
   RuntimeRequestNoReplyError,
   RuntimeRequestNotSentError,
@@ -53,12 +69,13 @@ import {
   sessionRefusal,
 } from '../../../support/external-agents/fake-external-runtime';
 import { createRealExternalRuntime } from '../../../support/external-agents/real-external-runtime';
-import { insertTestUser } from '../../../support/factories';
+import { insertTestChat, insertTestExternalChat, insertTestUser } from '../../../support/factories';
 import { advanceFakeClock } from '../../../support/fake-clock';
 import {
   installRecordingRealtimeBus,
   restoreRealtimeBus,
 } from '../../../support/mocks/recording-realtime-bus';
+import { waitUntil } from '../../../support/wait-until';
 
 const CONFIGURATION: ExternalAgentConfiguration = {
   level: 'default',
@@ -73,25 +90,11 @@ let userMessageId = '';
 let assistantMessageId = '';
 
 async function insertChat(runnerKind: 'external' | 'mangostudio' = 'external'): Promise<string> {
-  const id = `chat-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-      runnerKind,
-      ...(runnerKind === 'external'
-        ? { runnerTargetId: 'codex' }
-        : { runnerAgentId: 'default' as const }),
-      workdir: '/work/repo',
-      environmentId: 'local',
-    })
-    .execute();
-  return id;
+  const chat =
+    runnerKind === 'external'
+      ? await insertTestExternalChat(userId)
+      : await insertTestChat(userId, { workdir: '/work/repo' });
+  return chat.id;
 }
 
 function harness(
@@ -178,7 +181,6 @@ function startTurn(
     readonly attachments?: readonly ExternalAgentAttachment[];
     readonly observer?: {
       readonly onSteer?: (steer: unknown) => void;
-      readonly onTerminal?: (reason: ExternalTurnResult['reason']) => void;
       readonly onEvent?: (event: ExternalAgentEvent) => void;
       readonly onSession?: (session: {
         readonly sessionId: string;
@@ -282,15 +284,12 @@ async function settleTurn(
 }
 
 async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  if (!fakeClockInstalled) return waitUntil(predicate, label);
+  // A real-timer poll would never fire here, and a fake advance would skew the boundaries a case
+  // asserts.
   for (let attempt = 0; attempt < 500; attempt += 1) {
     if (predicate()) return;
-    if (fakeClockInstalled) {
-      // A 1 ms real-timer poll would never fire here, and a 1 ms fake advance would skew the
-      // boundaries a case asserts.
-      await flushFakeClockWork();
-    } else {
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
+    await flushFakeClockWork();
   }
   throw new Error(`Timed out waiting for ${label}`);
 }
@@ -304,11 +303,13 @@ async function readAssistantRow(): Promise<{
   parts: MessagePart[];
   generating: boolean;
 }> {
-  const row = await getDb()
+  const stored = await getDb()
     .selectFrom('messages')
-    .select(['text', 'parts', 'isGenerating'])
+    .select(['id', 'text', 'parts', 'providerState', 'isGenerating'])
     .where('id', '=', assistantMessageId)
     .executeTakeFirstOrThrow();
+  // A running turn's row is only its first checkpoint; the rest are deltas.
+  const [row = stored] = await foldCheckpointDeltasIntoRows([stored], getDb());
   return {
     text: row.text,
     parts: row.parts ? (JSON.parse(row.parts) as MessagePart[]) : [],
@@ -467,19 +468,11 @@ describe('external turn controller', () => {
     const admittedChat = await getOwnedChat(chatId, userId, db);
     expect(admittedChat?.runner.kind).toBe('external');
     const { runtime, controller } = harness();
-    const terminalReasons: ExternalTurnResult['reason'][] = [];
     await sql`CREATE TRIGGER reject_external_chat_recency_write
       BEFORE UPDATE OF updatedAt ON chats WHEN OLD.id = ${sql.lit(chatId)}
       BEGIN SELECT RAISE(ABORT, 'controlled external chat recency write failure'); END`.execute(db);
     try {
-      const running = startTurn(controller, {
-        admittedChat,
-        observer: {
-          onTerminal(reason) {
-            terminalReasons.push(reason);
-          },
-        },
-      }).then(
+      const running = startTurn(controller, { admittedChat }).then(
         (result) => result,
         (error: unknown) => error
       );
@@ -491,7 +484,6 @@ describe('external turn controller', () => {
       expect(stored.text).toBe('done');
       expect(turnPartOf(stored.parts)).toMatchObject({ terminalReason: 'completed' });
       expect(result).toMatchObject({ reason: 'completed' });
-      expect(terminalReasons).toEqual(['completed']);
     } finally {
       await sql`DROP TRIGGER reject_external_chat_recency_write`.execute(db);
     }
@@ -518,6 +510,59 @@ describe('external turn controller', () => {
       terminalReason: 'completed',
       nativeTurnId: 'native-turn-1',
     });
+  });
+
+  it('tells every open Git panel when the turn ends, whatever ended it', async () => {
+    const frames: RealtimeInvalidateEvent[] = [];
+    const bus = createRealtimeBus();
+    bus.subscribe(userId, (event) => {
+      if (event.topic === gitTopic(chatId)) frames.push(event);
+    });
+    setRealtimeBusForTests(bus);
+    try {
+      const { runtime, controller } = harness();
+      const running = startTurn(controller);
+      await waitForTurnStart(runtime);
+      expect(frames).toEqual([]);
+
+      runtime.emit({ type: 'error', error: { code: 'crashed', message: 'vendor crashed' } });
+      await running;
+
+      expect(frames).toEqual([
+        {
+          type: 'invalidate',
+          topic: gitTopic(chatId),
+          scopes: ['state', 'diffs', 'history', 'github'],
+        },
+      ]);
+    } finally {
+      setRealtimeBusForTests(undefined);
+    }
+  });
+
+  it('tells pages that do not stream the turn about a steered message', async () => {
+    const bus = installRecordingRealtimeBus();
+    try {
+      const { runtime, controller } = harness();
+      const running = startTurn(controller);
+      await waitForTurnStart(runtime);
+      const before = bus.chatListFramesFor(userId).length;
+
+      await controller.steer({
+        userId,
+        chatId,
+        clientMessageId: 'steer-1',
+        text: 'also check the tests',
+      });
+
+      const announced = bus.chatListFramesFor(userId).length - before;
+      expect(announced, `expected chats frames for the steer: 1 | received: ${announced}`).toBe(1);
+
+      runtime.emit({ type: 'completed' });
+      await running;
+    } finally {
+      restoreRealtimeBus();
+    }
   });
 
   /**
@@ -1354,6 +1399,8 @@ describe('external turn controller', () => {
     const { runtime, controller } = harness();
     const running = startTurn(controller);
     await waitForTurnStart(runtime);
+    // The start announced itself already.
+    expect(bus.chatListFramesFor(userId)).toHaveLength(1);
 
     runtime.emit({
       type: 'error',
@@ -1361,7 +1408,7 @@ describe('external turn controller', () => {
     });
     await running;
 
-    expect(bus.chatListFramesFor(userId)).toHaveLength(1);
+    expect(bus.chatListFramesFor(userId)).toHaveLength(2);
     expect(bus.activityFramesFor(userId)).toHaveLength(0);
 
     const row = await getDb()
@@ -1518,6 +1565,118 @@ describe('external turn controller', () => {
       (part): part is ExternalApprovalPart => part.type === 'external_approval'
     );
     expect(approval).toMatchObject({ decision: 'approve', decisionSource: 'user' });
+  });
+
+  describe('what the chat list is told', () => {
+    const activity = () => listChatActivity(userId);
+    const waiting = () => [{ chatId, state: 'waiting' as const }];
+    const answering = () => [{ chatId, state: 'answering' as const }];
+
+    async function startWaitingTurn() {
+      const rig = harness();
+      const running = startTurn(rig.controller);
+      await waitForTurnStart(rig.runtime);
+      expect(activity()).toEqual(answering());
+      rig.runtime.emit({
+        type: 'approval_requested',
+        request: {
+          requestId: 'req-1',
+          kind: 'command',
+          title: 'Run the migration',
+          options: [{ id: 'approve', isDestructive: false }],
+          expiresAtMs: Date.now() + 60_000,
+        },
+      });
+      await waitFor(() => rig.approvals.pendingCount(chatId) === 1, 'the approval to register');
+      expect(activity()).toEqual(waiting());
+      return { ...rig, running };
+    }
+
+    it('stops saying a chat waits once the person answers', async () => {
+      const { controller, runtime, running } = await startWaitingTurn();
+
+      await controller.answerApproval({ userId, chatId, requestId: 'req-1', optionId: 'approve' });
+
+      expect(activity()).toEqual(answering());
+      runtime.emit({ type: 'completed' });
+      await running;
+      expect(activity()).toEqual([]);
+    });
+
+    it('stops saying a chat waits once the agent gives its question up', async () => {
+      const { runtime, running } = await startWaitingTurn();
+
+      runtime.emit({
+        type: 'approval_resolved',
+        requestId: 'req-1',
+        decision: { optionId: 'none', source: 'expired' },
+      });
+
+      await waitFor(() => activity()[0]?.state === 'answering', 'the wait to end');
+      runtime.emit({ type: 'completed' });
+      await running;
+    });
+
+    type Rig = Awaited<ReturnType<typeof startWaitingTurn>>;
+    const ends: readonly [string, (rig: Rig) => unknown][] = [
+      ['finishes', ({ runtime }) => runtime.emit({ type: 'completed' })],
+      [
+        'fails',
+        ({ runtime }) =>
+          runtime.emit({ type: 'error', error: { code: 'adapter-stream', message: 'it died' } }),
+      ],
+      ['is stopped', () => cancelActiveTurn(assistantMessageId, userId, chatId, 'user_cancelled')],
+      ['loses its runtime', ({ runtime }) => runtime.dropConnection()],
+      ['is ended by the hub stopping', () => stopRunningReplies({ graceMs: 0 })],
+    ];
+
+    it.each(ends)('lists nothing once a waiting turn %s', async (_name, end) => {
+      const rig = await startWaitingTurn();
+      try {
+        await end(rig);
+        await rig.running;
+        expect(activity()).toEqual([]);
+      } finally {
+        resetReplyShutdownForTest();
+      }
+    });
+  });
+
+  it('lets an approval be answered from a runtime whose clock is hours behind', async () => {
+    const { runtime, controller, approvals } = harness();
+    const running = startTurn(controller);
+    await waitForTurnStart(runtime);
+    const runtimeNow = Date.now() - 2 * 3_600_000;
+
+    const startedAt = Date.now();
+    runtime.emitEnvelope({
+      sessionId: runtime.sessionId(),
+      nativeTurnId: 'native-turn-1',
+      sequence: runtime.nextSequence(),
+      emittedAtMs: runtimeNow,
+      event: {
+        type: 'approval_requested',
+        request: {
+          requestId: 'req-1',
+          kind: 'command',
+          title: 'Run the migration',
+          options: [{ id: 'approve', isDestructive: false }],
+          expiresAtMs: runtimeNow + 60_000,
+        },
+      },
+    });
+    await waitFor(() => approvals.pendingCount(chatId) === 1, 'the approval to reach the registry');
+
+    await expect(
+      controller.answerApproval({ userId, chatId, requestId: 'req-1', optionId: 'approve' })
+    ).resolves.toMatchObject({ status: 'accepted' });
+    runtime.emit({ type: 'completed' });
+    await running;
+
+    const approval = (await readAssistantRow()).parts.find(
+      (part): part is ExternalApprovalPart => part.type === 'external_approval'
+    );
+    expect(approval?.expiresAtMs).toBeGreaterThanOrEqual(startedAt + 60_000);
   });
 
   it('marks an approval outstanding at the end of a turn as expired', async () => {
@@ -2782,7 +2941,11 @@ describe('external turn controller', () => {
 
       // The session supports steering in general; this turn does not, which is
       // exactly what `turn-not-steerable` is for.
-      expect(outcome).toEqual({ accepted: false, reasonCode: 'turn-not-steerable' });
+      expect(outcome).toEqual({
+        accepted: false,
+        reasonCode: 'turn-not-steerable',
+        recorded: false,
+      });
       expect(runtime.calls.steer).toHaveLength(0);
       const parts = (await readAssistantRow()).parts;
       expect(parts.some((part) => part.type === 'external_steer')).toBe(false);
@@ -2912,7 +3075,7 @@ describe('external turn controller', () => {
         clientMessageId: 'steer-1',
         text: 'switch to plan mode',
       });
-      expect(result).toEqual({ accepted: false, reasonCode: 'turn-not-steerable' });
+      expect(result).toEqual({ accepted: false, reasonCode: 'turn-not-steerable', recorded: true });
 
       const part = steerPartOf((await readAssistantRow()).parts, 'steer-1');
       expect(part).toMatchObject({
@@ -2923,6 +3086,44 @@ describe('external turn controller', () => {
 
       runtime.emit({ type: 'completed' });
       await running;
+    });
+
+    it('records a steer that ends the turn over its budget as rejected, live and stored', async () => {
+      const { runtime, controller } = harness();
+      const reported: unknown[] = [];
+      const running = startTurn(controller, {
+        observer: { onSteer: (steer) => void reported.push(steer) },
+      });
+      await waitForTurnStart(runtime);
+
+      const text = 'x'.repeat(EXTERNAL_TURN_PAYLOAD_MAX_BYTES + 1);
+      const result = await controller.steer({
+        userId,
+        chatId,
+        clientMessageId: 'steer-1',
+        text,
+      });
+      expect((await running).reason).toBe('limit-exceeded');
+
+      expect(result).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: true,
+      });
+      expect(runtime.calls.steer, 'expected the vendor to receive no steer').toHaveLength(0);
+      const { status, reasonCode } = steerPartOf((await readAssistantRow()).parts, 'steer-1');
+      expect(
+        { status, reasonCode },
+        `(stored steer): expected status: rejected | received: ${status}`
+      ).toEqual({ status: 'rejected', reasonCode: 'turn-already-completed' });
+      expect(reported).toEqual([
+        {
+          clientMessageId: 'steer-1',
+          text,
+          status: 'rejected',
+          reasonCode: 'turn-already-completed',
+        },
+      ]);
     });
 
     it('shares an in-flight clientMessageId and calls the runtime once', async () => {
@@ -2964,7 +3165,7 @@ describe('external turn controller', () => {
         clientMessageId: 'steer-1',
         text: 'edited draft',
       });
-      expect(second).toEqual({ accepted: false, reasonCode: 'id-reused' });
+      expect(second).toEqual({ accepted: false, reasonCode: 'id-reused', recorded: false });
 
       // The edit never reached the runtime, and the durable record still
       // shows only the original text — the second call must not have
@@ -3020,7 +3221,7 @@ describe('external turn controller', () => {
       const first = await controller
         .steer({ userId, chatId, clientMessageId: 'steer-1', text: 'switch approach' })
         .catch((error: unknown) => ({ threw: String(error) }));
-      expect(first).toEqual({ accepted: false, reasonCode: 'turn-not-steerable' });
+      expect(first).toEqual({ accepted: false, reasonCode: 'turn-not-steerable', recorded: true });
       expectSteerNotAccepted(steerPartOf((await readAssistantRow()).parts, 'steer-1'));
 
       const second = await controller.steer({
@@ -3057,7 +3258,7 @@ describe('external turn controller', () => {
         .steer({ userId, chatId, clientMessageId: 'steer-1', text: 'switch approach' })
         .catch((error: unknown) => ({ threw: String(error) }));
 
-      expect(first).toEqual({ accepted: false, reasonCode: 'turn-not-steerable' });
+      expect(first).toEqual({ accepted: false, reasonCode: 'turn-not-steerable', recorded: true });
       expect(notifications).toEqual([
         {
           clientMessageId: 'steer-1',
@@ -3163,6 +3364,7 @@ describe('external turn controller', () => {
       await expect(steering).resolves.toEqual({
         accepted: false,
         reasonCode: 'turn-not-steerable',
+        recorded: true,
       });
       await running;
       expect(steerPartOf((await readAssistantRow()).parts, 'steer-1')).toMatchObject({
@@ -3181,7 +3383,11 @@ describe('external turn controller', () => {
         text: 'hello?',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(result).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: false,
+      });
       expect(runtime.calls.steer).toHaveLength(0);
     });
 
@@ -3198,7 +3404,11 @@ describe('external turn controller', () => {
         text: 'hijacked',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(result).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: false,
+      });
       expect(runtime.calls.steer).toHaveLength(0);
 
       runtime.emit({ type: 'completed' });
@@ -3220,7 +3430,11 @@ describe('external turn controller', () => {
         text: 'too late',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(result).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: false,
+      });
       expect(runtime.calls.steer).toHaveLength(0);
       expect((await readAssistantRow()).parts).toEqual(finishedParts);
     });
@@ -3245,7 +3459,7 @@ describe('external turn controller', () => {
         text: 'hello?',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'not-supported' });
+      expect(result).toEqual({ accepted: false, reasonCode: 'not-supported', recorded: true });
       expect(runtime.calls.steer).toHaveLength(0);
       const part = steerPartOf((await readAssistantRow()).parts, 'steer-1');
       expect(part.status).toBe('rejected');
@@ -3268,7 +3482,7 @@ describe('external turn controller', () => {
         text: 'hello?',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'session-lost' });
+      expect(result).toEqual({ accepted: false, reasonCode: 'session-lost', recorded: true });
 
       runtime.emit({ type: 'completed' });
       await running;
@@ -3375,7 +3589,11 @@ describe('external turn controller', () => {
       if (dispatched !== 0) {
         throw new Error(`expected runtime steer calls after cancel: 0 | received: ${dispatched}`);
       }
-      expect(outcome).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(outcome).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: true,
+      });
       expect(notifications).toEqual([
         {
           clientMessageId: 'steer-1',
@@ -3436,16 +3654,19 @@ describe('external turn controller', () => {
       expect(part.status).toBe('rejected');
     });
 
-    it('finalizes without waiting out a hung steer acknowledgement', async () => {
-      const hung = new Promise<ExternalAgentSteerResult>(() => {
-        // Never settles — a runtime acknowledgement the turn's terminal path
-        // must not block on indefinitely.
-      });
+    it('finalizes without waiting out a hung steer acknowledgement, and records it as unknown', async () => {
+      const hung = Promise.withResolvers<ExternalAgentSteerResult>();
       const { runtime, controller } = harness({
-        steerResult: () => hung,
+        steerResult: () => hung.promise,
         steerTerminationGraceMs: 20,
       });
-      const running = startTurn(controller);
+      const log: string[] = [];
+      const running = startTurn(controller, {
+        observer: {
+          onEvent: (event) => void log.push(event.type),
+          onSteer: (steer) => void log.push(`steer:${(steer as { status: string }).status}`),
+        },
+      });
       await waitForTurnStart(runtime);
 
       const steering = controller.steer({
@@ -3461,25 +3682,37 @@ describe('external turn controller', () => {
       const isTurnSettled = trackSettled(running);
       runtime.emit({ type: 'completed' });
       // Bounded by the grace period, not by the runtime call that never answers: the turn is
-      // still held one tick short of it and ends at it. `steering` itself is left permanently
-      // unsettled by this test.
+      // still held one tick short of it and ends at it.
       await advanceClock(19);
       expect(isTurnSettled()).toBe(false);
       await advanceClock(1);
       const result = await settleTurn(running, 'a completed result once the 20 ms grace elapsed');
 
       expect(result.reason).toBe('completed');
-      void steering;
+      expect(steerPartOf((await readAssistantRow()).parts, 'steer-1').status).toBe(
+        'delivery-unknown'
+      );
+      // The stored steer precedes the completion it held back, so the live one does too.
+      expect(log).toEqual(['steer:delivery-unknown', 'completed']);
+
+      // An answer after the end changes neither the record nor what the caller hears.
+      hung.resolve({ accepted: true });
+      expect(await steering).toEqual({ accepted: false, deliveryUnknown: true });
+      expect(log).toEqual(['steer:delivery-unknown', 'completed']);
     });
   });
 });
 
 async function waitForStoredText(expected: string) {
   let stored = await readAssistantRow();
-  for (let attempt = 0; attempt < 500 && !stored.text.includes(expected); attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 1));
-    stored = await readAssistantRow();
-  }
-  if (!stored.text.includes(expected)) throw new Error(`stored text never became "${expected}"`);
+  await waitUntil(
+    async () => {
+      stored = await readAssistantRow();
+      return stored.text.includes(expected);
+    },
+    `stored text to include "${expected}"`,
+    undefined,
+    () => `stored text: "${stored.text}"`
+  );
   return stored;
 }

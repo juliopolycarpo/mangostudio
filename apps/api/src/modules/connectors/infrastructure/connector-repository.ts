@@ -7,5 +7,6 @@ export {
   deleteSecretMetadata,
   getSecretMetadataById,
   listAllSecretMetadata,
+  switchConnectorModel,
   upsertSecretMetadata,
 } from '../../../services/secret-store/metadata';

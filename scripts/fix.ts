@@ -3,16 +3,14 @@ import { touchesProtocolSurface } from './lib/protocol';
 import {
   assertNoUnexpectedArguments,
   exitWithResults,
-  getChangedFiles,
-  getStagedFiles,
   header,
   info,
   mapFilesToWorkspaces,
   parseArgs,
-  resolveDefaultBase,
   runCommand,
   type RunResult,
   runWorkspaceScript,
+  selectScopedFiles,
 } from './lib/runner';
 
 function printHelp(): never {
@@ -57,27 +55,16 @@ let effectiveIncludeRoot = includeRoot;
 // every crate in the repository.
 let includeProtocol = includeRoot;
 
-if (flags['--staged']) {
-  const files = getStagedFiles();
-  if (files.length === 0) {
-    info('No staged files — nothing to fix.');
+const scope = selectScopedFiles(flags, values);
+if (scope) {
+  if (scope.files.length === 0) {
+    info(`No ${scope.label} files — nothing to fix.`);
     process.exit(0);
   }
-  const mapped = mapFilesToWorkspaces(files);
+  const mapped = mapFilesToWorkspaces(scope.files);
   effectiveWorkspaces = mapped.workspaces;
   effectiveIncludeRoot = mapped.includeRoot;
-  includeProtocol = touchesProtocolSurface(files);
-} else if (flags['--changed']) {
-  const base = values['--base'] ?? resolveDefaultBase();
-  const files = getChangedFiles(base);
-  if (files.length === 0) {
-    info('No changed files — nothing to fix.');
-    process.exit(0);
-  }
-  const mapped = mapFilesToWorkspaces(files);
-  effectiveWorkspaces = mapped.workspaces;
-  effectiveIncludeRoot = mapped.includeRoot;
-  includeProtocol = touchesProtocolSurface(files);
+  includeProtocol = touchesProtocolSurface(scope.files);
 }
 
 const results: RunResult[] = [];

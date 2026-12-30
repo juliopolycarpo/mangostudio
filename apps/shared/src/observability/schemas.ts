@@ -6,7 +6,6 @@ import { ReadonlyArraySchema } from '../schema-helpers';
 export const ProviderCacheNameSchema = Type.Union([
   Type.Literal('sdk-client'),
   Type.Literal('prepared-runtime'),
-  Type.Literal('provider-route'),
 ]);
 
 export type ProviderCacheName = Static<typeof ProviderCacheNameSchema>;

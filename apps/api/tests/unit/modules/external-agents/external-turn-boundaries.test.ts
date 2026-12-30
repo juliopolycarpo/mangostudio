@@ -39,7 +39,8 @@ import {
   createFakeExternalRuntime,
   type FakeExternalRuntime,
 } from '../../../support/external-agents/fake-external-runtime';
-import { insertTestUser } from '../../../support/factories';
+import { insertTestChat, insertTestExternalChat, insertTestUser } from '../../../support/factories';
+import { waitUntil } from '../../../support/wait-until';
 
 const API_ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
 
@@ -117,22 +118,10 @@ let userId = '';
 
 async function insertExternalChat(options: { restrictToolsToWorkdir: number }): Promise<string> {
   const id = `chat-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-      runnerKind: 'external',
-      runnerTargetId: 'codex',
-      workdir: '/work/repo',
-      environmentId: 'local',
-      restrictToolsToWorkdir: options.restrictToolsToWorkdir,
-    })
-    .execute();
+  await insertTestExternalChat(userId, {
+    id,
+    restrictToolsToWorkdir: options.restrictToolsToWorkdir,
+  });
   return id;
 }
 
@@ -148,12 +137,8 @@ function harness() {
   return { runtime, controller };
 }
 
-async function waitForTurnStart(runtime: FakeExternalRuntime): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt += 1) {
-    if (runtime.calls.turn.length === 1) return;
-    await new Promise((resolve_) => setTimeout(resolve_, 1));
-  }
-  throw new Error('Timed out waiting for the turn to reach the runtime');
+function waitForTurnStart(runtime: FakeExternalRuntime): Promise<void> {
+  return waitUntil(() => runtime.calls.turn.length === 1, 'the turn to reach the runtime');
 }
 
 function runTurn(controller: ReturnType<typeof harness>['controller'], chatId: string) {
@@ -366,21 +351,11 @@ describe('external turn boundaries', () => {
   it('rule 7: a MangoStudio chat cannot run an external turn', async () => {
     const { controller } = harness();
     const internalChatId = `chat-${crypto.randomUUID()}`;
-    await getDb()
-      .insertInto('chats')
-      .values({
-        id: internalChatId,
-        title: 'internal chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId,
-        runnerKind: 'mangostudio',
-        runnerAgentId: 'default',
-        workdir: '/work/repo',
-        environmentId: 'local',
-      })
-      .execute();
+    await insertTestChat(userId, {
+      id: internalChatId,
+      title: 'internal chat',
+      workdir: '/work/repo',
+    });
 
     await expect(runTurn(controller, internalChatId)).rejects.toBeInstanceOf(
       ExternalTurnRunnerMismatchError

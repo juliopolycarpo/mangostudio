@@ -3,11 +3,10 @@ import { describe, expect, it } from 'bun:test';
 import {
   planUpgrade,
   upgradeCommandFor,
-  versionRoot,
 } from '../../../../src/modules/updates/domain/upgrade-plan';
 
-const linux = { platform: 'linux' as const, currentVersion: '0.1.1' };
-const windows = { platform: 'win32' as const, currentVersion: '0.1.1' };
+const linux = { platform: 'linux' as const };
+const windows = { platform: 'win32' as const };
 
 describe('planUpgrade', () => {
   it('lets a self-managed install upgrade itself on every channel', () => {
@@ -43,8 +42,16 @@ describe('planUpgrade', () => {
     for (const manager of ['npm', 'bun', 'pnpm'] as const) {
       const plan = planUpgrade(manager, { channel: 'canary', sha: 'abcdef1234567890' }, linux);
 
-      expect(plan).toMatchObject({ kind: 'refused', reason: 'channel-unsupported' });
-      expect(plan.kind === 'refused' && plan.message).toContain('--version <x.y.z-canary.abcdef1>');
+      expect(plan).toMatchObject({
+        kind: 'refused',
+        reason: 'channel-unsupported',
+        command:
+          manager === 'bun'
+            ? 'bun info mangostudio versions'
+            : `${manager} view mangostudio versions --json`,
+      });
+      expect(plan.kind === 'refused' && plan.message).toContain('ends in abcdef1');
+      expect(plan.kind === 'refused' && plan.message).not.toContain('installer');
     }
   });
 
@@ -72,10 +79,14 @@ describe('planUpgrade', () => {
     const brew = planUpgrade('homebrew', { channel: 'stable', version: '0.1.0' }, linux);
     expect(brew).toMatchObject({ kind: 'refused', reason: 'channel-unsupported' });
     expect(brew.kind === 'refused' && brew.message).toContain('exact version');
+    expect(brew.kind === 'refused' && brew.command).toEndWith(
+      'install.sh | bash -s -- --version 0.1.0'
+    );
 
     const scoop = planUpgrade('scoop', { channel: 'stable', version: '0.1.0' }, windows);
     expect(scoop).toMatchObject({ kind: 'refused', reason: 'channel-unsupported' });
     expect(scoop.kind === 'refused' && scoop.message).toContain('exact version');
+    expect(scoop.kind === 'refused' && scoop.command).toEndWith('install.ps1))) -Version 0.1.0');
   });
 
   it('refuses canary for Homebrew and Scoop and names the shell installer', () => {
@@ -97,25 +108,73 @@ describe('planUpgrade', () => {
     // crates.io canaries are no longer published; the `<root>-canary` crate that
     // exists is a frozen pre-2026-09-16 release, so delegating to it installs a
     // stale launcher or fails to resolve.
-    for (const request of [
-      { channel: 'canary' },
-      { channel: 'canary', version: '0.1.2-canary.abc1234' },
-      { channel: 'canary', sha: 'abc1234' },
+    for (const { request, flags } of [
+      { request: { channel: 'canary' }, flags: '--canary' },
+      {
+        request: { channel: 'canary', version: '0.1.2-canary.abc1234' },
+        flags: '--version 0.1.2-canary.abc1234',
+      },
+      // What `--version <canary>` sends: the CLI files every pin under stable.
+      {
+        request: { channel: 'stable', version: 'v0.1.2-canary.abc1234' },
+        flags: '--version 0.1.2-canary.abc1234',
+      },
+      { request: { channel: 'canary', sha: 'abc1234' }, flags: '--canary' },
     ] as const) {
       const plan = planUpgrade('cargo', request, linux);
       expect(plan).toMatchObject({ kind: 'refused', reason: 'channel-unsupported' });
-      expect(plan.kind === 'refused' && plan.command).toContain('install.sh | bash -s -- --canary');
+      expect(plan.kind === 'refused' && plan.command).toEndWith(`install.sh | bash -s -- ${flags}`);
     }
     expect(planUpgrade('cargo', { channel: 'stable' }, linux)).toMatchObject({
       command: 'cargo install mangostudio --locked',
     });
   });
 
+  it('says how to reach a commit wherever the printed installer cannot take one', () => {
+    for (const manager of ['homebrew', 'scoop', 'cargo', 'unknown'] as const) {
+      const plan = planUpgrade(manager, { channel: 'canary', sha: 'abc1234' }, linux);
+      expect(plan.kind === 'refused' && plan.message).toContain(
+        'from that install, "mangostudio upgrade --canary abc1234" installs the commit'
+      );
+    }
+  });
+
+  it('names versions without the leading v, which no registry publishes', () => {
+    expect(planUpgrade('cargo', { channel: 'stable', version: 'v0.1.0' }, linux)).toMatchObject({
+      command: 'cargo install mangostudio --version 0.1.0 --locked',
+    });
+    expect(planUpgrade('docker', { channel: 'stable', version: 'v0.1.2' }, linux)).toMatchObject({
+      command: 'docker pull ghcr.io/juliopolycarpo/mangostudio:0.1.2',
+    });
+  });
+
+  it('never prints a Docker canary tag, since those images are no longer published', () => {
+    // `:canary` is a frozen build older than `latest`, and no tag was ever
+    // published as `<root>-canary.<sha>`.
+    for (const { request, command } of [
+      { request: { channel: 'canary' }, command: 'npm install -g mangostudio@canary' },
+      {
+        request: { channel: 'canary', sha: 'abcdef1234567890' },
+        command: 'npm view mangostudio versions --json',
+      },
+      {
+        request: { channel: 'stable', version: '0.1.2-canary.abc1234' },
+        command: 'npm install -g mangostudio@0.1.2-canary.abc1234',
+      },
+    ] as const) {
+      expect(planUpgrade('docker', request, linux)).toMatchObject({
+        kind: 'refused',
+        reason: 'container',
+        command,
+      });
+    }
+  });
+
   it('turns docker and source into the command that replaces them', () => {
-    expect(planUpgrade('docker', { channel: 'canary', sha: 'abc1234' }, linux)).toMatchObject({
+    expect(planUpgrade('docker', { channel: 'stable' }, linux)).toMatchObject({
       kind: 'refused',
       reason: 'container',
-      command: 'docker pull ghcr.io/juliopolycarpo/mangostudio:0.1.1-canary.abc1234',
+      command: 'docker pull ghcr.io/juliopolycarpo/mangostudio:latest',
     });
     expect(planUpgrade('docker', { channel: 'stable', version: '0.1.2' }, linux)).toMatchObject({
       command: 'docker pull ghcr.io/juliopolycarpo/mangostudio:0.1.2',
@@ -140,12 +199,5 @@ describe('upgradeCommandFor', () => {
     expect(upgradeCommandFor(planUpgrade('bun', { channel: 'stable' }, linux), 'stable')).toBe(
       'bun add -g mangostudio@latest'
     );
-  });
-});
-
-describe('versionRoot', () => {
-  it('strips the prerelease', () => {
-    expect(versionRoot('0.1.1-canary.abc1234')).toBe('0.1.1');
-    expect(versionRoot('0.1.1')).toBe('0.1.1');
   });
 });

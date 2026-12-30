@@ -49,6 +49,8 @@ export {
   type GithubPr,
   type GithubPrActionBody,
   GithubPrActionBodySchema,
+  type GithubPrCheckoutBody,
+  GithubPrCheckoutBodySchema,
   type GithubPrActionResponse,
   GithubPrActionResponseSchema,
   type GithubPrChecksResponse,
@@ -85,3 +87,4 @@ export {
   type GithubUnavailableState,
   GithubUnavailableStateSchema,
 } from './schemas';
+export type { GithubWriteFailureReason, GithubWriteOperation } from './write-failure';

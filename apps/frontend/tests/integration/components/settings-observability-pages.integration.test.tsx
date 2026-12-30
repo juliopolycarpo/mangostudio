@@ -1,12 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, describe, expect, it, mock } from 'bun:test';
 
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 
 import { useI18n } from '../../../src/hooks/use-i18n';
 import { AppContext } from '../../../src/lib/app-context';
 import { LOCALE_STORAGE_KEY } from '../../../src/lib/locale-dictionaries';
-import { act, render, screen } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { act, render, screen, waitFor } from '../../support/harness/render';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 /**
@@ -30,7 +30,7 @@ void mock.module(
 const { LogsSettingsPage, MetricsSettingsPage } =
   await import('../../../src/features/settings/observability');
 
-const fetchScenario = createFetchScenario();
+const fetchScenario = installFetchScenario();
 
 /**
  * Switches the real app dictionary while Settings stays mounted.
@@ -51,12 +51,7 @@ function LocaleSwitch() {
 }
 
 describe('Observability settings pages', () => {
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
   afterEach(() => {
-    fetchScenario.restore();
     localStorage.removeItem(LOCALE_STORAGE_KEY);
   });
 
@@ -111,15 +106,18 @@ describe('Observability settings pages', () => {
     const englishDate = /Nov \d{1,2}, 2023/;
     const portugueseDate = /\d{1,2} de nov\. de 2023/;
     // Both pages' "Last updated" captions, the probe entry and the discovery time.
-    expect(await screen.findAllByText(englishDate)).toHaveLength(4);
+    // They come from separate requests, and `findAllByText` settles on the first.
+    const expectFourDates = (date: RegExp) =>
+      waitFor(() => expect(screen.getAllByText(date)).toHaveLength(4));
+    await expectFourDates(englishDate);
 
     act(() => screen.getByRole('button', { name: 'Use Portuguese' }).click());
-    expect(await screen.findAllByText(portugueseDate)).toHaveLength(4);
+    await expectFourDates(portugueseDate);
     expect(screen.queryAllByText(englishDate)).toHaveLength(0);
     expect(screen.getByText(/A verificação não confirmou este agente/)).toBeInTheDocument();
 
     act(() => screen.getByRole('button', { name: 'Use English' }).click());
-    expect(await screen.findAllByText(englishDate)).toHaveLength(4);
+    await expectFourDates(englishDate);
     expect(screen.queryAllByText(portugueseDate)).toHaveLength(0);
   });
 
@@ -134,7 +132,6 @@ describe('Observability settings pages', () => {
             caches: [
               { cacheName: 'sdk-client', hits: 8, misses: 2, hitRate: 0.8 },
               { cacheName: 'prepared-runtime', hits: 3, misses: 1, hitRate: 0.75 },
-              { cacheName: 'provider-route', hits: 5, misses: 1, hitRate: 5 / 6 },
             ],
             probeTimeouts: [
               { operation: 'healthcheck', timeoutCount: 1 },
@@ -169,7 +166,6 @@ describe('Observability settings pages', () => {
             caches: [
               { cacheName: 'sdk-client', hits: 0, misses: 0, hitRate: 0 },
               { cacheName: 'prepared-runtime', hits: 0, misses: 0, hitRate: 0 },
-              { cacheName: 'provider-route', hits: 0, misses: 0, hitRate: 0 },
             ],
             probeTimeouts: [
               { operation: 'healthcheck', timeoutCount: 0 },
@@ -209,7 +205,6 @@ describe('Observability settings pages', () => {
             caches: [
               { cacheName: 'sdk-client', hits: 4, misses: 1, hitRate: 0.8 },
               { cacheName: 'prepared-runtime', hits: 0, misses: 0, hitRate: 0 },
-              { cacheName: 'provider-route', hits: 0, misses: 0, hitRate: 0 },
             ],
             probeTimeouts: [
               { operation: 'healthcheck', timeoutCount: 0 },
@@ -225,7 +220,7 @@ describe('Observability settings pages', () => {
     await screen.findByText('OpenAI');
     expect(screen.getByText('80%')).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
-    expect(screen.getAllByText('—')).toHaveLength(2);
+    expect(screen.getAllByText('—')).toHaveLength(1);
     // The heading already says "Probe timeouts: 0".
     expect(screen.getByText('Probe timeouts: 0')).toBeInTheDocument();
     expect(screen.queryByText('Probe timeouts by operation')).not.toBeInTheDocument();
@@ -242,7 +237,6 @@ describe('Observability settings pages', () => {
             caches: [
               { cacheName: 'sdk-client', hits: 4, misses: 1, hitRate: 0.8 },
               { cacheName: 'prepared-runtime', hits: 0, misses: 0, hitRate: 0 },
-              { cacheName: 'provider-route', hits: 0, misses: 0, hitRate: 0 },
             ],
             probeTimeouts: [
               { operation: 'healthcheck', timeoutCount: 0 },

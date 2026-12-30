@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
-import type { Chat } from '@mangostudio/shared/chat';
+import type { Chat, UpdateChatBody } from '@mangostudio/shared/chat';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { createMockChat } from '@mangostudio/shared/test-utils';
 
 import { NO_MORE_CHATS } from '../../../src/features/chat/chat-list-pages';
 import type { ChatSearchResult } from '../../../src/features/chat/queries';
+import { claimTabForAccount, resetTabAccountForTest } from '../../../src/lib/tab-account';
+import { ApiError } from '../../../src/lib/utils';
 import { act, renderHook } from '../../support/harness/render';
 import { useFakeTimers } from '../../support/harness/timers';
 
@@ -28,6 +31,7 @@ type ChatsQueryResult = {
   refetch: ReturnType<typeof jest.fn>;
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
+  isFetching?: boolean;
   isFetchNextPageError?: boolean;
   fetchNextPage?: () => Promise<unknown>;
 };
@@ -45,15 +49,24 @@ const { mockCreateChat, mockUpdateChat, mockDeleteChat, mockLoadChats, mockChats
   })),
 };
 
-const mockChatDetailQuery = jest.fn(
-  (_chatId: string | null, _enabled: boolean): { data: Chat | undefined } => ({ data: undefined })
-);
-const mockChatSearch = jest.fn((_text: string): ChatSearchResult => ({
+const NO_SEARCH_RESULTS: ChatSearchResult = {
   chats: [],
   paging: NO_MORE_CHATS,
   isPending: false,
   isError: false,
-}));
+};
+
+const mockChatDetailQuery = jest.fn(
+  (_chatId: string | null, _enabled: boolean): { data: Chat | undefined; error?: Error } => ({
+    data: undefined,
+  })
+);
+const mockChatSearch = jest.fn((_text: string): ChatSearchResult => NO_SEARCH_RESULTS);
+
+/** What the delete mutation says of its latest call. */
+let deletion: { variables?: string; isError?: boolean } = {};
+/** Every chat a delete was sent for. */
+let deletedIds: string[] = [];
 
 void mock.module('../../../src/features/chat/queries', () => ({
   useChatsQuery: () => mockChatsQueryResult(),
@@ -62,7 +75,8 @@ void mock.module('../../../src/features/chat/queries', () => ({
   useChatSearch: (text: string) => mockChatSearch(text),
   useCreateChatMutation: () => ({ mutateAsync: mockCreateChat }),
   useUpdateChatMutation: () => ({ mutateAsync: mockUpdateChat }),
-  useDeleteChatMutation: () => ({ mutateAsync: mockDeleteChat }),
+  useDeleteChatMutation: () => ({ mutateAsync: mockDeleteChat, ...deletion }),
+  deletedChatIds: () => deletedIds,
 }));
 
 // Static imports are evaluated before any statement above runs, so the hook
@@ -79,6 +93,10 @@ describe('useChats', () => {
       error: null,
       refetch: mockLoadChats,
     });
+    // `clearAllMocks` below keeps return values, so the two mocks single cases
+    // override are set back here.
+    mockChatDetailQuery.mockReturnValue({ data: undefined });
+    mockChatSearch.mockReturnValue(NO_SEARCH_RESULTS);
     mockCreateChat.mockResolvedValue({
       ...CHAT_A,
       id: 'chat-new',
@@ -146,6 +164,41 @@ describe('useChats', () => {
       expect(result.current.currentChat).toEqual(CHAT_A);
     });
 
+    it('keeps the auto-selected chat open when another chat moves to the top', () => {
+      const listing = (data: Chat[]) =>
+        mockChatsQueryResult.mockReturnValue({
+          data,
+          isLoading: false,
+          error: null,
+          refetch: mockLoadChats,
+        });
+      listing([CHAT_A, CHAT_B]);
+      const { result, rerender } = renderHook(() => useChats());
+
+      listing([CHAT_B, CHAT_A]);
+      rerender();
+
+      expect(result.current.currentChatId).toBe(CHAT_A.id);
+      expect(result.current.currentChat).toEqual(CHAT_A);
+    });
+
+    it('auto-selects the next chat when the auto-selected one leaves the list', () => {
+      const listing = (data: Chat[]) =>
+        mockChatsQueryResult.mockReturnValue({
+          data,
+          isLoading: false,
+          error: null,
+          refetch: mockLoadChats,
+        });
+      listing([CHAT_A, CHAT_B]);
+      const { result, rerender } = renderHook(() => useChats());
+
+      listing([CHAT_B]);
+      rerender();
+
+      expect(result.current.currentChatId).toBe(CHAT_B.id);
+    });
+
     it('selectChat changes the active chat', () => {
       mockChatsQueryResult.mockReturnValue({
         data: [CHAT_A, CHAT_B],
@@ -208,85 +261,71 @@ describe('useChats', () => {
     });
   });
 
-  describe('updateChatTitle', () => {
-    it('calls the update mutation with the new title', async () => {
+  describe('updateChat', () => {
+    it('sends the fields it is given to the update mutation', async () => {
       const { result } = renderHook(() => useChats());
 
       await act(async () => {
-        await result.current.updateChatTitle(CHAT_A.id, 'Renamed');
-      });
-
-      expect(mockUpdateChat).toHaveBeenCalledWith({ id: CHAT_A.id, updates: { title: 'Renamed' } });
-    });
-  });
-
-  describe('updateChatModel', () => {
-    it('calls the update mutation for textModel', async () => {
-      const { result } = renderHook(() => useChats());
-
-      await act(async () => {
-        await result.current.updateChatModel(CHAT_A.id, 'textModel', 'gpt-4o');
-      });
-
-      expect(mockUpdateChat).toHaveBeenCalledWith({
-        id: CHAT_A.id,
-        updates: { textModel: 'gpt-4o' },
-      });
-    });
-
-    it('calls the update mutation for imageModel', async () => {
-      const { result } = renderHook(() => useChats());
-
-      await act(async () => {
-        await result.current.updateChatModel(CHAT_A.id, 'imageModel', 'dall-e-3');
-      });
-
-      expect(mockUpdateChat).toHaveBeenCalledWith({
-        id: CHAT_A.id,
-        updates: { imageModel: 'dall-e-3' },
-      });
-    });
-  });
-
-  describe('updateChatRunner', () => {
-    it('calls the update mutation with a mangostudio runner', async () => {
-      const { result } = renderHook(() => useChats());
-
-      await act(async () => {
-        await result.current.updateChatRunner(CHAT_A.id, {
-          kind: 'mangostudio',
-          agentId: 'user:my-agent',
-        });
-      });
-
-      expect(mockUpdateChat).toHaveBeenCalledWith({
-        id: CHAT_A.id,
-        updates: { runner: { kind: 'mangostudio', agentId: 'user:my-agent' } },
-      });
-    });
-  });
-
-  describe('updateChatWorkdir', () => {
-    it('sets and clears the chat workdir through the update mutation', async () => {
-      const { result } = renderHook(() => useChats());
-
-      await act(async () => {
-        await result.current.updateChatWorkdir(CHAT_A.id, '/srv/projects/mango');
-        await result.current.updateChatWorkdir(CHAT_A.id, null);
+        await result.current.updateChat(CHAT_A.id, { title: 'Renamed' });
+        await result.current.updateChat(CHAT_A.id, { workdir: null });
       });
 
       expect(mockUpdateChat).toHaveBeenNthCalledWith(1, {
         id: CHAT_A.id,
-        updates: { workdir: '/srv/projects/mango' },
+        updates: { title: 'Renamed' },
       });
       expect(mockUpdateChat).toHaveBeenNthCalledWith(2, {
         id: CHAT_A.id,
         updates: { workdir: null },
       });
     });
+
+    it.each([
+      { runner: { kind: 'external', targetId: 'codex' }, environmentId: 'env-remote' },
+      { workdir: '/srv/projects/mango', environmentId: 'env-remote' },
+    ] satisfies UpdateChatBody[])('writes %j in one request', async (updates) => {
+      const { result } = renderHook(() => useChats());
+
+      await act(async () => {
+        await result.current.updateChat(CHAT_A.id, updates);
+      });
+
+      expect(mockUpdateChat).toHaveBeenCalledTimes(1);
+      expect(mockUpdateChat).toHaveBeenCalledWith({ id: CHAT_A.id, updates });
+    });
+
+    it('is the same function on every render', () => {
+      const { result, rerender } = renderHook(() => useChats());
+      const { updateChat, createChat } = result.current;
+
+      rerender();
+
+      expect(result.current.updateChat).toBe(updateChat);
+      expect(result.current.createChat).toBe(createChat);
+    });
   });
 
   describe('deleteChat', () => {
+    it('does not move to a chat that is being deleted too', async () => {
+      const chatC = createMockChat({ id: 'chat-c', title: 'C' });
+      mockChatsQueryResult.mockReturnValue({
+        data: [CHAT_A, CHAT_B, chatC],
+        isLoading: false,
+        error: null,
+        refetch: mockLoadChats,
+      });
+      const { result } = renderHook(() => useChats());
+      act(() => result.current.selectChat(CHAT_A.id));
+      deletedIds = [CHAT_B.id];
+
+      await act(async () => {
+        await result.current.deleteChat(CHAT_A.id);
+      });
+
+      expect(result.current.currentChatId).toBe('chat-c');
+      deletedIds = [];
+    });
+
     it('calls the delete mutation', async () => {
       mockChatsQueryResult.mockReturnValue({
         data: [CHAT_A, CHAT_B],
@@ -433,12 +472,13 @@ describe('useChats', () => {
     }
 
     it('reports what the query reports about the pages behind the loaded ones', () => {
-      pagedQuery({ isFetchingNextPage: true, isFetchNextPageError: true });
+      pagedQuery({ isFetching: true, isFetchingNextPage: true, isFetchNextPageError: true });
 
       const { result } = renderHook(() => useChats());
 
       expect(result.current.chatPaging).toMatchObject({
         hasMore: true,
+        canLoadMore: false,
         isLoadingMore: true,
         loadFailed: true,
       });
@@ -456,7 +496,7 @@ describe('useChats', () => {
     });
 
     it('does not restart a page already loading, which fetchNextPage would cancel', async () => {
-      pagedQuery({ isFetchingNextPage: true });
+      pagedQuery({ isFetching: true, isFetchingNextPage: true });
       const { result } = renderHook(() => useChats());
 
       await act(async () => {
@@ -499,6 +539,21 @@ describe('useChats', () => {
       mockChatDetailQuery.mockReturnValue({ data: undefined });
     });
 
+    it('does not read by id the chat being deleted, unless the delete failed', () => {
+      const { result, rerender } = renderHook(() => useChats());
+      act(() => result.current.selectChat('chat-deep'));
+      expect(lastDetailRequest()).toEqual(['chat-deep', true]);
+
+      deletion = { variables: 'chat-deep', isError: false };
+      rerender();
+      expect(lastDetailRequest()).toEqual(['chat-deep', false]);
+
+      deletion = { variables: 'chat-deep', isError: true };
+      rerender();
+      expect(lastDetailRequest()).toEqual(['chat-deep', true]);
+      deletion = {};
+    });
+
     it('does not read by id a chat the loaded pages hold', () => {
       const { result } = renderHook(() => useChats());
       act(() => result.current.selectChat('chat-b'));
@@ -539,6 +594,54 @@ describe('useChats', () => {
       expect(lastDetailRequest()).toEqual(['chat-deep', false]);
     });
 
+    /** Answers the by-id read of `chatId` with `error`, keeping the copy read before it. */
+    function failDetailRead(chatId: string, error: Error) {
+      mockChatDetailQuery.mockImplementation((requested) =>
+        requested === chatId ? { data: DEEP_CHAT, error } : { data: undefined }
+      );
+    }
+
+    it('opens the newest chat when the selected one was deleted elsewhere', () => {
+      const { result } = renderHook(() => useChats());
+      failDetailRead(
+        'chat-deep',
+        new ApiError({ error: 'Chat not found', code: ERROR_CODES.NOT_FOUND })
+      );
+
+      act(() => result.current.selectChat('chat-deep'));
+
+      expect(result.current.currentChatId).toBe(CHAT_A.id);
+      expect(result.current.currentChat).toEqual(CHAT_A);
+      expect(result.current.pinnedChat).toBeNull();
+    });
+
+    it('selects nothing when the deleted chat was the only one', () => {
+      mockChatsQueryResult.mockReturnValue({
+        data: [],
+        isLoading: false,
+        error: null,
+        refetch: mockLoadChats,
+      });
+      const { result } = renderHook(() => useChats());
+      failDetailRead(
+        'chat-deep',
+        new ApiError({ error: 'Chat not found', code: ERROR_CODES.NOT_FOUND })
+      );
+
+      act(() => result.current.selectChat('chat-deep'));
+
+      expect(result.current.currentChatId).toBeNull();
+    });
+
+    it('keeps the selection when the by-id read fails for another reason', () => {
+      const { result } = renderHook(() => useChats());
+      failDetailRead('chat-deep', new TypeError('Failed to fetch'));
+
+      act(() => result.current.selectChat('chat-deep'));
+
+      expect(result.current.currentChatId).toBe('chat-deep');
+    });
+
     it('stops pinning once a later page brings the chat into the list', () => {
       mockChatDetailQuery.mockReturnValue({ data: DEEP_CHAT });
       const { result, rerender } = renderHook(() => useChats());
@@ -573,6 +676,98 @@ describe('useChats', () => {
 
       expect(mockChatSearch).toHaveBeenLastCalledWith('bet');
       expect(result.current.chatSearch).toBe(searchResult);
+    });
+  });
+
+  describe('the open chat across a reload', () => {
+    const listing = (data: Chat[]) =>
+      mockChatsQueryResult.mockReturnValue({
+        data,
+        isLoading: false,
+        error: null,
+        refetch: mockLoadChats,
+      });
+
+    /** What a reload keeps is the tab's storage; the hook starts over. */
+    const reload = (first: { unmount: () => void }) => {
+      first.unmount();
+      return renderHook(() => useChats());
+    };
+
+    it('opens the chosen chat, not the one that moved to the top', () => {
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      act(() => first.result.current.selectChat(CHAT_B.id));
+      listing([CHAT_A, CHAT_B]);
+
+      const { result } = reload(first);
+
+      expect(result.current.currentChatId).toBe(CHAT_B.id);
+    });
+
+    it('opens the chat that was open without ever being chosen', () => {
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      listing([CHAT_B, CHAT_A]);
+
+      const { result } = reload(first);
+
+      expect(result.current.currentChatId).toBe(CHAT_A.id);
+    });
+
+    it('reads a chat that is not on the first page by its id', () => {
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      act(() => first.result.current.selectChat(CHAT_B.id));
+      listing([CHAT_A]);
+      mockChatDetailQuery.mockReturnValue({ data: CHAT_B });
+
+      const { result } = reload(first);
+
+      expect(mockChatDetailQuery).toHaveBeenLastCalledWith(CHAT_B.id, true);
+      expect(result.current.currentChat).toEqual(CHAT_B);
+    });
+
+    it('opens the newest chat when the one that was open is gone', () => {
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      act(() => first.result.current.selectChat(CHAT_B.id));
+      listing([CHAT_A]);
+      mockChatDetailQuery.mockImplementation((chatId) =>
+        chatId === CHAT_B.id
+          ? {
+              data: undefined,
+              error: new ApiError({ error: 'Chat not found', code: ERROR_CODES.NOT_FOUND }),
+            }
+          : { data: undefined }
+      );
+
+      const { result } = reload(first);
+
+      expect(result.current.currentChatId).toBe(CHAT_A.id);
+      mockChatDetailQuery.mockImplementation(() => ({ data: undefined }));
+    });
+
+    it('does not carry the chat over to another account', () => {
+      resetTabAccountForTest();
+      claimTabForAccount('user-a');
+      listing([CHAT_A, CHAT_B]);
+      const first = renderHook(() => useChats());
+      act(() => first.result.current.selectChat(CHAT_B.id));
+      first.unmount();
+
+      // The page load another account's sign-in forces.
+      resetTabAccountForTest();
+      claimTabForAccount('user-b');
+      listing([CHAT_A]);
+      renderHook(() => useChats());
+
+      const asked = mockChatDetailQuery.mock.calls.map(([chatId]) => chatId);
+      expect(
+        asked.at(-1),
+        `expected the second account's newest chat | received: ${asked.at(-1)}`
+      ).toBe(CHAT_A.id);
+      resetTabAccountForTest();
     });
   });
 });

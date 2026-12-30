@@ -14,33 +14,24 @@ name: Pull Request Cache Cleanup
 # pull request controls is its number: it travels through env, never through
 # shell interpolation, and the step accepts nothing but a positive integer.
 #
-# The manual backlog sweep still runs scripts/ci/pr-cache-cleanup.ts from a
-# checkout of main. It covers what the close-time job cannot: a pull request into
-# a branch that lacks this file, and a close-time run that failed after its retries.
+# A pull request into a branch that lacks this file, or a run that failed after its
+# retries, leaves its caches to GitHub's 7-day eviction. To delete them sooner, see
+# "Pull request cache cleanup" in docs/reference/ci.md.
 on:
   pull_request_target:
     types: [closed]
-  workflow_dispatch:
-    inputs:
-      delete:
-        description: >-
-          Delete the caches of every closed pull request. Unchecked, the run only
-          reports what it would delete.
-        type: boolean
-        default: false
 
 permissions: {}
 
-# One run per pull request number; the backlog sweep has its own group. Deletion
-# is idempotent, so a queued run never cancels one in progress.
+# One run per pull request number. Deletion is idempotent, so a queued run never
+# cancels one in progress.
 concurrency:
-  group: pr-cache-cleanup-${{ github.event.pull_request.number || 'backlog' }}
+  group: pr-cache-cleanup-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
 jobs:
   closed-pull-request:
     name: Delete the closed pull request's caches
-    if: ${{ github.event_name == 'pull_request_target' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -108,30 +99,3 @@ jobs:
           retry gh cache delete --all --ref "$ref" --succeed-on-no-caches
           echo "Deleted ${count} caches (${bytes} bytes) on ${ref}."
           echo "- ${ref}: ${count} caches, ${bytes} bytes" >> "$GITHUB_STEP_SUMMARY"
-
-  closed-backlog:
-    name: Sweep caches of closed pull requests
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read # check out trusted main cleanup tooling
-      actions: write # delete caches of closed pull requests
-      pull-requests: read # tell open pull requests from closed ones
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          persist-credentials: false
-
-      - uses: $/.github/actions/setup-bun
-
-      # Open pull requests keep their caches. Without the delete input this only reports.
-      - name: Sweep closed pull request caches
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DELETE_CACHES: ${{ inputs.delete }}
-        run: |
-          args=(--all-closed)
-          if [ "$DELETE_CACHES" = "true" ]; then args+=(--delete); fi
-          bun ./scripts/ci/pr-cache-cleanup.ts "${args[@]}"

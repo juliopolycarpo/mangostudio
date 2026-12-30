@@ -5,14 +5,14 @@
  * not ask for.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { ToolSettingsDescriptor } from '@mangostudio/shared/tool-settings';
 
 import { ToolSettingsRow } from '../../../src/features/settings/tools/components/ToolSettingsRow';
 import { act, fireEvent, render, screen } from '../../support/harness/render';
 import { advanceTimersByTimeAsync, useFakeTimers } from '../../support/harness/timers';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const TOOL_PATH = '/api/settings/tools/get_current_datetime';
 
@@ -40,7 +40,7 @@ function withTimezone(timezone: string): ToolSettingsDescriptor {
 }
 
 describe('ToolSettingsRow', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   function countToolWrites(): number {
     return fetchScenario.fetchMock.mock.calls.filter((call) => {
@@ -50,14 +50,6 @@ describe('ToolSettingsRow', () => {
       return method === 'PUT' && new URL(url, 'http://localhost').pathname === TOOL_PATH;
     }).length;
   }
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
 
   it('saves a numeric draft only after blur even when typing pauses beyond autosave', async () => {
     const descriptor: ToolSettingsDescriptor = {
@@ -106,7 +98,7 @@ describe('ToolSettingsRow', () => {
     expect(body).toEqual({ parameters: { timeout: 100 } });
   });
 
-  it('does not flush an unfinished numeric draft on unmount', async () => {
+  it('does not flush an emptied numeric field on unmount', async () => {
     const { unmount } = render(
       <ToolSettingsRow
         descriptor={{
@@ -126,7 +118,7 @@ describe('ToolSettingsRow', () => {
       />
     );
     useFakeTimers();
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '1' } });
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '' } });
     unmount();
     await act(async () => {
       await advanceTimersByTimeAsync(400);
@@ -195,6 +187,140 @@ describe('ToolSettingsRow', () => {
     // it — last writer wins, and the last writer here is the one still typing.
     expect(screen.getByDisplayValue('America/Sao_Paulo')).toBeInTheDocument();
     expect(countToolWrites()).toBe(1);
+  });
+
+  it('saves only the edited parameter and takes the one another tab changed', async () => {
+    const twoParameters = (timezone: string, format: string): ToolSettingsDescriptor => ({
+      ...DESCRIPTOR,
+      parameters: { timezone, format },
+      parameterDescriptors: [
+        ...DESCRIPTOR.parameterDescriptors,
+        { name: 'format', label: 'Format', type: 'string', required: true, defaultValue: 'iso' },
+      ],
+    });
+    fetchScenario.respondWithJson('PUT', TOOL_PATH, { body: twoParameters('Asia/Tokyo', 'long') });
+    const { rerender } = render(<ToolSettingsRow descriptor={twoParameters('UTC', 'iso')} />);
+    useFakeTimers();
+
+    fireEvent.change(screen.getByDisplayValue('UTC'), { target: { value: 'Asia/Tokyo' } });
+    rerender(<ToolSettingsRow descriptor={twoParameters('UTC', 'long')} />);
+    expect(screen.getByDisplayValue('long')).toBeInTheDocument();
+    await act(async () => {
+      await advanceTimersByTimeAsync(400);
+    });
+
+    const put = fetchScenario.fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+    expect(JSON.parse(put?.[1]?.body as string)).toEqual({
+      parameters: { timezone: 'Asia/Tokyo' },
+    });
+  });
+
+  describe('when the row unmounts while a write is open', () => {
+    /** Holds each PUT open until the test answers it, oldest first. */
+    function holdToolWrites() {
+      const bodies: unknown[] = [];
+      const answers: ((response: Response) => void)[] = [];
+      fetchScenario.fetchMock.mockImplementation((_input, init) => {
+        // Settings the providers around the row read for themselves.
+        if (init?.method !== 'PUT') return Promise.resolve(Response.json({}));
+        bodies.push(JSON.parse(typeof init.body === 'string' ? init.body : 'null'));
+        return new Promise((resolve) => answers.push(resolve));
+      });
+      return {
+        bodies,
+        answerNext: (response: Response) =>
+          act(async () => {
+            const answer = answers.shift();
+            if (!answer) throw new Error('(tool writes): expected an open PUT | received: none');
+            answer(response);
+            await advanceTimersByTimeAsync(400);
+          }),
+      };
+    }
+
+    function edit(from: string, to: string) {
+      fireEvent.change(screen.getByDisplayValue(from), { target: { value: to } });
+    }
+
+    const elapseAutosave = () => act(() => advanceTimersByTimeAsync(400));
+
+    it('saves an edit made during a parameter save once that save settles', async () => {
+      const { unmount } = render(<ToolSettingsRow descriptor={DESCRIPTOR} />);
+      useFakeTimers();
+      const writes = holdToolWrites();
+      edit('UTC', 'Europe/Lisbon');
+      await elapseAutosave();
+      edit('Europe/Lisbon', 'Asia/Tokyo');
+
+      unmount();
+      await elapseAutosave();
+      expect(writes.bodies).toEqual([{ parameters: { timezone: 'Europe/Lisbon' } }]);
+
+      await writes.answerNext(Response.json(withTimezone('Europe/Lisbon')));
+      expect(writes.bodies.slice(1)).toEqual([{ parameters: { timezone: 'Asia/Tokyo' } }]);
+    });
+
+    it('saves a return to the stored value, which the open save is replacing', async () => {
+      const { unmount } = render(<ToolSettingsRow descriptor={DESCRIPTOR} />);
+      useFakeTimers();
+      const writes = holdToolWrites();
+      edit('UTC', 'Europe/Lisbon');
+      await elapseAutosave();
+      edit('Europe/Lisbon', 'UTC');
+
+      unmount();
+      await writes.answerNext(Response.json(withTimezone('Europe/Lisbon')));
+
+      expect(writes.bodies.slice(1)).toEqual([{ parameters: { timezone: 'UTC' } }]);
+    });
+
+    it('still saves the edit when the open save fails', async () => {
+      const { unmount } = render(<ToolSettingsRow descriptor={DESCRIPTOR} />);
+      useFakeTimers();
+      const writes = holdToolWrites();
+      edit('UTC', 'Europe/Lisbon');
+      await elapseAutosave();
+      edit('Europe/Lisbon', 'Asia/Tokyo');
+
+      unmount();
+      await writes.answerNext(
+        Response.json({ error: 'injected failure', code: 'INTERNAL' }, { status: 500 })
+      );
+
+      expect(writes.bodies.slice(1)).toEqual([{ parameters: { timezone: 'Asia/Tokyo' } }]);
+    });
+
+    it('saves an edit made while the switch was being written', async () => {
+      const { unmount } = render(
+        <ToolSettingsRow descriptor={{ ...DESCRIPTOR, enabled: false }} />
+      );
+      useFakeTimers();
+      const writes = holdToolWrites();
+      fireEvent.click(screen.getByRole('switch'));
+      await elapseAutosave();
+      edit('UTC', 'Asia/Tokyo');
+
+      unmount();
+      await writes.answerNext(Response.json(DESCRIPTOR));
+
+      expect(writes.bodies).toEqual([
+        { enabled: true },
+        { parameters: { timezone: 'Asia/Tokyo' } },
+      ]);
+    });
+
+    it('does not repeat a save that already holds the last edit', async () => {
+      const { unmount } = render(<ToolSettingsRow descriptor={DESCRIPTOR} />);
+      useFakeTimers();
+      const writes = holdToolWrites();
+      edit('UTC', 'Europe/Lisbon');
+      await elapseAutosave();
+
+      unmount();
+      await writes.answerNext(Response.json(withTimezone('Europe/Lisbon')));
+
+      expect(writes.bodies).toHaveLength(1);
+    });
   });
 
   it('adopts a remote enablement change', async () => {

@@ -35,12 +35,19 @@
  * answer differs — a picker row is a hint, never a handle.
  */
 
+import { RemoteError } from '@mangostudio/protocol';
 import type { Chat } from '@mangostudio/shared/chat';
 import type {
+  ExternalAgentListSessionsResult,
   ExternalAgentTargetId,
   ExternalNativeSession,
 } from '@mangostudio/shared/external-agents';
 import { EXTERNAL_NATIVE_SESSION_PAGE_LIMIT } from '@mangostudio/shared/external-agents';
+import {
+  EXTERNAL_AGENT_LISTING_DETAIL,
+  EXTERNAL_AGENT_LISTING_UNSUPPORTED,
+  EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
+} from '@mangostudio/shared/runtime-contract';
 import type { Kysely } from 'kysely';
 
 import { getDb } from '../../../db/database';
@@ -50,10 +57,12 @@ import {
   environmentUnavailableText,
   isEnvironmentUnavailable,
 } from '../../../lib/environment-unavailable';
+import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { getRuntimeClient, type RuntimeClient } from '../../../services/runtime-client';
+import { ToolArgumentError } from '../../../services/tools/arg-parsing';
 import { generateId } from '../../../utils/id';
 import { toPublicChat } from '../../chats/application/public-chat';
-import { createChat, getOwnedChat, updateChat } from '../../chats/infrastructure/chat-repository';
+import { createChat } from '../../chats/infrastructure/chat-repository';
 import { insertMessage } from '../../messages/infrastructure/message-repository';
 import {
   acquireAdoptionLease,
@@ -68,6 +77,8 @@ import {
   type ExternalIdentityIsolationRegistry,
   externalIdentityIsolationRegistry,
 } from './external-identity-isolation';
+import { type ExternalSessionManager, externalSessionManager } from './external-session-manager';
+import { vendorAccountFingerprintOf } from './external-turn-configuration';
 
 /** How long one listing call may take, including a cold vendor start. */
 const LIST_TIMEOUT_MS = 30_000;
@@ -103,6 +114,8 @@ export type ExternalNativeSessionRefusalCode =
   | 'resolve-failed'
   /** The target is not installed, signed out, or otherwise unavailable there. */
   | 'unavailable'
+  /** The adapter has not reported what it can do yet, so asking again may work. */
+  | 'not-ready'
   /** The adapter has no session listing at all. */
   | 'unsupported'
   /** The machine has not proved it keeps vendor logins separate per user. */
@@ -111,6 +124,8 @@ export type ExternalNativeSessionRefusalCode =
   | 'stale'
   /** Another chat is already attached to this vendor session. */
   | 'held'
+  /** The agent lists one folder at a time and the request named none. */
+  | 'workspace-required'
   /** The vendor reported no working directory, so there is no chat to make. */
   | 'no-workspace';
 
@@ -149,13 +164,13 @@ export interface AdoptExternalNativeSessionInput {
 }
 
 export interface ExternalNativeSessionDependencies {
-  /** Descriptors only: this service reads capabilities, never their provenance. */
-  readonly discovery?: Pick<ExternalAgentDiscoveryService, 'listExternalAgents'>;
+  readonly discovery?: Pick<ExternalAgentDiscoveryService, 'describeExternalAgents'>;
   readonly resolveRuntimeClient?: typeof getRuntimeClient;
   readonly isolationRegistry?: ExternalIdentityIsolationRegistry;
+  /** Asked whether a chat has the session open, which a lease that lapsed cannot say. */
+  readonly sessions?: Pick<ExternalSessionManager, 'holdsNativeSession'>;
   readonly db?: () => Kysely<Database>;
   readonly now?: () => number;
-  readonly newMessageId?: () => string;
 }
 
 export interface ExternalNativeSessionService {
@@ -169,9 +184,9 @@ export function createExternalNativeSessionService(
   const discovery = dependencies.discovery ?? externalAgentDiscoveryService;
   const resolveRuntimeClient = dependencies.resolveRuntimeClient ?? getRuntimeClient;
   const isolationRegistry = dependencies.isolationRegistry ?? externalIdentityIsolationRegistry;
+  const sessions = dependencies.sessions ?? externalSessionManager;
   const resolveDb = dependencies.db ?? getDb;
   const now = dependencies.now ?? Date.now;
-  const newMessageId = dependencies.newMessageId ?? generateId;
 
   /**
    * Everything both operations need before a vendor is asked anything.
@@ -231,13 +246,25 @@ export function createExternalNativeSessionService(
       };
     }
 
-    const agents = await discovery.listExternalAgents({ userId, environmentId });
-    const descriptor = agents.find((agent) => agent.targetId === targetId);
+    const agents = await discovery.describeExternalAgents(
+      { userId, environmentId },
+      { waitForAdapter: true }
+    );
+    const found = agents.find((agent) => agent.descriptor.targetId === targetId);
+    const descriptor = found?.descriptor;
     if (!descriptor || descriptor.unavailableReason) {
       return {
         ok: false,
         code: 'unavailable',
         message: 'This agent cannot run on that machine right now.',
+      };
+    }
+    // Its capabilities are then placeholders, which name no session listing.
+    if (!found.adapterAnswered) {
+      return {
+        ok: false,
+        code: 'not-ready',
+        message: 'This agent has not finished reporting what it can do here yet. Try again.',
       };
     }
     if (!descriptor.capabilities.sessionListing) {
@@ -251,7 +278,7 @@ export function createExternalNativeSessionService(
     return {
       ok: true,
       client,
-      vendorAccountFingerprint: descriptor.account?.fingerprint ?? null,
+      vendorAccountFingerprint: vendorAccountFingerprintOf(descriptor),
       credentialHomeFingerprint: isolation.credentialHomeFingerprint,
     };
   }
@@ -261,19 +288,40 @@ export function createExternalNativeSessionService(
       const authorized = await authorize(input.userId, input.environmentId, input.targetId);
       if (!authorized.ok) return authorized;
 
-      const page = await authorized.client.externalAgents.listSessions(
-        {
-          targetId: input.targetId,
-          ...(input.workspacePath ? { workspacePath: input.workspacePath } : {}),
-          ...(input.cursor ? { cursor: input.cursor } : {}),
-          limit: Math.min(
-            input.limit ?? EXTERNAL_NATIVE_SESSION_PAGE_LIMIT,
-            EXTERNAL_NATIVE_SESSION_PAGE_LIMIT
-          ),
-          timeoutMs: LIST_TIMEOUT_MS,
-        },
-        { timeoutMs: LIST_TIMEOUT_MS }
-      );
+      let page: ExternalAgentListSessionsResult;
+      try {
+        page = await authorized.client.externalAgents.listSessions(
+          {
+            targetId: input.targetId,
+            ...(input.workspacePath ? { workspacePath: input.workspacePath } : {}),
+            ...(input.cursor ? { cursor: input.cursor } : {}),
+            limit: Math.min(
+              input.limit ?? EXTERNAL_NATIVE_SESSION_PAGE_LIMIT,
+              EXTERNAL_NATIVE_SESSION_PAGE_LIMIT
+            ),
+            timeoutMs: LIST_TIMEOUT_MS,
+          },
+          { timeoutMs: LIST_TIMEOUT_MS }
+        );
+      } catch (error) {
+        const refusal = listingRefusalOf(error);
+        if (refusal === EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED) {
+          return {
+            ok: false,
+            code: 'workspace-required',
+            message: 'This agent lists its sessions one folder at a time.',
+          };
+        }
+        // The descriptor promised a listing that the installed CLI does not have.
+        if (refusal === EXTERNAL_AGENT_LISTING_UNSUPPORTED) {
+          return {
+            ok: false,
+            code: 'unsupported',
+            message: 'This agent does not publish a list of its own sessions.',
+          };
+        }
+        throw error;
+      }
       return {
         ok: true,
         sessions: page.sessions,
@@ -356,20 +404,16 @@ export function createExternalNativeSessionService(
 
       const runAdoption = () =>
         db.transaction().execute(async (trx) => {
+          // An adopted chat has made no permission choice of its own, exactly
+          // like a forked one. The vendor's own session settings are the
+          // vendor's; MangoStudio's pair starts at its default.
           const chat = await createChat(
-            { title: '', userId: input.userId, environmentId: input.environmentId },
-            trx
-          );
-          await updateChat(
-            chat.id,
-            input.userId,
             {
+              title: '',
+              userId: input.userId,
+              environmentId: input.environmentId,
               runner: { kind: 'external', targetId: expected.targetId },
               workdir: canonicalWorkspacePath,
-              // An adopted chat has made no permission choice of its own, exactly
-              // like a forked one. The vendor's own session settings are the
-              // vendor's; MangoStudio's pair starts at its default.
-              runnerPermissions: {},
             },
             trx
           );
@@ -377,11 +421,14 @@ export function createExternalNativeSessionService(
           // The lease is taken inside the transaction that creates the chat, so
           // a refused claim cannot leave a chat behind pointing at a session
           // this hub was just told it may not have.
-          const lease = await acquireAdoptionLease(
+          const nativeSession = {
+            environmentId: input.environmentId,
+            targetId: expected.targetId,
+            nativeSessionId: session.nativeSessionId,
+          };
+          const acquired = await acquireAdoptionLease(
             {
-              environmentId: input.environmentId,
-              targetId: expected.targetId,
-              nativeSessionId: session.nativeSessionId,
+              ...nativeSession,
               userId: input.userId,
               chatId: chat.id,
               acquiredAt: timestamp,
@@ -389,7 +436,12 @@ export function createExternalNativeSessionService(
             },
             trx
           );
-          if (!lease.acquired) throw new AdoptionLeaseHeldError();
+          // A free lease is not a free session: a chat that stays on a warm session outlives its
+          // lease, and one that started the conversation itself never took one. Asked after the
+          // lease is taken, so a chat that starts resuming meanwhile sees that lease.
+          if (!acquired || sessions.holdsNativeSession(nativeSession)) {
+            throw new AdoptionLeaseHeldError();
+          }
 
           // The native session id goes here and nowhere else. The chat's runner
           // is user-set and client-visible; which vendor conversation it
@@ -416,7 +468,7 @@ export function createExternalNativeSessionService(
 
           await insertMessage(
             {
-              id: newMessageId(),
+              id: generateId(),
               chatId: chat.id,
               role: 'ai',
               text: '',
@@ -436,22 +488,14 @@ export function createExternalNativeSessionService(
             trx
           );
 
-          const stored = await getOwnedChat(chat.id, input.userId, trx);
-          if (!stored) throw new Error(`Adopted chat "${chat.id}" was not readable after write.`);
-          return { chat, stored };
+          return chat;
         });
 
       try {
-        const { chat, stored } = await runAdoption();
-        return {
-          ok: true,
-          chat: toPublicChat({
-            ...chat,
-            runner: stored.runner,
-            runnerPermissions: stored.runnerPermissions,
-            workdir: canonicalWorkspacePath,
-          }),
-        };
+        const chat = toPublicChat(await runAdoption());
+        // After the commit, so a tab that refetches finds the chat.
+        publishChatListInvalidation(input.userId);
+        return { ok: true, chat };
       } catch (error) {
         if (error instanceof AdoptionLeaseHeldError) {
           return { ok: false, code: 'held', message: error.message };
@@ -460,6 +504,16 @@ export function createExternalNativeSessionService(
       }
     },
   };
+}
+
+/**
+ * Why the runtime refused a listing, when it said. The runtime client turns the refusal into a
+ * `ToolArgumentError` and keeps the wire error, with its details, as the cause.
+ */
+function listingRefusalOf(error: unknown): unknown {
+  return error instanceof ToolArgumentError && error.cause instanceof RemoteError
+    ? error.cause.details?.[EXTERNAL_AGENT_LISTING_DETAIL]
+    : undefined;
 }
 
 /** Thrown inside the adoption transaction so the chat it created is rolled back. */

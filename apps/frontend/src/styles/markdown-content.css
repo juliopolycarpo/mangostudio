@@ -199,6 +199,11 @@
   min-width: 6rem;
   border: 1px solid var(--color-stroke);
   padding: 0.5em 0.75em;
+}
+/* Left by default, header cells included. A column the Markdown aligned carries
+   `align`, which a rule that matched its cells would override. */
+.markdown-content th:not([align]),
+.markdown-content td:not([align]) {
   text-align: left;
 }
 /* A token is the thing to scan for in a table, so it never splits at a hyphen. */

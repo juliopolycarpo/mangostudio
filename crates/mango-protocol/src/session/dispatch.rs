@@ -41,15 +41,27 @@ pub(super) struct RequestTracking {
     pub(super) by_task_id: HashMap<Id, String>,
 }
 
-fn respond_error<Tx: PortTx>(writer: &Writer<Tx>, id: String, error: RemoteError) {
-    writer.enqueue(Frame::Err(ErrorResponse {
+/// Answers `id` with `error`, or with the reason that answer cannot be encoded:
+/// a handler's message may outgrow the frame limit or break the schema, and a
+/// frame the port refuses would end the session for every other request.
+fn respond_error<Tx: PortTx>(shared: &Shared, writer: &Writer<Tx>, id: String, error: RemoteError) {
+    let frame = error_frame(id.clone(), error);
+    match shared.assert_fits(&frame, "The error answer") {
+        Ok(()) => writer.enqueue(frame),
+        // Short and valid by construction, so it needs no check of its own.
+        Err(refusal) => writer.enqueue(error_frame(id, refusal)),
+    }
+}
+
+fn error_frame(id: String, error: RemoteError) -> Frame {
+    Frame::Err(ErrorResponse {
         id,
         error: ErrorPayload {
             code: error.code,
             message: error.message,
             details: error.details,
         },
-    }));
+    })
 }
 
 /// Routes one inbound `req` frame: the five refusal checks (not ready, past
@@ -74,6 +86,7 @@ pub(super) fn on_request<Tx: PortTx>(
     };
     let Some(remote) = remote else {
         respond_error(
+            shared,
             writer,
             id,
             RemoteError::new(
@@ -93,6 +106,7 @@ pub(super) fn on_request<Tx: PortTx>(
              yours has settled."
         );
         respond_error(
+            shared,
             writer,
             id,
             RemoteError::new(codes::UNAVAILABLE, message)
@@ -108,6 +122,7 @@ pub(super) fn on_request<Tx: PortTx>(
              sender's pending requests."
         );
         respond_error(
+            shared,
             writer,
             id.clone(),
             RemoteError::new(codes::INVALID_REQUEST, message).with_detail("id", id),
@@ -121,6 +136,7 @@ pub(super) fn on_request<Tx: PortTx>(
              defines no such method at wire minor {effective_minor}."
         );
         respond_error(
+            shared,
             writer,
             id,
             RemoteError::new(codes::INVALID_REQUEST, message)
@@ -135,6 +151,7 @@ pub(super) fn on_request<Tx: PortTx>(
     let Some(handler) = handler else {
         let message = format!("Method \"{method}\" has no handler on this peer.");
         respond_error(
+            shared,
             writer,
             id,
             RemoteError::new(codes::METHOD_UNSUPPORTED, message).with_detail("method", method),
@@ -194,7 +211,7 @@ pub(super) fn on_handler_settled<Tx: PortTx>(
     };
     match outcome {
         Ok(value) => respond_result(shared, writer, &active_request.method, id, value),
-        Err(error) => respond_error(writer, id, error),
+        Err(error) => respond_error(shared, writer, id, error),
     }
 }
 
@@ -211,7 +228,7 @@ fn respond_result<Tx: PortTx>(
     });
     match shared.assert_fits(&frame, &format!("The result of \"{method}\"")) {
         Ok(()) => writer.enqueue(frame),
-        Err(error) => respond_error(writer, id, error),
+        Err(error) => respond_error(shared, writer, id, error),
     }
 }
 

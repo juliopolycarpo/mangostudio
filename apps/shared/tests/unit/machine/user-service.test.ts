@@ -132,10 +132,10 @@ class FakeServiceHost {
 }
 
 describe('renderSystemdUnitFile', () => {
-  it('quotes argv, working directory and environment, and appends output to the log', () => {
+  it('quotes argv and environment but not the working directory, and appends output to the log', () => {
     const unit = renderSystemdUnitFile(DEFINITION);
     expect(unit).toContain('ExecStart="/opt/My Apps/example" serve');
-    expect(unit).toContain('WorkingDirectory="/opt/My Apps"');
+    expect(unit).toContain('WorkingDirectory=/opt/My Apps\n');
     expect(unit).toContain('Environment="EXAMPLE_LOG=/home/test/logs/it\'s.log"');
     expect(unit).toContain('StandardOutput=append:/home/test/logs/example.log');
     expect(unit).toContain('StandardError=append:/home/test/logs/example.log');
@@ -154,6 +154,36 @@ describe('renderSystemdUnitFile', () => {
     expect(() =>
       renderSystemdUnitFile({ description: 'x', argv: ['/x'], env: { BAD: 'a\nb' } })
     ).toThrow(/BAD contains a line break/);
+  });
+
+  // systemd reads both directives to the end of the line: a quote would become
+  // part of the path, and a lone % is a specifier it fails to resolve.
+  it('writes the working directory and log path raw, with only % doubled', () => {
+    const unit = renderSystemdUnitFile({
+      description: 'x',
+      argv: ['/x'],
+      workingDirectory: `/home/o'brien/My "50%" Projects`,
+      logFile: '/home/test/50% logs/hub.log',
+    });
+    expect(unit).toContain(`WorkingDirectory=/home/o'brien/My "50%%" Projects\n`);
+    expect(unit).toContain('StandardOutput=append:/home/test/50%% logs/hub.log\n');
+    expect(unit).toContain('StandardError=append:/home/test/50%% logs/hub.log\n');
+  });
+
+  it('keeps a $ in the program path and doubles it in the arguments', () => {
+    const unit = renderSystemdUnitFile({ description: 'x', argv: ['/opt/a$b/app', '/opt/a$b'] });
+    expect(unit).toContain('ExecStart=/opt/a$b/app /opt/a$$b\n');
+    expect(replaceUnitProgram(unit, '/new/c$d/app')).toContain(
+      'ExecStart=/new/c$d/app /opt/a$$b\n'
+    );
+  });
+
+  it('quotes an argument that holds an apostrophe', () => {
+    const unit = renderSystemdUnitFile({
+      description: 'x',
+      argv: ['/bun', "/home/o'brien/hub.ts"],
+    });
+    expect(unit).toContain(`ExecStart=/bun "/home/o'brien/hub.ts"\n`);
   });
 
   it('leaves a plain argv unquoted', () => {
@@ -221,10 +251,26 @@ describe('Scheduled Task scripts', () => {
       logFile: 'C:\\Users\\me\\logs\\example.log',
     });
     expect(runner).toContain("$env:EXAMPLE_LOG = '/home/test/logs/it''s.log'");
-    expect(runner).toContain("Set-Location 'C:\\Users\\me'");
+    // Without -LiteralPath PowerShell reads `[x]` in either path as a wildcard,
+    // and a log path it cannot open keeps the program from starting.
+    expect(runner).toContain("Set-Location -LiteralPath 'C:\\Users\\me'");
     expect(runner).toContain(
-      "& 'C:\\Users\\me\\bin\\example.cmd' 'serve' 2>&1 | Out-File -Append -Encoding utf8 -FilePath 'C:\\Users\\me\\logs\\example.log'"
+      "& 'C:\\Users\\me\\bin\\example.cmd' 'serve' 2>&1 | Out-File -Append -Encoding utf8 -LiteralPath 'C:\\Users\\me\\logs\\example.log'"
     );
+  });
+
+  it('rotates an overgrown log before Out-File takes it for the run', () => {
+    const runner = renderScheduledTaskRunnerScript({
+      ...DEFINITION,
+      logFile: 'C:\\Users\\me\\logs\\example.log',
+    });
+
+    const rotate = runner.indexOf(
+      '-gt 10485760)) { Move-Item -Force -LiteralPath $log -Destination "$log.1" }'
+    );
+    expect(runner).toContain("$log = 'C:\\Users\\me\\logs\\example.log'; if (");
+    expect(rotate).toBeGreaterThan(-1);
+    expect(rotate).toBeLessThan(runner.indexOf('Out-File'));
   });
 
   it('exits with the wrapped program status so a crash is not read as a clean run', () => {
@@ -309,6 +355,12 @@ describe('execPathFromUnitBody', () => {
       '/opt/My Apps/example'
     );
     expect(execPathFromUnitBody('nothing here')).toBeNull();
+  });
+
+  it.each(['/srv/100%/example', "/srv/a$b/it's 50%/example"])('reads back %j', (program) => {
+    const definition = { ...DEFINITION, argv: [program, 'serve'] };
+    expect(execPathFromUnitBody(renderSystemdUnitFile(definition))).toBe(program);
+    expect(execPathFromUnitBody(renderLaunchdPlistFile('x', definition))).toBe(program);
   });
 });
 
@@ -852,7 +904,7 @@ describe('createUserServiceManager restartRetargeted', () => {
     const written = host.files.get(unitPath) ?? '';
     expect(execPathFromUnitBody(written)).toBe(STABLE);
     expect(written).toContain(`ExecStart=${STABLE} serve`);
-    expect(written).toContain('WorkingDirectory="/opt/My Apps"');
+    expect(written).toContain('WorkingDirectory=/opt/My Apps\n');
     expect(written).toContain('StandardOutput=append:/home/test/logs/example.log');
     expect(host.argv).toEqual([
       ['systemctl', '--user', 'daemon-reload'],

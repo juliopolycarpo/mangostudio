@@ -1,23 +1,17 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import {
-  cpSync,
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeAll, describe, expect, test } from 'bun:test';
+import { cpSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
 import { checkReportTarget, writeCheckReport } from '../lib/check-report';
 import { parseCheckResult } from '../lib/check-result';
 import { ROOT_DIR } from '../lib/config';
 import { CHECK_INVOCATION_ID, completedCheckFixture } from './support/check-result-fixture';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const temporary = () => mkdtempSync(join(tmpdir(), 'mango-check-cli-'));
+const makeSuiteDir = useScratchDirs('all');
+const makeDir = useScratchDirs();
+
+const temporary = () => makeDir('mango-check-cli-');
 
 describe('Check report file adapter', () => {
   test('report output is optional and report flags are removed from caller arguments', () => {
@@ -54,21 +48,17 @@ describe('Check report file adapter', () => {
 
   test('atomically replaces a pending report with a validated completed result', () => {
     const directory = temporary();
-    try {
-      const path = join(directory, 'result.json');
-      const fixture = completedCheckFixture();
-      const target = { path, invocationId: CHECK_INVOCATION_ID, args: ['--all'] };
-      writeCheckReport(target, {
-        ...fixture,
-        state: 'unavailable',
-        exitCode: 1,
-        error: 'Setup unfinished',
-      });
-      writeCheckReport(target, fixture);
-      expect(parseCheckResult(readFileSync(path, 'utf8'), fixture)).toEqual(fixture);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const path = join(directory, 'result.json');
+    const fixture = completedCheckFixture();
+    const target = { path, invocationId: CHECK_INVOCATION_ID, args: ['--all'] };
+    writeCheckReport(target, {
+      ...fixture,
+      state: 'unavailable',
+      exitCode: 1,
+      error: 'Setup unfinished',
+    });
+    writeCheckReport(target, fixture);
+    expect(parseCheckResult(readFileSync(path, 'utf8'), fixture)).toEqual(fixture);
   });
 });
 
@@ -160,13 +150,9 @@ describe('Check CLI result parity', () => {
   let fakeToolDirectory = '';
 
   beforeAll(async () => {
-    fakeToolDirectory = mkdtempSync(join(tmpdir(), 'mango-fake-check-tool-'));
+    fakeToolDirectory = makeSuiteDir('mango-fake-check-tool-');
     await compileFakeCheckTools(fakeToolDirectory);
   }, 60_000);
-
-  afterAll(() => {
-    if (fakeToolDirectory) rmSync(fakeToolDirectory, { recursive: true, force: true });
-  });
 
   test.each([
     ['success', '0', '0', '0', 0],
@@ -175,162 +161,142 @@ describe('Check CLI result parity', () => {
     '%s preserves human logs and exit with the report adapter enabled',
     async (_name, turbo, fmt, cycles, exitCode) => {
       const fixture = makeCliFixture(fakeToolDirectory);
-      try {
-        const env = {
-          ...fixture.env,
-          CHECK_FIXTURE_TURBO_EXIT: turbo,
-          CHECK_FIXTURE_FMT_EXIT: fmt,
-          CHECK_FIXTURE_CYCLES_EXIT: cycles,
-          // Stamps on would defer each scan's spawn behind its key and reorder the logs.
-          CI: '1',
-        };
-        const ordinary = await runCli(['--api'], env, fixture.directory);
-        const reported = await runCli(
-          ['--api', '--report-file', fixture.path, '--report-id', CHECK_INVOCATION_ID],
-          env,
-          fixture.directory
-        );
-        const withoutTiming = (text: string) => text.replace(/\d+ms/g, '<duration>');
-        expect(ordinary.exitCode).toBe(exitCode);
-        expect(reported.exitCode).toBe(exitCode);
-        expect(withoutTiming(reported.stdout)).toBe(withoutTiming(ordinary.stdout));
-        expect(reported.stderr).toBe(ordinary.stderr);
-        const report = parseCheckResult(readFileSync(fixture.path, 'utf8'), {
-          invocationId: CHECK_INVOCATION_ID,
-          args: ['--api'],
-          exitCode,
-        });
-        expect(report.state).toBe('completed');
-        expect(report.tasks.map((task) => task.label)).toEqual([
-          'workspaces:check',
-          'api:cycles',
-          'root:fmt:api',
-          'root:shared-import-boundary',
-        ]);
-        expect(
-          report.tasks
-            .filter((task) => task.state === 'executed' && task.exitCode !== 0)
-            .map((task) => task.label)
-        ).toEqual(exitCode === 0 ? [] : ['workspaces:check', 'api:cycles', 'root:fmt:api']);
-      } finally {
-        rmSync(fixture.directory, { recursive: true, force: true });
-      }
+      const env = {
+        ...fixture.env,
+        CHECK_FIXTURE_TURBO_EXIT: turbo,
+        CHECK_FIXTURE_FMT_EXIT: fmt,
+        CHECK_FIXTURE_CYCLES_EXIT: cycles,
+        // Stamps on would defer each scan's spawn behind its key and reorder the logs.
+        CI: '1',
+      };
+      const ordinary = await runCli(['--api'], env, fixture.directory);
+      const reported = await runCli(
+        ['--api', '--report-file', fixture.path, '--report-id', CHECK_INVOCATION_ID],
+        env,
+        fixture.directory
+      );
+      const withoutTiming = (text: string) => text.replace(/\d+ms/g, '<duration>');
+      expect(ordinary.exitCode).toBe(exitCode);
+      expect(reported.exitCode).toBe(exitCode);
+      expect(withoutTiming(reported.stdout)).toBe(withoutTiming(ordinary.stdout));
+      expect(reported.stderr).toBe(ordinary.stderr);
+      const report = parseCheckResult(readFileSync(fixture.path, 'utf8'), {
+        invocationId: CHECK_INVOCATION_ID,
+        args: ['--api'],
+        exitCode,
+      });
+      expect(report.state).toBe('completed');
+      expect(report.tasks.map((task) => task.label)).toEqual([
+        'workspaces:check',
+        'api:cycles',
+        'root:fmt:api',
+        'root:shared-import-boundary',
+      ]);
+      expect(
+        report.tasks
+          .filter((task) => task.state === 'executed' && task.exitCode !== 0)
+          .map((task) => task.label)
+      ).toEqual(exitCode === 0 ? [] : ['workspaces:check', 'api:cycles', 'root:fmt:api']);
     }
   );
 
   test('a subprocess setup failure reports every planned task unavailable', async () => {
     const fixture = makeCliFixture(fakeToolDirectory);
-    try {
-      const result = await runCli(
-        ['--api', '--report-file', fixture.path, '--report-id', CHECK_INVOCATION_ID],
-        { ...fixture.env, MANGO_RUNNER_CONCURRENCY: 'invalid' },
-        fixture.directory
-      );
-      expect(result.exitCode).toBe(1);
-      const report = parseCheckResult(readFileSync(fixture.path, 'utf8'), {
-        invocationId: CHECK_INVOCATION_ID,
-        args: ['--api'],
-        exitCode: 1,
-      });
-      expect(report.state).toBe('unavailable');
-      expect(report.tasks.map((task) => `${task.label}:${task.state}`)).toEqual([
-        'workspaces:check:unavailable',
-        'api:cycles:unavailable',
-        'root:fmt:api:unavailable',
-        'root:shared-import-boundary:unavailable',
-      ]);
-      expect(result.stderr).toContain('Invalid MANGO_RUNNER_CONCURRENCY');
-      expect(result.stderr).toContain('4 task(s) failed.');
-    } finally {
-      rmSync(fixture.directory, { recursive: true, force: true });
-    }
+    const result = await runCli(
+      ['--api', '--report-file', fixture.path, '--report-id', CHECK_INVOCATION_ID],
+      { ...fixture.env, MANGO_RUNNER_CONCURRENCY: 'invalid' },
+      fixture.directory
+    );
+    expect(result.exitCode).toBe(1);
+    const report = parseCheckResult(readFileSync(fixture.path, 'utf8'), {
+      invocationId: CHECK_INVOCATION_ID,
+      args: ['--api'],
+      exitCode: 1,
+    });
+    expect(report.state).toBe('unavailable');
+    expect(report.tasks.map((task) => `${task.label}:${task.state}`)).toEqual([
+      'workspaces:check:unavailable',
+      'api:cycles:unavailable',
+      'root:fmt:api:unavailable',
+      'root:shared-import-boundary:unavailable',
+    ]);
+    expect(result.stderr).toContain('Invalid MANGO_RUNNER_CONCURRENCY');
+    expect(result.stderr).toContain('4 task(s) failed.');
   });
 
   test('a failed snapshot never relabels a finished task', async () => {
     const fixture = makeCliFixture(fakeToolDirectory);
-    try {
-      // Turbo blocks the report, so its snapshot fails. Bun fmt runs next and
-      // unblocks it, so the final write must record every task as executed.
-      const result = await runCli(
-        ['--api', '--report-file', fixture.path, '--report-id', CHECK_INVOCATION_ID],
-        {
-          ...fixture.env,
-          MANGO_RUNNER_CONCURRENCY: '1',
-          CHECK_FIXTURE_BLOCK_REPORT: fixture.path,
-          CHECK_FIXTURE_UNBLOCK_REPORT: fixture.path,
-        },
-        fixture.directory
-      );
-      expect(result.stderr).toContain('Check report snapshot not written:');
-      expect(result.exitCode).toBe(0);
-      const report = parseCheckResult(readFileSync(fixture.path, 'utf8'), {
-        invocationId: CHECK_INVOCATION_ID,
-        args: ['--api'],
-        exitCode: 0,
-      });
-      expect(report.state).toBe('completed');
-      expect(report.tasks.map((task) => `${task.label}:${task.state}`)).toEqual([
-        'workspaces:check:executed',
-        'api:cycles:executed',
-        'root:fmt:api:executed',
-        'root:shared-import-boundary:executed',
-      ]);
-    } finally {
-      rmSync(fixture.directory, { recursive: true, force: true });
-    }
+    // Turbo blocks the report, so its snapshot fails. Bun fmt runs next and
+    // unblocks it, so the final write must record every task as executed.
+    const result = await runCli(
+      ['--api', '--report-file', fixture.path, '--report-id', CHECK_INVOCATION_ID],
+      {
+        ...fixture.env,
+        MANGO_RUNNER_CONCURRENCY: '1',
+        CHECK_FIXTURE_BLOCK_REPORT: fixture.path,
+        CHECK_FIXTURE_UNBLOCK_REPORT: fixture.path,
+      },
+      fixture.directory
+    );
+    expect(result.stderr).toContain('Check report snapshot not written:');
+    expect(result.exitCode).toBe(0);
+    const report = parseCheckResult(readFileSync(fixture.path, 'utf8'), {
+      invocationId: CHECK_INVOCATION_ID,
+      args: ['--api'],
+      exitCode: 0,
+    });
+    expect(report.state).toBe('completed');
+    expect(report.tasks.map((task) => `${task.label}:${task.state}`)).toEqual([
+      'workspaces:check:executed',
+      'api:cycles:executed',
+      'root:fmt:api:executed',
+      'root:shared-import-boundary:executed',
+    ]);
   });
 
   test('a failed fallback write keeps the original failure as the thrown error', async () => {
     const fixture = makeCliFixture(fakeToolDirectory);
-    try {
-      // The fake git blocks the report before failing the change scan, so the
-      // top-level handler cannot publish its unavailable report.
-      const failingGit = join(fakeToolDirectory, FAILING_GIT_DIRECTORY);
-      const result = await runCli(
-        [
-          '--changed',
-          '--base',
-          'HEAD',
-          '--report-file',
-          fixture.path,
-          '--report-id',
-          CHECK_INVOCATION_ID,
-        ],
-        {
-          ...fixture.env,
-          PATH: `${failingGit}${delimiter}${fixture.env.PATH}`,
-          CHECK_FIXTURE_BLOCK_REPORT: fixture.path,
-        },
-        fixture.directory
-      );
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain('Check report not written:');
-      expect(result.stderr).toContain('fake git failed after blocking the report');
-    } finally {
-      rmSync(fixture.directory, { recursive: true, force: true });
-    }
+    // The fake git blocks the report before failing the change scan, so the
+    // top-level handler cannot publish its unavailable report.
+    const failingGit = join(fakeToolDirectory, FAILING_GIT_DIRECTORY);
+    const result = await runCli(
+      [
+        '--changed',
+        '--base',
+        'HEAD',
+        '--report-file',
+        fixture.path,
+        '--report-id',
+        CHECK_INVOCATION_ID,
+      ],
+      {
+        ...fixture.env,
+        PATH: `${failingGit}${delimiter}${fixture.env.PATH}`,
+        CHECK_FIXTURE_BLOCK_REPORT: fixture.path,
+      },
+      fixture.directory
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain('Check report not written:');
+    expect(result.stderr).toContain('fake git failed after blocking the report');
   });
 
   test('a CLI setup abort leaves an explicit unavailable report', async () => {
     const fixture = makeCliFixture(fakeToolDirectory);
-    try {
-      const result = await runCli(
-        ['--unknown', '--report-file', fixture.path, '--report-id', CHECK_INVOCATION_ID],
-        fixture.env,
-        fixture.directory
-      );
-      expect(result.exitCode).toBe(1);
-      const report = parseCheckResult(readFileSync(fixture.path, 'utf8'), {
-        invocationId: CHECK_INVOCATION_ID,
-        args: ['--unknown'],
-        exitCode: 1,
-      });
-      expect(report.state).toBe('unavailable');
-      expect(report.error).toBe('Check setup did not finish');
-      expect(report.tasks).toEqual([]);
-    } finally {
-      rmSync(fixture.directory, { recursive: true, force: true });
-    }
+    const result = await runCli(
+      ['--unknown', '--report-file', fixture.path, '--report-id', CHECK_INVOCATION_ID],
+      fixture.env,
+      fixture.directory
+    );
+    expect(result.exitCode).toBe(1);
+    const report = parseCheckResult(readFileSync(fixture.path, 'utf8'), {
+      invocationId: CHECK_INVOCATION_ID,
+      args: ['--unknown'],
+      exitCode: 1,
+    });
+    expect(report.state).toBe('unavailable');
+    expect(report.error).toBe('Check setup did not finish');
+    expect(report.tasks).toEqual([]);
   });
 
   // Windows has no SIGTERM to deliver, so the signal exit is POSIX-only evidence.
@@ -399,7 +365,6 @@ describe('Check CLI result parity', () => {
         child.kill('SIGKILL');
         await child.exited;
         await stderr;
-        rmSync(fixture.directory, { recursive: true, force: true });
       }
     }
   );

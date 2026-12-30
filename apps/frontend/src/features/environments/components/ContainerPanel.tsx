@@ -12,7 +12,7 @@
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { Box, ShieldCheck } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -39,19 +39,12 @@ export function ContainerPanel({ environment }: ContainerPanelProps) {
   const { t } = useI18n(environmentsMessages);
   const labels = t.environments.entities.container;
   const update = useUpdateEnvironmentMutation();
-  const stored = useMemo(() => containerConfigToForm(environment.config), [environment.config]);
-  const [form, setForm] = useState<ContainerFormFields>(stored);
-  const [edited, setEdited] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
+  const stored = containerConfigToForm(environment.config);
   // Realtime keeps environment rows fresh; an untouched form follows them, and
-  // one someone is typing into does not get overwritten mid-edit. Keyed on the
-  // row itself rather than a serialization of it: the effect only has to run
-  // when the stored config actually changes identity, which is what the memo
-  // above tracks.
-  useEffect(() => {
-    if (!edited) setForm(stored);
-  }, [edited, stored]);
+  // one someone is typing into does not get overwritten mid-edit.
+  const [draft, setDraft] = useState<ContainerFormFields | null>(null);
+  const form = draft ?? stored;
+  const [error, setError] = useState<string | null>(null);
 
   const errors = validateContainerForm(form);
   const invalid = errors.length > 0;
@@ -63,7 +56,8 @@ export function ContainerPanel({ environment }: ContainerPanelProps) {
     setError(null);
     try {
       await update.mutateAsync({ id: environment.id, updates: { config } });
-      setEdited(false);
+      // Anything typed while this was in flight is a newer draft, and is kept.
+      setDraft((current) => (current === draft ? null : current));
     } catch (caught) {
       setError(resolveApiErrorMessage(caught, labels.saveFailed));
     }
@@ -92,10 +86,7 @@ export function ContainerPanel({ environment }: ContainerPanelProps) {
         idPrefix={`container-${environment.id}`}
         form={form}
         errors={errors}
-        onChange={(patch) => {
-          setEdited(true);
-          setForm((current) => ({ ...current, ...patch }));
-        }}
+        onChange={(patch) => setDraft((current) => ({ ...(current ?? stored), ...patch }))}
       />
 
       {error ? (

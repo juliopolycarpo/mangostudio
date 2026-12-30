@@ -103,7 +103,7 @@
     {
       "id": 8778446235,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-arm64-Linux-x64-b9e20461-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-arm64-Linux-x64-b9e20461-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:17:26.319273Z",
       "created_at": "2026-10-10T20:23:46.584327Z",
@@ -112,7 +112,7 @@
     {
       "id": 8778396527,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-arm64-musl-Linux-x64-b9e20461-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-arm64-musl-Linux-x64-b9e20461-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:17:13.409463Z",
       "created_at": "2026-10-10T20:21:19.874397Z",
@@ -121,7 +121,7 @@
     {
       "id": 8778335851,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-x64-Linux-x64-b9e20461-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-x64-Linux-x64-b9e20461-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:17:09.979259Z",
       "created_at": "2026-10-10T20:18:11.819992Z",
@@ -130,7 +130,7 @@
     {
       "id": 8778401348,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-x64-musl-Linux-x64-b9e20461-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-x64-musl-Linux-x64-b9e20461-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:17:06.308399Z",
       "created_at": "2026-10-10T20:21:34.403905Z",
@@ -139,7 +139,7 @@
     {
       "id": 8778255899,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-local-runtime-Linux-x64-b9e20461-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-local-runtime-Linux-x64-b9e20461-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:16:57.438803Z",
       "created_at": "2026-10-10T20:14:14.781224Z",
@@ -148,7 +148,7 @@
     {
       "id": 8778266191,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-musl-clippy-Linux-x64-b9e20461-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-musl-clippy-Linux-x64-b9e20461-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:16:40.080308Z",
       "created_at": "2026-10-10T20:14:43.054447Z",
@@ -157,7 +157,7 @@
     {
       "id": 8778403018,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-workspace-Linux-x64-b9e20461-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-workspace-Linux-x64-b9e20461-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:16:30.379932Z",
       "created_at": "2026-10-10T20:21:39.425152Z",
@@ -166,7 +166,7 @@
     {
       "id": 8778484661,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-windows-arm64-Windows_NT-x64-773408be-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-windows-arm64-Windows_NT-x64-773408be-d21022ad",
       "version": "bacb2facdaa9418ae9361e21e0a76e114f2f98786aade60b32107e85b72ae252",
       "last_accessed_at": "2026-10-10T21:16:17.290513Z",
       "created_at": "2026-10-10T20:25:40.324121Z",
@@ -175,7 +175,7 @@
     {
       "id": 8779484449,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-home-fixture-freshness-Linux-x64-b9e20461-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-home-fixture-freshness-Linux-x64-b9e20461-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:16:10.926548Z",
       "created_at": "2026-10-10T21:16:10.926548Z",
@@ -193,7 +193,7 @@
     {
       "id": 8778499889,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-windows-x64-Windows_NT-x64-773408be-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-windows-x64-Windows_NT-x64-773408be-d21022ad",
       "version": "bacb2facdaa9418ae9361e21e0a76e114f2f98786aade60b32107e85b72ae252",
       "last_accessed_at": "2026-10-10T21:15:40.240668Z",
       "created_at": "2026-10-10T20:26:26.014393Z",
@@ -202,7 +202,7 @@
     {
       "id": 8778344808,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-local-runtime-Darwin-arm64-791fe27b-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-local-runtime-Darwin-arm64-791fe27b-d21022ad",
       "version": "fdd0eddd44a2f186428c27c08fbf8712d0b08eccd46939eee224b4a341d2dbd7",
       "last_accessed_at": "2026-10-10T21:15:39.157425Z",
       "created_at": "2026-10-10T20:18:44.999410Z",
@@ -211,7 +211,7 @@
     {
       "id": 8778347383,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-launcher-msrv-Linux-x64-af150272-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-launcher-msrv-Linux-x64-af150272-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:15:37.387146Z",
       "created_at": "2026-10-10T20:18:48.010554Z",
@@ -220,7 +220,7 @@
     {
       "id": 8779462554,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-semver-checks-Linux-x64-b771e0df-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-semver-checks-Linux-x64-b771e0df-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:15:02.674788Z",
       "created_at": "2026-10-10T21:15:02.674788Z",
@@ -247,7 +247,7 @@
     {
       "id": 8778373749,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-darwin-arm64-Darwin-arm64-791fe27b-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-darwin-arm64-Darwin-arm64-791fe27b-d21022ad",
       "version": "fdd0eddd44a2f186428c27c08fbf8712d0b08eccd46939eee224b4a341d2dbd7",
       "last_accessed_at": "2026-10-10T21:14:35.775077Z",
       "created_at": "2026-10-10T20:20:10.207769Z",
@@ -256,7 +256,7 @@
     {
       "id": 8778334230,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-workspace-Darwin-arm64-791fe27b-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-workspace-Darwin-arm64-791fe27b-d21022ad",
       "version": "fdd0eddd44a2f186428c27c08fbf8712d0b08eccd46939eee224b4a341d2dbd7",
       "last_accessed_at": "2026-10-10T21:14:35.646761Z",
       "created_at": "2026-10-10T20:18:11.545208Z",
@@ -265,7 +265,7 @@
     {
       "id": 8778278585,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-rust-coverage-Linux-x64-b9e20461-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-rust-coverage-Linux-x64-b9e20461-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:14:26.457814Z",
       "created_at": "2026-10-10T20:15:20.206338Z",
@@ -274,7 +274,7 @@
     {
       "id": 8778274082,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-rust-Linux-x64-b771e0df-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-rust-Linux-x64-b771e0df-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:14:18.352049Z",
       "created_at": "2026-10-10T20:15:07.956235Z",
@@ -283,7 +283,7 @@
     {
       "id": 8779444810,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-interop-Linux-x64-b771e0df-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-interop-Linux-x64-b771e0df-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:14:04.567107Z",
       "created_at": "2026-10-10T21:14:04.567107Z",
@@ -292,7 +292,7 @@
     {
       "id": 8778361004,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-local-runtime-Windows_NT-x64-773408be-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-local-runtime-Windows_NT-x64-773408be-d21022ad",
       "version": "bacb2facdaa9418ae9361e21e0a76e114f2f98786aade60b32107e85b72ae252",
       "last_accessed_at": "2026-10-10T21:14:03.757354Z",
       "created_at": "2026-10-10T20:19:28.819579Z",
@@ -301,7 +301,7 @@
     {
       "id": 8778454103,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-darwin-x64-Darwin-arm64-791fe27b-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-darwin-x64-Darwin-arm64-791fe27b-d21022ad",
       "version": "fdd0eddd44a2f186428c27c08fbf8712d0b08eccd46939eee224b4a341d2dbd7",
       "last_accessed_at": "2026-10-10T21:14:03.095193Z",
       "created_at": "2026-10-10T20:24:13.273513Z",
@@ -310,7 +310,7 @@
     {
       "id": 8778408914,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-workspace-Windows_NT-x64-773408be-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-workspace-Windows_NT-x64-773408be-d21022ad",
       "version": "bacb2facdaa9418ae9361e21e0a76e114f2f98786aade60b32107e85b72ae252",
       "last_accessed_at": "2026-10-10T21:14:02.537287Z",
       "created_at": "2026-10-10T20:21:59.346666Z",
@@ -319,7 +319,7 @@
     {
       "id": 8779443310,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-schema-equality-Linux-x64-b771e0df-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-schema-equality-Linux-x64-b771e0df-d21022ad",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T21:14:00.855223Z",
       "created_at": "2026-10-10T21:14:00.855223Z",
@@ -337,7 +337,7 @@
     {
       "id": 8778309050,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-rust-Windows_NT-x64-b9a8eae9-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-rust-Windows_NT-x64-b9a8eae9-d21022ad",
       "version": "bacb2facdaa9418ae9361e21e0a76e114f2f98786aade60b32107e85b72ae252",
       "last_accessed_at": "2026-10-10T21:13:53.195510Z",
       "created_at": "2026-10-10T20:16:48.773209Z",
@@ -346,7 +346,7 @@
     {
       "id": 8778295219,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-interop-Windows_NT-x64-b9a8eae9-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-interop-Windows_NT-x64-b9a8eae9-d21022ad",
       "version": "bacb2facdaa9418ae9361e21e0a76e114f2f98786aade60b32107e85b72ae252",
       "last_accessed_at": "2026-10-10T21:13:48.796206Z",
       "created_at": "2026-10-10T20:16:09.797588Z",
@@ -355,7 +355,7 @@
     {
       "id": 8778300480,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-rust-Darwin-arm64-f0fdd15e-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-rust-Darwin-arm64-f0fdd15e-d21022ad",
       "version": "fdd0eddd44a2f186428c27c08fbf8712d0b08eccd46939eee224b4a341d2dbd7",
       "last_accessed_at": "2026-10-10T21:13:44.631033Z",
       "created_at": "2026-10-10T20:16:24.924888Z",
@@ -364,7 +364,7 @@
     {
       "id": 8778268403,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-interop-Darwin-arm64-f0fdd15e-d21022ad",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-interop-Darwin-arm64-f0fdd15e-d21022ad",
       "version": "fdd0eddd44a2f186428c27c08fbf8712d0b08eccd46939eee224b4a341d2dbd7",
       "last_accessed_at": "2026-10-10T21:13:41.401364Z",
       "created_at": "2026-10-10T20:14:50.763653Z",
@@ -445,7 +445,7 @@
     {
       "id": 8769523517,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-x64-musl-Linux-x64-b9e20461-f6a2f3f2",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-x64-musl-Linux-x64-b9e20461-f6a2f3f2",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T20:17:00.908909Z",
       "created_at": "2026-10-10T13:30:27.217539Z",
@@ -454,7 +454,7 @@
     {
       "id": 8769581166,
       "ref": "refs/heads/main",
-      "key": "v0-rust-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-arm64-Linux-x64-b9e20461-f6a2f3f2",
+      "key": "v0-rust-profile-39cc65577052f070b5a5676d8d1a73af33f47c8a6926cefbf218aa37da4d9508-runtime-build-linux-arm64-Linux-x64-b9e20461-f6a2f3f2",
       "version": "2c88dedbac863b2e6bd578aa3a6b4faf3b6be1d598e09fd7de3c40927fd94ea3",
       "last_accessed_at": "2026-10-10T20:16:59.979032Z",
       "created_at": "2026-10-10T13:33:13.719193Z",

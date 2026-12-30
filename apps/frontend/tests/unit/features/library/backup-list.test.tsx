@@ -8,7 +8,7 @@
  * a row wearing the wrong verb is a delete button reading "put the copies back".
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type {
@@ -21,7 +21,9 @@ import { userEvent } from '@testing-library/user-event';
 import { BackupList } from '../../../../src/features/library/components/BackupList';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { createFakePurgeEndpoint } from './fake-purge-endpoint';
+import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 
 const REMOVAL_ID = '2026-07-28T10-00-00.000Z-abc123';
 const PROPAGATION_ID = '2026-07-27T18-22-00.000Z-def456';
@@ -70,11 +72,7 @@ const undone: PropagationUndo = {
   skipped: [],
 };
 
-const scenario = createFetchScenario();
-
-afterEach(() => {
-  scenario.restore();
-});
+const scenario = installFetchScenario();
 
 async function renderList(
   sets: PropagationBackupSet[] = [set()],
@@ -93,8 +91,7 @@ async function renderList(
       'DELETE',
       `/api/library/propagate/backups/${REMOVAL_ID}`,
       responses.purge ?? { body: undefined, status: 204 }
-    )
-    .install();
+    );
 
   await renderWithRouter(<BackupList />);
   if (sets.length > 0) await screen.findAllByTestId('backup-row');
@@ -205,7 +202,7 @@ describe('BackupList', () => {
       `${en.library.kinds.skill} gh, ${en.library.kinds.skill} release`
     );
     expect(within(rowFor(LEGACY_ID)).getByTestId('backup-contents')).toHaveTextContent(
-      en.library.backups.contentsUnknown.replace('{count}', '3')
+      en.library.backups.contentsUnknownOther.replace('{count}', '3')
     );
   });
 
@@ -277,7 +274,8 @@ describe('BackupList', () => {
             {
               locationId: 'claude-skills',
               destinationPath: '~/.claude/skills/gh',
-              reason: 'changed-since-apply',
+              reason: 'location-unreadable',
+              reasonPaths: ['~/.codex/skills'],
             },
           ],
         } satisfies PropagationUndo,
@@ -288,9 +286,50 @@ describe('BackupList', () => {
 
     await waitFor(() => {
       expect(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup-result')).toHaveTextContent(
-        en.library.result.undoSkipped.replace('{count}', '1')
+        en.library.result.undoSkippedOne.replace('{count}', '1')
+      );
+      expect(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup-result')).toHaveTextContent(
+        en.library.result.undoSkipReason['location-unreadable'].replace(
+          '{paths}',
+          '~/.codex/skills'
+        )
       );
     });
+  });
+
+  it('says why a copy could not be restored, with the error of the machine', async () => {
+    await renderList([set()], {
+      undo: {
+        body: {
+          ...undone,
+          skipped: [
+            {
+              locationId: 'claude-skills',
+              destinationPath: '~/.claude/skills/gh',
+              reason: 'destination-moved',
+              reasonPaths: ['~/dotfiles/gh'],
+            },
+            {
+              locationId: 'codex-skills',
+              destinationPath: '~/.codex/skills/gh',
+              reason: 'undo-failed',
+              detail: 'Permission denied (os error 13)',
+            },
+          ],
+        } satisfies PropagationUndo,
+      },
+    });
+
+    await userEvent.click(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup'));
+
+    const reasons = en.library.result.undoSkipReason;
+    const result = await within(rowFor(REMOVAL_ID)).findByTestId('restore-backup-result');
+    expect(result).toHaveTextContent(
+      reasons['destination-moved'].replace('{paths}', '~/dotfiles/gh')
+    );
+    expect(result).toHaveTextContent(
+      reasons['undo-failed'].replace('{detail}', 'Permission denied (os error 13)')
+    );
   });
 
   /*
@@ -309,6 +348,19 @@ describe('BackupList', () => {
     expect(
       within(rowFor(PROPAGATION_ID)).queryByTestId('restore-backup-result')
     ).not.toBeInTheDocument();
+  });
+
+  // An undo that failed can have changed files first, on the machine it stopped on.
+  it('reads the backups again after a failed restore', async () => {
+    await renderList([set()], { undo: { body: { error: 'nope', code: 'INTERNAL' }, status: 500 } });
+    const reads = () =>
+      scenario.fetchMock.mock.calls.filter(([, init]) => (init?.method ?? 'GET') === 'GET').length;
+    const before = reads();
+
+    await userEvent.click(within(rowFor(REMOVAL_ID)).getByTestId('restore-backup'));
+
+    await within(rowFor(REMOVAL_ID)).findByTestId('restore-backup-error');
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 
   it('reports a failed restore instead of leaving the row unchanged', async () => {
@@ -379,6 +431,52 @@ describe('BackupList', () => {
       expect(within(rowFor(REMOVAL_ID)).getByTestId('purge-backup-error')).toHaveTextContent(
         en.library.backups.purgeError
       );
+    });
+  });
+
+  describe('when two purges overlap', () => {
+    async function confirmPurge(backupId: string) {
+      await userEvent.click(within(rowFor(backupId)).getByTestId('purge-backup'));
+      await userEvent.click(within(rowFor(backupId)).getByTestId('purge-backup-confirm'));
+    }
+
+    it('keeps each one pending, then failed, on its own row', async () => {
+      await renderList([set(), set({ backupId: PROPAGATION_ID, operation: 'propagation' })]);
+      const purgeEndpoint = createFakePurgeEndpoint().install();
+
+      await confirmPurge(REMOVAL_ID);
+      await confirmPurge(PROPAGATION_ID);
+      await waitFor(() =>
+        expect(purgeEndpoint.openPurges()).toEqual([PROPAGATION_ID, REMOVAL_ID].sort())
+      );
+      expect(within(rowFor(REMOVAL_ID)).getByTestId('purge-backup')).toBeDisabled();
+
+      purgeEndpoint.fail(REMOVAL_ID);
+      expect(
+        await within(rowFor(REMOVAL_ID)).findByTestId('purge-backup-error')
+      ).toBeInTheDocument();
+      expect(within(rowFor(PROPAGATION_ID)).queryByTestId('purge-backup-error')).toBeNull();
+
+      purgeEndpoint.fail(PROPAGATION_ID);
+      expect(
+        await within(rowFor(PROPAGATION_ID)).findByTestId('purge-backup-error')
+      ).toBeInTheDocument();
+      expect(within(rowFor(REMOVAL_ID)).getByTestId('purge-backup-error')).toBeInTheDocument();
+    });
+
+    it('leaves the confirmation open on another row when one finishes', async () => {
+      await renderList([set(), set({ backupId: PROPAGATION_ID, operation: 'propagation' })]);
+      const purgeEndpoint = createFakePurgeEndpoint().install();
+
+      await confirmPurge(REMOVAL_ID);
+      await userEvent.click(within(rowFor(PROPAGATION_ID)).getByTestId('purge-backup'));
+      await waitFor(() => expect(purgeEndpoint.openPurges()).toEqual([REMOVAL_ID]));
+      purgeEndpoint.fail(REMOVAL_ID);
+      await within(rowFor(REMOVAL_ID)).findByTestId('purge-backup-error');
+
+      expect(
+        within(rowFor(PROPAGATION_ID)).getByTestId('purge-backup-confirm')
+      ).toBeInTheDocument();
     });
   });
 
@@ -473,5 +571,28 @@ describe('BackupList across machines', () => {
       .getAllByTestId('backup-row')
       .find((candidate) => candidate.closest('[data-environment-id="local"]'));
     expect(within(local as HTMLElement).getByTestId('restore-backup-result')).toBeInTheDocument();
+  });
+
+  it('reports both restores when two rows overlap', async () => {
+    await renderList([set(), set({ environmentId: 'wsl-ubuntu' })]);
+    const undoEndpoint = createFakeUndoEndpoint().install();
+    const machine = (environmentId: string): HTMLElement => {
+      const section = screen
+        .getAllByTestId('backup-machine')
+        .find((candidate) => candidate.dataset.environmentId === environmentId);
+      if (!section) throw new Error(`No section rendered for machine "${environmentId}".`);
+      return section;
+    };
+
+    await userEvent.click(within(machine('local')).getByTestId('restore-backup'));
+    await userEvent.click(within(machine('wsl-ubuntu')).getByTestId('restore-backup'));
+    await waitFor(() => expect(undoEndpoint.openMachines()).toEqual(['local', 'wsl-ubuntu']));
+    undoEndpoint.fail('local');
+    undoEndpoint.succeed('wsl-ubuntu', REMOVAL_ID);
+
+    expect(
+      await within(machine('wsl-ubuntu')).findByTestId('restore-backup-result')
+    ).toBeInTheDocument();
+    expect(await within(machine('local')).findByTestId('restore-backup-error')).toBeInTheDocument();
   });
 });

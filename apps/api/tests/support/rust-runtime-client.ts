@@ -36,7 +36,7 @@ export async function spawnRustRuntimeClient(
     environmentId: `rust-${label}`,
     launch: resolveRuntimeLaunchCommand(undefined, { MANGOSTUDIO_RUNTIME_BINARY: binaryPath }),
     workspaceBinding: null,
-    hubVersion: await rustRuntimeVersion(binaryPath),
+    hubVersion: rustRuntimeVersion(binaryPath),
     onClosed: ignoreNotification,
   });
   return {

@@ -20,7 +20,6 @@ import { ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
-import { Callout } from '@/components/ui/Callout';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
@@ -88,7 +87,10 @@ export function PermissionsStep({
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            setError(null);
+            setOpen(true);
+          }}
           data-testid="onboarding-open-consent"
           className="shrink-0"
         >
@@ -102,15 +104,10 @@ export function PermissionsStep({
           initialProfile={consent?.profile ?? 'full'}
           initialAllow={consent?.profile === 'custom' ? consent.allow : undefined}
           isPending={setup.isPending}
+          error={error}
           onCancel={() => setOpen(false)}
           onConfirm={(input) => void confirm(input)}
         />
-      ) : null}
-
-      {error ? (
-        <Callout tone="danger" role="alert">
-          {error}
-        </Callout>
       ) : null}
 
       <StepActions

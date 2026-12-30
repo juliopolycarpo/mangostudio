@@ -16,7 +16,7 @@ import {
   type UpdateChannel,
 } from '@mangostudio/shared/updates';
 
-import { resolveRuntimeRelease } from '../../environments/domain/runtime-release-resolution';
+import { releaseChannelOf } from '../../environments/domain/runtime-release-resolution';
 import {
   grandparentDirectory,
   hubDistRoot,
@@ -74,7 +74,7 @@ const DEVELOPMENT_VERSION = 'dev';
 
 /** The channel a version string belongs to. // Usage: versionChannel('0.1.1-canary.abc1234') → 'canary' */
 export function versionChannel(version: string): UpdateChannel {
-  return resolveRuntimeRelease(version, 'linux-x64').channel;
+  return releaseChannelOf(version);
 }
 
 function normalizePath(path: string, platform: NodeJS.Platform): string {
@@ -207,6 +207,19 @@ export function detectInstallOrigin(probe: InstallOriginProbe): InstallOrigin {
   }
   if (probe.container) return { ...base, manager: 'docker' };
   return fromLauncher(probe, base) ?? fromDistRoot(probe, base) ?? fromPath(probe, base);
+}
+
+/**
+ * The version `--rollback` returns to, by the rule the install script applies. A record that
+ * names another version than the running one is what an upgrade that stopped before writing it
+ * leaves, and that version, not `previousVersion`, is then the target.
+ * // Usage: rollbackTarget(record, getVersion())
+ */
+export function rollbackTarget(
+  record: Pick<InstallOriginRecord, 'version' | 'previousVersion'>,
+  runningVersion: string
+): string | undefined {
+  return record.version === runningVersion ? record.previousVersion : record.version;
 }
 
 /** What {@link restartLauncher} reads about this machine; every field is injected so the rules stay pure. */

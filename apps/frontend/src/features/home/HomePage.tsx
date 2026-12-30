@@ -25,6 +25,7 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import * as motion from 'motion/react-m';
 
 import { ACTIVITY_PANEL_ROWS, ActivityCard } from '@/features/activity/ActivityCard';
+import { useChatOverviewQuery } from '@/features/chat/queries';
 import { useI18n } from '@/hooks/use-i18n';
 import { useCardGrid } from '@/lib/motion/use-card-grid';
 
@@ -42,8 +43,6 @@ export interface HomePageProps {
   readonly userName: string;
   /** Folders the picker remembers, so one chosen but never used still shows. */
   readonly recentWorkdirs: readonly string[];
-  /** Sessions per harness this week, keyed the way `runnerKey` keys them. */
-  readonly harnessSessions: Readonly<Record<string, number>>;
   readonly onSelectChat: (chatId: string) => void;
   readonly onNewChat: () => void;
   readonly onNewChatInWorkdir: (workdir: string, environmentId: string) => void;
@@ -52,13 +51,13 @@ export interface HomePageProps {
 export function HomePage({
   userName,
   recentWorkdirs,
-  harnessSessions,
   onSelectChat,
   onNewChat,
   onNewChatInWorkdir,
 }: HomePageProps) {
   const { t } = useI18n();
   const cardGrid = useCardGrid();
+  const weeklySessions = useChatOverviewQuery().data?.weeklySessions;
 
   return (
     <div
@@ -88,8 +87,8 @@ export function HomePage({
                 off-chat there is no session to say which other one is meant. No
                 active runner is passed, so no quota is read: that is a
                 subprocess per vendor to answer a question nobody here asked. */}
-            <AgentsCard environmentId={LOCAL_ENVIRONMENT_ID} sessionCounts={harnessSessions} />
-            <UncommittedWorkCard currentChatId={null} onSelectChat={onSelectChat} />
+            <AgentsCard environmentId={LOCAL_ENVIRONMENT_ID} sessionCounts={weeklySessions} />
+            <UncommittedWorkCard currentFolder={null} onSelectChat={onSelectChat} />
             <LibraryDivergenceCard environmentId={null} />
           </div>
 

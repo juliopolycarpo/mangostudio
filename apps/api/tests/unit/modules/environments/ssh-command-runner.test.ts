@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'bun:test';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 
 import { quoteForRemoteShell, SSH_FORCED_OPTIONS } from '@mangostudio/shared/environments';
 
+import type { PipedChild } from '../../../../src/modules/environments/infrastructure/piped-command';
 import {
   buildSshRemoteCommand,
   createSshCommandRunner,
-  type SshChild,
 } from '../../../../src/modules/environments/infrastructure/ssh-command-runner';
 
 /**
@@ -34,9 +35,9 @@ class FakeSshChild extends EventEmitter {
   }
 
   /** The launcher dependency the runner is built with. */
-  readonly spawnSsh = (args: readonly string[]): SshChild => {
+  readonly spawnSsh = (args: readonly string[]): PipedChild => {
     this.startedWith = args;
-    return this as unknown as SshChild;
+    return this as unknown as PipedChild;
   };
 
   exit(code: number): void {
@@ -94,6 +95,36 @@ describe('createSshCommandRunner with an injected launcher', () => {
     // The kernel reports the broken pipe only now. With no listener left on
     // stdin this emit throws, which in the hub is an uncaught exception.
     expect(() => fake.stdin.emit('error', new Error('EPIPE: broken pipe, write'))).not.toThrow();
+  });
+});
+
+describe('createSshCommandRunner with a remote that exits early', () => {
+  // Regression: the broken stdin pipe rejected the run, so a full disk on the
+  // remote reached the user without its stderr or exit code.
+  it('reports the exit code and stderr of a remote that dies during a push', async () => {
+    const run = createSshCommandRunner(
+      { host: 'h' },
+      {
+        spawnSsh: () =>
+          spawn(
+            process.execPath,
+            [
+              '-e',
+              "process.stderr.write('sh: write error: No space left on device'); process.exitCode = 28;",
+            ],
+            { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
+          ),
+      }
+    );
+
+    // Far more than a pipe holds, so the child is gone while bytes remain.
+    const result = await run('cat > f', { stdin: new Uint8Array(20 * 1024 * 1024) });
+
+    expect(result).toEqual({
+      stdout: '',
+      stderr: 'sh: write error: No space left on device',
+      exitCode: 28,
+    });
   });
 });
 

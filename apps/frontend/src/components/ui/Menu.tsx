@@ -1,9 +1,10 @@
 import { Check } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import * as motion from 'motion/react-m';
-import type { KeyboardEvent, ReactNode } from 'react';
-import { useEffect, useRef } from 'react';
+import type { KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
+import { useLayoutEffect } from 'react';
 
+import { useDismissable } from '@/hooks/use-dismissable';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { useMotionPresets } from '@/lib/motion/use-motion-presets';
 
@@ -31,33 +32,32 @@ export function Menu({
   onOpenChange,
   trigger,
   align = 'right',
-  panelClassName = 'w-56',
+  // As wide as its longest entry, which a translation can make longer than the English.
+  panelClassName = 'w-max min-w-56 max-w-[min(20rem,calc(100vw-2rem))]',
   children,
 }: MenuProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const { containerRef, triggerRef, onKeyDown } = useDismissable(open, () => onOpenChange(false));
   const { popoverBelow } = useMotionPresets();
 
-  useEffect(() => {
-    if (!open) return;
-    function handlePointerDown(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        onOpenChange(false);
-      }
+  // The caller draws the trigger, so it is found rather than given a ref.
+  useLayoutEffect(() => {
+    triggerRef.current =
+      containerRef.current?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]') ?? null;
+  });
+
+  // Focus goes back when the menu closes, but an action needs it there already: a
+  // dialog with an `autoFocus` control takes focus before that, and would give it back
+  // to the removed item. Captured, to run before the action. A toggle leaves the menu
+  // open, focus included.
+  const handleClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if ((event.target as Element).closest('[role="menuitem"]:not(:disabled)')) {
+      triggerRef.current?.focus();
     }
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [open, onOpenChange]);
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!open) return;
-    if (event.key === 'Escape') {
-      // The menu may live inside a dialog that also closes on Escape; the
-      // innermost layer is the one the user meant to dismiss.
-      event.stopPropagation();
-      onOpenChange(false);
-      containerRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus();
-      return;
-    }
+    onKeyDown(event);
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
 
     const items = Array.from(
@@ -89,6 +89,7 @@ export function Menu({
           <motion.div
             {...popoverBelow}
             role="menu"
+            onClickCapture={handleClickCapture}
             className={`dropdown-panel absolute top-full mt-1 p-1 ${
               align === 'right' ? 'right-0' : 'left-0'
             } ${panelClassName}`}
@@ -132,7 +133,7 @@ export function MenuItem({
       {...roleProps}
       disabled={disabled}
       onClick={onSelect}
-      className={`flex h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+      className={`flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
         tone === 'danger' ? 'text-danger hover:bg-danger-subtle' : 'text-fg hover:bg-fill-hover'
       }`}
     >
@@ -141,7 +142,7 @@ export function MenuItem({
           {icon}
         </span>
       ) : null}
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <span className="min-w-0 flex-1 break-words">{children}</span>
       {checked ? <Check size={ICON_MD} className="shrink-0 text-accent-fg" /> : null}
     </button>
   );

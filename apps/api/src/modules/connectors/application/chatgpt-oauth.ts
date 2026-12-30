@@ -15,10 +15,12 @@ import type {
   StartChatGptOAuthResponse,
 } from '@mangostudio/shared/connectors';
 
+import { beginAccountWork } from '../../../lib/account-gate';
 import { getConfig } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
 import { invalidateProviderModelCache } from '../../../services/providers/core/provider-registry';
+import { publishModelCatalogInvalidation } from '../../../services/realtime/settings-invalidation';
 import { upsertSecretMetadata } from '../../../services/secret-store/metadata';
 import { parseStringArray } from '../../../utils/json';
 import { maskSecret } from '../../../utils/secrets';
@@ -48,7 +50,6 @@ type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<
 interface ChatGptOAuthSession extends OAuthSessionBase {
   connectorName: string;
   targetConnectorId?: string;
-  enabledModels: string[];
 }
 
 const sessions = createOAuthSessionStore<ChatGptOAuthSession>();
@@ -70,9 +71,19 @@ async function completeSession(
   bundle: ChatGptTokenBundle,
   now: () => number
 ): Promise<void> {
+  // The code exchange takes seconds, and the user may have ended the sign-in meanwhile.
+  sessions.expireIfDue(session, now());
+  if (!sessions.isPending(session)) {
+    throw new Error('ChatGPT sign-in ended before the account was connected.');
+  }
+
   const connectorId = session.targetConnectorId ?? randomUUID();
   await getChatGptTokenService().persistBundle(connectorId, bundle);
 
+  // Read now, not when the sign-in started: models may have changed since.
+  const existing = session.targetConnectorId
+    ? await getSecretMetadataById(session.targetConnectorId, session.userId)
+    : null;
   const timestamp = now();
   await upsertSecretMetadata({
     id: connectorId,
@@ -84,13 +95,15 @@ async function completeSession(
     updatedAt: timestamp,
     lastValidatedAt: timestamp,
     lastValidationError: null,
-    enabledModels: session.enabledModels,
+    enabledModels: existing ? parseStringArray(existing.enabledModels) : [],
     userId: session.userId,
     baseUrl: null,
   });
 
   invalidateProviderModelCache('chatgpt', session.userId);
   invalidateUnifiedCatalog(session.userId);
+  // No writer id: the browser lands here from ChatGPT, not from a tab's request.
+  publishModelCatalogInvalidation(session.userId);
 
   session.status = 'completed';
   session.connectorId = connectorId;
@@ -114,7 +127,6 @@ export async function startChatGptOAuth(
 
   const now = deps.now ?? (() => Date.now());
   let targetConnectorId: string | undefined;
-  let enabledModels: string[] = [];
 
   if (body.connectorId) {
     const connector = await getSecretMetadataById(body.connectorId, userId);
@@ -122,7 +134,6 @@ export async function startChatGptOAuth(
       throw new ConnectorNotFoundError();
     }
     targetConnectorId = connector.id;
-    enabledModels = parseStringArray(connector.enabledModels);
   }
 
   // Single active session per user: a stale pending session would otherwise
@@ -132,22 +143,23 @@ export async function startChatGptOAuth(
   const { verifier, challenge } = await createPkcePair();
   const state = createOAuthState();
   const sessionId = randomUUID();
-  const expiresAt = now() + SESSION_TTL_MS;
 
   const session: ChatGptOAuthSession = {
     id: sessionId,
     userId,
     connectorName,
     targetConnectorId,
-    enabledModels,
     status: 'pending',
-    expiresAt,
+    expiresAt: now() + SESSION_TTL_MS,
     loopback: startChatGptLoopbackServer({
       expectedState: state,
       ttlMs: SESSION_TTL_MS,
       onFailure: (message) => markFailed(session, message),
       onAuthorizationCode: async (code) => {
+        let endWork: () => void = () => undefined;
         try {
+          // Not a request of the hub, so nothing else counts it for the account.
+          endWork = beginAccountWork(userId);
           const bundle = await exchangeAuthorizationCode({
             code,
             codeVerifier: verifier,
@@ -163,6 +175,8 @@ export async function startChatGptOAuth(
             error instanceof Error && 'code' in error ? String(error.code) : undefined;
           markFailed(session, message, errorCode);
           throw error;
+        } finally {
+          endWork();
         }
       },
     }),
@@ -178,7 +192,6 @@ export async function startChatGptOAuth(
       challenge,
       redirectUri: chatGptRedirectUri(session.loopback.port),
     }),
-    expiresAt,
   };
 }
 
@@ -212,6 +225,11 @@ export function cancelChatGptOAuth(userId: string, sessionId: string): void {
   const session = requireSession(userId, sessionId);
   sessions.cancel(session);
   oauthLogger.info('oauth_cancelled', { sessionId, userId });
+}
+
+/** Stops the account's sign-in that has not finished, if there is one. */
+export function cancelPendingChatGptOAuth(userId: string): void {
+  sessions.cancelPendingForUser(userId);
 }
 
 /** Clears all sessions and their loopback servers (for tests). */

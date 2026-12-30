@@ -13,7 +13,7 @@
  *   bootstrap panel instead and retries only what failed.
  *
  * Only the chat list is waited for before the first screen, because it names
- * the chat that screen opens — and its first transcript page is asked for the
+ * the chat that screen opens — and that chat's transcript is asked for the
  * moment it does. The catalog and agent settings are started alongside it but
  * not awaited: the catalog waits on provider discovery after a hub restart,
  * and nothing about the shell or the transcript depends on it. Their readers
@@ -32,6 +32,7 @@ import {
   type ChatWithContext,
   flattenChatPages,
 } from '@/features/chat/chat-list-pages';
+import { readOpenChat } from '@/features/chat/lib/open-chat-store';
 import { chatListQueryOptions, messagesQueryOptions } from '@/features/chat/queries';
 import { agentSettingsListQueryOptions } from '@/features/settings/agents/queries';
 import { catalogQueryOptions } from '@/hooks/use-model-catalog';
@@ -53,7 +54,7 @@ export type ShellSettlement<TData> =
 
 /** What the layout loader learned from the data the first screen waits for. */
 export interface ShellBootstrapOutcome {
-  /** The chat list when it loaded; its first chat's transcript is already requested. */
+  /** The chat list when it loaded; the opening chat's transcript is already requested. */
   readonly chats: readonly ChatWithContext[] | undefined;
   /**
    * The chat list's authentication failure, if it had one.
@@ -174,10 +175,12 @@ function startDeferredShellQueries(queryClient: QueryClient): void {
 /**
  * Loads what the first screen needs, and starts the rest without waiting.
  *
- * Waits for the chat list alone, then for the first chat's transcript page,
- * which is chained from it so it is in flight while the catalog may still be
- * waiting on provider discovery. A refused transcript is left to the chat
- * page, which asks again when it mounts.
+ * Waits for the chat list alone, then for the transcript page of the chat the
+ * screen opens (the one this tab had open, or the first), which is chained from
+ * it so it is in flight while the catalog may still be waiting on provider
+ * discovery. A chat this tab had open that the loaded list does not hold may be
+ * gone, so its transcript is not waited for. A refused transcript is left to the
+ * chat page, which asks again when it mounts.
  *
  * Never throws: a refused request is left failed in the query cache, where the
  * layout reads it, and the chat list's authentication failure is handed back
@@ -192,8 +195,11 @@ export async function loadShellBootstrap(queryClient: QueryClient): Promise<Shel
     return { chats: undefined, authFailure: isAuthFailure(chats.error) ? chats.error : undefined };
   }
   const loaded = flattenChatPages(chats.data);
-  const firstChatId = loaded[0]?.id;
-  if (firstChatId) await queryClient.prefetchInfiniteQuery(messagesQueryOptions(firstChatId));
+  const openChatId = readOpenChat() ?? loaded[0]?.id;
+  if (openChatId) {
+    const transcript = queryClient.prefetchInfiniteQuery(messagesQueryOptions(openChatId));
+    if (loaded.some((chat) => chat.id === openChatId)) await transcript;
+  }
   return { chats: loaded, authFailure: undefined };
 }
 

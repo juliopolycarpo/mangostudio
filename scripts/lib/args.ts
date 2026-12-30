@@ -65,7 +65,10 @@ export function parseArgs(
     else if (arg === '--all') allExplicit = true;
     else if (booleanFlags.has(arg)) flags[arg] = true;
     else if (arg.startsWith('--')) {
-      const [flagName, inlineValue] = arg.split('=', 2);
+      // Split at the first `=` only: a value such as a path may contain more.
+      const separator = arg.indexOf('=');
+      const flagName = separator === -1 ? arg : arg.slice(0, separator);
+      const inlineValue = separator === -1 ? undefined : arg.slice(separator + 1);
       if (valueFlags.has(flagName)) {
         const nextValue = inlineValue ?? args[index + 1];
         if (!nextValue || (inlineValue === undefined && nextValue.startsWith('--'))) {
@@ -86,40 +89,19 @@ export function parseArgs(
   const namesLane = [...selectionFlags].some((flag) => flags[flag]);
 
   // Default: --all (all workspaces + root)
-  if (workspaces.length === 0 && !includeRoot && !allExplicit && !namesLane) {
-    return {
-      workspaces: [...ALL_WORKSPACE_NAMES],
-      explicitWorkspaces: workspaces,
-      includeRoot: true,
-      explicitRoot: includeRoot,
-      flags,
-      values,
-      positional,
-      usedDefaultSelection: true,
-    };
-  }
-  if (allExplicit) {
-    return {
-      workspaces: [...ALL_WORKSPACE_NAMES],
-      explicitWorkspaces: workspaces,
-      includeRoot: true,
-      explicitRoot: includeRoot,
-      flags,
-      values,
-      positional,
-      usedDefaultSelection: false,
-    };
-  }
+  const usedDefaultSelection =
+    workspaces.length === 0 && !includeRoot && !allExplicit && !namesLane;
+  const all = allExplicit || usedDefaultSelection;
 
   return {
-    workspaces,
+    workspaces: all ? [...ALL_WORKSPACE_NAMES] : workspaces,
     explicitWorkspaces: workspaces,
-    includeRoot,
+    includeRoot: all || includeRoot,
     explicitRoot: includeRoot,
     flags,
     values,
     positional,
-    usedDefaultSelection: false,
+    usedDefaultSelection,
   };
 }
 
@@ -133,6 +115,55 @@ export function fatal(msg: string): never {
 export function assertNoUnexpectedArguments(positional: string[]): void {
   if (positional.length > 0) {
     fatal(`Unknown argument(s): ${positional.join(' ')}`);
+  }
+}
+
+type ScriptArgsOptions = Pick<ParseArgsOptions, 'booleanFlags' | 'valueFlags'> & {
+  /** Positional arguments the script takes; none unless it says so. */
+  maxPositionals?: number;
+};
+
+/**
+ * Parse the arguments of a script that has no workspace selection. Unlike
+ * `parseArgs` it refuses the scope flags (`--api`, `--all`, …) and anything else
+ * it does not know: an ignored `--baselien path.json` would print a bundle report
+ * with no baseline, which reads as a clean diff.
+ * // Usage: const { flags, values } = parseScriptArgs({ valueFlags: ['--dist'] }, USAGE);
+ */
+export function parseScriptArgs(
+  options: ScriptArgsOptions,
+  usage: string,
+  args: readonly string[] = process.argv.slice(2)
+): Pick<ParsedArgs, 'flags' | 'values' | 'positional'> {
+  const { flags, values, positional, usedDefaultSelection } = parseArgs(options, args);
+  if (flags['--help']) {
+    console.log(usage);
+    process.exit(0);
+  }
+  // `parseArgs` leaves a flag it does not know among the positionals.
+  const unknown = positional.filter((arg) => arg.startsWith('-'));
+  const tooMany = positional.length > (options.maxPositionals ?? 0);
+  if (unknown.length > 0 || tooMany || !usedDefaultSelection) {
+    const refused = positional.length > 0 ? positional : args;
+    throw new Error(`Unknown or incomplete argument(s): ${refused.join(' ')}\n${usage}`);
+  }
+  return { flags, values, positional };
+}
+
+/**
+ * `parseScriptArgs` for a script a person runs: a refused argument ends the run
+ * with the message and no stack trace.
+ * // Usage: const { flags } = parseScriptArgsOrExit({}, 'Usage: bun run verify');
+ */
+export function parseScriptArgsOrExit(
+  options: ScriptArgsOptions,
+  usage: string,
+  args?: readonly string[]
+): ReturnType<typeof parseScriptArgs> {
+  try {
+    return parseScriptArgs(options, usage, args);
+  } catch (caught) {
+    fatal(caught instanceof Error ? caught.message : String(caught));
   }
 }
 

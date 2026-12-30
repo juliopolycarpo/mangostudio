@@ -17,9 +17,25 @@ import { patchMessageInCache } from '../message-cache-patch';
 export function useOptimisticMessages() {
   const queryClient = useQueryClient();
 
+  /**
+   * Adds the rows of a turn that is about to be sent. True when the transcript was
+   * being read at that moment: the caller reads it again once the turn has ended,
+   * because what that read would have brought is not on screen.
+   */
   const appendOptimisticMessages = useCallback(
-    (chatId: string, newMessages: Message[]) => {
-      queryClient.setQueryData<MessagesCache>(messageKeys.list(chatId), (oldData) => {
+    (chatId: string, newMessages: Message[]): boolean => {
+      const queryKey = messageKeys.list(chatId);
+      const state = queryClient.getQueryState<MessagesCache>(queryKey);
+      // Loading an older page adds to whatever the cache holds by then. Any other
+      // read began before these rows and would drop them when it lands.
+      const isBeingRead =
+        state?.fetchStatus === 'fetching' && state.fetchMeta?.fetchMore === undefined;
+      // The first read is let through: without it the chat would show only this turn.
+      // It keeps these rows when it lands; see `boundedTranscriptRefetch`.
+      if (isBeingRead && state.data !== undefined) {
+        void queryClient.cancelQueries({ queryKey, exact: true });
+      }
+      queryClient.setQueryData<MessagesCache>(queryKey, (oldData) => {
         const base: MessagesCache = oldData ?? {
           pages: [{ messages: [], nextCursor: null }],
           pageParams: [null],
@@ -34,30 +50,7 @@ export function useOptimisticMessages() {
           ],
         };
       });
-    },
-    [queryClient]
-  );
-
-  const replaceOptimisticMessages = useCallback(
-    (chatId: string, oldIds: string[], newMessages: Message[]) => {
-      queryClient.setQueryData<MessagesCache>(messageKeys.list(chatId), (oldData) => {
-        if (!oldData) {
-          return {
-            pages: [{ messages: newMessages, nextCursor: null }],
-            pageParams: [null],
-          };
-        }
-
-        const newPages = oldData.pages.map((page) => {
-          const filtered = page.messages.filter((m) => !oldIds.includes(m.id));
-          return {
-            ...page,
-            messages: page === oldData.pages[0] ? [...filtered, ...newMessages] : filtered,
-          };
-        });
-
-        return { ...oldData, pages: newPages };
-      });
+      return isBeingRead;
     },
     [queryClient]
   );
@@ -71,5 +64,23 @@ export function useOptimisticMessages() {
     [queryClient]
   );
 
-  return { appendOptimisticMessages, replaceOptimisticMessages, updateOptimisticMessage };
+  /** Takes back the rows of a turn that was never sent. */
+  const removeOptimisticMessages = useCallback(
+    (chatId: string, msgIds: readonly string[]) => {
+      queryClient.setQueryData<MessagesCache>(
+        messageKeys.list(chatId),
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              messages: page.messages.filter((message) => !msgIds.includes(message.id)),
+            })),
+          }
+      );
+    },
+    [queryClient]
+  );
+
+  return { appendOptimisticMessages, updateOptimisticMessage, removeOptimisticMessages };
 }

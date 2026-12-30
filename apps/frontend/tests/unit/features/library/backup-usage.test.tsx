@@ -7,7 +7,7 @@
  * the only way a user finds the screen that hands them back.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type { PropagationBackupUsage } from '@mangostudio/shared/library';
@@ -15,7 +15,7 @@ import type { PropagationBackupUsage } from '@mangostudio/shared/library';
 import { BackupUsage } from '../../../../src/features/library/components/BackupUsage';
 import { flushAsyncRender, screen } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const usage: PropagationBackupUsage = {
   setCount: 3,
@@ -42,14 +42,10 @@ const usage: PropagationBackupUsage = {
   unreachableEnvironmentIds: [],
 };
 
-const scenario = createFetchScenario();
-
-afterEach(() => {
-  scenario.restore();
-});
+const scenario = installFetchScenario();
 
 async function renderUsage(body: PropagationBackupUsage | { setCount: number } = usage) {
-  scenario.respondWithJson('GET', '/api/library/propagate/backups', { body }).install();
+  scenario.respondWithJson('GET', '/api/library/propagate/backups', { body });
   await renderWithRouter(<BackupUsage />);
 }
 

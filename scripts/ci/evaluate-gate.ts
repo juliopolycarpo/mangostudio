@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Aggregate-gate evaluator for the workflow fan-in jobs named "Gate". GitHub
+// Aggregate-gate evaluator for the workflow fan-in jobs ("CI Gate" etc.). GitHub
 // exposes dependency outcomes only through the `needs` context, and encoding
 // the accept/reject rules in a YAML `if:` expression is fragile and
 // untestable, so the gate jobs feed that context to this script instead.
@@ -15,17 +15,14 @@
 // merges. The refusal is deliberate and the lane failure is not, so the two
 // are reported apart (`lanesOk`, and the CLI's separate messages).
 //
-// This file must stay dependency-free (Node built-ins and ../lib/lane-mode):
-// the gate jobs run it straight from a checkout without `bun install`.
+// This file must stay dependency-free (Node built-ins, ../lib/lane-mode and
+// ../lib/script-guards behind it): the gate jobs run it straight from a checkout
+// without `bun install`.
 // Usage: NEEDS='{"test":{"result":"success"}}' ALLOWED_SKIPS='qa-metrics' LANE_SET=full bun ./scripts/ci/evaluate-gate.ts
 
 import { appendFileSync } from 'node:fs';
 
 import { type LaneSet, LIGHT_REFUSAL, parseLaneSet } from '../lib/lane-mode';
-
-const NEED_RESULTS = ['success', 'failure', 'cancelled', 'skipped'] as const;
-
-export type NeedResult = (typeof NEED_RESULTS)[number];
 
 export interface GateVerdict {
   /** The gate's pass/fail. Always false for the light lane set. */
@@ -36,8 +33,12 @@ export interface GateVerdict {
   readonly laneSet: LaneSet;
 }
 
-/** Parse the `toJSON(needs)` payload into a job → result map. */
-export function parseNeeds(raw: string | undefined): Record<string, NeedResult> {
+/**
+ * Parse the `toJSON(needs)` payload into a job → result map. Results stay as
+ * GitHub wrote them: it has returned values outside its documented four
+ * (`abandoned`), and the gate must name that lane instead of stopping here.
+ */
+export function parseNeeds(raw: string | undefined): Record<string, string> {
   if (!raw) throw new Error('NEEDS is required; pass `toJSON(needs)` from the gate job');
 
   let parsed: unknown;
@@ -50,13 +51,15 @@ export function parseNeeds(raw: string | undefined): Record<string, NeedResult> 
     throw new Error('NEEDS must be the JSON object form of the `needs` context');
   }
 
-  const results: Record<string, NeedResult> = {};
+  const results: Record<string, string> = {};
   for (const [job, entry] of Object.entries(parsed)) {
     const result = (entry as { result?: unknown } | null)?.result;
-    if (typeof result !== 'string' || !NEED_RESULTS.includes(result as NeedResult)) {
-      throw new Error(`needs entry "${job}" has an unrecognized result: ${JSON.stringify(result)}`);
+    if (typeof result !== 'string' || result === '') {
+      throw new Error(
+        `needs entry "${job}" has result ${JSON.stringify(result)}; expected a nonempty string`
+      );
     }
-    results[job] = result as NeedResult;
+    results[job] = result;
   }
   return results;
 }
@@ -67,7 +70,7 @@ export function parseAllowedSkips(raw: string | undefined): Set<string> {
 }
 
 export function evaluateGate(
-  results: Readonly<Record<string, NeedResult>>,
+  results: Readonly<Record<string, string>>,
   allowedSkips: ReadonlySet<string>,
   laneSet: LaneSet = 'full'
 ): GateVerdict {

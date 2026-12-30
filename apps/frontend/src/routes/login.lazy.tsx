@@ -1,12 +1,17 @@
 import { createLazyFileRoute, Link, useRouter } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
+import {
+  type AuthFailure,
+  authFailure,
+  AuthFailureCallout,
+} from '@/components/layout/AuthFailureCallout';
 import { BrandLockup } from '@/components/layout/BrandLockup';
 import { Button } from '@/components/ui/Button';
-import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { useI18n } from '@/hooks/use-i18n';
+import { useSignUpStatus } from '@/hooks/use-sign-up-status';
 import { authClient } from '@/lib/auth-client';
 
 export const Route = createLazyFileRoute('/login')({
@@ -16,11 +21,12 @@ export const Route = createLazyFileRoute('/login')({
 function LoginPage() {
   const router = useRouter();
   const { t } = useI18n();
+  const signUp = useSignUpStatus();
   const { data: session, isPending } = authClient.useSession();
   const { redirect } = Route.useSearch();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [hasFailed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<AuthFailure | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -35,19 +41,23 @@ function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    setFailed(false);
+    setFailure(null);
 
-    await authClient.signIn.email(
-      { email, password },
-      {
-        // The server's sentence is English and says what its library thinks, not
-        // what to do. Whatever refused the request, the person gets the same
-        // translated line, in the page's language.
-        onError: () => {
-          setFailed(true);
-        },
-      }
-    );
+    try {
+      await authClient.signIn.email(
+        { email, password },
+        {
+          // The server's sentence is English and says what its library thinks, not
+          // what to do. The person gets the page's own line, in the page's language.
+          onError: ({ error }) => {
+            setFailure(authFailure(error.code));
+          },
+        }
+      );
+    } catch {
+      // No answer from the hub rejects the call; `onError` only hears refusals.
+      setFailure('unreachable');
+    }
     setLoading(false);
   };
 
@@ -68,7 +78,7 @@ function LoginPage() {
         >
           <h1 className="text-title font-semibold text-fg">{t.auth.loginTitle}</h1>
 
-          {hasFailed && <Callout tone="danger" role="alert" title={t.auth.loginError} />}
+          {failure && <AuthFailureCallout failure={failure} refused={t.auth.loginError} />}
 
           <div className="space-y-3">
             <Input
@@ -99,11 +109,24 @@ function LoginPage() {
             {loading ? t.auth.loginLoading : t.auth.loginButton}
           </Button>
 
-          <p className="text-center text-sm text-fg-muted">
-            {t.auth.noAccount}{' '}
-            <Link to="/signup" className="text-accent-fg underline underline-offset-2">
-              {t.auth.signupLink}
-            </Link>
+          {/* The line keeps its height while the hub answers, so a closed hub never
+              shows a sign-up link first and takes it back. */}
+          <p className="min-h-5 text-center text-sm text-fg-muted">
+            {signUp.pending ? null : signUp.closed ? (
+              t.auth.signupClosed
+            ) : (
+              <>
+                {t.auth.noAccount}{' '}
+                <Link to="/signup" className="text-accent-fg underline underline-offset-2">
+                  {t.auth.signupLink}
+                </Link>
+              </>
+            )}
+          </p>
+
+          <p className="text-center text-xs text-fg-muted">
+            {t.auth.forgotPassword}{' '}
+            <code className="whitespace-nowrap font-mono text-fg">mangostudio reset-password</code>
           </p>
         </form>
       </Card>

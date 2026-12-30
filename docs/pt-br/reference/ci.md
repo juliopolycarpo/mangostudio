@@ -395,40 +395,31 @@ ou sem:
   timeout de 10 minutos. O passo repete a leitura do estado, a contagem e o delete
   até três tentativas, com 5 s e 10 s de intervalo, o orçamento de
   `scripts/lib/github-retry.ts`, e cada nova tentativa lista de novo.
-- **O que o `gh` não faz.** O script que rodava antes conferia a ref de novo em
-  cada entrada, lia todas as páginas contra `total_count`, tratava 404 no delete
-  como já removido e informava o progresso ao parar. O `gh` para no primeiro delete
-  que falha (um 404 de uma varredura concorrente incluído, que a nova tentativa
-  absorve ao listar de novo) e não imprime nada fora de um TTY. Por isso o passo
-  lista a ref com `gh cache list` antes, grava a contagem no resumo do job e para
-  antes de apagar se alguma entrada listada estiver em outra ref. Essa checagem só
-  detecta: `gh cache delete --all` lista de novo e confia no mesmo filtro `ref` da
-  API. Uma execução do fechamento que ainda falha depois das tentativas deixa os
-  caches até a remoção de 7 dias do GitHub ou a próxima varredura.
+- **O que o `gh` não faz.** O `gh` para no primeiro delete que falha (incluído o 404
+  de um cache que já não existe, que a nova tentativa absorve ao listar de novo) e
+  não imprime nada fora de um TTY. Por isso o passo lista a ref com `gh cache list`
+  antes, grava a contagem no resumo do job e para antes de apagar se alguma entrada
+  listada estiver em outra ref. Essa checagem só detecta: `gh cache delete --all`
+  lista de novo e confia no mesmo filtro `ref` da API.
 - **Flags.** `gh cache delete --all`, `--ref` e `--succeed-on-no-caches` existem
   no `gh` 2.105.0, a versão que as imagens de runner Ubuntu 24.04 e 26.04 listam.
   O passo imprime `gh --version` para que a primeira execução registre a versão.
-- **Varredura do backlog.** Rode o workflow manualmente (`workflow_dispatch`,
-  só em `main`). Ele ainda roda `scripts/ci/pr-cache-cleanup.ts` a partir de um
-  checkout de `main` e cobre um pull request para uma branch sem o workflow e uma
-  execução de fechamento que falhou. Ele lista todos os caches, pergunta à API de pulls quais pull
-  requests estão fechados e apaga só os caches de merge deles. Pull requests
-  abertos e números que o GitHub não conhece mantêm os seus. Outros jobs salvam e
-  apagam caches durante a leitura, então uma listagem que muda entre páginas é
-  lida de novo, até três tentativas. É um dry run, a menos
-  que a entrada `delete` esteja marcada. A varredura é idempotente e pode ser
-  retomada: uma execução que falha informa quantos caches apagou, e a seguinte
-  lista só o que sobrou. O limite do token do workflow é de 1.000 requisições por
-  hora por repositório e o backlog de 1.022 caches exige cerca de 1.240; espere
-  várias execuções ou rode o script localmente com um token pessoal.
 
-Para rodar o script localmente, defina `GITHUB_REPOSITORY` e `GITHUB_TOKEN`:
-`bun ./scripts/ci/pr-cache-cleanup.ts --pr <N>` ou `--all-closed`. Os dois apenas
-simulam por padrão e imprimem contagens e bytes por pull request; `--delete`
-apaga de fato. `scripts/tests/pr-cache-cleanup.unit.test.ts` fixa a seleção por
-ref exata, a validação do número, as regras de gatilho, checkout e `env` do
-workflow, e roda o passo do fechamento contra um `gh` falso (reaberto, chamadas
-que falham e que são repetidas).
+Uma execução do fechamento que ainda falha depois das tentativas, ou um pull request
+para uma branch sem o workflow, deixa os caches até a remoção de 7 dias do GitHub.
+Para apagá-los antes, confira que o pull request `<N>` está fechado e rode:
+
+```bash
+gh cache delete --all --ref refs/pull/<N>/merge --succeed-on-no-caches
+```
+
+`gh cache list --ref refs/pull/<N>/merge` mostra o que será apagado. O token precisa
+do escopo `repo`.
+
+`scripts/tests/pr-cache-cleanup.unit.test.ts` fixa as regras de gatilho, permissões
+e `env` do workflow, e roda o passo do fechamento contra um `gh` falso (números
+inválidos, pull request reaberto, chamadas que falham e que são repetidas, listagem
+com outra ref).
 
 ## Proteção de branch / checks obrigatórios
 

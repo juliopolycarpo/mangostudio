@@ -16,6 +16,7 @@ import { getDb } from '../../../../src/db/database';
 import type { Database } from '../../../../src/db/types';
 import {
   persistImageTurn,
+  persistTextTurnStart,
   updateChatAfterTurn,
 } from '../../../../src/modules/generation/infrastructure/conversation-persistence';
 import { createMessageUseCase } from '../../../../src/modules/messages/application/create-message';
@@ -117,6 +118,47 @@ describe('updateChatAfterTurn', () => {
     await expect(updateChatAfterTurn('chat-1', user.id, 1, rejectingChatWriteDb())).rejects.toThrow(
       'disk full'
     );
+
+    expect(bus.chatListFramesFor(user.id)).toHaveLength(0);
+  });
+});
+
+describe('persistTextTurnStart', () => {
+  const startOf = (userId: string, chatId: string) => ({
+    userId,
+    userMessageId: generateId(),
+    assistantMessageId: generateId(),
+    chatId,
+    displayPrompt: 'hello',
+    timestamp: Date.now(),
+    interactionMode: 'agent' as const,
+    modelName: 'gpt-test',
+    assistantParts: [],
+  });
+
+  it('announces the start once, so a tab that did not send it shows the reply', async () => {
+    const bus = installRecordingRealtimeBus();
+    const user = await insertTestUser();
+    const other = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+
+    await persistTextTurnStart(startOf(user.id, chat.id), getDb());
+
+    expect(bus.chatListFramesFor(user.id)).toHaveLength(1);
+    expect(bus.chatListFramesFor(other.id)).toHaveLength(0);
+  });
+
+  it('announces nothing when the start was not stored', async () => {
+    const bus = installRecordingRealtimeBus();
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+
+    await expect(
+      persistTextTurnStart(
+        { ...startOf(user.id, chat.id), admittedRunnerKind: 'external' },
+        getDb()
+      )
+    ).rejects.toThrow('Expected chat');
 
     expect(bus.chatListFramesFor(user.id)).toHaveLength(0);
   });

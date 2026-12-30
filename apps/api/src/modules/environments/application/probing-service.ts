@@ -30,7 +30,7 @@ import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-cont
 import { getConfig, getHomeMangoDir, getVersion } from '../../../lib/config';
 import type { RuntimeClient } from '../../../services/runtime-client/runtime-client';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
-import { LibraryFeatureUnavailableError } from '../../library/domain/library-feature-error';
+import { assertLibrarySupported } from '../../library/domain/library-feature-error';
 import { hubLibraryEnvFor } from '../../library/infrastructure/location-probe';
 import { hasInstallRecipeForRuntime, INSTALL_RECIPES } from '../domain/install-recipes';
 import { computePrerequisiteMissingFindings } from '../domain/prerequisite-findings';
@@ -265,7 +265,6 @@ interface CacheEntry<T> {
   /** The connection that answered. A different one means a different process. */
   readonly client: RuntimeClient;
   readonly status: T;
-  readonly environmentId: string;
 }
 
 type AnyStatus = RuntimeStatus | VersionManagerStatus | AgentCliStatus | LibraryLocationStatus;
@@ -351,10 +350,9 @@ export function createEnvironmentProbingService(
   // layout, so field 1 is the environment and field 2 is the probe kind.
   const environmentOf = (key: string) => key.split(SCOPE_SEP)[1];
   const kindOf = (key: string) => key.split(SCOPE_SEP)[2];
-  /** Drops every entry a `scopeKey`-prefixed map holds for one environment. */
-  const dropScopedTo = <V>(entries: Map<string, V>, environmentId: string): void => {
+  const dropMatching = (entries: Map<string, unknown>, matches: (key: string) => boolean): void => {
     for (const key of [...entries.keys()]) {
-      if (environmentOf(key) === environmentId) entries.delete(key);
+      if (matches(key)) entries.delete(key);
     }
   };
 
@@ -389,7 +387,6 @@ export function createEnvironmentProbingService(
         checkedAt,
         client,
         status,
-        environmentId: scope.environmentId,
       });
     }
   };
@@ -710,12 +707,8 @@ export function createEnvironmentProbingService(
         // Guarded here rather than at the caller: `probe` resolves the
         // connection this scan actually runs on, and the consent gate would
         // otherwise answer a machine without the feature with a raw RPC
-        // refusal instead of the 503 `handleLibraryError` renders.
-        if (!client.manifest.features.library) {
-          throw new LibraryFeatureUnavailableError(
-            `Environment "${scope.environmentId}" does not advertise library discovery.`
-          );
-        }
+        // refusal instead of the 422 `handleLibraryError` renders.
+        assertLibrarySupported(client, scope.environmentId);
         const result = await client.library.locations(
           { ...pathEnvFor(scope.environmentId) },
           { timeoutMs: LOCATION_REQUEST_TIMEOUT_MS }
@@ -833,28 +826,20 @@ export function createEnvironmentProbingService(
         return;
       }
       envResetEpochs.set(environmentId, (envResetEpochs.get(environmentId) ?? 0) + 1);
-      for (const [key, entry] of [...cache.entries()]) {
-        if (entry.environmentId === environmentId) cache.delete(key);
-      }
-      // scopeKey is userId SEP environmentId SEP … — environment is field 1.
-      dropScopedTo(inflight, environmentId);
-      dropScopedTo(generations, environmentId);
-      dropScopedTo(forcedCompletions, environmentId);
+      const matches = (key: string) => environmentOf(key) === environmentId;
+      dropMatching(cache, matches);
+      dropMatching(inflight, matches);
+      dropMatching(generations, matches);
+      dropMatching(forcedCompletions, matches);
     },
 
     resetLocationCache(environmentId) {
       const matches = (key: string) =>
         kindOf(key) === 'location' &&
         (environmentId === undefined || environmentOf(key) === environmentId);
-      for (const key of [...cache.keys()]) {
-        if (matches(key)) cache.delete(key);
-      }
-      for (const key of [...inflight.keys()]) {
-        if (matches(key)) inflight.delete(key);
-      }
-      for (const key of [...forcedCompletions.keys()]) {
-        if (matches(key)) forcedCompletions.delete(key);
-      }
+      dropMatching(cache, matches);
+      dropMatching(inflight, matches);
+      dropMatching(forcedCompletions, matches);
       // Bumped rather than dropped, which is what the reset epochs exist for
       // on the whole-environment path: an in-flight location scan — or an
       // agent scan holding a reservation to seed from its own locations — must

@@ -7,8 +7,7 @@
  * from a call site, and a child the hub started that ignores one is exactly as
  * wrong as one a runtime started.
  *
- * Framework-agnostic and free of Node builtins. The probe that has to read a
- * real PATH lives behind `@mangostudio/shared/process/host`.
+ * Framework-agnostic and free of Node builtins.
  */
 
 export * from './shell-env';

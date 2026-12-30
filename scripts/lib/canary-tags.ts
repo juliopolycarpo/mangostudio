@@ -3,11 +3,13 @@ import {
   type RegistryClient,
   verifyCanaryNpmPublication,
 } from './canary-publication';
+import { isCanaryVersionOf } from './canary-version';
 import { type CanaryVisibilityOptions, CanaryVisibilityWindow } from './canary-visibility';
 import type { DistributionManifest } from './distribution-manifest';
 import { MAIN_PACKAGE, NPM_PLATFORMS, platformPackageName } from './npm-pack';
 import type { NpmCommandResult } from './npm-publish';
 import { isValidSemver, normalizeVersion } from './release-version';
+import { isCommitSha } from './script-guards';
 
 // https://docs.npmjs.com/trusted-publishers/#managing-dist-tags-with-trusted-publishing
 // https://github.com/npm/cli/releases/tag/v11.21.2
@@ -265,15 +267,8 @@ export async function planCanaryTagUpdates(
   signal?: AbortSignal
 ): Promise<CanaryTagPlan> {
   const source = manifest.sourceSha;
-  const short = typeof source === 'string' ? source.slice(0, 7) : '';
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
   if (
-    typeof source !== 'string' ||
-    !/^[0-9a-f]{40}$/.test(source) ||
-    typeof manifest.packageVersion !== 'string' ||
-    !isValidSemver(manifest.packageVersion) ||
-    normalizeVersion(manifest.packageVersion) !== manifest.packageVersion ||
-    !manifest.packageVersion.endsWith(`-canary.${identifier}`) ||
+    !isCanaryVersionOf(manifest.packageVersion, source) ||
     manifest.channel !== 'canary' ||
     manifest.runtimeProfile !== 'shipping' ||
     manifest.dirty !== false
@@ -320,7 +315,7 @@ export async function planCanaryTagUpdates(
     let owner = resolved.get(prefix);
     if (!owner) {
       owner = await ancestry.resolveCommit(prefix, signal);
-      if (!/^[0-9a-f]{40}$/.test(owner) || !owner.startsWith(prefix)) {
+      if (!isCommitSha(owner) || !owner.startsWith(prefix)) {
         throw new Error(
           `Invalid canary owner commit for ${name}@${version}: expected full SHA with prefix ${prefix}; received ${JSON.stringify(owner)}`
         );

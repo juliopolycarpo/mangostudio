@@ -3,13 +3,12 @@
  */
 
 import { Database as SQLiteDatabase } from 'bun:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
 
 import { Kysely } from 'kysely';
 
 import { getConfig } from '../lib/config';
 import { createDiagnosticLogger } from '../lib/logger';
+import { createPrivateDatabaseFile } from '../lib/private-files';
 import { createBunSqliteDialect } from './bun-sqlite-dialect';
 import type { Database } from './types';
 
@@ -42,6 +41,8 @@ export function applyConnectionPragmas(sqlite: SQLiteDatabase, dbPath: string): 
   if (dbPath !== ':memory:') sqlite.exec('PRAGMA journal_mode = WAL;');
   sqlite.exec('PRAGMA synchronous = FULL;');
   sqlite.exec('PRAGMA foreign_keys = ON;');
+  // Zeroes a deleted row where that costs no extra write; see `erase-deleted-text.ts`.
+  sqlite.exec('PRAGMA secure_delete = FAST;');
 }
 
 /**
@@ -52,12 +53,7 @@ export function getDb(): Kysely<Database> {
   if (!dbInstance) {
     const dbPath = getConfig().database.path;
 
-    // Ensure parent directory exists
-    try {
-      mkdirSync(dirname(dbPath), { recursive: true });
-    } catch {
-      // Directory already exists or permission issue — proceed and let SQLite handle it
-    }
+    if (dbPath !== ':memory:') createPrivateDatabaseFile(dbPath);
 
     const sqlite = new SQLiteDatabase(dbPath);
     sqliteHandle = sqlite;

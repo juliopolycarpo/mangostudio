@@ -20,6 +20,8 @@ import {
   TerminalExitSchema,
   type TerminalNotice,
   TerminalNoticeSchema,
+  type TerminalReplay,
+  TerminalReplaySchema,
   type TerminalSize,
   TerminalSizeSchema,
   type TerminalWriteError,
@@ -42,6 +44,8 @@ export const TERMINAL_SERVER_FRAME = {
   PONG: 3,
   /** A refused `data` frame; see `TerminalWriteErrorSchema`. */
   ERROR: 4,
+  /** Output that follows was already shown; see `TerminalReplaySchema`. */
+  REPLAY: 5,
 } as const;
 
 export type TerminalClientMessage =
@@ -55,7 +59,8 @@ export type TerminalServerMessage =
   | { readonly type: 'exit'; readonly exit: TerminalExit }
   | { readonly type: 'notice'; readonly notice: TerminalNotice }
   | { readonly type: 'pong' }
-  | { readonly type: 'error'; readonly error: TerminalWriteError };
+  | { readonly type: 'error'; readonly error: TerminalWriteError }
+  | { readonly type: 'replay'; readonly replay: TerminalReplay };
 
 /** A frame that does not follow this framing. The message names what was expected. */
 export class TerminalWireError extends Error {
@@ -148,6 +153,11 @@ export function encodeTerminalServerMessage(message: TerminalServerMessage): Uin
         TERMINAL_SERVER_FRAME.ERROR,
         encoder.encode(JSON.stringify(message.error))
       );
+    case 'replay':
+      return withTypeByte(
+        TERMINAL_SERVER_FRAME.REPLAY,
+        encoder.encode(JSON.stringify(message.replay))
+      );
   }
 }
 
@@ -172,9 +182,14 @@ export function decodeTerminalServerMessage(bytes: Uint8Array): TerminalServerMe
         type: 'error',
         error: parseJsonBody<TerminalWriteError>(body, TerminalWriteErrorSchema, 'error'),
       };
+    case TERMINAL_SERVER_FRAME.REPLAY:
+      return {
+        type: 'replay',
+        replay: parseJsonBody<TerminalReplay>(body, TerminalReplaySchema, 'replay'),
+      };
     default:
       throw new TerminalWireError(
-        `Terminal server frame type must be 0..4; received ${String(type)}.`
+        `Terminal server frame type must be 0..5; received ${String(type)}.`
       );
   }
 }

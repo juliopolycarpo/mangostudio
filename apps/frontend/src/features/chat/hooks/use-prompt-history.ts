@@ -30,6 +30,9 @@ export function usePromptHistory(chatId: string | null): PromptHistoryController
   const [index, setIndex] = useState<number | null>(null);
   // The in-progress text ↓ restores, captured when ↑ is first pressed.
   const draftRef = useRef('');
+  // The recalled text on screen. Anything else in the box was put there since, by a message that
+  // came back for one, and is the draft to keep.
+  const shownRef = useRef('');
 
   // A different conversation is a different history. Without this, ↑ in the
   // chat you just switched to would resume at the offset held in the last one.
@@ -42,16 +45,18 @@ export function usePromptHistory(chatId: string | null): PromptHistoryController
     (direction: 'previous' | 'next', current: string): string | null => {
       // Read at press time rather than held in state: a send inside this same
       // chat appends to the store, and a cached list would not have it.
+      const position = current === shownRef.current ? index : null;
       const cursor: PromptHistoryCursor = {
         entries: readPromptHistory(chatId),
-        index,
+        index: position,
         draft: draftRef.current,
       };
       const result = direction === 'previous' ? recallPrevious(cursor) : recallNext(cursor);
       if (!result) return null;
       // Stashed on the way in, so walking all the way back out restores what
       // was half-written rather than leaving an empty box.
-      if (index === null) draftRef.current = current;
+      if (position === null) draftRef.current = current;
+      shownRef.current = result.text;
       setIndex(result.index);
       return result.text;
     },

@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, jest, mock, setSystemTime } from 'bun:
 import * as realChildProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
-import { type HandlerContext, RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
+import {
+  CLOSE_CODES,
+  type HandlerContext,
+  RemoteError,
+  RESERVED_ERROR_CODES,
+} from '@mangostudio/protocol';
 import type {
   EnvironmentConnectionState,
   EnvironmentTransportKind,
@@ -17,8 +22,9 @@ import {
   type RuntimeHealthReport,
 } from '@mangostudio/shared/runtime-home';
 
-import { getDb } from '../../../src/db/database';
+import { closeAccount } from '../../../src/lib/account-gate';
 import { getVersion } from '../../../src/lib/config';
+import { environmentUnavailableBody } from '../../../src/lib/environment-unavailable';
 import { RuntimeBinaryNotFoundError } from '../../../src/lib/runtime-paths';
 import type { EnvironmentStateTransition } from '../../../src/modules/environments/application/record-environment-activity';
 import { createRuntimeAuthoritativeAgentDiscovery } from '../../../src/modules/external-agents/application/external-agent-discovery';
@@ -32,13 +38,15 @@ import {
   getRuntimeClient,
   localLaunchFailure,
   type LocalRuntimeOpenOptions,
-  type ManagedRuntimeConnection,
   MANIFEST_REFRESH_TIMEOUT_MS,
-  type RuntimeConnectContext,
   RuntimeConnectionManager,
   type RuntimeEnvironmentConnector,
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
+import type {
+  ManagedRuntimeConnection,
+  RuntimeConnectContext,
+} from '../../../src/services/runtime-client/runtime-connector';
 import { RuntimeDiscoveryCache } from '../../../src/services/runtime-client/runtime-discovery-cache';
 import { insertTestChat, insertTestUser } from '../../support/factories';
 import { advanceFakeClock } from '../../support/fake-clock';
@@ -755,6 +763,89 @@ describe('RuntimeConnectionManager', () => {
     expect(manager.getStatus('user-1', 'devbox').errorCode).toBe('PROTOCOL_MISMATCH');
   });
 
+  describe('asking for a machine that is not there', () => {
+    /** One manager over a transport that always refuses, with every published event counted. */
+    function unreachable(transportKind: EnvironmentTransportKind, config: unknown = {}) {
+      const published: string[] = [];
+      const states: EnvironmentConnectionState[] = [];
+      const manager = new RuntimeConnectionManager({
+        resolveEnvironment: () => Promise.resolve(definition(transportKind, config)),
+        connectors: { [transportKind]: () => Promise.reject(new Error('nobody answered')) },
+        publish: (userId) => {
+          published.push(userId);
+          states.push(manager.getStatus('user-1', 'devbox').state);
+        },
+      });
+      return { manager, published, states };
+    }
+
+    // Every open tab answers an event by asking for the machine again, and nothing
+    // holds a dial-in machine back between attempts. One event per refusal is a loop.
+    it('publishes nothing for a dial-in machine, however often it is asked for', async () => {
+      const { manager, published } = unreachable('websocket');
+
+      for (let ask = 0; ask < 5; ask += 1) {
+        const refusal = await manager.getClient('user-1', 'devbox').catch((error) => error);
+        expect(refusal.code).toBe(RESERVED_ERROR_CODES.UNAVAILABLE);
+      }
+
+      expect(
+        published.length,
+        `(dial-in): expected published events: 0 | received: ${published.length}`
+      ).toBe(0);
+      expect(manager.getStatus('user-1', 'devbox')).toEqual({ state: 'disconnected' });
+    });
+
+    it('stays quiet after a dial-in machine drops, and announces its return', async () => {
+      const { manager, published } = unreachable('websocket');
+      let drop = (): void => undefined;
+      const dialIn = () =>
+        manager.adopt('user-1', 'devbox', (onUnavailable) => {
+          drop = onUnavailable;
+          return Promise.resolve(fakeConnection(() => undefined));
+        });
+      await dialIn();
+      drop();
+      const dropped = manager.getStatus('user-1', 'devbox');
+      expect(dropped.state).toBe('disconnected');
+      const afterDrop = published.length;
+
+      await manager.getClient('user-1', 'devbox').catch(() => undefined);
+      await manager.connect('user-1', 'devbox', { force: true }).catch(() => undefined);
+
+      expect(
+        published.length - afterDrop,
+        `(dropped dial-in): expected published events: 0 | received: ${published.length - afterDrop}`
+      ).toBe(0);
+      expect(manager.getStatus('user-1', 'devbox')).toEqual(dropped);
+
+      await dialIn();
+      expect(manager.getStatus('user-1', 'devbox').state).toBe('connected');
+      expect(published.length).toBeGreaterThan(afterDrop);
+    });
+
+    it.each([
+      ['ssh', { host: 'devbox' }],
+      ['container', { engine: 'docker', image: 'debian:13' }],
+      ['wsl', { distro: 'Ubuntu' }],
+    ] as const)(
+      'shows a failed %s machine, and publishes once per real attempt',
+      async (kind, config) => {
+        const { manager, states } = unreachable(kind, config);
+
+        for (let ask = 0; ask < 5; ask += 1) {
+          await manager.getClient('user-1', 'devbox').catch(() => undefined);
+        }
+
+        expect(states).toEqual(['connecting', 'error']);
+        expect(manager.getStatus('user-1', 'devbox')).toEqual({
+          state: 'error',
+          errorCode: 'UNAVAILABLE',
+        });
+      }
+    );
+  });
+
   describe('a runtime already bound to another environment record', () => {
     /** Refuses every dial the way `openHubSession` does when `serve` closes 4423. */
     function boundElsewhereConnector(counter: { attempts: number }): RuntimeEnvironmentConnector {
@@ -835,6 +926,36 @@ describe('RuntimeConnectionManager', () => {
       expect(manager.getStatus('user-1', 'devbox').state).toBe('connected');
       expect(manager.getStatus('user-1', 'devbox').boundElsewhere).toBeUndefined();
     });
+  });
+
+  it('names a refused credential as the reason, on the attempt and while it waits', async () => {
+    let attempts = 0;
+    const manager = new RuntimeConnectionManager({
+      resolveEnvironment: () =>
+        Promise.resolve(definition('http', { baseUrl: 'http://127.0.0.1:7777' })),
+      connectors: {
+        http: () => {
+          attempts += 1;
+          return Promise.reject(
+            new RemoteError(
+              RESERVED_ERROR_CODES.UNAVAILABLE,
+              'The session closed before the handshake completed (4401: credential refused).',
+              { closeCode: CLOSE_CODES.UNAUTHORIZED }
+            )
+          );
+        },
+      },
+    });
+
+    const refused = await manager.getClient('user-1', 'devbox').catch((error: unknown) => error);
+    const held = await manager.getClient('user-1', 'devbox').catch((error: unknown) => error);
+
+    expect(attempts).toBe(1);
+    expect(environmentUnavailableBody(refused)).toMatchObject({
+      error: expect.stringContaining("refused this environment's token"),
+      details: { reason: 'credential-refused' },
+    });
+    expect(environmentUnavailableBody(held)?.details?.reason).toBe('credential-refused');
   });
 
   it('rejects a Local runtime that closes before its connection is published', async () => {
@@ -1597,6 +1718,42 @@ describe('RuntimeConnectionManager', () => {
       expect(manager.getStatus('user-1', 'devbox').state).toBe('connected');
     });
 
+    it.each(['connect', 'adopt'] as const)(
+      'holds a second caller until the read is done, during %s',
+      async (opener) => {
+        const answer = Promise.withResolvers<RuntimeHealthReport>();
+        const asked = Promise.withResolvers<void>();
+        const probe = healthProbe(HELLO, () => {
+          asked.resolve();
+          return answer.promise;
+        });
+        const manager = managerOver(probe);
+        const first =
+          opener === 'connect'
+            ? manager.connect('user-1', 'devbox')
+            : manager.adopt('user-1', 'devbox', () =>
+                Promise.resolve({ client: probe.client, close: () => undefined })
+              );
+        await asked.promise;
+
+        const early: string[] = [];
+        const callers = [
+          manager.getClient('user-1', 'devbox').then(() => early.push('getClient')),
+          manager.getExistingClient('user-1', 'devbox').then(() => early.push('getExistingClient')),
+          manager.connect('user-1', 'devbox').then(() => early.push('connect')),
+        ];
+        await new Promise((resolve) => setImmediate(resolve));
+        const received = early.join(', ') || 'none';
+        answer.reject(new RemoteError('TIMEOUT', 'no answer'));
+        await Promise.all([first, ...callers]);
+
+        expect(
+          received,
+          `(${opener}): expected callers answered before the hosted-agent read: none | received: ${received}`
+        ).toBe('none');
+      }
+    );
+
     it('asks once per connection, not once per caller', async () => {
       const probe = healthProbe(HELLO);
       const manager = managerOver(probe);
@@ -1705,6 +1862,76 @@ describe('RuntimeConnectionManager', () => {
     }
   });
 
+  it('lets nothing connect for a closed account, and ends what is open or opening', async () => {
+    const closed: string[] = [];
+    const asked = Promise.withResolvers<void>();
+    const opening = Promise.withResolvers<ManagedRuntimeConnection>();
+    const manager = new RuntimeConnectionManager({
+      resolveEnvironment: (userId, id) => Promise.resolve({ ...definition(), id, userId }),
+      connectors: {
+        stdio: ({ id }) => {
+          if (id !== 'slow') return Promise.resolve(fakeConnection(() => void closed.push(id)));
+          asked.resolve();
+          return opening.promise;
+        },
+      },
+    });
+    await manager.connect('closing-user', 'open');
+    await manager.connect('other-user', 'other');
+    const slow = manager.connect('closing-user', 'slow');
+    await asked.promise;
+    const reopen = closeAccount('closing-user');
+
+    try {
+      const released = manager.disconnectUser('closing-user');
+      opening.resolve(fakeConnection(() => void closed.push('slow')));
+      await expect(slow).rejects.toThrow('Runtime connection was closed.');
+      await released;
+      expect(closed.sort()).toEqual(['open', 'slow']);
+
+      const refusal = 'the account is being deleted';
+      await expect(manager.getClient('closing-user', 'local')).rejects.toThrow(refusal);
+      await expect(manager.connect('closing-user', 'open', { force: true })).rejects.toThrow(
+        refusal
+      );
+      await expect(
+        manager.adopt('closing-user', 'open', () =>
+          Promise.resolve(fakeConnection(() => undefined))
+        )
+      ).rejects.toThrow(refusal);
+      expect(manager.getStatus('other-user', 'other').state).toBe('connected');
+    } finally {
+      reopen?.();
+      await manager.closeAll();
+    }
+  });
+
+  it('attests the next user once every account before it was deleted', async () => {
+    const opens = recordingLocalOpen();
+    const deleted = new Set<string>();
+    const connector = createLocalRuntimeConnector({
+      open: opens.open,
+      accountExists: (userId) => Promise.resolve(!deleted.has(userId)),
+    });
+    const connect = (userId: string) =>
+      connector(localDefinition(userId), () => undefined, connectContext());
+
+    const first = await connect('user-1');
+    const second = await connect('user-2');
+    deleted.add('user-1');
+    const alone = await connect('user-2');
+    deleted.add('user-2');
+    const next = await connect('user-3');
+
+    expect([first, second, alone, next].map(({ identityAttested }) => identityAttested)).toEqual([
+      true,
+      false,
+      true,
+      true,
+    ]);
+    for (const connection of [first, second, alone, next]) await connection.close();
+  });
+
   it('binds every Local open to its user on the Local environment', async () => {
     const opens = recordingLocalOpen();
     const connector = createLocalRuntimeConnector({ open: opens.open });
@@ -1730,30 +1957,13 @@ describe('RuntimeConnectionManager', () => {
 
   it('authorizes only Local chat workdirs persisted for the same owner', async () => {
     const [owner, other] = await Promise.all([insertTestUser(), insertTestUser()]);
-    const [ownedChat, otherChat, remoteChat] = await Promise.all([
-      insertTestChat(owner.id),
-      insertTestChat(other.id),
-      insertTestChat(owner.id),
-    ]);
     const ownedWorkdir = '/workspace/owned';
     const otherWorkdir = '/workspace/other';
     const remoteWorkdir = '/workspace/remote';
     await Promise.all([
-      getDb()
-        .updateTable('chats')
-        .set({ workdir: ownedWorkdir, environmentId: 'local' })
-        .where('id', '=', ownedChat.id)
-        .execute(),
-      getDb()
-        .updateTable('chats')
-        .set({ workdir: otherWorkdir, environmentId: 'local' })
-        .where('id', '=', otherChat.id)
-        .execute(),
-      getDb()
-        .updateTable('chats')
-        .set({ workdir: remoteWorkdir, environmentId: 'devbox' })
-        .where('id', '=', remoteChat.id)
-        .execute(),
+      insertTestChat(owner.id, { workdir: ownedWorkdir }),
+      insertTestChat(other.id, { workdir: otherWorkdir }),
+      insertTestChat(owner.id, { workdir: remoteWorkdir, environmentId: 'devbox' }),
     ]);
 
     const opens = recordingLocalOpen();

@@ -7,14 +7,18 @@ import {
   parseCanaryPromotionReceipt,
 } from './canary-publication-evidence';
 import type { CanarySource } from './canary-source';
+import { isCanaryVersionOf } from './canary-version';
 import { type DistributionManifest, parseDistributionManifest } from './distribution-manifest';
-import { isValidSemver, normalizeVersion } from './release-version';
+import { parseGitHubTimestamp } from './github-timestamp';
 import {
   invalidValue,
+  isCommitSha,
+  isGitHubRepository,
   requireJsonRecord,
   requirePositiveSafeInteger,
   sha256OfBytes,
 } from './script-guards';
+import { workflowRunJobsPath } from './workflow-run-jobs';
 
 type Response<T> = { readonly status: number; readonly body: T };
 /** Read boundary retaining real status and every page; transport/incomplete reads reject. */
@@ -74,6 +78,14 @@ interface Candidate {
   readonly size: number;
 }
 const LIMIT = 64 * 1024 * 1024;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long before a commit's first CI run a canary run that approved it can have been created.
+ * GitHub lets a run be re-run for 30 days, and a re-run whose source job never succeeded selects
+ * the newest source, so a run may approve a commit up to 30 days younger than itself. The other
+ * 5 days cover the time that re-run spends queued and building before its approval job.
+ */
+export const CANARY_RERUN_WINDOW_DAYS = 35;
 
 /**
  * Recover the original version approval before considering the current CI bytes.
@@ -235,6 +247,33 @@ async function recoverRelease(
   return { ...recovered, origin: 'release', approvalPayload: payload };
 }
 
+/**
+ * The oldest creation time of a canary run that can hold an approval of `source`. It starts at the
+ * commit's first main push CI run and not at the selected one, which can be a later run of the
+ * same commit, and it does not depend on today's date, so recovering an old source still finds it.
+ */
+async function approvalRunsSince(
+  source: CanarySource,
+  deps: CanaryApprovalDependencies
+): Promise<string> {
+  const runs = (
+    await deps.github.list(
+      `repos/${source.repository}/actions/workflows/${source.workflowId}/runs?branch=main&event=push&head_sha=${source.sourceSha}&per_page=100`,
+      'workflow_runs'
+    )
+  ).map((run) => requireJsonRecord(run, 'source CI run'));
+  if (!runs.some((run) => run.id === source.runId))
+    throw new Error(
+      `Invalid source CI runs: expected run ${source.runId} for ${source.sourceSha}; received ${JSON.stringify(runs.map((run) => run.id))}`
+    );
+  const first = Math.min(
+    ...runs.map((run) => parseGitHubTimestamp(run.created_at, 'source CI run created_at'))
+  );
+  return new Date(first - CANARY_RERUN_WINDOW_DAYS * DAY_MS)
+    .toISOString()
+    .replace(/\.\d{3}Z$/, 'Z');
+}
+
 async function recoverActions(
   source: CanarySource,
   version: string,
@@ -252,8 +291,10 @@ async function recoverActions(
   const workflowId = requirePositiveSafeInteger(workflow.id, 'canary workflow ID');
   if (workflow.path !== '.github/workflows/canary.yml' || workflow.state !== 'active')
     throw new Error('Invalid approval workflow: expected active canary.yml');
+  // Each listed run costs a jobs request, so the listing stops where no approval can exist.
+  const since = await approvalRunsSince(source, deps);
   const runs = await deps.github.list(
-    `${base}/actions/workflows/${workflowId}/runs?branch=main&per_page=100`,
+    `${base}/actions/workflows/${workflowId}/runs?branch=main&per_page=100&created=>=${since}`,
     'workflow_runs'
   );
   const candidates: Candidate[] = [];
@@ -268,9 +309,7 @@ async function recoverActions(
     if (runNumbers.has(runNumber)) throw new Error(`Ambiguous canary run number ${runNumber}`);
     runNumbers.add(runNumber);
     const latest = requirePositiveSafeInteger(run.run_attempt, 'latest canary attempt');
-    const jobs = (
-      await deps.github.list(`${base}/actions/runs/${runId}/jobs?filter=all&per_page=100`, 'jobs')
-    )
+    const jobs = (await deps.github.list(workflowRunJobsPath(source.repository, runId), 'jobs'))
       .map((rawJob) => requireJsonRecord(rawJob, 'approval job'))
       .filter((job) => job.name === jobName);
     const attempts = new Set<number>();
@@ -301,8 +340,8 @@ async function recoverActions(
     }
     for (const job of successful) {
       const attempt = requirePositiveSafeInteger(job.run_attempt, 'approval producer attempt');
-      const started = timestamp(job.started_at, 'approval start');
-      const completed = timestamp(job.completed_at, 'approval completion');
+      const started = parseGitHubTimestamp(job.started_at, 'approval start');
+      const completed = parseGitHubTimestamp(job.completed_at, 'approval completion');
       if (completed < started)
         throw new Error('Invalid approval job timestamps: expected ordered interval');
       const named = artifacts.filter(
@@ -326,7 +365,7 @@ async function recoverActions(
         );
         for (const value of [association.repository_id, association.head_repository_id])
           requirePositiveSafeInteger(value, 'artifact repository ID');
-        const created = timestamp(artifact.created_at, 'approval artifact creation');
+        const created = parseGitHubTimestamp(artifact.created_at, 'approval artifact creation');
         if (
           association.id !== runId ||
           association.repository_id !== repositoryId ||
@@ -620,8 +659,7 @@ function validateCanaryRun(
     run.path !== '.github/workflows/canary.yml' ||
     !['schedule', 'workflow_dispatch'].includes(String(run.event)) ||
     run.head_branch !== 'main' ||
-    typeof run.head_sha !== 'string' ||
-    !/^[a-f0-9]{40}$/.test(run.head_sha) ||
+    !isCommitSha(run.head_sha) ||
     run.html_url !== `https://github.com/${repository}/actions/runs/${id}`
   )
     throw new Error(
@@ -632,17 +670,12 @@ function validateCanaryRun(
 function validateSelection(source: CanarySource, version: string, revision: string): void {
   for (const value of [source.runId, source.runAttempt, source.runNumber, source.workflowId])
     requirePositiveSafeInteger(value, 'selected run identity');
-  const short = typeof source.sourceSha === 'string' ? source.sourceSha.slice(0, 7) : '';
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
   if (
-    !/^[\w.-]+\/[\w.-]+$/.test(source.repository) ||
-    !/^[a-f0-9]{40}$/.test(source.sourceSha) ||
-    !/^[a-f0-9]{40}$/.test(revision) ||
+    !isGitHubRepository(source.repository) ||
+    !isCommitSha(revision) ||
     source.workflowPath !== '.github/workflows/ci.yml' ||
     source.runUrl !== `https://github.com/${source.repository}/actions/runs/${source.runId}` ||
-    !isValidSemver(version) ||
-    normalizeVersion(version) !== version ||
-    !version.endsWith(`-canary.${identifier}`)
+    !isCanaryVersionOf(version, source.sourceSha)
   )
     throw new Error(
       'Invalid approval selection: expected frozen CI identity, canonical source/version and separate full workflow revision'
@@ -672,20 +705,6 @@ function digestValue(value: unknown, name: string): string {
   if (typeof value !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value))
     throw invalidValue(name, 'sha256:64 lowercase hex', value);
   return value;
-}
-function timestamp(value: unknown, name: string): number {
-  if (
-    typeof value === 'string' &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)
-  ) {
-    const parsed = Date.parse(value);
-    if (
-      Number.isFinite(parsed) &&
-      new Date(parsed).toISOString() === (value.length === 20 ? value.replace('Z', '.000Z') : value)
-    )
-      return parsed;
-  }
-  throw invalidValue(name, 'canonical UTC ISO timestamp', value);
 }
 function required(files: ReadonlyMap<string, Uint8Array>, name: string): Uint8Array {
   const bytes = files.get(name);

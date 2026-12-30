@@ -5,6 +5,7 @@
  * loop (tool calling + continuation policy).
  */
 
+import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 import type OpenAI from 'openai';
 import { APIError as OpenAIAPIError, type APIPromise } from 'openai';
 import type { Stream } from 'openai/streaming';
@@ -17,13 +18,13 @@ import type {
   TextGenerationRequest,
 } from '../../types';
 import { type AgentTurnStreamOpenResult, streamAgentTurnLoop } from '../agent-turn-stream-loop';
-import { isReasoningModel } from '../capability-detector';
 import {
   createContinuationEnvelope,
   parseContinuationEnvelope,
   serializeContinuationEnvelope,
 } from '../continuation-envelope';
 import { logProviderDegrade } from '../continuation-logger';
+import { describeCutShortReply } from '../cut-short-reply';
 import { toolDefsToResponsesAPI } from '../tool-mapper';
 import { createResponsesAgentAccumulator } from './agent-accumulator';
 import { parseResponsesLoopState, serializeResponsesTurnState } from './loop-state';
@@ -36,7 +37,6 @@ import {
   buildResponsesRequestOptions,
   buildResponsesSystemPromptItem,
   buildResponsesTextInput,
-  buildStructuredTextFormat,
   normalizeResponsesReasoningEffort,
   resolveResponsesContextLimit,
   resolveResponsesInstructions,
@@ -46,6 +46,12 @@ import {
 class ResponsesStreamFailure extends Error {}
 
 function throwOnResponsesFailure(event: ResponseStreamEvent): void {
+  if (event.type === 'response.incomplete') {
+    const reason = event.response?.incomplete_details?.reason ?? 'incomplete';
+    throw new ResponsesStreamFailure(
+      describeCutShortReply(reason) ?? `The reply was cut short: ${reason}`
+    );
+  }
   if (event.type !== 'response.failed' && event.type !== 'error') return;
 
   const details = event.type === 'response.failed' ? event.response?.error : event;
@@ -72,7 +78,7 @@ export async function* streamResponses(
     model: req.modelName,
     input: [
       ...buildResponsesSystemPromptItem(req.systemPrompt, policy),
-      ...buildResponsesTextInput(req),
+      ...buildResponsesTextInput(req, policy),
     ],
     instructions: resolveResponsesInstructions(req.systemPrompt, policy),
     policy,
@@ -81,8 +87,8 @@ export async function* streamResponses(
     useReasoning: req.generationConfig?.thinkingEnabled ?? true,
     reasoningEffort: effort,
     reasoningSummary: 'auto',
-    textFormat: buildStructuredTextFormat(req.generationConfig?.structuredOutput),
     maxOutputTokens: req.generationConfig?.maxOutputTokens,
+    promptCachePreference: req.generationConfig?.promptCachePreference,
     contextLimit: resolveResponsesContextLimit(policy, req.modelName),
   }) as unknown as OpenAI.Responses.ResponseCreateParamsStreaming;
 
@@ -158,12 +164,11 @@ export async function* streamAgentTurnWithResponses(
       ? parseResponsesLoopState(req.providerState, policy)
       : null;
   const sessionId = loopState?.sessionId ?? crypto.randomUUID();
-  const currentTurnInput = buildResponsesCurrentTurnInput(req);
+  const currentTurnInput = buildResponsesCurrentTurnInput(req, policy);
   const rawEffort = req.generationConfig?.reasoningEffort ?? 'medium';
   const effort = normalizeResponsesReasoningEffort(rawEffort, policy.reasoningEffortCeiling);
   const useReasoning = isReasoningModel(req.modelName) && req.generationConfig?.thinkingEnabled;
   const contextLimit = resolveResponsesContextLimit(policy, req.modelName);
-  const textFormat = buildStructuredTextFormat(req.generationConfig?.structuredOutput);
 
   let input = buildResponsesAgentTurnInput({
     req,
@@ -183,11 +188,12 @@ export async function* streamAgentTurnWithResponses(
       useReasoning,
       reasoningEffort: effort,
       reasoningSummary: policy.reasoningSummary,
+      toolChoice: req.toolChoice,
       parallelToolCalls: req.generationConfig?.parallelToolCallsEnabled,
-      textFormat,
       maxOutputTokens: req.generationConfig?.maxOutputTokens,
       enableCompaction: req.generationConfig?.enableProviderCompaction ?? true,
       providerCompactionThreshold: req.generationConfig?.providerCompactionThreshold,
+      promptCachePreference: req.generationConfig?.promptCachePreference,
       contextLimit,
     }) as unknown as OpenAI.Responses.ResponseCreateParamsStreaming;
     return client.responses.create(

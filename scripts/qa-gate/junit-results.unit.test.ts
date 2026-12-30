@@ -6,9 +6,12 @@ import { buildTestSuiteStats, type LaneOutcome, parseJunitXml } from './junit-re
 import type { LaneResult } from './model/lanes';
 import { measured, partial, unavailable } from './model/states';
 
-// Both fixtures are real reporter output, not hand-written XML — a
+// The fixtures are real reporter output, not hand-written XML — a
 // hand-written fixture would quietly agree with the parser.
 //   junit-bun.xml    bun test --reporter=junit --reporter-outfile=…
+//   junit-bun-unhandled.xml
+//                    the same on Bun 1.5.0: one failed test, and one error a
+//                    timer of a.test.ts raised while b.test.ts was running
 //   junit-vitest.xml captured from the retired Vitest lane's JUnit reporter;
 //                    kept because it covers the other JUnit dialect (classname
 //                    origins, never-self-closing cases) an external producer
@@ -85,6 +88,22 @@ describe('parseJunitXml', () => {
     expect(parseJunitXml(empty)).toMatchObject({ tests: 0, passed: 0, failed: 0, skipped: 0 });
   });
 
+  it('counts an unhandled error as an error, not as a failed test of the file it landed in', async () => {
+    const parsed = parseJunitXml(await fixture('junit-bun-unhandled'));
+    expect(parsed).toMatchObject({ tests: 5, passed: 3, failed: 1, errors: 1, truncated: null });
+    expect(parsed.failedFiles).toEqual(['tests/b.test.ts']);
+    expect(parsed.headlines[0]).toEqual({
+      message: '(unhandled error): boom between tests',
+      originatedIn: 'tests/b.test.ts',
+    });
+  });
+
+  it('counts a real test titled "(unhandled error)" as a failed test: it has a line', () => {
+    const xml =
+      '<testsuites><testcase name="(unhandled error)" file="x.ts" line="3"><failure message="broke"/></testcase></testsuites>';
+    expect(parseJunitXml(xml)).toMatchObject({ failed: 1, errors: 0 });
+  });
+
   it('caps headlines rather than carrying every failure into the report', () => {
     const cases = Array.from(
       { length: 12 },
@@ -105,7 +124,7 @@ describe('buildTestSuiteStats', () => {
   ];
 
   it('sums a green run per workspace and omits every failure field', () => {
-    const stats = buildTestSuiteStats(green, { errors: 0, headlines: [] }, 0, 91);
+    const stats = buildTestSuiteStats(green, 0, 91);
     expect(stats).toEqual({
       exitCode: 0,
       durationSeconds: 91,
@@ -120,7 +139,6 @@ describe('buildTestSuiteStats', () => {
   it('folds both api lanes into the api counter while each lane keeps its own result', () => {
     const stats = buildTestSuiteStats(
       [laneOutcome('api-unit', { passed: 10 }), laneOutcome('api-integration', { passed: 5 })],
-      { errors: 0, headlines: [] },
       0,
       1
     );
@@ -137,7 +155,6 @@ describe('buildTestSuiteStats', () => {
           headlines: [{ message: 'a: boom', originatedIn: 'a.test.ts' }],
         }),
       ],
-      { errors: 0, headlines: [] },
       1,
       91
     );
@@ -145,25 +162,20 @@ describe('buildTestSuiteStats', () => {
     expect(stats.headlines).toHaveLength(1);
   });
 
-  // The green-counts-plus-Errors-N class: JUnit says everything passed and the
-  // run still failed. Without the log-derived errors this would report
-  // parseMiss and lose the headline that names the leak.
-  it('treats log-parsed unhandled errors as a failure signal on green counts', () => {
-    const stats = buildTestSuiteStats(
-      green,
-      {
-        errors: 2,
-        headlines: [
-          {
-            message: 'ReferenceError: window is not defined',
-            originatedIn: 'tests/unit/features/library/backup-list.test.tsx',
-          },
-        ],
-      },
-      1,
-      91
-    );
-    expect(stats).toMatchObject({ failed: 0, errors: 2, passed: 22 });
+  // Every test passed and the run still failed: the errors explain it, so this is
+  // not a parseMiss, and the headline that names the leak survives.
+  it('treats unhandled errors as a failure signal on green counts', () => {
+    const leaked = laneOutcome('shared', {
+      errors: 2,
+      headlines: [
+        {
+          message: '(unhandled error): window is not defined',
+          originatedIn: 'tests/unit/features/library/backup-list.test.tsx',
+        },
+      ],
+    });
+    const stats = buildTestSuiteStats([...green, leaked], 1, 91);
+    expect(stats).toMatchObject({ failed: 0, failedFiles: 0, errors: 2, passed: 22 });
     expect(stats.parseMiss).toBeUndefined();
     expect(stats.headlines?.[0]?.originatedIn).toBe(
       'tests/unit/features/library/backup-list.test.tsx'
@@ -171,13 +183,13 @@ describe('buildTestSuiteStats', () => {
   });
 
   it('sets parseMiss when the run failed and nothing structured explains it', () => {
-    const stats = buildTestSuiteStats(green, { errors: 0, headlines: [] }, 1, 91);
+    const stats = buildTestSuiteStats(green, 1, 91);
     expect(stats.parseMiss).toBe(true);
     expect(stats.failed).toBeUndefined();
   });
 
   it('reports zero passed for a run with no lanes at all', () => {
-    const stats = buildTestSuiteStats([], { errors: 0, headlines: [] }, 0, 0);
+    const stats = buildTestSuiteStats([], 0, 0);
     expect(stats.passed).toBe(0);
     for (const lane of TEST_LANES) expect(stats[lane.workspace]).toBe(0);
   });
@@ -185,7 +197,6 @@ describe('buildTestSuiteStats', () => {
   it('sets parseMiss when a configured lane delivered nothing on a green exit', () => {
     const stats = buildTestSuiteStats(
       [laneOutcome('api-unit', {}, 'unavailable'), laneOutcome('root', { passed: 4 })],
-      { errors: 0, headlines: [] },
       0,
       91
     );
@@ -218,7 +229,6 @@ describe('buildTestSuiteStats', () => {
           ),
         },
       ],
-      { errors: 0, headlines: [] },
       0,
       91
     );
@@ -232,7 +242,6 @@ describe('buildTestSuiteStats', () => {
         laneOutcome('shared', { failed: 1, failedFiles: 1 }),
         laneOutcome('frontend', { failed: 1, failedFiles: 1 }),
       ],
-      { errors: 0, headlines: [] },
       1,
       91
     );

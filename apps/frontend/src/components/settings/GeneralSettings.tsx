@@ -30,27 +30,27 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
+import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
-import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
 import { SettingsSliderRow } from '@/components/settings/SettingsSliderRow';
 import { SettingToggle } from '@/components/settings/SettingToggle';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Chip } from '@/components/ui/Chip';
-import { FIELD_CLASS, Input } from '@/components/ui/Input';
+import { FIELD_CLASS } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { RerunSetupCard } from '@/features/onboarding/RerunSetupCard';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { WorkdirPickerDialog } from '@/features/workspace/WorkdirPickerDialog';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { modelSelectOptions } from '@/lib/model-select-options';
 import { cn } from '@/lib/utils';
 
 interface GeneralSettingsProps {
-  imageQuality: string;
-  setImageQuality: (val: string) => void;
   chatTitleSettings: ChatTitleSettings;
   availableTitleModels: ModelOption[];
   setChatAutoRenameEnabled: (value: boolean) => void;
@@ -74,11 +74,6 @@ interface GeneralSettingsProps {
   addRecentWorkdir: (value: string) => void;
 }
 
-const IMAGE_QUALITY_OPTIONS = ['512px', '1K', '2K', '4K'].map((quality) => ({
-  value: quality,
-  label: quality,
-}));
-
 const LOCALE_OPTIONS: { value: Locale; label: string }[] = [
   { value: 'en', label: 'English' },
   { value: 'pt-BR', label: 'Português (BR)' },
@@ -89,12 +84,10 @@ const PROMPT_PREFIX_LENGTH_MAX = 80;
 const TIMEOUT_STEP_MS = 30_000;
 
 /**
- * General settings page: language, image quality, working directory, side
- * panels, multi-agent turns and chat titles.
+ * General settings page: language, working directory, side panels, multi-agent
+ * turns and chat titles.
  */
 export function GeneralSettings({
-  imageQuality,
-  setImageQuality,
   chatTitleSettings,
   availableTitleModels,
   setChatAutoRenameEnabled,
@@ -117,7 +110,7 @@ export function GeneralSettings({
   setChatSidebarWidth,
   addRecentWorkdir,
 }: GeneralSettingsProps) {
-  const { t, locale, setLocale } = useI18n('settings');
+  const { t, locale, setLocale } = useI18n(settingsMessages);
   const s = t.settings.general;
   const workspace = t.workspace;
   const panelLabels: Readonly<Record<WorkspacePanelId, string>> = {
@@ -133,16 +126,6 @@ export function GeneralSettings({
     terminal: TerminalSquare,
   } satisfies Readonly<Record<WorkspacePanelId, typeof FolderGit2>>;
   const [isWorkdirPickerOpen, setWorkdirPickerOpen] = useState(false);
-  const missingTitleModelOption =
-    chatTitleSettings.preferredModel !== 'current_model' &&
-    !availableTitleModels.some((model) => model.modelId === chatTitleSettings.preferredModel)
-      ? [
-          {
-            modelId: chatTitleSettings.preferredModel,
-            displayName: chatTitleSettings.preferredModel,
-          },
-        ]
-      : [];
 
   return (
     <SettingsPage title={t.settings.tabs.general}>
@@ -159,14 +142,6 @@ export function GeneralSettings({
             onChange={(value) => setLocale(value as Locale)}
             ariaLabel={s.languageLabel}
             options={LOCALE_OPTIONS}
-          />
-        </SettingsRow>
-        <SettingsRow label={s.imageQualityLabel} layout="stacked">
-          <SettingsSegmented
-            ariaLabel={s.imageQualityLabel}
-            value={imageQuality}
-            options={IMAGE_QUALITY_OPTIONS}
-            onChange={setImageQuality}
           />
         </SettingsRow>
       </SettingsSection>
@@ -266,7 +241,7 @@ export function GeneralSettings({
                   size="icon"
                   onClick={() => moveWorkspacePanel(panelId, 'up')}
                   disabled={index === 0}
-                  aria-label={workspace.sidePanelMoveUp.replace('{panel}', label)}
+                  aria-label={formatMessage(workspace.sidePanelMoveUp, { panel: label })}
                 >
                   <ArrowUp size={ICON_MD} />
                 </Button>
@@ -276,14 +251,14 @@ export function GeneralSettings({
                   size="icon"
                   onClick={() => moveWorkspacePanel(panelId, 'down')}
                   disabled={index === workspaceSettings.sidePanel.panelOrder.length - 1}
-                  aria-label={workspace.sidePanelMoveDown.replace('{panel}', label)}
+                  aria-label={formatMessage(workspace.sidePanelMoveDown, { panel: label })}
                 >
                   <ArrowDown size={ICON_MD} />
                 </Button>
                 <Checkbox
                   checked={isVisible}
                   onChange={(event) => setWorkspacePanelVisible(panelId, event.target.checked)}
-                  aria-label={workspace.sidePanelShow.replace('{panel}', label)}
+                  aria-label={formatMessage(workspace.sidePanelShow, { panel: label })}
                   className="ml-3"
                 />
               </div>
@@ -304,19 +279,12 @@ export function GeneralSettings({
           checked={multiAgentSettings.enabled}
           onChange={setMultiAgentEnabled}
         />
-        <SettingsRow label={s.traceVisibilityLabel} layout="field">
-          <Select
-            value={multiAgentSettings.traceVisibility}
-            onChange={(value) => setTraceVisibility(value as MultiAgentSettings['traceVisibility'])}
-            disabled={!multiAgentSettings.enabled}
-            ariaLabel={s.traceVisibilityLabel}
-            options={[
-              { value: 'compact', label: s.traceVisibilityCompact },
-              { value: 'full', label: s.traceVisibilityFull },
-              { value: 'off', label: s.traceVisibilityOff },
-            ]}
-          />
-        </SettingsRow>
+        <SettingToggle
+          label={s.traceVisibilityLabel}
+          description={s.traceVisibilityDescription}
+          checked={multiAgentSettings.traceVisibility === 'on'}
+          onChange={(shown) => setTraceVisibility(shown ? 'on' : 'off')}
+        />
         <NumberSetting
           id="multi-agent-max-depth"
           label={s.maxDepthLabel}
@@ -347,10 +315,9 @@ export function GeneralSettings({
         <SettingsSliderRow
           id="subagent-timeout"
           label={s.timeoutLabel}
-          readout={s.secondsHint.replace(
-            '{value}',
-            String(Math.round(multiAgentSettings.timeoutMs / 1000))
-          )}
+          readout={formatMessage(s.secondsHint, {
+            value: String(Math.round(multiAgentSettings.timeoutMs / 1000)),
+          })}
           min={30_000}
           max={900_000}
           step={TIMEOUT_STEP_MS}
@@ -394,7 +361,7 @@ export function GeneralSettings({
               disabled={!chatTitleSettings.autoRenameEnabled}
               options={modelSelectOptions(
                 { value: 'current_model', label: s.chatTitleModelCurrent },
-                missingTitleModelOption,
+                chatTitleSettings.preferredModel,
                 availableTitleModels
               )}
             />
@@ -404,10 +371,9 @@ export function GeneralSettings({
           id="chat-title-prefix-length"
           label={s.chatTitlePrefixLengthLabel}
           hint={s.chatTitlePrefixLengthDescription}
-          readout={s.chatTitlePrefixLengthHint.replace(
-            '{value}',
-            String(chatTitleSettings.promptPrefixLength)
-          )}
+          readout={formatMessage(s.chatTitlePrefixLengthHint, {
+            value: String(chatTitleSettings.promptPrefixLength),
+          })}
           min={PROMPT_PREFIX_LENGTH_MIN}
           max={PROMPT_PREFIX_LENGTH_MAX}
           value={chatTitleSettings.promptPrefixLength}
@@ -437,14 +403,14 @@ function WidthRow({
   resetLabel: string;
   onReset: () => void;
 }) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const workspace = t.workspace;
   const isDefault = width === defaultWidth;
 
   return (
     <SettingsRow
       label={workspace.widthLabel}
-      hint={workspace.widthDefaultHint.replace('{width}', String(defaultWidth))}
+      hint={formatMessage(workspace.widthDefaultHint, { width: String(defaultWidth) })}
     >
       <div className="flex items-center gap-3">
         {isDefault ? null : (
@@ -478,15 +444,14 @@ function NumberSetting({
 }) {
   return (
     <SettingsRow label={label} htmlFor={id}>
-      <Input
+      <CommitNumberInput
         id={id}
-        type="number"
         min={min}
         max={max}
+        clamp
         value={value}
         disabled={disabled}
-        onChange={(event) => onChange(Number(event.target.value))}
-        className="w-32 text-center"
+        onCommit={onChange}
       />
     </SettingsRow>
   );

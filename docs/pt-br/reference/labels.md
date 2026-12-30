@@ -36,17 +36,17 @@ limpeza de labels não gere novas cobranças.
 
 ## `area:` (onde)
 
-- `area: build` — `scripts/**`, `.mango/**`, `apps/api/src/lib/{config,runtime-paths}.ts`, `tsconfig*.json`, `turbo.jsonc`, `cliff.toml`, `Cargo.{toml,lock}` da raiz, `Dockerfile*`, `.dockerignore`
-- `area: cli` — `apps/api/src/cli/**`, `apps/api/src/index.ts`, `apps/api/src/server/**`, `apps/api/src/lib/{server-state,mango-paths}.ts`, `crates/mangostudio-launcher/**`
-- `area: tooling` — `bunfig.toml`, `lefthook.yml`, `.editorconfig`, `.gitattributes`, `.gitmessage`, `.gitignore`, `.claude/**`, `.cursor/rules/**`, `.agents/skills/**`
+- `area: build` — `scripts/**`, `.mango/**`, `apps/api/src/lib/{config,runtime-paths}.ts`, `tsconfig*.json`, `turbo.jsonc`, `cliff.toml`, `Cargo.{toml,lock}` da raiz, `.cargo/**`, `rust-toolchain.toml`, `.bun-version`, `Dockerfile*`, `.dockerignore`
+- `area: cli` — `apps/api/src/cli/**`, `apps/api/src/index.ts`, `apps/api/src/server/**`, `apps/api/src/lib/{server-state,mango-paths}.ts`, `crates/mangostudio-launcher/**`, `packages/cli/**`
+- `area: tooling` — `bunfig.toml`, `lefthook.yml`, `.editorconfig`, `.gitattributes`, `.gitmessage`, `.gitignore`, `.vscode/**`, `.zed/**`, `knip.json`, `rustfmt.toml`, `.claude/**`, `.cursor/rules/**`, `.agents/skills/**`
 - `area: db` — `apps/api/src/db/**`
-- `area: docs` — `docs/**`, `*.md` em qualquer app, pacote ou crate, `LICENSE`, `.github/**/*.md`, templates de issue/PR
+- `area: docs` — `docs/**`, `*.md` na raiz e em qualquer app, pacote, crate ou em `scripts/`, `LICENSE`, `.github/**/*.md`, templates de issue/PR
 - `area: frontend` — `apps/frontend/**`
 - `area: api` — `apps/api/**`
 - `area: shared` — `apps/shared/**`
 - `area: runtime` — contratos e implementações de hub/runtime, incluindo a especificação, os SDKs e os scripts do protocolo; [o bloco `area: runtime`](../../../.github/labeler.yml) mantém os globs exatos
 - `area: git` — `apps/api/src/modules/{git,github}/**`, `apps/frontend/src/features/workspace/**`, `apps/shared/src/{git,github}/**`
-- `area: auth` — entrypoints de auth + `apps/shared/src/auth/**` + `tests/browser-smoke/auth-flow.spec.ts`
+- `area: auth` — entrypoints de auth + `tests/browser-smoke/auth-flow.spec.ts`
 - `area: chat` — `apps/api/src/modules/{chats,messages}/**`, `apps/frontend/src/features/chat/**`, `apps/shared/src/chat/**`
 - `area: generation` — `apps/api/src/modules/generation/**`, `apps/frontend/src/features/generation/**`, `apps/frontend/src/services/generation-service.ts`, `apps/shared/src/generation/**`
 - `area: gallery` — API de imagens geradas + storage + galeria no frontend
@@ -61,9 +61,9 @@ limpeza de labels não gere novas cobranças.
 
 ## `type:` (o quê)
 
-- `type: ci` — `.github/{workflows,actions,labeler.yml,dependabot.yml}`
-- `type: dependencies` — `package.json`, `bun.lock` (também aplicada automaticamente pelo Dependabot nos ecossistemas `bun`, `github-actions`, `cargo` e `docker`)
-- `type: test` — `**/*.{test,spec}.{ts,tsx}`, `scripts/tests/**`, `tests/**`, `playwright.config.ts`
+- `type: ci` — `.github/{workflows,actions,codeql,labeler.yml,dependabot.yml,CODEOWNERS,release-allowed-signers}`
+- `type: dependencies` — `package.json`, `bun.lock`, `deny.toml`, `patches/**` (também aplicada automaticamente pelo Dependabot nos ecossistemas `bun`, `github-actions`, `cargo` e `docker`)
+- `type: test` — `**/*.{test,spec}.{ts,tsx}`, `scripts/tests/**`, `tests/**`, `playwright*.config.ts`, `.config/nextest.toml`
 - `type: refactor` — manual, espelha o tipo `refactor` de Conventional Commit
 - `type: perf` — manual, espelha o tipo `perf` de Conventional Commit
 - `type: docs` — manual, espelha o tipo `docs` de Conventional Commit

@@ -31,6 +31,7 @@ import {
   verifyRuntimeBinary,
 } from './lib/runtime-build';
 import { stampRuntimeFile } from './lib/runtime-stamp';
+import { isCommitSha } from './lib/script-guards';
 
 function printHelp(): never {
   console.log(`Usage: bun run build:runtime [--platform <ids>] [--os <os>] [--zig] [--rustup] [--dev] [--out <dir>]
@@ -149,7 +150,7 @@ if (import.meta.main) {
       const checkout = await captureCommand(['git', 'rev-parse', 'HEAD'], { cwd: ROOT_DIR });
       if (
         checkout.exitCode !== 0 ||
-        !/^[a-f\d]{40}$/.test(sourceSha) ||
+        !isCommitSha(sourceSha) ||
         checkout.stdout.trim() !== sourceSha
       ) {
         throw new Error(

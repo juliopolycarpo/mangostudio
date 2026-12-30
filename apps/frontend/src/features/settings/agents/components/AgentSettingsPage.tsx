@@ -1,25 +1,29 @@
 import type {
   AgentProfile,
+  AgentProfileListResponse,
   AgentProfileUpsertBody,
   CreateAgentProfileBody,
   UserAgentId,
 } from '@mangostudio/shared/agents';
 import type { ModelCatalogResponse, ModelOption } from '@mangostudio/shared/catalog';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
+import { UnsavedChangesGuard } from '@/components/settings/UnsavedChangesGuard';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useModelCatalog } from '@/hooks/use-model-catalog';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { toolSettingsListQueryOptions } from '../../tools/queries';
 import {
@@ -35,7 +39,7 @@ import { AgentList } from './AgentList';
 const NEW_AGENT_ID = 'user:new-agent' as const;
 
 export function AgentSettingsPage() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const labels = t.settings.agents;
@@ -44,7 +48,12 @@ export function AgentSettingsPage() {
   const modelCatalogQuery = useModelCatalog();
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [newAgent, setNewAgent] = useState<EditableAgentProfile | null>(null);
+  const [isEditorDirty, setEditorDirty] = useState(false);
+  /** The agent asked for while the open one had unsaved work, until the user answers. */
+  const [agentIdPendingOpen, setAgentIdPendingOpen] = useState<string | null>(null);
   const [agentPendingDelete, setAgentPendingDelete] = useState<AgentProfile | null>(null);
+
+  const openAgentRef = useRef<EditableAgentProfile | null>(null);
 
   const agents = useMemo(() => agentsQuery.data?.agents ?? [], [agentsQuery.data?.agents]);
   const modelOptions = useMemo(
@@ -53,13 +62,31 @@ export function AgentSettingsPage() {
   );
   const selectedAgent = useMemo(() => {
     if (newAgent) return newAgent;
-    return agents.find((agent) => agent.id === selectedAgentId) ?? agents[0] ?? null;
-  }, [agents, newAgent, selectedAgentId]);
+    const selected = agents.find((agent) => agent.id === selectedAgentId);
+    if (selected) return selected;
+    // Deleted in another tab. Unsaved work on it stays on screen; its save will be refused.
+    const open = openAgentRef.current;
+    if (isEditorDirty && open !== null && open.id === selectedAgentId) return open;
+    return agents[0] ?? null;
+  }, [agents, isEditorDirty, newAgent, selectedAgentId]);
 
-  const handleCreateAgent = () => {
-    const draft = createNewAgent(labels.newAgentName, labels.newAgentDescription);
-    setNewAgent(draft);
-    setSelectedAgentId(draft.id);
+  useEffect(() => {
+    openAgentRef.current = selectedAgent;
+  }, [selectedAgent]);
+
+  const openAgent = (agentId: string) => {
+    setNewAgent(
+      agentId === NEW_AGENT_ID
+        ? createNewAgent(labels.newAgentName, labels.newAgentDescription)
+        : null
+    );
+    setSelectedAgentId(agentId);
+  };
+
+  const requestAgent = (agentId: string) => {
+    if (agentId === selectedAgent?.id) return;
+    if (isEditorDirty) setAgentIdPendingOpen(agentId);
+    else openAgent(agentId);
   };
 
   const invalidateAgents = () =>
@@ -67,7 +94,7 @@ export function AgentSettingsPage() {
 
   const saveMutation = useMutation({
     // Migrated from ESLint
-    mutationFn: async ({ agent, body }: SaveAgentInput) => {
+    mutationFn: async ({ agent, body, revision }: SaveAgentInput) => {
       if (agent.kind === 'user' && agent.id === NEW_AGENT_ID) {
         const createBody: CreateAgentProfileBody = {
           ...body,
@@ -75,15 +102,31 @@ export function AgentSettingsPage() {
         };
         return createAgentProfile(createBody);
       }
-      return updateAgentProfile(agent.id, body);
+      return updateAgentProfile(agent.id, body, revision);
     },
-    onSuccess: async (agent) => {
-      setNewAgent(null);
-      setSelectedAgentId(agent.id);
+    onSuccess: async (agent, { newAgent: created }) => {
+      // The user may be editing another agent by now. The selection moves only from the
+      // draft this one was created from, or to pin the first agent, open by default.
+      if (created) setNewAgent((current) => (current === created ? null : current));
+      setSelectedAgentId((current) =>
+        current === null || (created && current === NEW_AGENT_ID) ? agent.id : current
+      );
+      // The editor compares revisions, so it must see this save even if the refetch fails.
+      queryClient.setQueryData<AgentProfileListResponse>(agentSettingsKeys.list(), (current) =>
+        current === undefined
+          ? current
+          : { agents: current.agents.map((known) => (known.id === agent.id ? agent : known)) }
+      );
       await invalidateAgents();
       toast(labels.saved, 'success');
     },
-    onError: (error) => {
+    onError: async (error) => {
+      if (error instanceof ApiError && error.code === ERROR_CODES.CONFLICT) {
+        // The editor then shows what to do about the newer version.
+        await invalidateAgents();
+        toast(t.settings.editConflict.refused, 'error');
+        return;
+      }
       toast(resolveApiErrorMessage(error, labels.saveError), 'error');
     },
   });
@@ -125,22 +168,24 @@ export function AgentSettingsPage() {
     );
   }
 
-  if (agentsQuery.error || toolsQuery.error) {
-    return (
-      <SettingsPage {...page}>
-        <SettingsLoadError
-          message={labels.loadError}
-          onRetry={() => {
-            void agentsQuery.refetch();
-            void toolsQuery.refetch();
-          }}
-        />
-      </SettingsPage>
-    );
+  const loadError =
+    agentsQuery.error || toolsQuery.error ? (
+      <SettingsLoadError
+        message={labels.loadError}
+        onRetry={() => {
+          void agentsQuery.refetch();
+          void toolsQuery.refetch();
+        }}
+      />
+    ) : null;
+
+  // Only without data: a refetch that fails must not unmount the open editor.
+  if (!agentsQuery.data || !toolsQuery.data) {
+    return <SettingsPage {...page}>{loadError}</SettingsPage>;
   }
 
   const createAction = (
-    <Button type="button" variant="secondary" size="sm" onClick={handleCreateAgent}>
+    <Button type="button" variant="secondary" size="sm" onClick={() => requestAgent(NEW_AGENT_ID)}>
       <Plus size={ICON_SM} />
       {labels.create}
     </Button>
@@ -151,6 +196,7 @@ export function AgentSettingsPage() {
       // The empty state's own action is the way in, so the header does not
       // draw a second "Create agent" beside it (patterns.md, Empty).
       <SettingsPage {...page}>
+        {loadError}
         <Card padded={false}>
           <EmptyState
             icon={<Bot size={ICON_LG} />}
@@ -165,16 +211,14 @@ export function AgentSettingsPage() {
 
   return (
     <SettingsPage {...page} actions={createAction}>
+      {loadError}
       <AgentList
         agents={newAgent ? [newAgent, ...agents] : agents}
         selectedAgentId={selectedAgent?.id ?? null}
         ariaLabel={labels.title}
         builtInAgentsTitle={labels.builtInAgents}
         userAgentsTitle={labels.userAgents}
-        onSelect={(agentId) => {
-          if (agentId !== NEW_AGENT_ID) setNewAgent(null);
-          setSelectedAgentId(agentId);
-        }}
+        onSelect={requestAgent}
       />
 
       {selectedAgent && (
@@ -188,7 +232,10 @@ export function AgentSettingsPage() {
           isNew={selectedAgent.id === NEW_AGENT_ID}
           isSaving={saveMutation.isPending}
           isPreviewing={previewMutation.isPending}
-          onSave={(agent, body) => saveMutation.mutate({ agent, body })}
+          // The mutation reports its own failure.
+          onSave={(agent, body, revision) =>
+            saveMutation.mutateAsync({ agent, body, revision, newAgent }).catch(() => null)
+          }
           onPreviewMarkdown={async (markdown, agentId) => {
             const preview = await previewMutation.mutateAsync({
               markdown,
@@ -198,6 +245,24 @@ export function AgentSettingsPage() {
           }}
           onDelete={setAgentPendingDelete}
           onCancelNew={() => setNewAgent(null)}
+          onDirtyChange={setEditorDirty}
+        />
+      )}
+
+      {isEditorDirty && <UnsavedChangesGuard />}
+
+      {agentIdPendingOpen && selectedAgent && (
+        <ConfirmDialog
+          title={labels.confirmResetTitle}
+          description={labels.confirmResetDescription}
+          entityName={selectedAgent.name}
+          confirmLabel={labels.confirmReset}
+          cancelLabel={labels.cancel}
+          onConfirm={() => {
+            setAgentIdPendingOpen(null);
+            openAgent(agentIdPendingOpen);
+          }}
+          onCancel={() => setAgentIdPendingOpen(null)}
         />
       )}
 
@@ -220,6 +285,10 @@ export function AgentSettingsPage() {
 interface SaveAgentInput {
   readonly agent: EditableAgentProfile;
   readonly body: AgentProfileUpsertBody;
+  /** What the edit was made on; absent for a new agent. */
+  readonly revision: string | undefined;
+  /** The unsaved draft this creates an agent from, or null for an update. */
+  readonly newAgent: EditableAgentProfile | null;
 }
 
 interface PreviewMarkdownInput {

@@ -1,11 +1,10 @@
 /**
  * Offline MCP diagnostics for `mango doctor`. MCP servers fail in process- and
  * network-shaped ways — a stdio `command` missing from `PATH`, a refused URL,
- * an auth rejection, a protocol mismatch — and tool names can silently blow the
- * provider 64-char cap. Doctor reports every server row without connecting;
- * the active probe (flag-gated, since it spawns children / hits URLs) reuses
- * the connection manager and force-disposes each session so a CLI run never
- * leaves a lingering child behind.
+ * an auth rejection, a protocol mismatch. Doctor reports every server row
+ * without connecting; the active probe (flag-gated, since it spawns children /
+ * hits URLs) reuses the connection manager and force-disposes each session so a
+ * CLI run never leaves a lingering child behind.
  */
 
 import type { McpToolDescriptor, McpTransport } from '@mangostudio/shared/mcp';
@@ -13,8 +12,8 @@ import type { McpToolDescriptor, McpTransport } from '@mangostudio/shared/mcp';
 import type { McpServerSelect } from '../../../db/types';
 import { disposeMcpServer, getMcpClient } from '../../../services/mcp/connection-manager';
 import { toMcpRuntimeConfig } from '../../../services/mcp/runtime-config';
-import { buildMcpToolName, MCP_TOOL_NAME_MAX_LENGTH } from '../../../services/mcp/tool-naming';
 import type { McpServerRuntimeConfig } from '../../../services/mcp/types';
+import { withPromiseTimeout } from '../../../services/providers/core/probe-timeout';
 import { commandResolvesOnPath } from './command-path';
 
 /** Hard cap on the probe (connect + listTools), matching the test endpoint. */
@@ -41,8 +40,6 @@ export interface McpServerDiagnostic {
   enabled: boolean;
   command: string | null;
   commandPathStatus: McpCommandPathStatus;
-  /** Namespaced tool names over the provider cap (probe only; empty otherwise). */
-  longToolNames: string[];
   /** Present only when the probe ran (enabled servers, `--probe`). */
   probe?: McpProbeDiagnostic;
 }
@@ -83,7 +80,7 @@ function createMcpDiagnosticsDeps(): McpDiagnosticsDeps {
 /**
  * Builds one diagnostic per server row. stdio commands are PATH-checked even
  * without `--probe`; with it, enabled servers are connected under the hard
- * timeout and their tool names checked against the provider cap.
+ * timeout.
  * // Usage: await collectMcpDiagnostics(rows, { probe, serverRunning })
  */
 export async function collectMcpDiagnostics(
@@ -107,7 +104,6 @@ export async function collectMcpDiagnostics(
       enabled,
       command: row.command,
       commandPathStatus,
-      longToolNames: [],
     };
 
     // Disabled servers are never used at runtime, so probing them would spawn a
@@ -116,7 +112,6 @@ export async function collectMcpDiagnostics(
     if (options.probe && enabled && commandPathStatus !== 'missing') {
       const attempt = await deps.probeServer(row.userId, toMcpRuntimeConfig(row));
       diagnostic.probe = toProbeDiagnostic(attempt);
-      diagnostic.longToolNames = overlongToolNames(row.slug, attempt.tools ?? []);
     }
 
     servers.push(diagnostic);
@@ -133,13 +128,6 @@ function resolveCommandPathStatus(
   if (transport !== 'stdio') return 'not_applicable';
   if (!command?.trim()) return 'missing';
   return resolveCommandOnPath(command) ? 'found' : 'not_found';
-}
-
-/** Namespaced (`mcp__<slug>__<tool>`) names that exceed the provider cap. */
-function overlongToolNames(slug: string, tools: readonly McpToolDescriptor[]): string[] {
-  return tools
-    .map((tool) => buildMcpToolName(slug, tool.name))
-    .filter((name) => name.length > MCP_TOOL_NAME_MAX_LENGTH);
 }
 
 function toProbeDiagnostic(attempt: ProbeAttempt): McpProbeDiagnostic {
@@ -159,11 +147,12 @@ async function realProbeServer(
   config: McpServerRuntimeConfig
 ): Promise<ProbeAttempt> {
   try {
-    const tools = await withHardTimeout(
-      (async () => {
+    const tools = await withPromiseTimeout(
+      async () => {
         const handle = await getMcpClient(userId, config);
         return handle.listTools({ timeoutMs: MCP_PROBE_TIMEOUT_MS });
-      })(),
+      },
+      `MCP probe timed out after ${MCP_PROBE_TIMEOUT_MS}ms`,
       MCP_PROBE_TIMEOUT_MS
     );
     return { ok: true, tools };
@@ -202,16 +191,4 @@ export function classifyMcpProbeError(error: unknown): {
     return { reason: 'timeout', detail: `no response within ${MCP_PROBE_TIMEOUT_MS / 1000}s` };
   }
   return { reason: 'unreachable', detail: message };
-}
-
-async function withHardTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`MCP probe timed out after ${ms}ms`)), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }

@@ -103,8 +103,10 @@ afterEach(() => {
 });
 
 function mountLibraryOver(runtime: FakeLibraryRuntime) {
+  // One connection for the whole test: the cache only answers for the client it scanned with.
+  const client = runtime.asRuntimeClient();
   const library: EnvironmentLibraryService = createEnvironmentLibraryService({
-    resolveClient: () => Promise.resolve(runtime.asRuntimeClient()),
+    resolveClient: () => Promise.resolve(client),
   });
   const { app, restore } = createAuthenticatedApiTestApp(
     TEST_USER,
@@ -160,6 +162,25 @@ describe('GET /library/resources kind filter', () => {
     expect(body.resources.map((resource) => resource.ref.kind).sort()).toEqual(
       [...SCANNED_KINDS].sort()
     );
+  });
+
+  it('scans again for a kind that was answered just before a forced rescan', async () => {
+    const runtime = new FakeLibraryRuntime();
+    const app = mountLibraryOver(runtime);
+
+    await getResources(app, '?kind=skill');
+    const rescan = await app.handle(
+      new Request('http://localhost/library/rescan?force=true', { method: 'POST' })
+    );
+    expect(rescan.status).toBe(200);
+    await getResources(app, '?kind=skill');
+
+    // The matrix rescans everything and then reads one kind.
+    expect(runtime.scans.map((scan) => scan.requestedKinds)).toEqual([
+      ['skill'],
+      undefined,
+      ['skill'],
+    ]);
   });
 
   it('keeps a kind-filtered scan apart from the full scan in the cache', async () => {

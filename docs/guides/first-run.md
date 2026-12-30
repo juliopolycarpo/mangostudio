@@ -40,6 +40,11 @@ mangostudio setup --no-service --no-open
 
 `--no-open` prints the URL instead of opening anything.
 
+A script is not asked where to store the generated secret: it goes into
+`~/.mango/.env`. `setup` never replaces a secret that is already there, and
+stores none when `BETTER_AUTH_SECRET` comes from the environment. If that
+variable is set but empty, it stops and says so.
+
 ## The setup flow in the browser
 
 The first time you sign in, MangoStudio opens **Setup** instead of the chat
@@ -94,7 +99,24 @@ Two steps depend on _where the browser is_, not on the account:
   sign in with the vendor's own account, in a terminal on that machine;
   MangoStudio never sees those credentials and never asks for them.
 
+## If you forget your password
+
+Sign-up is closed once an account exists, so you cannot make a new one. In a terminal on the
+hub's machine, as the user that runs the hub, run:
+
+```bash
+mangostudio reset-password
+```
+
+It asks for a new password, ends the account's sessions and leaves everything else as it is.
+See [reset-password](../reference/cli.md#reset-password).
+
 ## A second person on the same hub
+
+The hub takes one account by default. To admit another person, set `ALLOW_SIGN_UP=true` in
+`~/.mango/.env`, restart the hub, let them sign up, and remove the setting again. Their account can
+run commands on the hub's machine as your OS user. See
+[Accounts](../operations/deployment.md#accounts).
 
 Agent CLI sign-ins on the Local machine belong to the operating-system account
 the hub runs as. Once a second MangoStudio account exists on the same hub, those
@@ -118,8 +140,8 @@ profile. Reloading or losing an acknowledgement keeps that ID. The hub admits
 one request per ID; replaying it recovers its receipt instead of creating
 another chat or turn. A different ID can legitimately send the same text again.
 
-The step shows accepted, running, completed, failed or uncertain status. A failed
-accepted turn offers **Start a new request**. For an uncertain outcome, check the
+The step shows accepted, running, completed, failed or uncertain status, and the
+hub's reason when a request was refused or failed. A failed accepted turn offers **Start a new request**. For an uncertain outcome, check the
 chat first: external work may already have run. Starting a new request is an
 explicit action; setup never automatically replays uncertain work. Opening the
 chat or skipping the step remains available.

@@ -3,6 +3,7 @@ import type {
   ChatRunnerConfiguration,
   ChatRunnerModelSelection,
   ChatRunnerPermissions,
+  UpdateChatBody,
 } from '@mangostudio/shared/chat';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
@@ -194,20 +195,13 @@ export interface CreateChatData {
   model?: string | null;
   userId: string;
   environmentId?: string;
+  /** Defaults to MangoStudio's own default agent. */
+  runner?: ChatRunnerConfiguration;
+  workdir?: string | null;
 }
 
-export interface UpdateChatData {
-  title?: string;
-  model?: string;
-  textModel?: string;
-  imageModel?: string;
-  runner?: ChatRunnerConfiguration;
-  runnerPermissions?: ChatRunnerPermissions;
-  runnerModelSelection?: ChatRunnerModelSelection;
-  workdir?: string | null;
-  environmentId?: string;
-  restrictToolsToWorkdir?: boolean | null;
-}
+/** The request body as it is, so a field of the contract cannot be forgotten on the way here. */
+export type UpdateChatData = UpdateChatBody;
 
 export interface ChatRecord {
   id: string;
@@ -310,6 +304,59 @@ export async function listPageByUserId(
   };
 }
 
+/** One user's chats that share a folder and a harness. */
+export interface ChatUsageGroup {
+  environmentId: string;
+  workdir: string | null;
+  /** The runner of the most recent chat of the group. */
+  runner: ChatRunnerConfiguration;
+  latestChat: { id: string; title: string };
+  sessionCount: number;
+  /** How many of them were active at or after `recentSince`. */
+  recentSessionCount: number;
+}
+
+/**
+ * All of one user's chats, grouped by machine, folder and harness, the group
+ * with the latest activity first.
+ *
+ * `max(updatedAt)` has to stay the only `min`/`max` of the query: SQLite then
+ * takes the columns outside the grouping from the row that holds the maximum.
+ */
+export async function listUsageGroupsByUserId(
+  userId: string,
+  recentSince: number,
+  db: Kysely<Database>
+): Promise<ChatUsageGroup[]> {
+  const rows = await db
+    .selectFrom('chats')
+    .select((eb) => [
+      'id',
+      'title',
+      'environmentId',
+      'workdir',
+      'runnerKind',
+      'runnerAgentId',
+      'runnerTargetId',
+      eb.fn.max('updatedAt').as('latestAt'),
+      eb.fn.countAll<number>().as('sessionCount'),
+      sql<number>`sum(updatedAt >= ${recentSince})`.as('recentSessionCount'),
+    ])
+    .where('userId', '=', userId)
+    .groupBy(['environmentId', 'workdir', 'runnerKind', 'runnerTargetId'])
+    .orderBy('latestAt', 'desc')
+    .orderBy(sql`rowid`, 'asc')
+    .execute();
+  return rows.map((row) => ({
+    environmentId: row.environmentId,
+    workdir: row.workdir,
+    runner: toRunnerConfiguration(row),
+    latestChat: { id: row.id, title: row.title },
+    sessionCount: row.sessionCount,
+    recentSessionCount: row.recentSessionCount,
+  }));
+}
+
 /** Exactly what the batched git state read consumes; narrow on purpose so a
  * corrupt runner column in one row cannot throw the whole batch away. It has to
  * keep satisfying that read's own `GitSummaryChat` port, which a unit test in
@@ -376,12 +423,8 @@ export async function listOtherChatBindings(
 }
 
 /**
- * The workdir of every other chat one user has bound to a folder on one
- * machine — everything except `excludeChatId`.
- *
- * Returned as the stored strings and left to the caller to compare: whether
- * two paths name one directory is the target machine's rule (case folding on
- * Windows, say), not the database's.
+ * The stored workdirs of {@link listOtherChatBindings}, for a caller that does
+ * not need to know which chat holds each one.
  *
  * @example
  * const workdirs = await listOtherChatWorkdirs(userId, environmentId, chatId, db);
@@ -392,15 +435,8 @@ export async function listOtherChatWorkdirs(
   excludeChatId: string,
   db: Kysely<Database>
 ): Promise<string[]> {
-  const rows = await db
-    .selectFrom('chats')
-    .select('workdir')
-    .where('userId', '=', userId)
-    .where('environmentId', '=', environmentId)
-    .where('id', '!=', excludeChatId)
-    .where('workdir', 'is not', null)
-    .execute();
-  return rows.flatMap((row) => (row.workdir === null ? [] : [row.workdir]));
+  const bindings = await listOtherChatBindings(userId, environmentId, excludeChatId, db);
+  return bindings.map((binding) => binding.workdir);
 }
 
 export async function getById(id: string, db: Kysely<Database>): Promise<ChatRecord | undefined> {
@@ -445,10 +481,10 @@ export async function createChat(data: CreateChatData, db: Kysely<Database>): Pr
     model: data.model ?? null,
     textModel: null,
     imageModel: null,
-    runner: { kind: 'mangostudio', agentId: 'default' },
+    runner: data.runner ?? { kind: 'mangostudio', agentId: 'default' },
     runnerPermissions: {},
     runnerModelSelection: {},
-    workdir: null,
+    workdir: data.workdir ?? null,
     environmentId: data.environmentId ?? LOCAL_ENVIRONMENT_ID,
     restrictToolsToWorkdir: null,
     userId: data.userId,
@@ -629,6 +665,8 @@ export async function verifyChatOwnership(
 
 /** Chat fields a generation turn needs; excludes the large persisted state blobs. */
 export interface OwnedChatRecord {
+  model: string | null;
+  textModel: string | null;
   runner: ChatRunnerConfiguration;
   runnerPermissions: ChatRunnerPermissions;
   runnerModelSelection: ChatRunnerModelSelection;
@@ -646,6 +684,8 @@ export async function getOwnedChat(
     .selectFrom('chats')
     .select([
       'id',
+      'model',
+      'textModel',
       'runnerKind',
       'runnerAgentId',
       'runnerTargetId',
@@ -662,6 +702,8 @@ export async function getOwnedChat(
     .executeTakeFirst();
   if (!row) return undefined;
   return {
+    model: row.model,
+    textModel: row.textModel,
     runner: toRunnerConfiguration(row),
     runnerPermissions: toRunnerPermissions(row),
     runnerModelSelection: toRunnerModelSelection(row),

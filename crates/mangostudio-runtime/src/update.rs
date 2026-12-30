@@ -20,20 +20,18 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::blocking::run_blocking;
+use crate::ports::audit::lock;
 use crate::ports::exclusivity::{
     CallExclusivity, EffectClaim, ProcessBlockingEffects, UpdateActivity, UpdateExclusivityTracker,
+    update_refusal,
 };
 use crate::registry::Registry;
-use crate::runtime_home::{
-    RuntimeSlot, slot_dir, slot_version_binary_path, write_runtime_slot_config,
-};
-use crate::slot_publish::{
-    activate_slot_current, prune_slot_versions, publish_slot_binary, restore_slot_current,
-    sweep_abandoned_stages,
-};
+use crate::runtime_home::{RuntimeSlot, slot_dir};
+use crate::slot_activation::{ActivationError, PublishedVersion, activate_and_record};
+use crate::slot_publish::{publish_slot_binary, sweep_abandoned_stages};
 use crate::slot_update_lock::SlotUpdateLock;
 use crate::update_transfer::{
-    BeginParams, MAX_CHUNK_BYTES, StagedTransfer, TransferError, ValidatedBegin, refusal,
+    BeginParams, MAX_CHUNK_BYTES, StagedTransfer, TransferError, ValidatedBegin,
 };
 
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
@@ -54,35 +52,51 @@ pub(crate) struct UpdateBinding {
 /// restart. Firing from the handler itself, or on a timer after it, races the
 /// session: the audit record and the driver still run between the handler
 /// and the response being queued, and a close that lands first tears the
-/// session down without the answer the hub is waiting for. A session that
-/// ends with the watch still armed fires it too: the commit landed, and no
-/// answer can reach the hub any more.
+/// session down without the answer the hub is waiting for. Once the session
+/// has ended no answer can reach the hub any more, so a commit that landed
+/// fires the restart whether it armed the watch before that end or, having
+/// outlived its aborted handler on the blocking pool, only after it.
 ///
-/// Usage: `watch.arm("7")` in the handler, `watch.answered("7")` from the
-/// port after the `res` for request `7` was sent.
+/// Usage: `watch.arm("7")` once the commit landed, `watch.answered("7")` from
+/// the port after the `res` for request `7` was sent.
 #[derive(Clone)]
 pub(crate) struct AnswerWatch {
-    armed: Arc<Mutex<Option<String>>>,
+    state: Arc<Mutex<AnswerState>>,
     restart: CancellationToken,
+}
+
+/// What an [`AnswerWatch`] is waiting for.
+enum AnswerState {
+    /// No supervised commit has landed.
+    Idle,
+    /// A commit landed; its answer, for this request id, is not sent yet.
+    Armed(String),
+    /// The session is gone, so no answer will be sent.
+    Ended,
 }
 
 impl AnswerWatch {
     fn new(restart: CancellationToken) -> Self {
         Self {
-            armed: Arc::new(Mutex::new(None)),
+            state: Arc::new(Mutex::new(AnswerState::Idle)),
             restart,
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<String>> {
-        self.armed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, AnswerState> {
+        lock(&self.state)
     }
 
-    /// Waits for the answer to `request_id` before firing the restart.
+    /// Waits for the answer to `request_id` before firing the restart, or fires
+    /// it now if the session has already ended.
     fn arm(&self, request_id: &str) {
-        *self.lock() = Some(request_id.to_owned());
+        let mut state = self.lock();
+        if matches!(*state, AnswerState::Ended) {
+            drop(state);
+            self.restart.cancel();
+        } else {
+            *state = AnswerState::Armed(request_id.to_owned());
+        }
     }
 
     /// Arms the watch the way a supervised commit does, for transport tests.
@@ -93,17 +107,19 @@ impl AnswerWatch {
 
     /// The port sent the answer to `request_id`; fires if it was the commit's.
     pub(crate) fn answered(&self, request_id: &str) {
-        let mut armed = self.lock();
-        if armed.as_deref() == Some(request_id) {
-            armed.take();
-            drop(armed);
+        let mut state = self.lock();
+        if matches!(&*state, AnswerState::Armed(id) if id == request_id) {
+            *state = AnswerState::Idle;
+            drop(state);
             self.restart.cancel();
         }
     }
 
-    /// The session ended; a commit still waiting on its answer restarts now.
+    /// The session ended; a commit still waiting on its answer restarts now,
+    /// and one still running restarts when it lands.
     pub(crate) fn session_ended(&self) {
-        if self.lock().take().is_some() {
+        let before = std::mem::replace(&mut *self.lock(), AnswerState::Ended);
+        if matches!(before, AnswerState::Armed(_)) {
             self.restart.cancel();
         }
     }
@@ -229,15 +245,17 @@ pub(crate) fn register(
             let answer = answer.clone();
             let request_id = context.id().to_owned();
             async move {
-                let result = run_blocking(move || {
+                run_blocking(move || {
                     let _claim = claim;
-                    service.commit(&owner, params, supervised)
+                    let result = service.commit(&owner, params, supervised);
+                    // Armed here, not after the await: a session that ends
+                    // mid-commit aborts this handler, but not this closure.
+                    if result.is_ok() && supervised {
+                        answer.arm(&request_id);
+                    }
+                    result
                 })
-                .await;
-                if result.is_ok() && supervised {
-                    answer.arm(&request_id);
-                }
-                result
+                .await
             }
         },
     )
@@ -339,9 +357,7 @@ impl UpdateService {
         static SERVICES: OnceLock<Mutex<HashMap<PathBuf, Weak<UpdateService>>>> = OnceLock::new();
         let services = SERVICES.get_or_init(|| Mutex::new(HashMap::new()));
         let key = slot_dir(slot, &mango_home);
-        let mut services = services
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut services = lock(services);
         if let Some(existing) = services.get(&key).and_then(Weak::upgrade) {
             return existing;
         }
@@ -355,7 +371,7 @@ impl UpdateService {
         let begin = ValidatedBegin::try_from(params)?;
         let mut session = self.lock();
         if let Some(active) = session.as_ref() {
-            return Err(refusal(
+            return Err(update_refusal(
                 "session_active",
                 format!(
                     "Another runtime update session {:?} is already active.",
@@ -365,20 +381,19 @@ impl UpdateService {
         }
         let id = session_id().map_err(|error| io_error("create update session id", error))?;
         let slot_dir = slot_dir(self.slot, &self.mango_home);
-        let claim =
-            SlotUpdateLock::acquire(&slot_dir, id.clone(), SESSION_TIMEOUT).map_err(|error| {
-                if error.kind() == io::ErrorKind::WouldBlock {
-                    refusal(
-                        "slot_update_active",
-                        format!(
-                            "Runtime update slot {} is busy: {error}",
-                            slot_dir.display()
-                        ),
-                    )
-                } else {
-                    io_error("claim runtime update slot", error)
-                }
-            })?;
+        let claim = SlotUpdateLock::acquire(&slot_dir, id.clone()).map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock {
+                update_refusal(
+                    "slot_update_active",
+                    format!(
+                        "Runtime update slot {} is busy: {error}",
+                        slot_dir.display()
+                    ),
+                )
+            } else {
+                io_error("claim runtime update slot", error)
+            }
+        })?;
         sweep_abandoned_stages(&slot_dir)
             .map_err(|error| io_error("sweep abandoned update stages", error))?;
         let transfer = StagedTransfer::begin(&slot_dir, &id, begin)
@@ -430,36 +445,19 @@ impl UpdateService {
         let slot_dir = slot_dir(self.slot, &self.mango_home);
         publish_slot_binary(&slot_dir, &begin.version, verified.path())
             .map_err(|error| io_error("publish runtime update binary", error))?;
-        let previous = activate_slot_current(&slot_dir, &begin.version)
-            .map_err(|error| io_error("activate runtime update version", error))?;
-        let binary = slot_version_binary_path(self.slot, &begin.version, &self.mango_home);
-        let updates = [
-            ("version", Some(Value::String(begin.version.clone()))),
-            (
-                "binaryPath",
-                Some(Value::String(binary.to_string_lossy().into_owned())),
-            ),
-            ("digest", Some(Value::String(begin.digest.clone()))),
-            ("sourceSha", begin.source_sha.clone().map(Value::String)),
-        ];
-        if let Err(error) = write_runtime_slot_config(self.slot, &self.mango_home, &updates) {
-            if let Err(restore_error) = restore_slot_current(&slot_dir, previous.as_deref()) {
-                return Err(RemoteError::new(
-                    codes::INTERNAL,
-                    format!(
-                        "Runtime update {id} could not write runtime.json ({error}) and could not restore current ({restore_error}); inspect {} before retrying.",
-                        slot_dir.display()
-                    ),
-                ));
-            }
-            return Err(RemoteError::new(
-                codes::INTERNAL,
-                format!(
-                    "Runtime update {id} could not write runtime.json ({error}); restored the previous current pointer."
-                ),
-            ));
-        }
-        let _ = prune_slot_versions(&slot_dir, &begin.version, previous.as_deref());
+        let published = PublishedVersion {
+            version: &begin.version,
+            digest: &begin.digest,
+            source_sha: begin.source_sha.as_deref(),
+        };
+        activate_and_record(self.slot, &self.mango_home, &published).map_err(
+            |error| match error {
+                ActivationError::Activate(error) => {
+                    io_error("activate runtime update version", error)
+                }
+                error => RemoteError::new(codes::INTERNAL, format!("Runtime update {id} {error}")),
+            },
+        )?;
         if supervised {
             self.restart_pending.store(true, Ordering::SeqCst);
         }
@@ -493,9 +491,7 @@ impl UpdateService {
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Session>> {
-        self.session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.session)
     }
 }
 
@@ -535,7 +531,7 @@ fn require_session<'a>(
         .as_mut()
         .filter(|active| active.id == id && active.owner == owner)
         .ok_or_else(|| {
-            refusal(
+            update_refusal(
                 "session_missing",
                 format!("Runtime update session {id:?} is absent or no longer active."),
             )
@@ -544,7 +540,7 @@ fn require_session<'a>(
 
 fn safe_seq(seq: f64) -> Result<u64, RemoteError> {
     if !seq.is_finite() || seq.fract() != 0.0 || !(0.0..=9_007_199_254_740_991.0).contains(&seq) {
-        return Err(refusal(
+        return Err(update_refusal(
             "sequence_mismatch",
             format!("Runtime update chunk sequence {seq} must be a nonnegative safe integer."),
         ));
@@ -554,7 +550,7 @@ fn safe_seq(seq: f64) -> Result<u64, RemoteError> {
 
 fn decode_chunk(encoded: &str) -> Result<Vec<u8>, RemoteError> {
     if encoded.is_empty() || encoded.len() > MAX_CHUNK_BYTES.div_ceil(3) * 4 {
-        return Err(refusal(
+        return Err(update_refusal(
             "invalid_base64",
             format!(
                 "Runtime update chunk has {} encoded bytes; expected bounded canonical base64.",
@@ -562,25 +558,16 @@ fn decode_chunk(encoded: &str) -> Result<Vec<u8>, RemoteError> {
             ),
         ));
     }
-    let bytes = STANDARD.decode(encoded).map_err(|_| {
-        refusal(
+    // `STANDARD` refuses missing padding and stray trailing bits, so what decodes is canonical.
+    STANDARD.decode(encoded).map_err(|_| {
+        update_refusal(
             "invalid_base64",
             format!(
                 "Runtime update chunk of {} encoded bytes is not canonical base64.",
                 encoded.len()
             ),
         )
-    })?;
-    if STANDARD.encode(&bytes) != encoded {
-        return Err(refusal(
-            "invalid_base64",
-            format!(
-                "Runtime update chunk of {} encoded bytes is not canonical base64.",
-                encoded.len()
-            ),
-        ));
-    }
-    Ok(bytes)
+    })
 }
 
 fn session_id() -> io::Result<String> {
@@ -607,7 +594,7 @@ mod tests {
 
     use mango_protocol::frame::PeerInfo;
     use mango_protocol::port::port_pair;
-    use mango_protocol::session::{Session as ProtocolSession, SessionOptions};
+    use mango_protocol::session::{Session as ProtocolSession, SessionClosure, SessionOptions};
     use mangostudio_runtime_contract::errors::RUNTIME_UPDATE_REFUSED;
     use sha2::{Digest, Sha256};
 
@@ -615,6 +602,8 @@ mod tests {
     use crate::ports::audit::NoopAudit;
     use crate::ports::authorization::Authorization;
     use crate::ports::clock::SystemClock;
+    #[cfg(unix)]
+    use crate::slot_publish::activate_slot_current;
     use crate::slot_publish::read_slot_current;
 
     struct GrantsUpdate;
@@ -643,8 +632,25 @@ mod tests {
         binding: &UpdateBinding,
         authorization: Arc<dyn Authorization>,
     ) -> (ProtocolSession, ProtocolSession) {
-        let exclusivity: Arc<dyn CallExclusivity> =
-            Arc::new(UpdateExclusivityTracker::new(binding.service.clone()));
+        let exclusivity = Arc::new(UpdateExclusivityTracker::new(binding.service.clone()));
+        let options = SessionOptions::new(peer("runtime"));
+        let (hub, runtime, _runtime_driver) =
+            serve_update_with(binding, authorization, exclusivity, options).await;
+        (hub, runtime)
+    }
+
+    /// [`serve_update`] with the gate and the runtime's session options chosen
+    /// by the caller, also returning the runtime's driver task.
+    async fn serve_update_with(
+        binding: &UpdateBinding,
+        authorization: Arc<dyn Authorization>,
+        exclusivity: Arc<dyn CallExclusivity>,
+        options: SessionOptions,
+    ) -> (
+        ProtocolSession,
+        ProtocolSession,
+        tokio::task::JoinHandle<SessionClosure>,
+    ) {
         let registry = register(
             Registry::with_ports_and_exclusivity(
                 Arc::new(NoopAudit),
@@ -656,8 +662,7 @@ mod tests {
         );
         let (hub_port, runtime_port) = port_pair();
         let (hub, _hub_driver) = ProtocolSession::spawn(hub_port, SessionOptions::new(peer("hub")));
-        let (runtime, _runtime_driver) =
-            ProtocolSession::spawn(runtime_port, SessionOptions::new(peer("runtime")));
+        let (runtime, runtime_driver) = ProtocolSession::spawn(runtime_port, options);
         hub.ready().await.unwrap();
         runtime.ready().await.unwrap();
         crate::serve::serve(
@@ -669,7 +674,7 @@ mod tests {
         )
         .unwrap()
         .persist();
-        (hub, runtime)
+        (hub, runtime, runtime_driver)
     }
 
     #[test]
@@ -703,6 +708,122 @@ mod tests {
             restart.is_cancelled(),
             "expected a session that ended before the answer to restart anyway"
         );
+
+        let restart = CancellationToken::new();
+        let watch = AnswerWatch::new(restart.clone());
+        watch.session_ended();
+        watch.arm("11");
+        assert!(
+            restart.is_cancelled(),
+            "expected a commit that landed after its session ended to restart at once"
+        );
+    }
+
+    /// Enforces nothing, and reports when a handler hands its claim to its
+    /// blocking effect, which is the last thing it does before starting it.
+    #[derive(Default)]
+    struct EffectStartSignal(tokio::sync::Notify);
+
+    impl CallExclusivity for EffectStartSignal {
+        fn begin(&self, _method: &str, _call_id: &str) -> Result<(), RemoteError> {
+            Ok(())
+        }
+
+        fn end(&self, _call_id: &str) {}
+
+        fn transfer_to_effect(&self, _call_id: &str) {
+            self.0.notify_one();
+        }
+    }
+
+    /// A commit that outlives its session's handler grace still lands: the
+    /// aborted handler cannot arm the restart, yet `current` already names the
+    /// new version and the service refuses every other call until a restart.
+    #[tokio::test]
+    async fn a_commit_that_outlives_its_session_still_restarts() {
+        let home = scratch("late-commit");
+        let restart = CancellationToken::new();
+        let binding = UpdateBinding::sharing_restart(
+            RuntimeSlot::Remote,
+            home.to_path_buf(),
+            true,
+            restart.clone(),
+        );
+        let service = Arc::clone(&binding.service);
+        let begun = service
+            .begin(&binding.owner, begin_params(b"binary"))
+            .unwrap();
+        let id = begun["sessionId"].as_str().unwrap().to_owned();
+        service
+            .chunk(
+                &binding.owner,
+                ChunkParams {
+                    session_id: id.clone(),
+                    seq: 0.0,
+                    bytes_base64: STANDARD.encode(b"binary"),
+                },
+            )
+            .unwrap();
+
+        let effect_start = Arc::new(EffectStartSignal::default());
+        let (hub, runtime, runtime_driver) = serve_update_with(
+            &binding,
+            Arc::new(GrantsUpdate),
+            effect_start.clone(),
+            SessionOptions::new(peer("runtime")).with_handler_grace(Duration::from_millis(50)),
+        )
+        .await;
+
+        // Holding the service's session lock stalls the commit on its worker,
+        // standing in for a slow fsync of the new binary.
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let stalled = Arc::clone(&service);
+        let stall = std::thread::spawn(move || {
+            let _session = stalled.lock();
+            held_tx.send(()).unwrap();
+            let _ = release_rx.recv();
+        });
+        held_rx.await.unwrap();
+        let commit = tokio::spawn(async move {
+            hub.request("runtime.update.commit", json!({ "sessionId": id }))
+                .await
+        });
+        effect_start.0.notified().await;
+        runtime.close_now(4000, None);
+        // The driver's end is what aborts the handler. The watch then hears of
+        // it as `start_session` reports it; its `close_owner` is left out, since
+        // that would compete with the stalled commit for the same lock.
+        let closure = runtime_driver.await.unwrap();
+        binding.answer_watch().session_ended();
+        assert_eq!(
+            closure.unfinished_handlers, 1,
+            "expected the session to end with the commit unfinished | received: {closure:?}"
+        );
+        assert!(
+            !restart.is_cancelled(),
+            "expected no restart before the commit landed"
+        );
+
+        release_tx.send(()).unwrap();
+        stall.join().unwrap();
+        let restarted = tokio::time::timeout(Duration::from_secs(5), restart.cancelled())
+            .await
+            .is_ok();
+        assert_eq!(
+            slot_config(RuntimeSlot::Remote, &home)["version"],
+            "1.2.3",
+            "expected the late commit to land"
+        );
+        assert!(
+            restarted,
+            "expected the late commit to fire the restart | received: no restart within 5s"
+        );
+        assert!(
+            commit.await.unwrap().is_err(),
+            "expected the hub to lose the commit answer with the session"
+        );
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     fn scratch(name: &str) -> crate::test_support::ScratchDir {

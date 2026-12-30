@@ -3,6 +3,21 @@
  * is safe to send without TLS, and the http→ws scheme swap the hub dial uses.
  */
 
+/** What the hub accepts as a Direct URL address; the environment schema uses the same pattern. */
+export const HTTP_BASE_URL_PATTERN = '^https?://';
+
+/**
+ * Whether an address starts the way the hub requires, so a form can say what is
+ * missing instead of sending it. The scheme is asked for rather than guessed:
+ * it decides whether the serve token travels encrypted.
+ *
+ * @example
+ * hasHttpScheme('192.168.1.10:8787'); // false
+ */
+export function hasHttpScheme(baseUrl: string): boolean {
+  return new RegExp(HTTP_BASE_URL_PATTERN).test(baseUrl);
+}
+
 /** Loopback or RFC1918 — hosts that are not reachable from the public internet. */
 export function isPrivateOrLoopbackHostname(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
@@ -45,14 +60,4 @@ export function shouldWarnPlaintextHttpRuntime(baseUrl: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** Scheme swap used when the hub dials a Direct URL runtime. */
-export function httpBaseUrlToWebSocketUrl(baseUrl: string): string {
-  const url = new URL(baseUrl);
-  if (url.protocol === 'https:') url.protocol = 'wss:';
-  else if (url.protocol === 'http:') url.protocol = 'ws:';
-  else throw new Error(`Unsupported Direct URL scheme: ${url.protocol}`);
-  if (!url.pathname) url.pathname = '/';
-  return url.toString();
 }

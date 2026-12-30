@@ -3,15 +3,16 @@
  * finding names both paths and both PATH positions.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { RuntimeCard } from '../../../../src/features/environments/components/RuntimeCard';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { installation, installRecipe, runtimeStatus } from './fixtures';
 
 describe('RuntimeCard', () => {
@@ -43,6 +44,25 @@ describe('RuntimeCard', () => {
     // PATH positions are one-based on screen: index 1 is the second entry.
     expect(within(effective).getByText(/PATH #2/)).toBeInTheDocument();
     expect(within(effective).getByText(/from nvm/)).toBeInTheDocument();
+  });
+
+  it('shows the Node that processes run when the hub has none on PATH', () => {
+    const path = '/home/dev/.nvm/versions/node/v24.1.0/bin/node';
+    const status = runtimeStatus({
+      id: 'node',
+      installations: [
+        installation({ path, version: '24.1.0', pathSource: 'nvm' }),
+        installation({ path: '/opt/node/bin/node', version: '20.11.0' }),
+      ],
+      autoSelection: { reason: 'manager-default', installationPath: path },
+    });
+
+    render(<RuntimeCard status={status} recipes={[]} />);
+
+    expect(within(screen.getByTestId('effective-installation')).getByText('24.1.0')).toBeVisible();
+    expect(screen.queryByText(en.environments.runtimes.noEffective)).not.toBeInTheDocument();
+    // It leads the card, so the list of the others does not repeat it.
+    expect(screen.getAllByText('24.1.0')).toHaveLength(1);
   });
 
   it('states the consequence of a shadowing finding with both paths and positions', () => {
@@ -369,11 +389,7 @@ describe('RuntimeCard', () => {
   });
 
   describe('toolchain pin', () => {
-    const scenario = createFetchScenario();
-
-    afterEach(() => {
-      scenario.restore();
-    });
+    const scenario = installFetchScenario();
 
     function nodeWithTwoInstallations() {
       return runtimeStatus({
@@ -395,25 +411,10 @@ describe('RuntimeCard', () => {
       });
     }
 
-    function localEnvironment(toolchain?: Environment['toolchain']): Environment {
-      return {
-        id: 'local',
-        name: 'Local',
-        transportKind: 'in-process',
-        config: {},
-        enabled: true,
-        allowInstalls: false,
-        virtual: true,
-        createdAt: null,
-        updatedAt: null,
-        status: { state: 'connected' },
-        ...(toolchain && { toolchain }),
-      };
-    }
-
     function installEnvironmentsScenario(toolchain?: Environment['toolchain']) {
-      scenario.respondWithJson('GET', '/api/environments', { body: [localEnvironment(toolchain)] });
-      scenario.install();
+      scenario.respondWithJson('GET', '/api/environments', {
+        body: [localEnvironment(toolchain && { toolchain })],
+      });
     }
 
     function putCalls(): RequestInit[] {

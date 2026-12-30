@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { isNotModified } from '../../../src/lib/http-cache';
+import { isNotModified, varyOn } from '../../../src/lib/http-cache';
 
 const ETAG = '"9-18f0a1b2c3d"';
 // A sub-second mtime: the case where a raw millisecond compare never matches.
@@ -41,4 +41,37 @@ describe('isNotModified', () => {
   test('is false for an unparseable If-Modified-Since', () => {
     expect(answer({ 'if-modified-since': 'yesterday' })).toBe('send body');
   });
+});
+
+describe('varyOn', () => {
+  test('sets Vary when nothing is there yet', () => {
+    const headers: Record<string, unknown> = {};
+    varyOn(headers, 'Accept-Encoding');
+
+    expect(headers).toEqual({ Vary: 'Accept-Encoding' });
+  });
+
+  test('keeps an existing directive, whatever the key casing', () => {
+    const headers: Record<string, unknown> = { vary: 'Origin' };
+    varyOn(headers, 'Accept-Encoding');
+
+    expect(headers).toEqual({ vary: 'Origin, Accept-Encoding' });
+  });
+
+  test('folds an array-valued Vary into one header', () => {
+    const headers: Record<string, unknown> = { Vary: ['Origin', 'Accept'] };
+    varyOn(headers, 'Accept-Encoding');
+
+    expect(headers).toEqual({ Vary: 'Origin, Accept, Accept-Encoding' });
+  });
+
+  test.each(['Accept-Encoding', 'origin, accept-encoding', '*'])(
+    'leaves %p alone, since it already covers the header',
+    (existing) => {
+      const headers: Record<string, unknown> = { Vary: existing };
+      varyOn(headers, 'Accept-Encoding');
+
+      expect(headers).toEqual({ Vary: existing });
+    }
+  );
 });

@@ -1,16 +1,11 @@
 import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
-import { MAX_TOOL_ITERATIONS_DEFAULT } from '@mangostudio/shared/app-settings';
 import { appendMergedMessagePart, mergeMessageParts } from '@mangostudio/shared/generation';
-import type {
-  ContinuationReasonCode,
-  MessagePart,
-  ProviderType,
-  ReasoningEffort,
-} from '@mangostudio/shared/types';
+import type { ContinuationReasonCode, MessagePart, ProviderType } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { mergeAsyncIterables } from '../../../lib/merge-async-iterables';
 import {
   type AgentTurnExecutionState,
   computeSystemPromptHash,
@@ -18,17 +13,20 @@ import {
 } from '../../../services/providers/core/continuation-envelope';
 import {
   logDegrade,
-  logStateCleared,
   logValidContinuation,
 } from '../../../services/providers/core/continuation-logger';
 import { decideContinuation } from '../../../services/providers/core/continuation-runtime';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
+import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
+import {
+  streamAgentTurn,
+  toWireToolDefinitions,
+} from '../../../services/providers/core/tool-wire-names';
 import type {
   AgentEvent,
   AgentTurnRequest,
   AIProvider,
   ChatTurnContext,
-  GenerationConfig,
   ToolDefinition,
 } from '../../../services/providers/types';
 import { GENERATE_IMAGE_TOOL_NAME } from '../../../services/tools/builtin/generate-image';
@@ -37,7 +35,7 @@ import { generateId } from '../../../utils/id';
 import { resolveProviderRuntimeAttachments } from '../../attachments/application/runtime-attachment-resolver';
 import { recordTurnCompletedActivity } from '../../chats/application/record-turn-activity';
 import { expandNativeSlashCommand } from '../../library/application/native-command-expansion';
-import { loadHistory, loadRichHistory } from '../../messages/infrastructure/message-repository';
+import { loadRichHistory } from '../../messages/infrastructure/message-repository';
 import {
   finalizeCheckpointedAiResponse,
   type PersistedGeneratedImageInput,
@@ -50,7 +48,6 @@ import { resolveTurnContext } from './resolve-turn-context';
 import {
   createDelegationRuntime,
   executeStandardToolCallsWithProgress,
-  type ToolExecutionProgressItem,
 } from './standard-tool-execution';
 import {
   collectToolExecutionResult,
@@ -68,7 +65,11 @@ import {
   createTurnCheckpointPart,
   TurnCheckpointWriter,
 } from './turn-checkpoint';
-import { describeTurnFailure, getAbortInterruptionReason } from './turn-failure';
+import {
+  describeTurnFailure,
+  getAbortInterruptionReason,
+  type TurnAbortReasonCode,
+} from './turn-failure';
 import { reconcileInterruptedMessageParts, sealUnresolvedToolCalls } from './turn-recovery';
 
 const TOOL_LOOP_EXHAUSTED_MESSAGE = 'The model exceeded the maximum number of tool interactions.';
@@ -95,11 +96,9 @@ export interface StreamTextTurnSession {
   toolDefs: ToolDefinition[];
   allowedToolNames: Set<string>;
   effectiveSystemPrompt: string | undefined;
-  /** Pre-todo-injection prompt used for the continuation hash (see TurnContext). */
+  /** The part of the system prompt that is stable across turns (see TurnContext). */
   continuationSystemPrompt: string | undefined;
   effectivePrompt: string;
-  thinkingEnabled: boolean;
-  reasoningEffort: ReasoningEffort;
   attachmentIds: string[];
   warmupPromise: Promise<void>;
   runtimeAttachments: Awaited<ReturnType<typeof resolveProviderRuntimeAttachments>>;
@@ -107,6 +106,8 @@ export interface StreamTextTurnSession {
   generatedImageArtifacts: PersistedGeneratedImageInput[];
   delegationState: { subagentCallCount: number };
   fullText: string;
+  /** The chat's cursor before this turn's messages were stored, which cleared it. */
+  previousProviderCursor: string | null;
   executionState: AgentTurnExecutionState;
   checkpoint: ReturnType<typeof createTurnCheckpointPart>;
   checkpointWriter: TurnCheckpointWriter;
@@ -131,34 +132,11 @@ interface AgentLoopState {
   degradedThisTurn: boolean;
 }
 
-function buildLegacyGenerationConfig(session: StreamTextTurnSession): GenerationConfig {
-  const runtimeSettings = session.agentRuntime.runtimeSettings;
-  return {
-    thinkingEnabled: session.thinkingEnabled,
-    reasoningEffort: session.reasoningEffort,
-    tools: session.toolDefs,
-    toolSettings: serializeToolSettings(session.agentRuntime.toolSettingsByName),
-    maxOutputTokens: runtimeSettings.maxOutputTokens,
-    promptCachePreference: runtimeSettings.promptCachePreference,
-    parallelToolCallsEnabled: runtimeSettings.parallelToolCallsEnabled,
-    enableProviderCompaction: runtimeSettings.providerCompactionEnabled,
-    providerCompactionThreshold: session.input.contextSettings?.warningThreshold,
-  };
-}
-
-function serializeToolSettings(
-  settingsByName: ResolvedAgentRuntime['toolSettingsByName'] | undefined
-): GenerationConfig['toolSettings'] | undefined {
-  if (!settingsByName?.size) return undefined;
-
-  const serialized: NonNullable<GenerationConfig['toolSettings']> = {};
-  for (const [name, settings] of settingsByName) {
-    serialized[name] = {
-      enabled: settings.enabled,
-      parameters: settings.parameters,
-    };
-  }
-  return serialized;
+interface AgentLoopResult {
+  exhausted: boolean;
+  pendingCallCount: number;
+  /** Names the last response, when the provider completed it and keeps it. */
+  providerCursor: string | null;
 }
 
 /**
@@ -181,6 +159,7 @@ export async function prepareStreamTextTurn(
     allowedToolNames,
     effectiveSystemPrompt,
     continuationSystemPrompt,
+    promptRules,
     attachmentIds,
     workdir,
     workdirPolicy,
@@ -189,12 +168,10 @@ export async function prepareStreamTextTurn(
     environmentId,
   } = turnContext;
   const { modelId } = resolvedModel;
-  const runtimeSettings = agentRuntime.runtimeSettings;
 
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,
-    purpose: provider.generateAgentTurnStream ? 'agent-turn' : 'stream-text',
   });
 
   const now = Date.now();
@@ -218,9 +195,18 @@ export async function prepareStreamTextTurn(
   // typed, and the expansion is stored beside it so later turns replay what
   // the model actually acted on. A resumed turn's prompt is the internal
   // recovery text, never a user command, so it is not looked up.
-  const effectivePrompt = input.preparedTurn
+  const expandedPrompt = input.preparedTurn
     ? input.prompt
     : await expandNativeSlashCommand(db, userId, input.prompt);
+  const effectivePrompt = promptRules.toProviderPrompt(expandedPrompt);
+
+  // Read before the prompt is stored: storing it clears the cursor. A resumed turn
+  // stored its messages earlier, so it finds none and replays the history.
+  const chatRow = await db
+    .selectFrom('chats')
+    .select('lastProviderState')
+    .where('id', '=', chatId)
+    .executeTakeFirst();
 
   if (!input.preparedTurn) {
     await persistTextTurnStart(
@@ -231,7 +217,7 @@ export async function prepareStreamTextTurn(
         assistantMessageId: aiMsgId,
         chatId: input.chatId,
         displayPrompt: input.prompt,
-        effectivePrompt,
+        replayPrompt: promptRules.toReplayPrompt(expandedPrompt),
         attachmentIds,
         timestamp: now,
         interactionMode: 'agent',
@@ -263,8 +249,6 @@ export async function prepareStreamTextTurn(
     effectiveSystemPrompt,
     continuationSystemPrompt,
     effectivePrompt,
-    thinkingEnabled: runtimeSettings.thinkingEnabled ?? true,
-    reasoningEffort: runtimeSettings.reasoningEffort ?? 'medium',
     attachmentIds,
     warmupPromise,
     runtimeAttachments: [],
@@ -272,6 +256,7 @@ export async function prepareStreamTextTurn(
     generatedImageArtifacts: [],
     delegationState: { subagentCallCount: 0 },
     fullText: '',
+    previousProviderCursor: chatRow?.lastProviderState ?? null,
     executionState: {
       durableProviderState: null,
       turnLocalState: null,
@@ -290,7 +275,7 @@ export async function prepareStreamTextTurn(
       // Durable state only: turn-local state must never reach the message row,
       // and every finalizer persists the same narrow value.
       providerState: session.executionState.durableProviderState,
-      generationTime: `${((Date.now() - session.startTime) / 1000).toFixed(1)}s`,
+      generationTime: turnGenerationTime(session),
     }),
   });
   return session;
@@ -307,7 +292,7 @@ function checkpointTurn(
 /**
  * Resolve provider runtime attachments and await provider warmup. Runs inside
  * the orchestrator try/catch so a missing/invalid attachment is persisted as an
- * error response and clears stale provider state, rather than escaping uncaught.
+ * error response, rather than escaping uncaught.
  */
 export async function resolveTurnAttachments(session: StreamTextTurnSession): Promise<void> {
   session.runtimeAttachments = await resolveProviderRuntimeAttachments(
@@ -374,29 +359,22 @@ function* emitContinuationDegradation(
 async function* prepareAgentContinuation(
   session: StreamTextTurnSession
 ): AsyncGenerator<StreamEvent, string | null> {
-  const { db, chatId, provider, agentRuntime, toolDefs, continuationSystemPrompt, resolvedModel } =
+  const { chatId, provider, agentRuntime, toolDefs, continuationSystemPrompt, resolvedModel } =
     session;
   const { modelId } = resolvedModel;
 
-  const chatRow = await db
-    .selectFrom('chats')
-    .select('lastProviderState')
-    .where('id', '=', chatId)
-    .executeTakeFirst();
-  const lastProviderState = chatRow?.lastProviderState ?? null;
-
   const decision = decideContinuation({
-    lastProviderState,
+    lastProviderState: session.previousProviderCursor,
     provider: provider.providerType,
     modelName: modelId,
     agentId: agentRuntime.profile.id,
     agentRuntimeHash: agentRuntime.runtimeHash,
-    // Hashes the pre-todo-injection prompt: the todo section changes nearly
-    // every turn during agent work, and hashing it in would degrade stateful
-    // continuation to replay constantly. Providers hash the same base via
-    // AgentTurnRequest.continuationSystemPrompt, keeping both sides aligned.
+    // Leaves out the first-turn rules and the todo section: both differ between
+    // turns, and hashing them in would degrade stateful continuation to replay.
+    // Providers hash the same base via AgentTurnRequest.continuationSystemPrompt,
+    // keeping both sides aligned.
     systemPromptHash: computeSystemPromptHash(continuationSystemPrompt),
-    toolsetHash: computeToolsetHash(toolDefs),
+    toolsetHash: computeToolsetHash(toWireToolDefinitions(toolDefs)),
   });
 
   switch (decision.type) {
@@ -443,9 +421,8 @@ export async function* emitAgentStreamEvent(
       // first delta rather than announced by the provider, unlike an external
       // turn's `reasoning_started`. Opening a segment for it stored an empty
       // `thinking` part that rendered as "reasoning not shared", claiming the
-      // model withheld reasoning it never produced. The legacy arm below has
-      // always guarded its text this way; two adapters already drop these at
-      // the source, and the two that do not pass the vendor's value verbatim.
+      // model withheld reasoning it never produced. Two adapters already drop
+      // these at the source; two others pass the vendor's value verbatim.
       if (!event.text) break;
       if (!loop.inThinkingSegment) {
         loop.inThinkingSegment = true;
@@ -506,6 +483,7 @@ export async function* emitAgentStreamEvent(
       loop.turnCompleted = true;
       yield* handleTurnCompleted({
         db: session.db,
+        userId: session.userId,
         providerType: provider.providerType,
         modelId,
         chatId,
@@ -596,13 +574,15 @@ async function* executePendingToolCalls(
     state: delegationState,
   });
 
-  const beforeToolStart = createToolStartMarkerWriter(session);
-  const hasImageGenerationCall = pendingCallEntries.some(
+  const imageCalls = pendingCallEntries.filter(
     ([, call]) => call.name === GENERATE_IMAGE_TOOL_NAME
   );
+  const standardCalls = pendingCallEntries.filter(
+    ([, call]) => call.name !== GENERATE_IMAGE_TOOL_NAME
+  );
 
-  if (!hasImageGenerationCall) {
-    for await (const item of executeStandardToolCallsWithProgress(pendingCallEntries, {
+  async function* runStandardCalls(): AsyncGenerator<StreamEvent> {
+    for await (const item of executeStandardToolCallsWithProgress(standardCalls, {
       userId,
       chatId,
       environmentId,
@@ -614,75 +594,39 @@ async function* executePendingToolCalls(
       delegationRuntime,
       db,
       signal,
-      beforeToolStart,
+      beforeToolStart: createToolStartMarkerWriter(session),
     })) {
       synchronizeToolProgressForCheckpoint(item, session.allParts);
       yield* collectToolExecutionResult(item, {
         allParts: session.allParts,
         nextToolResults,
-        includeSubagentTrace: multiAgentSettings.traceVisibility !== 'off',
+        generatedImageArtifacts: session.generatedImageArtifacts,
       });
       // The durable `running` marker was written by `beforeToolStart`, ahead of the tool.
-      await checkpointTurn(session, true);
+      // A paid image is durable at once too, as one the turn makes itself.
+      const isImage = item.kind === 'event' && item.event.type === 'subagent_image';
+      await checkpointTurn(session, true, isImage);
     }
-    return;
   }
 
-  const nonImageEntries = pendingCallEntries.filter(
-    ([, call]) => call.name !== GENERATE_IMAGE_TOOL_NAME
-  );
-  const imageEntries = pendingCallEntries.filter(
-    ([, call]) => call.name === GENERATE_IMAGE_TOOL_NAME
-  );
-
-  const nonImageResultEntries: ToolExecutionProgressItem[] = [];
-  const nonImageRunner =
-    nonImageEntries.length > 0
-      ? (async () => {
-          for await (const item of executeStandardToolCallsWithProgress(nonImageEntries, {
-            userId,
-            chatId,
-            environmentId,
-            assistantMessageId: session.aiMsgId,
-            workdir,
-            workdirPolicy,
-            settingsByToolName: toolSettings,
-            allowedToolNames,
-            delegationRuntime,
-            db,
-            signal,
-            beforeToolStart,
-          })) {
-            synchronizeToolProgressForCheckpoint(item, session.allParts);
-            await checkpointTurn(session, true);
-            nonImageResultEntries.push(item);
-          }
-        })()
-      : null;
-
-  for (const [callId, { name, argsStr }] of imageEntries) {
-    yield* executeImageGenerationCall(callId, name, argsStr, {
-      userId,
-      signal,
-      allowedToolNames,
-      toolSettings,
-      allParts: session.allParts,
-      generatedImageArtifacts: session.generatedImageArtifacts,
-      nextToolResults,
-      checkpoint: (options) => checkpointTurn(session, true, options?.durable === true),
-    });
+  async function* runImageCalls(): AsyncGenerator<StreamEvent> {
+    for (const [callId, { name, argsStr }] of imageCalls) {
+      yield* executeImageGenerationCall(callId, name, argsStr, {
+        userId,
+        signal,
+        allowedToolNames,
+        toolSettings,
+        allParts: session.allParts,
+        generatedImageArtifacts: session.generatedImageArtifacts,
+        nextToolResults,
+        checkpoint: (options) => checkpointTurn(session, true, options?.durable === true),
+      });
+    }
   }
 
-  if (nonImageRunner) await nonImageRunner;
-  for (const item of nonImageResultEntries) {
-    // Already projected into allParts as it streamed in above.
-    yield* collectToolExecutionResult(item, {
-      allParts: session.allParts,
-      nextToolResults,
-      includeSubagentTrace: multiAgentSettings.traceVisibility !== 'off',
-    });
-    await checkpointTurn(session, true);
-  }
+  // Merged live, never one after the other: an MCP tool can stop to ask the user
+  // something, and a question held back until the images finish times out unseen.
+  yield* mergeAsyncIterables([runStandardCalls(), runImageCalls()]);
 }
 
 /**
@@ -691,7 +635,7 @@ async function* executePendingToolCalls(
  */
 export async function* runAgentToolLoop(
   session: StreamTextTurnSession
-): AsyncGenerator<StreamEvent, { exhausted: boolean; pendingCallCount: number }> {
+): AsyncGenerator<StreamEvent, AgentLoopResult> {
   const {
     provider,
     agentRuntime,
@@ -702,13 +646,12 @@ export async function* runAgentToolLoop(
     runtimeAttachments,
     chatId,
     userId,
-    environmentId,
     signal,
     input,
   } = session;
   const { modelId, capabilities } = resolvedModel;
   const runtimeSettings = agentRuntime.runtimeSettings;
-  const maxIter = runtimeSettings.maxToolIterations ?? MAX_TOOL_ITERATIONS_DEFAULT;
+  const maxIter = runtimeSettings.maxToolIterations;
 
   const richHistory = await loadRichHistory(
     chatId,
@@ -717,12 +660,6 @@ export async function* runAgentToolLoop(
   );
   const initialProviderState = yield* prepareAgentContinuation(session);
 
-  const generateAgentTurnStream = provider.generateAgentTurnStream;
-  if (!generateAgentTurnStream) {
-    return { exhausted: false, pendingCallCount: 0 };
-  }
-  const boundAgentTurnStream = generateAgentTurnStream.bind(provider);
-
   const loop = createAgentLoopState(initialProviderState);
 
   for (let iteration = 0; iteration < maxIter; iteration++) {
@@ -730,11 +667,6 @@ export async function* runAgentToolLoop(
 
     const req: AgentTurnRequest = {
       userId,
-      chatId,
-      environmentId,
-      assistantMessageId: session.aiMsgId,
-      workdir: session.workdir,
-      workdirPolicy: session.workdirPolicy,
       modelName: modelId,
       agentId: agentRuntime.profile.id,
       agentRuntimeHash: agentRuntime.runtimeHash,
@@ -748,24 +680,16 @@ export async function* runAgentToolLoop(
       signal,
       attachments: loop.isFirstIteration ? runtimeAttachments : undefined,
       modelCapabilities: capabilities,
-      generationConfig: {
-        thinkingEnabled: session.thinkingEnabled,
-        reasoningEffort: session.reasoningEffort,
-        toolSettings: serializeToolSettings(agentRuntime.toolSettingsByName),
-        maxToolIterations: maxIter,
-        maxOutputTokens: runtimeSettings.maxOutputTokens,
-        promptCachePreference: runtimeSettings.promptCachePreference,
-        parallelToolCallsEnabled: runtimeSettings.parallelToolCallsEnabled,
-        enableProviderCompaction: runtimeSettings.providerCompactionEnabled,
+      generationConfig: buildGenerationConfig(runtimeSettings, {
         providerCompactionThreshold: input.contextSettings?.warningThreshold,
-      },
+      }),
     };
 
     loop.pendingCalls = new Map();
     loop.turnCompleted = false;
     loop.degradedThisTurn = false;
 
-    for await (const event of boundAgentTurnStream(req)) {
+    for await (const event of streamAgentTurn(provider, req)) {
       if (signal?.aborted) break;
       yield* emitAgentStreamEvent(session, event, loop, richHistory);
     }
@@ -782,174 +706,62 @@ export async function* runAgentToolLoop(
   }
 
   const exhausted = loop.pendingCalls.size > 0 && !signal?.aborted;
-  return { exhausted, pendingCallCount: loop.pendingCalls.size };
+  return {
+    exhausted,
+    pendingCallCount: loop.pendingCalls.size,
+    // A stream that ended without completing left the state of an earlier round.
+    providerCursor: loop.turnCompleted ? session.executionState.durableProviderState : null,
+  };
+}
+
+/** Time since the turn started, as the message row stores it. */
+function turnGenerationTime(session: StreamTextTurnSession): string {
+  return `${((Date.now() - session.startTime) / 1000).toFixed(1)}s`;
 }
 
 /**
- * Stream text from a legacy provider that exposes generateTextStream.
+ * Writes the turn's final state to the assistant message. Resolves to `false`
+ * when another terminal writer got there first.
+ *
+ * It stores `allParts` as they are, so the caller goes first and in this order:
+ * reconcile (when the turn was cut short), `prepareFinal`, then seal.
  */
-export async function* runLegacyTextStream(
-  session: StreamTextTurnSession
-): AsyncGenerator<StreamEvent> {
-  const {
-    provider,
-    chatId,
-    userId,
-    effectivePrompt,
-    effectiveSystemPrompt,
-    resolvedModel,
-    signal,
-  } = session;
-  const { modelId, capabilities } = resolvedModel;
-
-  const history = await loadHistory(
-    chatId,
-    { excludeIds: [session.userMsgId, session.aiMsgId] },
+function settleAssistantMessage(
+  session: StreamTextTurnSession,
+  {
+    text,
+    generationTime,
+    providerCursor,
+  }: { text: string; generationTime: string; providerCursor?: string | null }
+): Promise<boolean> {
+  return finalizeCheckpointedAiResponse(
+    {
+      id: session.aiMsgId,
+      userId: session.userId,
+      chatId: session.chatId,
+      text,
+      parts: mergeMessageParts(session.allParts),
+      providerState: session.executionState.durableProviderState,
+      providerCursor,
+      generationTime,
+      modelName: session.resolvedModel.modelId,
+      generatedImages: session.generatedImageArtifacts,
+    },
     session.db
   );
-  let legacyInThinking = false;
-
-  const generateTextStream = provider.generateTextStream;
-  if (!generateTextStream) return;
-
-  for await (const chunk of generateTextStream({
-    userId,
-    environmentId: session.environmentId,
-    chatId,
-    assistantMessageId: session.aiMsgId,
-    workdir: session.workdir,
-    workdirPolicy: session.workdirPolicy,
-    history,
-    prompt: effectivePrompt,
-    systemPrompt: effectiveSystemPrompt,
-    modelName: modelId,
-    signal,
-    generationConfig: buildLegacyGenerationConfig(session),
-    attachments: session.runtimeAttachments,
-    modelCapabilities: capabilities,
-  })) {
-    if (signal?.aborted) break;
-
-    if (chunk.type === 'error') {
-      throw new Error(chunk.content ?? 'Stream generation failed');
-    }
-
-    if (chunk.type === 'thinking' && chunk.text) {
-      if (!legacyInThinking) {
-        legacyInThinking = true;
-        yield { type: 'thinking_start' };
-      }
-      appendMergedMessagePart(session.allParts, { type: 'thinking', text: chunk.text });
-      yield { type: 'thinking', text: chunk.text };
-      await checkpointTurn(session);
-    } else if (chunk.type === 'text' && chunk.text && !chunk.done) {
-      legacyInThinking = false;
-      session.fullText += chunk.text;
-      appendMergedMessagePart(session.allParts, { type: 'text', text: chunk.text });
-      yield { type: 'text', text: chunk.text };
-      await checkpointTurn(session);
-    } else if (chunk.type === 'tool_call') {
-      // Coarse marker for legacy-path providers without generateAgentTurnStream;
-      // agent-turn providers surface real tool_call/tool_result parts instead.
-      const detail = chunk.name ?? 'tool';
-      const eventName = `${provider.providerType}_internal_tool_call`;
-      legacyInThinking = false;
-      session.allParts.push({ type: 'system_event', event: eventName, detail });
-      yield { type: 'system_event', event: eventName, detail };
-      await checkpointTurn(session, true);
-    }
-  }
 }
 
 /**
- * Generate a single non-streaming text response from the provider.
- */
-export async function* runSingleShotTextGeneration(
-  session: StreamTextTurnSession
-): AsyncGenerator<StreamEvent> {
-  const {
-    provider,
-    chatId,
-    userId,
-    effectivePrompt,
-    effectiveSystemPrompt,
-    resolvedModel,
-    signal,
-  } = session;
-  const { modelId, capabilities } = resolvedModel;
-
-  const history = await loadHistory(
-    chatId,
-    { excludeIds: [session.userMsgId, session.aiMsgId] },
-    session.db
-  );
-
-  const generateText = provider.generateText;
-  if (!generateText) return;
-
-  const result = await generateText({
-    userId,
-    environmentId: session.environmentId,
-    chatId,
-    workdir: session.workdir,
-    workdirPolicy: session.workdirPolicy,
-    history,
-    prompt: effectivePrompt,
-    systemPrompt: effectiveSystemPrompt,
-    modelName: modelId,
-    signal,
-    generationConfig: buildLegacyGenerationConfig(session),
-    attachments: session.runtimeAttachments,
-    modelCapabilities: capabilities,
-  });
-
-  if (!signal?.aborted) {
-    session.fullText = result.text;
-    appendMergedMessagePart(session.allParts, { type: 'text', text: result.text });
-    yield { type: 'text', text: session.fullText };
-    await checkpointTurn(session, true);
-  }
-}
-
-/**
- * Clear stale chat-level provider state when no durable cursor was produced.
- */
-export async function clearStaleProviderState(session: StreamTextTurnSession): Promise<void> {
-  if (session.signal?.aborted || session.executionState.durableProviderState) return;
-
-  await session.db
-    .updateTable('chats')
-    .set({ lastProviderState: null })
-    .where('id', '=', session.chatId)
-    .execute()
-    .catch((err) => {
-      logStateCleared({
-        chatId: session.chatId,
-        reason: 'no_durable_state',
-        error: String(err),
-      });
-    });
-}
-
-/**
- * Persist a successful turn and emit the done event.
+ * Persist a successful turn with the cursor the next one continues from, and
+ * emit the done event.
  */
 export async function* finalizeSuccessfulTurn(
-  session: StreamTextTurnSession
+  session: StreamTextTurnSession,
+  providerCursor: string | null = null
 ): AsyncGenerator<StreamEvent> {
-  const {
-    db,
-    aiMsgId,
-    userId,
-    chatId,
-    startTime,
-    resolvedModel,
-    generatedImageArtifacts,
-    executionState,
-  } = session;
-  const { modelId } = resolvedModel;
+  const { db, aiMsgId, userId, chatId } = session;
 
-  const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+  const generationTime = turnGenerationTime(session);
   const aiTimestamp = Date.now();
 
   for (const part of session.allParts) {
@@ -961,22 +773,12 @@ export async function* finalizeSuccessfulTurn(
   yield* finalizeDanglingToolExecutions(session.allParts);
   await session.checkpointWriter.prepareFinal('completed');
   sealUnresolvedToolCalls(session.allParts);
-  const finalParts = mergeMessageParts(session.allParts);
 
-  const finalized = await finalizeCheckpointedAiResponse(
-    {
-      id: aiMsgId,
-      userId,
-      chatId,
-      text: session.fullText,
-      parts: finalParts,
-      providerState: executionState.durableProviderState,
-      generationTime,
-      modelName: modelId,
-      generatedImages: generatedImageArtifacts,
-    },
-    db
-  );
+  const finalized = await settleAssistantMessage(session, {
+    text: session.fullText,
+    generationTime,
+    providerCursor,
+  });
   if (!finalized) return;
 
   // `updateChatAfterTurn` sends the list frame; the feed row below is a separate
@@ -990,47 +792,21 @@ export async function* finalizeSuccessfulTurn(
 }
 
 /**
- * Handle tool-loop exhaustion: clear state, persist error, and emit events.
+ * Handle tool-loop exhaustion: persist error, and emit events.
  */
 export async function* finalizeToolLoopExhausted(
   session: StreamTextTurnSession,
   pendingCallCount: number
 ): AsyncGenerator<StreamEvent> {
-  const {
-    db,
-    aiMsgId,
-    userId,
-    chatId,
-    startTime,
-    agentRuntime,
-    resolvedModel,
-    generatedImageArtifacts,
-    executionState,
-  } = session;
-  const { modelId } = resolvedModel;
-  const maxIter = agentRuntime.runtimeSettings.maxToolIterations ?? MAX_TOOL_ITERATIONS_DEFAULT;
+  const { db, userId, chatId, agentRuntime } = session;
+  const maxIter = agentRuntime.runtimeSettings.maxToolIterations;
 
   const detail = `Reached ${maxIter} iterations with ${pendingCallCount} pending tool calls`;
   session.allParts.push({ type: 'system_event', event: 'tool_loop_exhausted', detail });
   yield { type: 'system_event', event: 'tool_loop_exhausted', detail };
   yield { type: 'error', error: TOOL_LOOP_EXHAUSTED_MESSAGE };
 
-  if (!executionState.durableProviderState) {
-    await db
-      .updateTable('chats')
-      .set({ lastProviderState: null })
-      .where('id', '=', chatId)
-      .execute()
-      .catch((err) => {
-        logStateCleared({
-          chatId,
-          reason: 'loop_exhausted',
-          error: String(err),
-        });
-      });
-  }
-
-  const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+  const generationTime = turnGenerationTime(session);
   reconcileInterruptedMessageParts(session.allParts);
   session.allParts.push({ type: 'error', text: TOOL_LOOP_EXHAUSTED_MESSAGE });
   // The failure text is a placeholder for the row, never durable assistant
@@ -1038,23 +814,12 @@ export async function* finalizeToolLoopExhausted(
   // as authoritative content the model believes it produced.
   await session.checkpointWriter.prepareFinal('interrupted', 'tool_loop_exhausted');
   sealUnresolvedToolCalls(session.allParts);
-  const errorParts = mergeMessageParts(session.allParts);
 
   try {
-    const finalized = await finalizeCheckpointedAiResponse(
-      {
-        id: aiMsgId,
-        userId,
-        chatId,
-        text: session.fullText || TOOL_LOOP_EXHAUSTED_MESSAGE,
-        parts: errorParts,
-        providerState: executionState.durableProviderState,
-        generationTime,
-        modelName: modelId,
-        generatedImages: generatedImageArtifacts,
-      },
-      db
-    );
+    const finalized = await settleAssistantMessage(session, {
+      text: session.fullText || TOOL_LOOP_EXHAUSTED_MESSAGE,
+      generationTime,
+    });
     if (!finalized) return;
     await updateChatAfterTurn(chatId, userId, Date.now(), db);
   } catch {
@@ -1063,23 +828,13 @@ export async function* finalizeToolLoopExhausted(
 }
 
 /**
- * Handle an unexpected turn failure: clear stale state, persist error, emit event.
+ * Handle an unexpected turn failure: persist error, emit event.
  */
 export async function* finalizeTurnError(
   session: StreamTextTurnSession,
   error: unknown
 ): AsyncGenerator<StreamEvent> {
-  const {
-    signal,
-    chatId,
-    db,
-    executionState,
-    aiMsgId,
-    userId,
-    startTime,
-    resolvedModel,
-    generatedImageArtifacts,
-  } = session;
+  const { signal, chatId, db, userId } = session;
 
   if (signal?.aborted) {
     await finalizeInterruptedTurn(session, getAbortInterruptionReason(signal));
@@ -1089,44 +844,18 @@ export async function* finalizeTurnError(
   const { rawMessage, message, code } = describeTurnFailure(error);
   streamTextTurnLogger.error('turn_failed', { chatId, message: rawMessage });
 
-  if (!executionState.durableProviderState) {
-    await db
-      .updateTable('chats')
-      .set({ lastProviderState: null })
-      .where('id', '=', chatId)
-      .execute()
-      .catch((err) => {
-        logStateCleared({
-          chatId,
-          reason: 'turn_error',
-          error: String(err),
-        });
-      });
-  }
-
   try {
-    const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+    const generationTime = turnGenerationTime(session);
     reconcileInterruptedMessageParts(session.allParts);
     session.allParts.push({ type: 'error', text: message });
     // See finalizeToolLoopExhausted: the error text must not reach `fullText`,
     // which the checkpoint republishes as durable assistant output on resume.
     await session.checkpointWriter.prepareFinal('interrupted', 'provider_error');
     sealUnresolvedToolCalls(session.allParts);
-    const errorParts = mergeMessageParts(session.allParts);
-    const finalized = await finalizeCheckpointedAiResponse(
-      {
-        id: aiMsgId,
-        userId,
-        chatId,
-        text: session.fullText || message,
-        parts: errorParts,
-        providerState: executionState.durableProviderState,
-        generationTime,
-        modelName: resolvedModel.modelId,
-        generatedImages: generatedImageArtifacts,
-      },
-      db
-    );
+    const finalized = await settleAssistantMessage(session, {
+      text: session.fullText || message,
+      generationTime,
+    });
     if (finalized) {
       await updateChatAfterTurn(chatId, userId, Date.now(), db);
     }
@@ -1139,36 +868,17 @@ export async function* finalizeTurnError(
 
 export async function finalizeInterruptedTurn(
   session: StreamTextTurnSession,
-  reasonCode: 'client_disconnect' | 'user_cancelled' | 'unknown'
+  reasonCode: TurnAbortReasonCode
 ): Promise<void> {
-  const {
-    db,
-    aiMsgId,
-    userId,
-    chatId,
-    startTime,
-    resolvedModel,
-    generatedImageArtifacts,
-    executionState,
-  } = session;
+  const { db, userId, chatId } = session;
   reconcileInterruptedMessageParts(session.allParts);
-  const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+  const generationTime = turnGenerationTime(session);
   await session.checkpointWriter.prepareFinal('interrupted', reasonCode);
   sealUnresolvedToolCalls(session.allParts);
-  const finalized = await finalizeCheckpointedAiResponse(
-    {
-      id: aiMsgId,
-      userId,
-      chatId,
-      text: session.fullText,
-      parts: mergeMessageParts(session.allParts),
-      providerState: executionState.durableProviderState,
-      generationTime,
-      modelName: resolvedModel.modelId,
-      generatedImages: generatedImageArtifacts,
-    },
-    db
-  );
+  const finalized = await settleAssistantMessage(session, {
+    text: session.fullText,
+    generationTime,
+  });
   if (!finalized) return;
   if (reasonCode === 'user_cancelled') session.input.onUserCancelled?.();
   await updateChatAfterTurn(chatId, userId, Date.now(), db, {

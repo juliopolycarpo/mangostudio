@@ -46,8 +46,16 @@ export function ToolCallPart({
   }
 
   const entry = toToolCallEntry(parts, index, isStreaming);
+  // A failed image has its own card with the reason; the row stays for the arguments.
+  const failureShownByCard = parts.some(
+    (other) =>
+      other.type === 'generated_image' &&
+      other.toolCallId === entry.toolCallId &&
+      other.status === 'error'
+  );
   return (
     <ToolCallBlock
+      failureShownByCard={failureShownByCard}
       toolCallId={entry.toolCallId}
       initiatedByUser={entry.initiatedBy === 'user'}
       name={entry.name}

@@ -38,7 +38,7 @@ connect with the command that builds it (see [Local runtime](#local-runtime)).
 | Interactive terminal sessions (`terminal.*`)                                     | Runtime (`crates/mangostudio-runtime`) | The PTY, the shell, its env and its lifetime; output streams back on `terminal.output` under an ack window. See [terminal.md](../features/terminal.md).                                                                                                                          |
 | Terminal registry, limits, Local isolation gate, and the browser socket relay    | Hub (`apps/api`)                       | Who may open one, how many, for how long idle; `/api/terminal/:id` relays bytes with its own flow control because `/api/ws` is invalidation-only.                                                                                                                                |
 | Runtime contract: methods, capabilities, events, manifest, error vocabulary      | Shared (`apps/shared`)                 | `apps/shared/src/runtime-contract/` defines it once; the hub's typed client is derived from that definition, and the Rust runtime embeds the generated artifacts — see [runtime-contract.md](runtime-contract.md).                                                               |
-| Code both machines run on their own disk                                         | Shared (`apps/shared`)                 | The library engine, the per-user service supervisor, path containment, spawn hardening. Behind a host-only export subpath (`/library/machine`, `/machine/service`, `/workspaces/host`, `/process/host`) so the browser bundle never resolves `node:fs`.                          |
+| Host-only code the hub runs on its own disk                                      | Shared (`apps/shared`)                 | Library discovery and hashing, the per-user service supervisor, path containment, spawn hardening. Behind a host-only export subpath (`/library/machine`, `/machine/service`, `/workspaces/host`) so the browser bundle never resolves `node:fs`.                                |
 | Wire framing, negotiation, close codes, and liveness                             | `@mangostudio/protocol`                | The SDK owns the envelope and the transports. Both workspaces import it and neither restates it.                                                                                                                                                                                 |
 
 The runtime must not import API modules or persist product state. The hub must not bypass
@@ -47,11 +47,10 @@ the runtime client for execution that belongs to the runtime.
 **The hub does not import a runtime either.** Local spawns the Rust binary, and
 `runtime-module-allow-list.test.ts` walks `apps/api` to keep any in-process runtime out.
 Everything the two ends share is a contract in `@mangostudio/shared`, which is what lets the
-runtime be a process that is not a TypeScript module at all. Code that is not a
-contract but that _both machines genuinely run_ — the library engine, the service
-supervisor, path containment — lives in shared too, behind a host-only subpath: the hub runs
-it on the hub's disk, a runtime runs it on the runtime's, and neither borrows the other's
-copy.
+runtime be a process that is not a TypeScript module at all. Code the hub runs on its own
+disk — library discovery and hashing, the service supervisor, path containment — lives in
+shared too, behind a host-only subpath. A runtime never runs that copy: the Rust host has its
+own, and it alone writes, backs up and removes library resources.
 
 ## Protocol
 
@@ -112,11 +111,10 @@ filesystem no checkpoint describes and no retry can resume from.
 So the useful cancellation points are the ones with nothing to undo — on entry, inside the
 path lock before the first write, and inside the loops that only read: walking a directory in
 `fs.glob` and `fs.grep`, hashing the expected set in `snapshot.revert`. Once bytes start
-moving, the call finishes and reports what it did. `apps/shared/src/runtime-contract/cancellation.ts` holds the one
-refusal every service raises; it carries the `AbortError` name the SDK session maps to
-`CANCELLED`, so a cancelled call is never reported as a failed one. The mapping reads that
-thrown name, not the signal being aborted: a mutation that failed after it had already begun
-still reports as that failure, including any paths already changed.
+moving, the call finishes and reports what it did. A service that stops at such a point returns
+`CANCELLED` itself, so a cancelled call is never reported as a failed one. The code comes from
+that decision, not from the token being cancelled: a mutation that failed after it had already
+begun still reports as that failure, including any paths already changed.
 
 Long-running calls are bounded on their own terms rather than left for a cancel to rescue: a
 shell command kills its process group and stops reading the pipes at its timeout, and `fs.grep`
@@ -163,8 +161,9 @@ independent of the protocol version, and neither has to move for an additive met
   under result validation that reads as an `INTERNAL` fault rather than the bad argument it
   was. `library.apply`/`library.remove` take `environmentId` on the same
   `LibraryEnvironmentIdSchema` their result rows echo it into, for that reason.
-- **Results are validated outside production.** `serve` checks every handler's return value
-  against its result schema when `validateHandlerResults` is on (everywhere but production).
+- **Results are always validated.** The runtime's method registry checks every handler's return
+  value against its result schema (`Contract::check_result`) in every build, before it answers or
+  records the call in the audit log. A result that does not match answers `INTERNAL`.
   Parameters are what a peer owes this one; results are what this build owes a peer that was
   generated from the same catalog and has only the schema to go on.
 - **Tolerant manifest.** Feature keys beyond the original six are optional. An absent value
@@ -278,15 +277,15 @@ only when that can pay:
 
 ## Transports
 
-| Transport                 | Status  | Direction        | Framing                                                                                                                                                                                                                                                                     |
-| ------------------------- | ------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Embedded in-process ports | Tests   | —                | [In-process](../../spec/transports/in-process.md): a real port pair, round-tripped through the byte codec (`validateInProcessFrames`). No longer a production transport: only the hub's fake runtime host (`apps/api/tests/support/fake-runtime-host.ts`) still builds one. |
-| Local runtime process     | Current | Hub spawns       | [Spawn](../../spec/transports/spawn.md) over [stdio](../../spec/transports/stdio.md): NDJSON on the child's own pipes. Used by Local and by `stdio` environments.                                                                                                           |
-| WSL distribution          | Current | Hub spawns       | The stdio transport, launched through `wsl.exe`. A launcher, not a framing of its own.                                                                                                                                                                                      |
-| Paired WebSocket          | Current | Runtime dials in | [WebSocket](../../spec/transports/websocket.md): chunked binary messages under `mango.v1`, to `/api/runtime`, authenticated by a pairing token.                                                                                                                             |
-| Direct URL                | Current | Hub dials out    | The same WebSocket transport; the runtime listens and the hub presents a serve token.                                                                                                                                                                                       |
-| SSH                       | Current | Hub spawns       | A launcher over stdio: the SDK's hardened `ssh` preset, with the runtime on the far end of its pipe.                                                                                                                                                                        |
-| Container                 | Current | Hub spawns       | A launcher over stdio: `docker`/`podman` run, with the runtime bind-mounted into the image.                                                                                                                                                                                 |
+| Transport                 | Status  | Direction        | Framing                                                                                                                                                                                                                                                            |
+| ------------------------- | ------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Embedded in-process ports | Tests   | —                | [In-process](../../spec/transports/in-process.md): a real port pair, round-tripped through the byte codec (`validateFrames`). No longer a production transport: only the hub's fake runtime host (`apps/api/tests/support/fake-runtime-host.ts`) still builds one. |
+| Local runtime process     | Current | Hub spawns       | [Spawn](../../spec/transports/spawn.md) over [stdio](../../spec/transports/stdio.md): NDJSON on the child's own pipes. Used by Local and by `stdio` environments.                                                                                                  |
+| WSL distribution          | Current | Hub spawns       | The stdio transport, launched through `wsl.exe`. A launcher, not a framing of its own.                                                                                                                                                                             |
+| Paired WebSocket          | Current | Runtime dials in | [WebSocket](../../spec/transports/websocket.md): chunked binary messages under `mango.v1`, to `/api/runtime`, authenticated by a pairing token.                                                                                                                    |
+| Direct URL                | Current | Hub dials out    | The same WebSocket transport; the runtime listens and the hub presents a serve token.                                                                                                                                                                              |
+| SSH                       | Current | Hub spawns       | A launcher over stdio: the SDK's hardened `ssh` preset, with the runtime on the far end of its pipe.                                                                                                                                                               |
+| Container                 | Current | Hub spawns       | A launcher over stdio: `docker`/`podman` run, with the runtime bind-mounted into the image.                                                                                                                                                                        |
 
 Which one to reach for:
 
@@ -376,7 +375,8 @@ read: a hand-edited file cannot claim `readonly` over a shell grant.
 
 **`allow.shell` grants everything a shell can reach.** `readonly` is the only profile that
 meaningfully constrains a hub. The capability list is a description of the intended
-surface, not a sandbox, and every consent surface says so.
+surface, not a sandbox. The consent dialog and the permissions on an environment card say so
+while Shell is allowed.
 
 Who answers depends on who installed:
 
@@ -556,13 +556,47 @@ process buffer grows with the file:
   staged upload against its hash before the first file changes, then streams each one through
   the same temporary-file-and-rename write a small restore uses, checking the digest again as
   it writes. A missing or corrupt upload therefore refuses the whole revert untouched.
+- **A file where a revert needs a folder.** Before the first change the runtime follows the
+  steps and looks at what stands above every path that gets a file back. A file or a broken link
+  there refuses the whole revert with a `snapshot_conflict` that names it, unless an earlier step
+  moves or removes that file. The hub answers 409 with the path and a `reason` in `details`:
+  `in-the-way` where the turn had left nothing, `changed` where it had left a file. The dialog
+  stays open, names the path and offers the revert again.
+- **Files saved during a revert.** The runtime checks every path before the first change and
+  each file again right before it replaces or removes it. A file saved in between stops the
+  revert with the same `snapshot_conflict` as a file changed earlier; the files before it are
+  already restored.
+- **Resuming a revert.** Every step of a revert has a known result, and a move that also
+  changes content is two steps. The runtime works out what the paths hold after each step and
+  goes on from the state it finds, so a revert that stopped anywhere, for example on a full
+  disk, is finished by running it again. Paths that affect each other are undone together, in
+  the reverse order of the turn: the two ends of a move, and a file and the paths below it, as
+  when a turn replaces a file with a directory. The rest is compared separately. Files in none of those states were changed by somebody else: the revert is a
+  `snapshot_conflict` and changes nothing.
+- **Permissions.** On POSIX a capture also records the file's permission bits (`before.mode`,
+  stored as `file_checkpoints.beforeMode`), and a revert gives the restored file the same ones,
+  whether the turn deleted, moved or changed it. The content is written to a file only the owner
+  can read, which gets its final mode before it takes the name. Where the mode is unknown
+  (Windows, an older runtime, or a row from before the column) a file that is still there keeps
+  its own permissions and a deleted one comes back with the default ones.
+- **Owner, group and access list.** Every changed file is a new one under the old name, so the
+  runtime gives it the group, the owner and, on Linux, the POSIX access list of the file it
+  replaces (`filesystem/access.rs`); a move to another file system does the same. A capture
+  records them as `before.owner` (`file_checkpoints.beforeOwner`), which only the runtime reads,
+  for a revert that recreates a deleted file. Only root may give a file away, and others only to
+  a group they are in. If the group or the list cannot be kept, group and others get only the
+  permissions that both, and everybody on the list, had: `660` becomes `600`, so an edit never
+  lets anyone in. On Windows the new file gets the access list if the old one had entries of its
+  own or was closed to those of its directory (`filesystem/windows_access_list.rs`), before
+  anything is written to it; if that is refused, the change is too. Otherwise the directory hands
+  down the same list, and `before.owner` is absent. The owner on Windows, access lists on macOS
+  and other extended attributes are not copied.
 - **Limit.** `checkpoints.max_file_bytes` (env `MANGO_CHECKPOINTS_MAX_FILE_BYTES`, default
   128 MiB) is sent as `snapshotMaxBytes` with every checkpointed mutation, and the runtime
   clamps it to 1 GiB (`SNAPSHOT_HARD_MAX_BYTES`). A mutation of a bigger file is refused
   before it changes anything, with a `snapshot_too_large` error that names the size and the
   limit, so no edit lands that undo could not reverse. The 128 MiB default stays under the
-  256 MiB per-chat blob budget retention enforces.
-
+  256 MiB a chat's checkpoints may hold (see **Retention**).
 - **Message budget.** A revert stages every large blob of the message before it writes the
   first file, which is what lets the runtime validate the whole set and refuse a bad one with
   nothing changed. The staging area is bounded, so the hub bounds the capture side instead of
@@ -574,6 +608,15 @@ process buffer grows with the file:
   reduced limit. Files of 1 MiB or less are never refused for the budget. Rows are counted when
   stored, so tool calls of one message that capture at the same moment can overshoot it; the
   runtime's own staging bounds then fail that revert before any file changes.
+- **Retention.** After each checkpointed call the hub drops the chat's oldest messages, whole,
+  until the chat holds at most 50 checkpointed messages and 256 MiB of blobs. It never drops the
+  message being written, nor one whose turn is still running in the same chat (a retry on an older
+  message, or a second tab), because the turn's next edit would then leave a revert that covers
+  only part of it. When the running messages alone hold more than 256 MiB, every finished message of the
+  chat is dropped and the running ones stay: each is bounded by the message budget, 1 GiB plus its
+  files of 1 MiB or less. An oversized message keeps its undo after its turn ends, until the next
+  turn that changes a file in that chat. The limits are per chat; nothing caps the total of all
+  chats.
 - **Older runtimes.** SSH and HTTP environments connect without requiring the hub's release,
   so a runtime may predate all of this. The hub reads the runtime's method list
   (`runtime.discover`, cached per build fingerprint) and uses `snapshotMaxBytes` and the
@@ -624,7 +667,9 @@ structural omission, not the pattern set, that keeps known secrets off disk.
 
 Defaults follow who reaches in: off for `host` (your machine, your hub — noise), on for
 `wsl` and `remote`. `setup --audit on|off` toggles the slot; `audit [--since] [--denied]
-[--json]` reads the local file.
+[--json]` reads the local file. A line it cannot parse is skipped, and stderr says how many were.
+
+Removing an environment together with its runtime leaves the log and its rotated files there.
 
 The hub never reads this file. There is no protocol method for it, and adding one would
 defeat the point. What names the asking machine is `hub: { host, user }` in the hub's own
@@ -683,7 +728,9 @@ protocol over the child's own pipes, one NDJSON frame per line
 
 **stdout is the protocol stream.** Nothing else may write to it, which is why the stdio mode
 routes the stdout console methods to stderr. The hub keeps a bounded tail of the child's
-stderr and folds it into the message a failed connect reports.
+stderr and folds it into the message a failed connect reports. A start that takes more than
+3 seconds writes there which steps it has taken and when. A failed connect without any stderr
+means that the process did not get as far as its own start.
 
 An environment with `transportKind: 'stdio'` carries `{ binaryPath?, cwd? }`. `binaryPath`
 defaults to the same binary Local launches (see [Local runtime](#local-runtime)) and exists as
@@ -726,7 +773,8 @@ Lifecycle:
 
 Known gap: Windows has no POSIX signals, so killing a runtime there terminates the runtime
 itself but not shell children it already spawned. The runtime's own termination path reaps
-those in the normal case — a shell command runs in a process group of its own and the group is
+those in the normal case — on POSIX every child leads a session of its own, without the terminal
+the hub was started from, so a prompt on `/dev/tty` fails at once; its process group is
 killed on timeout or abort, `taskkill /T` doing the same job on Windows (bounded, then the
 direct child) — and stops reading the pipes either way, so a descendant that survives the kill
 cannot hold the call open. On Linux, descendants that left the group (`setsid` / `setpgid`)
@@ -837,40 +885,23 @@ rather than by a handshake failure the user cannot act on. Releases publish stan
 `mangostudio-runtime-<version>-<platform>` binaries beside the platform archives
 for one-liner installs and hub-driven WSL/SSH push.
 
+Install, upgrade and reinstall from the environment card write those bytes beside the running
+runtime, so a connected environment then has to move to them. The hub closes the live
+connection and opens a new one, unless a reply, an open terminal or a tool install is using it.
+In that case the connection stays, the run still succeeds, and its log names the work and asks
+the user to disconnect and connect when it is done.
+
 The merge above collapses what used to be two separate `wsl.exe` launches — one for the
 slot probe, one for the platform/version check — into one: a connect that already matches
 costs a single launch instead of two, and a cold install costs one fewer launch than before.
 Each launch also used to pay the System32-stub relaunch described above, so the round-trip
 savings compound with the direct-binary resolution rather than being independent of it.
 
-Which release those bytes come from is resolved by channel, not by splicing the hub's
-version into a URL. Stable maps to `v<version>` and versioned asset names, and so does a
-sha-stamped canary: `resolveRuntimeRelease` returns `tagVersion === assetVersion ===
-version`, so a canary release publishes under its own build's name like a stable one does —
-immutable releases mean it can never move. Only a canary version with no sha — naming the
-frozen pre-2026-09-16 release — still resolves the rolling `v<root>-canary` tag under
-rolling names. The cache stays keyed on the hub's own version either way, so two canary
-builds never share a cache entry.
-
-That frozen rolling tag is the one hazard left: it was clobbered with every green commit
-before 2026-09-16, so the asset behind its name is not necessarily a given hub's pair — and
-its checksum still verifies, because `SHA256SUMS` was clobbered with it. Before installing
-from it, the hub reads `canary-manifest.json` (published beside the assets, checksummed
-like them) and refuses when the tag has moved past its own build. The refusal lands on the
-hub, before any remote write, instead of surfacing as a handshake failure on somebody's
-machine. A rolling release that publishes no manifest is tolerated and falls back to the
-install-time version check. The manifest is only read at a layout version this hub
-understands; an unknown `schemaVersion` reads as no manifest rather than as a record it
-would be guessing at. A per-commit canary release skips all of it: `rolling` is `false`,
-there is no manifest fetch, and nothing needs confirming because nothing can be replaced.
-
-The manifest's source commit is kept rather than discarded once it has served that check.
-It lands in the slot's `runtime.json` beside the digest and comes back out through
-`runtime health`, so "which canary is on this machine" has an answer that survives the
-filename collision. It is provenance, not a gate — nothing compares it to decide whether to
-reinstall, which remains the digest's job — and it is written only for a rolling install
-(a canary version with no sha), and cleared rather than carried, so a sha from a previous
-canary cannot claim a slot holds a build it does not.
+Those bytes come from the release of the hub's own version, on every channel:
+`releaseAssetUrl` takes the tag `v<version>`, and `runtimeAssetName` puts the same version,
+canary sha included, in the asset's name. Releases are immutable, so a version names one build and
+nothing has to be confirmed before an install beyond its checksum. The cache is keyed on the
+version as well, so two canary builds never share an entry.
 
 ### When the release cannot be reached
 
@@ -888,8 +919,7 @@ What may vouch for a cached file is a digest recorded when it was downloaded —
 `<file>.sha256` sidecar, or the `SHA256SUMS` kept beside it from the same download — never
 one re-derived from the bytes being checked, since a file always agrees with its own hash.
 No record, or a record that disagrees, is a failure naming the version that could not be
-fetched. Rolling releases keep no checksums copy: the tag republishes `SHA256SUMS` under one
-filename, so a copy records what the tag used to hold.
+fetched.
 
 A launch that took this path says so — `offlineRuntimeCache` on the environment's connection
 status, a badge on the card, and a line in the install stream for an SSH push — because a hub
@@ -1016,7 +1046,9 @@ The runtime owns the reconnect, because the hub cannot dial it:
   never say yes. A rate-limited close waits out the window rather than returning on the
   cadence that caused it. Everything else backs off exponentially with full jitter, so a
   rack of runtimes does not reconnect in step.
-- A connection that served resets the curve.
+- A connection that lasted ten seconds resets the curve. One the hub closes right after the
+  handshake does not, so a hub that turns the runtime away every time is dialed less and less
+  often, up to a minute apart. The hub counts its own dials the same way.
 - A second dial for the same environment **supersedes** the first, with a close code saying
   so. In-flight calls on the loser fail `UNAVAILABLE`; the next call routes to the survivor.
   The loser then **stops**, rather than redialing: two processes holding one
@@ -1031,7 +1063,9 @@ Hub-side, a dial-in environment never latches. Five failed attempts, or a protoc
 mismatch, latch a transport the hub dials; here nothing the hub does could produce the
 connection a latch would be holding back — not the Connect button, not a fixed runtime
 redialing. A paired environment nobody has dialed into reads as disconnected rather than
-failed, because that is what it is.
+failed, because that is what it is. Asking for one is refused without changing its status
+or publishing an environments event: open tabs answer that event by asking again, and with
+no latch or backoff each refusal would cause the next request.
 
 ### Version drift
 
@@ -1200,7 +1234,7 @@ already, and the card prints the commands that check what is there.
 the pipe. A launcher, like WSL and SSH — no new protocol, and no daemon inside the container.
 
 The `engine` field selects a binary name and nothing else. Every flag this transport passes
-(`--rm -i --init --name --pull=never --network --cpus --memory -v --entrypoint`) is accepted by
+(`--rm -i --init --name --pull=never --network --cpus --memory --user -e -v --entrypoint`) is accepted by
 both CLIs; the moment one of them needed its own argv, the field would stop being a name and
 become a fork, which is not what it is for.
 
@@ -1224,24 +1258,39 @@ launch — using a shell-bearing image is a documented limit of this transport.
 
 ### What an image has to provide
 
-Three requirements, in the order they bite:
+Two requirements, in the order they bite:
 
 1. **A shell (`sh`)**, or the platform probe cannot run and the environment fails with
    "use a shell-bearing image". Distroless images are out of scope for this reason.
-2. **`libstdc++` on musl images.** A Bun-compiled musl binary links against it, so the runtime
-   cannot start on a bare `alpine` — it dies relocating symbols before the handshake.
-   `Dockerfile.alpine` installs it for exactly this reason. Glibc images already have it.
-3. **`bash` or `zsh` for the shell tool.** Those are the shell kinds the protocol defines, and
+2. **`bash` or `zsh` for the shell tool.** Those are the shell kinds the protocol defines, and
    Alpine ships neither by default. Everything else — filesystem, Git, probing, MCP — works
    without them; only the shell tool needs one present.
 
-An image that satisfies all three is the difference between "the sandbox works" and "the
-sandbox works and agents can use a terminal in it". `alpine:3` plus
-`apk add --no-cache bash libstdc++` is the smallest image that does.
+An image that satisfies both is the difference between "the sandbox works" and "the
+sandbox works and agents can use a terminal in it". `alpine:3` plus `apk add --no-cache bash`
+is the smallest image that does. The musl runtime is a static binary and needs no library from
+the image. The hub is the one that needs `libstdc++` on Alpine
+([deployment.md](../operations/deployment.md)).
 
 The probe result is cached against the image _id_ the engine reported, not the image name. A
 tag is a moving target, so keying on identity means a re-pulled image misses the cache by
 construction rather than by an invalidation rule.
+
+### Which user the container runs as
+
+By default the container runs as the image's own user, usually root. With rootful Docker on
+Linux that is a problem for a mounted project: Git refuses it ("detected dubious ownership"),
+and files the agent writes or edits belong to root on the host. The optional `runAs` field, a
+numeric `uid:gid`, adds `--user <uid>:<gid> -e HOME=/tmp`. The image has no home for an
+arbitrary id, so the engine would set `HOME=/`, which that user cannot write.
+
+It is opt-in for two reasons. An image that installs packages while it runs needs root. In
+rootless Docker or Podman, root in the container is already the host user, and another id maps
+to a subordinate one that cannot write the user's files.
+
+An id the image has no account for is enough for files, Git and the shell. A program that looks
+the user up can refuse it: OpenSSH does, so Git over SSH needs an image that has an account with
+that id.
 
 ### Pulling is a phase, not a hang
 
@@ -1249,7 +1298,8 @@ A missing image is pulled on demand. A cold pull of a large image runs for minut
 reported as its own phase and the card says "Pulling image" instead of showing `connecting`
 long enough to read as a hub that has stopped answering. The launch itself passes
 `--pull=never`: by then the image is present, and a silent download inside the handshake window
-is the one shape this must not have.
+is the one shape this must not have. The card's button reads Disconnect for as long as any attempt
+is open, and pressing it aborts the pull; the refusal the stopped Connect then gets is not shown.
 
 The handshake is a phase too, for every launch that spawns a child (Local, `stdio`, `wsl`, `ssh`,
 `container`). `spawnRuntimeChild` raises `onHandshakeStart` once the launcher has returned a
@@ -1262,7 +1312,7 @@ container launch drops `pullingImage` when the handshake starts, since the pull 
 ### Consent, and which direction the isolation points
 
 There is no setup step. The mounted binary lives outside the runtime home, so
-`resolveRuntimeSlot` resolves it to `host`, whose default is full consent — the same case the
+`resolve_runtime_slot` resolves it to `host`, whose default is full consent — the same case the
 Docker image regression test pins. Nothing is written inside the container, and nothing needs
 to be: the container is gone at the end of the connection.
 
@@ -1367,10 +1417,10 @@ Add a runtime operation as one coherent change:
    response includes the previous file bytes. The Rust host rechecks that consent under the
    mutation lock before committing effects. Other read/write splits need separate methods.
 3. Register the handler through `Registry::implement` (`crates/mangostudio-runtime-core/src/registry.rs`)
-   from its family's registration function, and add the method to
-   `build_host_implements_exactly_the_current_method_families` in
-   `crates/mangostudio-runtime/src/transport/mod.rs`. A declared method that is never registered
-   answers `METHOD_UNSUPPORTED`, not a compile error, so that test is the check.
+   from its family's registration function. A declared method that is never registered answers
+   `METHOD_UNSUPPORTED`, not a compile error;
+   `build_host_implements_every_method_the_contract_declares` in
+   `crates/mangostudio-runtime/src/transport/mod.rs` fails on it.
 4. Expose the typed call through the `RuntimeClient` facade in
    `apps/api/src/services/runtime-client/`.
 5. Keep authorization, product policy, and durable persistence in the API.
@@ -1401,6 +1451,16 @@ Neither version moves for an additive method. `RUNTIME_CONTRACT_VERSION` is anno
 compared, and the wire version only changes when the frame format does; an older runtime
 answers `METHOD_UNSUPPORTED`, which is a normal decodeable outcome.
 
+A skill copied to another machine keeps its scripts executable: `library.read-tree` reports
+`executable` per file and `library.apply` sets it. The field is optional on both sides. A Windows
+source omits it, and a runtime from before the field ignores it, so the copy arrives with the same
+content and without the bit.
+
+Uma skill copiada para outra máquina mantém os scripts executáveis: `library.read-tree` informa
+`executable` por arquivo e `library.apply` aplica o valor. O campo é opcional nos dois lados. Uma
+origem Windows o omite e um runtime anterior ao campo o ignora; nesses casos a cópia chega com o
+mesmo conteúdo e sem a permissão.
+
 Library scans report location failures separately from invalid resource entries. The additive
 `locationDiagnostics` array carries `permission-denied`, `not-directory`, or `unreadable` with
 its registry location ID. A missing optional directory remains ordinary absence; an empty
@@ -1410,11 +1470,41 @@ that a resource can safely be removed. Old runtimes omit the field: the Hub pres
 absence and the UI warns that scan failure reporting is unavailable until the runtime is
 updated. Unknown-field tolerant older peers can continue reading the existing channels.
 
+A preview scans with `sharing: true`, and the answer then has `sharing`: the copies that share a
+file with another (whether each is a link, which copies cannot outlive it, which change when it is
+written), the locations that are one folder, and the locations that could not be read. A copy is a
+location and a slug, so no path outside the library leaves the machine. The report covers locations
+the user switched off, reads all of them at once and gives up on one after 5 seconds, which then
+counts as unreadable. An unreadable location blocks removal only for copies of its own kind. A scan
+that only shows the library does not ask, so a slow location that is switched off cannot delay it.
+An old runtime omits `sharing`, and deletes the target of a link when asked to remove one copy, so
+the Hub neither removes nor overwrites library copies on that machine until it is updated.
+
+`library.locations` and the scan itself have the same 5-second limit per folder. A folder that does
+not answer is described as present but unreadable, or gets the `unreadable` diagnostic, and the rest
+of the machine still answers. The scan's limit covers opening the folder, not hashing its content.
+While a read of such a folder still runs, the runtime starts no second one.
+
 Verificações da biblioteca informam falhas de locais separadamente de entradas inválidas.
 `locationDiagnostics` distingue permissão negada, arquivo em lugar de diretório e falha de
 leitura. Diretórios opcionais ausentes continuam sendo ausência normal; resultados válidos
 de outros locais são preservados. Runtimes antigos omitem esse campo e a interface avisa que
 não é possível distinguir locais vazios de falhas até atualizar o runtime.
+
+Uma prévia pede a verificação com `sharing: true`, e a resposta traz `sharing`: as cópias que dividem
+um arquivo com outra (se cada uma é um link, quais cópias não existem sem ela, quais mudam quando ela
+é escrita), os locais que são uma só pasta e os locais que não puderam ser lidos. Uma cópia é um
+local e um slug, então nenhum caminho de fora da biblioteca sai da máquina. O relatório inclui os
+locais desativados, lê todos ao mesmo tempo e desiste de um deles após 5 segundos, que passa a contar
+como ilegível. Um local ilegível só bloqueia a remoção de cópias do mesmo tipo. Uma verificação que
+apenas mostra a biblioteca não pede o relatório, então um local lento e desativado não a atrasa. Um
+runtime antigo omite `sharing` e, ao remover uma cópia, apaga o destino do link. Por isso o Hub não
+remove nem sobrescreve cópias da biblioteca nessa máquina até a atualização.
+
+`library.locations` e a própria verificação têm o mesmo limite de 5 segundos por pasta. Uma pasta que
+não responde é descrita como existente e ilegível, ou recebe o diagnóstico `unreadable`, e o resto da
+máquina ainda responde. O limite da verificação vale para abrir a pasta, não para calcular o hash do
+conteúdo. Enquanto a leitura de uma pasta assim continua, o runtime não inicia outra.
 
 ### Vendor login PTYs
 

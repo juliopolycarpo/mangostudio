@@ -4,14 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { loadConfig, resetConfig } from '../../../src/lib/config';
-import {
-  parseTomlDocument,
-  parseTomlStringSections,
-  readTomlDocument,
-  TomlParseError,
-} from '../../../src/lib/toml';
+import { parseTomlDocument, readTomlDocument, TomlParseError } from '../../../src/lib/toml';
 import { createSubagentAdapter } from '../../../src/modules/library/application/adapters/subagent-frontmatter';
-import { createGeminiSecretService } from '../../../src/services/providers/gemini/secret';
+import { createProviderSecretService } from '../../../src/services/providers/core/secret-service';
 import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
@@ -43,15 +38,8 @@ function fakeWarn(...args: unknown[]): void {
   warnings.push(args);
 }
 
-/** Fail if a malformed-file test accidentally attempts network access.
- * @example createGeminiSecretService({ fetchImpl: fakeUnexpectedFetch });
- */
-function fakeUnexpectedFetch(): Promise<Response> {
-  throw new Error('Unexpected network request; expected malformed TOML rejection before I/O.');
-}
-
 /** Fail if a malformed-file test reaches metadata persistence.
- * @example createGeminiSecretService({ listMetadata: fakeUnexpectedMetadata });
+ * @example createProviderSecretService(config, { listMetadata: fakeUnexpectedMetadata });
  */
 function fakeUnexpectedMetadata(): Promise<never> {
   throw new Error('Unexpected metadata access; expected malformed TOML rejection before I/O.');
@@ -96,14 +84,12 @@ describe('TOML parser errors', () => {
   it.each(MALFORMED_DOCUMENTS)(
     'throws one project error with a fixed message for $label',
     ({ content }) => {
-      for (const parse of [parseTomlDocument, parseTomlStringSections]) {
-        const error = thrownBy(() => parse(content));
-        expect(error).toBeInstanceOf(TomlParseError);
-        expect(error.message).toBe(FIXED_MESSAGE);
-        expect(error.name).toBe('TomlParseError');
-        expect(error.cause).toBeUndefined();
-        expect(error.stack).not.toContain(SECRET);
-      }
+      const error = thrownBy(() => parseTomlDocument(content));
+      expect(error).toBeInstanceOf(TomlParseError);
+      expect(error.message).toBe(FIXED_MESSAGE);
+      expect(error.name).toBe('TomlParseError');
+      expect(error.cause).toBeUndefined();
+      expect(error.stack).not.toContain(SECRET);
     }
   );
 
@@ -181,36 +167,42 @@ describe('TOML parser errors', () => {
     }
   );
 
-  it('keeps a malformed config warning useful without logging its private value', () => {
-    writeFileSync(configPath, INVALID_DOCUMENT);
-    resetConfig();
-    loadConfig(configPath);
-    const warning = warnings.find((args) => String(args[0]).includes('Failed to parse'));
-    expect(warning).toBeDefined();
-    if (!warning) throw new Error('Expected a malformed config warning.');
-    expect(warning[0]).toContain(configPath);
-    expect(warning[1]).toBeInstanceOf(TomlParseError);
-    expect((warning[1] as Error).message).toBe(FIXED_MESSAGE);
-    expect((warning[1] as Error).stack).not.toContain(SECRET);
-  });
+  it.each(MALFORMED_DOCUMENTS)(
+    'refuses to load a config with $label, naming the file and not its private value',
+    ({ content }) => {
+      writeFileSync(configPath, content);
+      resetConfig();
 
-  it('keeps a Gemini sync warning useful without logging its private value', async () => {
+      expect(() => loadConfig(configPath)).toThrow(`Cannot parse config file ${configPath}, `);
+      expect(() => loadConfig(configPath)).not.toThrow(SECRET);
+    }
+  );
+
+  it('keeps a provider sync warning useful without logging its private value', async () => {
     writeFileSync(configPath, INVALID_DOCUMENT);
-    const service = createGeminiSecretService({
-      secretStore: new InMemorySecretStore(),
-      tomlFilePath: configPath,
-      fetchImpl: fakeUnexpectedFetch,
-      listMetadata: fakeUnexpectedMetadata,
-      getMetadataById: fakeUnexpectedMetadata,
-      upsertMetadata: fakeUnexpectedMetadata,
-      deleteMetadata: fakeUnexpectedMetadata,
-    });
+    const service = createProviderSecretService(
+      {
+        provider: 'gemini',
+        tomlSection: 'gemini_api_keys',
+        envVarPrefix: 'GEMINI_API_KEY',
+      },
+      {
+        secretStore: new InMemorySecretStore(),
+        tomlFilePath: configPath,
+        listMetadata: fakeUnexpectedMetadata,
+        upsertMetadata: fakeUnexpectedMetadata,
+        deleteMetadata: fakeUnexpectedMetadata,
+      }
+    );
     await service.syncConfigFileConnectors('test-user');
     expect(warnings).toHaveLength(1);
     const warning = warnings[0];
-    expect(warning[0]).toBe('[config] Failed to sync config.toml:');
-    expect(warning[1]).toBeInstanceOf(TomlParseError);
-    expect((warning[1] as Error).message).toBe(FIXED_MESSAGE);
+    expect(warning[0]).toBe('[gemini] Failed to sync config.toml:');
+    expect((warning[1] as Error).message).toBe(
+      `Cannot parse TOML file ${JSON.stringify(configPath)}: ${JSON.stringify(FIXED_MESSAGE)}`
+    );
+    expect((warning[1] as Error).cause).toBeInstanceOf(TomlParseError);
+    expect(((warning[1] as Error).cause as Error).message).toBe(FIXED_MESSAGE);
     expect((warning[1] as Error).stack).not.toContain(SECRET);
   });
 });

@@ -36,6 +36,7 @@ import {
   createGenerateImageToolPlan,
   generateImagesForToolPlan,
   type GenerateImageToolOutcome,
+  hasFailedImages,
   summarizeGenerateImageToolResult,
 } from '../../../services/tools/builtin/generate-image';
 import {
@@ -43,7 +44,7 @@ import {
   startToolTimeout,
   type ToolTimeoutGuard,
 } from '../../../services/tools/execution-timeout';
-import type { EffectiveToolSettings } from '../../../services/tools/types';
+import type { EffectiveToolSettings, GeneratedToolImage } from '../../../services/tools/types';
 import type { PersistedGeneratedImageInput } from '../infrastructure/conversation-persistence';
 import { IMAGE_ABANDONED_ERROR, IMAGE_ABANDONED_ERROR_CODE } from './image-interruption';
 import type { ToolExecutionProgressItem, ToolStartMarker } from './standard-tool-execution';
@@ -61,7 +62,8 @@ import type { TurnCheckpointWriter } from './turn-checkpoint';
 interface ToolResultSink {
   allParts: MessagePart[];
   nextToolResults: NonNullable<AgentTurnRequest['toolResults']>;
-  includeSubagentTrace: boolean;
+  /** Images to list in the gallery once the message is final. */
+  generatedImageArtifacts?: PersistedGeneratedImageInput[];
 }
 
 /**
@@ -86,6 +88,10 @@ export function* collectToolExecutionResult(
     ) {
       sink.allParts.push(event.part);
     }
+    if (event.type === 'subagent_image') {
+      yield recordSubagentImage(event.callId, event.image, sink);
+      return;
+    }
     yield event;
     return;
   }
@@ -103,7 +109,7 @@ export function* collectToolExecutionResult(
     content: execution.resultStr,
     isError: execution.isError,
   });
-  if (execution.subagentTrace && sink.includeSubagentTrace) {
+  if (execution.subagentTrace) {
     sink.allParts.push(execution.subagentTrace);
   }
   for (const mediaPart of execution.mcpMedia ?? []) {
@@ -138,6 +144,24 @@ export function* collectToolExecutionResult(
     result: execution.resultStr,
     isError: execution.isError,
   });
+}
+
+/** Adds a sub-agent's image to the message, under the delegation that asked for it. */
+function recordSubagentImage(
+  toolCallId: string,
+  { quality, createdAt, ...image }: GeneratedToolImage,
+  sink: ToolResultSink
+): StreamEvent {
+  sink.allParts.push({ type: 'generated_image', toolCallId, status: 'completed', ...image });
+  const { imageId: id, ...stored } = image;
+  sink.generatedImageArtifacts?.push({
+    ...stored,
+    id,
+    createdAt,
+    toolCallId,
+    metadata: { quality },
+  });
+  return { type: 'image_generation_completed', toolCallId, ...image };
 }
 
 /**
@@ -264,9 +288,6 @@ export async function* executeImageGenerationCall(
   // eslint-disable-next-line no-useless-assignment -- The initial value is retained across asynchronous control flow and failure paths.
   let isError = false;
   let thrown: { error: unknown } | undefined;
-  /** Images the generator never reached — see `abandonUnreachedImages`. */
-  // eslint-disable-next-line no-useless-assignment -- The initial value is retained across asynchronous control flow and failure paths.
-  let abandonedCount = 0;
   let timeout: ToolTimeoutGuard | undefined;
 
   // This path yields stream events directly instead of routing through the
@@ -364,7 +385,7 @@ export async function* executeImageGenerationCall(
           toolCallId: callId,
           modelName: outcome.modelName,
           generationTime: outcome.generationTime,
-          metadata: { quality: plan.quality },
+          metadata: { quality: outcome.quality },
         });
         yield {
           type: 'image_generation_completed',
@@ -402,19 +423,18 @@ export async function* executeImageGenerationCall(
       }
     }
 
-    abandonedCount = yield* abandonUnreachedImages(imagePartsById, outcomes, callId);
+    yield* abandonUnreachedImages(imagePartsById, outcomes, callId);
     await ctx.checkpoint?.();
 
-    const imageResult = summarizeGenerateImageToolResult(outcomes);
+    const imageResult = summarizeGenerateImageToolResult(plan, outcomes);
     result = imageResult;
-    // A call cut short is a failed call even when some pictures landed: the
+    // A call that missed an image is a failed call even when others landed: the
     // checkpoint files a `tool_result` without `isError` under succeeded calls,
-    // so a partial abort would tell the resume prompt this call worked and drop
-    // it off the retry list. The payload still carries `images` and `errors`,
-    // so the model sees exactly how far the batch got.
-    isError =
-      abandonedCount > 0 ||
-      (imageResult.images.length === 0 && (imageResult.errors?.length ?? 0) > 0);
+    // so a partial result would tell the resume prompt this call worked and drop
+    // it off the retry list. The payload still carries `images`, `errors` and a
+    // `message`, so the model sees exactly how far the batch got. Images the
+    // generator never reached are among the errors.
+    isError = hasFailedImages(imageResult);
   } catch (error) {
     result = { error: errorToToolMessage(error) };
     isError = true;
@@ -477,18 +497,14 @@ export async function* executeImageGenerationCall(
  * the events it yields are how the open tab learns the same thing without a
  * reload.
  *
- * Returns how many images were abandoned, which is what tells the caller the
- * call was cut short rather than finished.
- *
- * // Usage: const abandoned = yield* abandonUnreachedImages(imagePartsById, outcomes, callId);
+ * // Usage: yield* abandonUnreachedImages(imagePartsById, outcomes, callId);
  */
 function* abandonUnreachedImages(
   imagePartsById: ReadonlyMap<string, GeneratedImagePart>,
   outcomes: GenerateImageToolOutcome[],
   toolCallId: string
-): Generator<StreamEvent, number> {
+): Generator<StreamEvent, void> {
   const reached = new Set(outcomes.map((outcome) => outcome.imageId));
-  let abandoned = 0;
 
   for (const [imageId, part] of imagePartsById) {
     if (reached.has(imageId)) continue;
@@ -511,10 +527,7 @@ function* abandonUnreachedImages(
       error: IMAGE_ABANDONED_ERROR,
       errorCode: IMAGE_ABANDONED_ERROR_CODE,
     };
-    abandoned += 1;
   }
-
-  return abandoned;
 }
 
 /**
@@ -577,6 +590,7 @@ function* drainLifecycleEvents(events: ToolExecutionTransitionEvent[]): Generato
 /** Inputs the turn_completed handler needs to persist state and report context. */
 interface TurnCompletedContext {
   db: Kysely<Database>;
+  userId: string;
   providerType: ProviderType;
   modelId: string;
   chatId: string;
@@ -590,8 +604,10 @@ interface TurnCompletedContext {
 }
 
 /**
- * Persist the durable provider state for a completed model turn and emit the
- * context_info event describing token usage and the resolved display mode.
+ * Record a completed model response in the turn's execution state, persist the
+ * chat's context snapshot, and emit the context_info event describing token usage
+ * and the resolved display mode. The provider cursor is not saved here: a response
+ * that called tools is unanswered until the turn finishes.
  *
  * // Usage: yield* handleTurnCompleted(turnCtx);
  */
@@ -640,6 +656,7 @@ export async function* handleTurnCompleted(ctx: TurnCompletedContext): AsyncGene
   });
 
   recordProviderTurn({
+    userId: ctx.userId,
     provider: ctx.providerType,
     kind: 'text',
     inputTokens: snapshot.estimatedInputTokens,
@@ -649,7 +666,6 @@ export async function* handleTurnCompleted(ctx: TurnCompletedContext): AsyncGene
   await ctx.db
     .updateTable('chats')
     .set({
-      lastProviderState: ctx.executionState.durableProviderState,
       lastContextState: JSON.stringify(contextState),
     })
     .where('id', '=', ctx.chatId)
@@ -689,7 +705,9 @@ function resolveDisplayMode(
 
 /**
  * Approximate the character count of live request payload that is not yet in
- * persisted history, for use when the provider did not report token usage.
+ * persisted history, for use when the provider did not report token usage. An
+ * image or PDF in base64 is left out: vendors count its pixels or pages, and its
+ * characters would show a nearly empty chat as full.
  *
  * // Usage: const chars = computeTurnLocalCharCount(prompt, providerState);
  */
@@ -701,10 +719,20 @@ function computeTurnLocalCharCount(
   const parsed = safeJsonParse(providerState);
   if (parsed && Array.isArray(parsed.loopMessages)) {
     for (const msg of parsed.loopMessages) {
-      total += JSON.stringify(msg).length;
+      total += JSON.stringify(msg, omitEncodedFile).length;
     }
   }
   return total > 0 ? total : undefined;
+}
+
+/** `JSON.stringify` replacer: drops data URLs, and the `data` of Anthropic's base64 sources. */
+function omitEncodedFile(_key: string, value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  if ('type' in value && value.type === 'base64') return { ...value, data: '' };
+  if ('url' in value && typeof value.url === 'string' && value.url.startsWith('data:')) {
+    return { ...value, url: '' };
+  }
+  return value;
 }
 
 /**

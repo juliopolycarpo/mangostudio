@@ -4,7 +4,7 @@ import {
   clampChatTitlePromptLength,
   createPromptChatTitle,
   createTimestampChatTitle,
-  isTimestampChatTitle,
+  isUnnamedChatTitle,
   sanitizeGeneratedChatTitle,
 } from '../../src/chat';
 
@@ -43,11 +43,16 @@ describe('createTimestampChatTitle', () => {
   });
 });
 
-describe('isTimestampChatTitle', () => {
-  it('matches only timestamp fallback titles', () => {
-    expect(isTimestampChatTitle('New Chat [2026-05-09 07:05]')).toBe(true);
-    expect(isTimestampChatTitle('New Chat')).toBe(false);
-    expect(isTimestampChatTitle('User supplied title')).toBe(false);
+describe('isUnnamedChatTitle', () => {
+  it.each(['New Chat [2026-05-09 07:05]', '', '  '])(
+    'takes %j for a chat nobody named',
+    (title) => {
+      expect(isUnnamedChatTitle(title)).toBe(true);
+    }
+  );
+
+  it.each(['New Chat', 'User supplied title'])('keeps %j as a name', (title) => {
+    expect(isUnnamedChatTitle(title)).toBe(false);
   });
 });
 

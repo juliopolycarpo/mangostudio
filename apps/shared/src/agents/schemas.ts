@@ -35,13 +35,11 @@ export const AgentSourceSchema = Type.Union([
 
 export const AgentMetadataSchema = Type.Record(Type.String(), Type.Unknown());
 
-export const AgentProfileSchema = Type.Object({
-  id: AgentIdSchema,
+/** What a user writes about an agent; the profile adds its identity and origin. */
+const editableAgentProfileFields = {
   name: Type.String({ minLength: 1 }),
   description: Type.String(),
-  kind: AgentKindSchema,
   role: AgentRoleSchema,
-  source: AgentSourceSchema,
   systemPrompt: Type.String(),
   model: Type.Optional(Type.String({ minLength: 1 })),
   thinkingEnabled: Type.Optional(Type.Boolean()),
@@ -53,28 +51,33 @@ export const AgentProfileSchema = Type.Object({
   toolsEnabled: Type.Boolean(),
   subagentIds: ReadonlyArraySchema(AgentIdSchema),
   metadata: AgentMetadataSchema,
+  /**
+   * The text between the `---` lines of a Markdown agent, as its author wrote it. A save changes
+   * only the entries whose field changed in it, so comments, nested entries and keys that
+   * MangoStudio does not know stay as they are. Without it a save writes `metadata` instead.
+   */
+  frontmatter: Type.Optional(Type.String()),
+};
+
+export const AgentProfileSchema = Type.Object({
+  id: AgentIdSchema,
+  kind: AgentKindSchema,
+  source: AgentSourceSchema,
+  ...editableAgentProfileFields,
+});
+
+/** What the settings endpoints answer: the profile and the state it was read from. */
+export const StoredAgentProfileSchema = Type.Object({
+  ...AgentProfileSchema.properties,
+  /** Opaque entity tag of the stored agent; send unchanged as If-Match. */
+  revision: Type.String({ minLength: 1 }),
 });
 
 export const AgentProfileListResponseSchema = Type.Object({
-  agents: Type.Array(AgentProfileSchema),
+  agents: Type.Array(StoredAgentProfileSchema),
 });
 
-export const AgentProfileUpsertBodySchema = Type.Object({
-  name: Type.String({ minLength: 1 }),
-  description: Type.String(),
-  role: AgentRoleSchema,
-  systemPrompt: Type.String(),
-  model: Type.Optional(Type.String({ minLength: 1 })),
-  thinkingEnabled: Type.Optional(Type.Boolean()),
-  reasoningEffort: Type.Optional(ReasoningEffortSchema),
-  maxToolIterations: Type.Optional(
-    Type.Integer({ minimum: MAX_TOOL_ITERATIONS_MIN, maximum: MAX_TOOL_ITERATIONS_MAX })
-  ),
-  toolNames: ReadonlyArraySchema(Type.String({ minLength: 1 })),
-  toolsEnabled: Type.Boolean(),
-  subagentIds: ReadonlyArraySchema(AgentIdSchema),
-  metadata: AgentMetadataSchema,
-});
+export const AgentProfileUpsertBodySchema = Type.Object(editableAgentProfileFields);
 
 export const CreateAgentProfileBodySchema = Type.Intersect([
   AgentProfileUpsertBodySchema,
@@ -103,6 +106,7 @@ export type AgentRole = Static<typeof AgentRoleSchema>;
 export type AgentSource = Static<typeof AgentSourceSchema>;
 export type AgentMetadata = Readonly<Static<typeof AgentMetadataSchema>>;
 export type AgentProfile = Static<typeof AgentProfileSchema>;
+export type StoredAgentProfile = Static<typeof StoredAgentProfileSchema>;
 export type AgentProfileListResponse = Static<typeof AgentProfileListResponseSchema>;
 export type AgentProfileUpsertBody = Static<typeof AgentProfileUpsertBodySchema>;
 export type CreateAgentProfileBody = Static<typeof CreateAgentProfileBodySchema>;

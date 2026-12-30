@@ -174,6 +174,34 @@ describe('runSetup', () => {
     expect(launcher.serveCalls).toEqual([{ detached: true }]);
   });
 
+  it.each([
+    { owner: 'an unrelated process', pid: 77 },
+    { owner: 'this very process', pid: process.pid },
+  ])('starts a hub when the recorded pid now belongs to $owner', async ({ pid }) => {
+    const state = new FakeHubState({ ...LIVE, pid, startToken: 'crashed-hub-token' });
+    const launcher = new FakeLauncher();
+    const controller = new FakeProcessController([42, pid]);
+
+    await runSetup(
+      args({ service: false }),
+      deps({
+        controller,
+        readState: state.readState,
+        removeState: state.removeState,
+        confirmsHealthy: () => Promise.resolve(launcher.serveCalls.length > 0),
+        log: () => undefined,
+        runService: launcher.runService,
+        runServe: (serveArgs) => {
+          state.appear();
+          return launcher.runServe(serveArgs);
+        },
+      })
+    );
+
+    expect(state.removals).toHaveLength(1);
+    expect(launcher.serveCalls).toEqual([{ detached: true }]);
+  });
+
   it('waits for a hub that is up but not yet answering instead of starting a second one', async () => {
     // `serve` refuses to start beside a live pid, so guessing "nothing is
     // there" from a health check that has not come good yet fails the command
@@ -266,6 +294,32 @@ describe('runSetup', () => {
 
     expect(launcher.serviceCalls).toEqual([{ action: 'install', json: false, port: 4000 }]);
     expect(launcher.serveCalls).toEqual([]);
+  });
+
+  it('has the auth secret stored without a prompt before a scripted start', async () => {
+    // The guide promises that `setup --no-service --no-open` creates it on a fresh install.
+    const state = new FakeHubState(null);
+    const calls: string[] = [];
+
+    await runSetup(
+      args({ service: false, open: false }),
+      deps({
+        readState: state.readState,
+        isInteractive: () => false,
+        ensureAuthSecret: (secretDeps) => {
+          calls.push(`secret, storeWithoutAsking: ${secretDeps?.storeWithoutAsking}`);
+          return Promise.resolve();
+        },
+        runServe: () => {
+          calls.push('serve');
+          state.appear();
+          return Promise.resolve();
+        },
+        log: () => undefined,
+      })
+    );
+
+    expect(calls).toEqual(['secret, storeWithoutAsking: true', 'serve']);
   });
 
   it('refuses to choose about the service when there is nobody to ask', async () => {

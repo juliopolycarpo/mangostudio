@@ -8,16 +8,14 @@
 //! here, not in review.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+#[path = "support/host_crates.rs"]
+mod host_crates;
+use host_crates::host_crates;
 
 /// `(path relative to crates/, call text, expected occurrence count, why it is allowed)`.
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
-    (
-        "mangostudio-runtime-core/src/subprocess/supervisor.rs",
-        "Command::new(",
-        1,
-        "portable fallback compiled only on targets that are neither Unix nor Windows",
-    ),
     (
         "mangostudio-runtime-core/src/subprocess/supervisor.rs",
         "hide_window:",
@@ -27,8 +25,8 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "mangostudio-runtime-core/src/subprocess/windows_job.rs",
         "CreateProcessW(",
-        2,
-        "the bounded spawn takes its flags from the request; the ConPTY spawn must not hide",
+        1,
+        "create_in_job: a bounded spawn passes the request's flags; a ConPTY spawn must not hide",
     ),
     (
         "mangostudio-runtime-cold/src/external_agents/adapter/launcher.rs",
@@ -39,14 +37,8 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "mangostudio-runtime/src/cli/user_service.rs",
         "Command::new(",
-        3,
+        2,
         "operator CLI service verbs: systemctl/launchctl on the operator's console, powershell.exe hidden with CREATE_NO_WINDOW",
-    ),
-    (
-        "mangostudio-runtime-core/src/subprocess/supervisor.rs",
-        PROCESS_COMMAND_IMPORT,
-        1,
-        "tokio's Command for the portable fallback above",
     ),
     (
         "mangostudio-runtime/src/cli/user_service.rs",
@@ -246,27 +238,6 @@ fn process_command_sites(lines: &[(usize, &str)]) -> Vec<(usize, &'static str)> 
         }
     }
     sites
-}
-
-/// The crates that make up the runtime host as `(crate name, crate directory)`. Each is scanned
-/// through its `src/`. Every directory is its own `CARGO_MANIFEST_DIR` join so
-/// `scripts/lib/crate-inputs.ts` records these three crates as inputs of this test, not the whole
-/// `crates/` directory (which would force every crate edit to select the rust lane through it).
-fn host_crates() -> [(&'static str, PathBuf); 3] {
-    [
-        (
-            "mangostudio-runtime",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mangostudio-runtime"),
-        ),
-        (
-            "mangostudio-runtime-core",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mangostudio-runtime-core"),
-        ),
-        (
-            "mangostudio-runtime-cold",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mangostudio-runtime-cold"),
-        ),
-    ]
 }
 
 fn spawn_sites(host_crates: &[(&str, PathBuf)]) -> BTreeMap<(String, String), Vec<usize>> {

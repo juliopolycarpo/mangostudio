@@ -189,6 +189,13 @@ class FakeJobEvidence {
       },
       preCleanup: nativeSnapshot(),
       postCleanup: nativeSnapshot(),
+      sampling: {
+        maximumGapMs: 60_000,
+        commandSamples: 3,
+        observationSamples: 2,
+        lastSampleMs: 900,
+        missed: [],
+      },
       cleanupActions: [],
       naturalExits: [],
       before: observerCensus(),
@@ -544,6 +551,51 @@ describe('parseNativeWindowsJobReceipt', () => {
       const evidence = new FakeJobEvidence(request());
       evidence.set(path, value);
       expect(() => evidence.parse()).toThrow('expected');
+    });
+  const miss = {
+    at: EXIT,
+    phase: 'command',
+    sinceSampleMs: 1500,
+    reason: 'Unstable member identity after12 refreshes; expected complete attested membership',
+  };
+  test('accepts periodic samples missed within the bound', () => {
+    const evidence = new FakeJobEvidence(request());
+    evidence.set('sampling.missed', [miss, { ...miss, phase: 'observation' }]);
+    expect(evidence.parse().settlement.empty).toBe(true);
+  });
+  const sampling: [string, string, unknown, string][] = [
+    ['no sampling account', 'sampling', undefined, 'account of periodic membership samples'],
+    [
+      'a command never sampled while running',
+      'sampling.commandSamples',
+      0,
+      'at least one periodic sample',
+    ],
+    ['a widened sample bound', 'sampling.maximumGapMs', 600_000, 'bound between periodic samples'],
+    [
+      'a miss beyond the bound',
+      'sampling.missed',
+      [{ ...miss, sinceSampleMs: 60_001 }],
+      'missed within the bound',
+    ],
+    [
+      'a miss with another cause',
+      'sampling.missed',
+      [{ ...miss, reason: 'OpenProcess(7) access denied' }],
+      'only an unstable membership list',
+    ],
+    [
+      'a miss by an authoritative query',
+      'sampling.missed',
+      [{ ...miss, phase: 'settlement' }],
+      'only an unstable membership list',
+    ],
+  ];
+  for (const [name, path, value, refusal] of sampling)
+    test(`rejects ${name}`, () => {
+      const evidence = new FakeJobEvidence(request());
+      evidence.set(path, value);
+      expect(() => evidence.parse()).toThrow(refusal);
     });
   test('rejects a newly born helper even after the final close removed it from the Job', () => {
     const evidence = new FakeJobEvidence(request());

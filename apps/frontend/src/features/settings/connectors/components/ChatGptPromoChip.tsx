@@ -3,18 +3,12 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { readBrowserStorage, writeBrowserStorage } from '@/lib/browser-storage';
 import { ICON_MD } from '@/lib/icon-sizes';
 
 const dismissalKey = (connectorId: string) => `mango.chatgpt-promo-dismissed:${connectorId}`;
-
-function readDismissedMessage(connectorId: string): string | null {
-  try {
-    return window.localStorage.getItem(dismissalKey(connectorId));
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Dismissible announcement for the occasional ChatGPT promo message, drawn as
@@ -28,18 +22,16 @@ export function ChatGptPromoChip({
   connectorId: string;
   message: string;
 }) {
-  const { t } = useI18n('settings');
-  const [dismissedMessage, setDismissedMessage] = useState(() => readDismissedMessage(connectorId));
+  const { t } = useI18n(settingsMessages);
+  const [dismissedMessage, setDismissedMessage] = useState(() =>
+    readBrowserStorage('localStorage', dismissalKey(connectorId))
+  );
 
   if (dismissedMessage === message) return null;
 
   const dismiss = () => {
     setDismissedMessage(message);
-    try {
-      window.localStorage.setItem(dismissalKey(connectorId), message);
-    } catch {
-      // Session-only dismissal is fine when storage is unavailable.
-    }
+    writeBrowserStorage('localStorage', dismissalKey(connectorId), message);
   };
 
   return (

@@ -8,7 +8,10 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { pluralMessage } from '@/hooks/use-plural';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
 import { getChatGptUsageStats } from '../api';
@@ -103,7 +106,7 @@ function UsageStatsChart({
           const percent = maxTokens > 0 ? (bucket.tokens / maxTokens) * 100 : 0;
           const day = formatDayLabel(bucket.startDate, locale);
           const tokens = formatTokenCount(bucket.tokens, locale);
-          const label = s.chatgptStatsDayTokens.replace('{date}', day).replace('{tokens}', tokens);
+          const label = formatMessage(s.chatgptStatsDayTokens, { date: day, tokens });
 
           return (
             <div
@@ -136,7 +139,12 @@ function StatsBody({
   }
 
   const streakValue = (days: number) =>
-    s.chatgptStatsStreakValue.replace('{days}', formatTokenCount(days, locale));
+    pluralMessage(
+      { one: s.chatgptStatsStreakValueOne, other: s.chatgptStatsStreakValueOther },
+      days,
+      locale,
+      { count: formatTokenCount(days, locale) }
+    );
 
   return (
     <div className="space-y-4">
@@ -183,7 +191,7 @@ function StatsBody({
  * metrics card; the stats snapshot is polled in the background.
  */
 export function ChatGptUsageStatsPanel({ connectorId }: { connectorId: string }) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const statsQuery = useQuery({
     queryKey: statsQueryKey(connectorId),
@@ -199,16 +207,7 @@ export function ChatGptUsageStatsPanel({ connectorId }: { connectorId: string })
         {s.chatgptStatsToggle}
       </MicroLabel>
 
-      {statsQuery.isLoading ? (
-        <div
-          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-          role="status"
-          className="flex items-center gap-2 text-xs text-fg-muted"
-        >
-          <Spinner size="sm" />
-          {s.chatgptStatsLoading}
-        </div>
-      ) : statsQuery.isError ? (
+      {statsQuery.isError ? (
         <Callout
           tone="danger"
           action={
@@ -220,8 +219,18 @@ export function ChatGptUsageStatsPanel({ connectorId }: { connectorId: string })
         >
           {s.failedToLoad}
         </Callout>
-      ) : (
-        <StatsBody stats={statsQuery.data?.stats ?? null} locale={locale} s={s} />
+      ) : null}
+      {statsQuery.isLoading ? (
+        <div
+          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
+          role="status"
+          className="flex items-center gap-2 text-xs text-fg-muted"
+        >
+          <Spinner size="sm" />
+          {s.chatgptStatsLoading}
+        </div>
+      ) : !statsQuery.data ? null : (
+        <StatsBody stats={statsQuery.data.stats ?? null} locale={locale} s={s} />
       )}
     </section>
   );

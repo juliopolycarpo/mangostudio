@@ -1,5 +1,7 @@
 import Type, { type Static } from 'typebox';
 
+import { GitAbandonCommitSchema } from '../git/schemas';
+
 /**
  * The four ways a GitHub read can come back with nothing to show, declared once
  * and spread into every response union below.
@@ -9,7 +11,7 @@ import Type, { type Static } from 'typebox';
  * list grows a fifth state the issue list does not have, a user who is simply
  * logged out gets two different explanations depending on which tab is open.
  *
- * Reusing this union is also why the GitHub panel adds no `ERROR_CODES`. A
+ * Reusing this union is also why the panel's reads add no `ERROR_CODES`. A
  * checkout with no GitHub remote is not an error — it is a successful read of a
  * repository that has nothing to say — so it is a 200 carrying a state, and
  * `ApiErrorResponse` stays reserved for calls that actually failed.
@@ -499,16 +501,23 @@ export const GithubCreatePrBodySchema = Type.Object({
   body: Type.Optional(Type.String({ maxLength: 60_000 })),
   draft: Type.Optional(Type.Boolean()),
   base: Type.Optional(Type.String({ minLength: 1 })),
+  /**
+   * Push the branch first. The hub does both so that nothing is pushed when no pull request can
+   * follow. A failed push answers with the Git error's own code and `details.step: 'push'`.
+   */
+  push: Type.Optional(Type.Boolean()),
 });
 
-/**
- * `gh pr ready` and `gh pr checkout` need the same two things and nothing else.
- * One schema rather than two identical ones, because identical schemas drift:
- * the tightening that lands on one is the tightening the other misses.
- */
+/** Which pull request `gh pr ready` or `gh pr checkout` acts on. */
 export const GithubPrActionBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   number: Type.Integer({ minimum: 1 }),
+});
+
+/** A checkout also moves HEAD, so it can answer `DETACHED_COMMITS` as a branch switch does. */
+export const GithubPrCheckoutBodySchema = Type.Object({
+  ...GithubPrActionBodySchema.properties,
+  abandonCommit: GitAbandonCommitSchema,
 });
 
 export const GithubPrsResponseSchema = Type.Union([
@@ -517,6 +526,12 @@ export const GithubPrsResponseSchema = Type.Union([
     state: Type.Literal('ok'),
     cachedAt: CachedAtSchema,
     canMutate: CanMutateSchema,
+    /**
+     * The checked-out branch when it is the one pull requests merge into, so none can be opened
+     * from it. Read on every request like `canMutate`, and named because a client may already know
+     * of another branch. `main` of a fork is not reported: it can go into `main` of the parent.
+     */
+    checkedOutBaseBranch: Type.Optional(Type.String({ minLength: 1 })),
     repo: GithubRepoSchema,
     prs: Type.Array(GithubPrSummarySchema),
   }),
@@ -666,6 +681,7 @@ export type GithubInboxQuery = Static<typeof GithubInboxQuerySchema>;
 export type GithubPrRefQuery = Static<typeof GithubPrRefQuerySchema>;
 export type GithubCreatePrBody = Static<typeof GithubCreatePrBodySchema>;
 export type GithubPrActionBody = Static<typeof GithubPrActionBodySchema>;
+export type GithubPrCheckoutBody = Static<typeof GithubPrCheckoutBodySchema>;
 export type GithubPrsResponse = Static<typeof GithubPrsResponseSchema>;
 export type GithubIssuesResponse = Static<typeof GithubIssuesResponseSchema>;
 export type GithubInboxResponse = Static<typeof GithubInboxResponseSchema>;

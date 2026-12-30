@@ -67,7 +67,8 @@ export function EnvironmentScopeNotice({
         title={formatMessage(title, { environment: environment.name })}
         hint={hint}
         action={
-          notPermitted ? undefined : (
+          // The hub cannot dial a paired machine, so a Connect button could only fail.
+          notPermitted || environment.transportKind === 'websocket' ? undefined : (
             <Button
               variant="secondary"
               size="sm"

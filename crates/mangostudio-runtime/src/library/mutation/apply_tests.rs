@@ -1,14 +1,13 @@
-//! Ports of `apps/shared/tests/unit/library/machine/apply-writes.test.ts`
-//! and `apps/api/tests/unit/modules/library/resource-writer.test.ts`, plus
-//! isolated fault fixtures: permission and path swaps between check and
-//! use, partial writes, and interruption at an operation boundary.
+//! `library.apply` against sets on disk, plus isolated fault fixtures:
+//! permission and path swaps between check and use, partial writes, and
+//! interruption at an operation boundary.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::library::mutation::disk::CopyPurpose;
-use crate::library::mutation::fakes::{FsOp, Home};
+use crate::library::mutation::fakes::{FsOp, Home, link_file};
 use crate::library::mutation::undo::execute_undo;
 use crate::library::mutation::writer::TransferredFile;
 
@@ -138,9 +137,8 @@ fn refuses_a_write_whose_destination_is_not_the_one_the_preview_showed() {
     );
 }
 
-/// `apply-writes.test.ts` "stops and rolls back when the hub cancels
-/// mid-apply": the interruption lands at the boundary after the first
-/// destination was written.
+/// The interruption lands at the boundary after the first destination was
+/// written.
 #[test]
 fn an_interruption_between_operations_stops_and_rolls_back() {
     for interrupt in [Interrupt::Cancelled, Interrupt::ConsentWithdrawn] {
@@ -615,6 +613,103 @@ fn applies_and_undoes_at_the_physical_parent_of_a_symlinked_location() {
     );
 }
 
+/// A skill that a copy replaced, and the undo set of that copy.
+fn replaced_skill(home: &Home) -> (std::path::PathBuf, String) {
+    let destination = home.skill(&skills(home, "gh"), "old");
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let operation = skill_op(
+        home,
+        "claude-skills",
+        &[".claude", "skills"],
+        &source,
+        &hash,
+    );
+    let backup_id = run(home, &[operation]).backup_id.expect("an undo set");
+    (destination, backup_id)
+}
+
+/// The skill's text, once nothing but the skill is in its folder.
+fn only_skill_text(destination: &std::path::Path) -> String {
+    let names: Vec<_> = std::fs::read_dir(destination.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["gh"], "expected nothing beside the skill");
+    std::fs::read_to_string(destination.join("SKILL.md")).unwrap()
+}
+
+#[test]
+fn an_undo_never_deletes_from_the_live_skill() {
+    let home = Home::new("undo-live-skill");
+    let (destination, backup_id) = replaced_skill(&home);
+    let live = destination.to_string_lossy().into_owned();
+    home.fs.before(FsOp::Remove, &live, |path| {
+        std::fs::remove_file(path.join("SKILL.md")).unwrap();
+    });
+    home.fs.fail(FsOp::Remove, &live, 0);
+
+    let undone = undo(&home, &backup_id);
+
+    assert_eq!(undone.restored.len(), 1, "received {undone:?}");
+    let text = only_skill_text(&destination);
+    assert!(text.contains("old"), "received {text}");
+}
+
+/// Windows refuses to rename a folder while a program holds a file in it.
+#[test]
+fn an_undo_that_is_refused_can_be_repeated() {
+    let home = Home::new("undo-refused-then-repeated");
+    let (destination, backup_id) = replaced_skill(&home);
+
+    home.fs.fail_once(FsOp::Rename, ".previous");
+    let refused = undo(&home, &backup_id);
+    assert!(refused.restored.is_empty(), "received {refused:?}");
+    let text = only_skill_text(&destination);
+    assert!(text.contains("new"), "received {text}");
+
+    let undone = undo(&home, &backup_id);
+    assert_eq!(undone.restored.len(), 1, "received {undone:?}");
+    let text = only_skill_text(&destination);
+    assert!(text.contains("old"), "received {text}");
+}
+
+#[test]
+fn a_copy_that_is_rolled_back_keeps_the_older_undo_set() {
+    let mut home = Home::new("apply-failed-keeps-undo");
+    home.store.retention_count = 1.0;
+    let destination = home.skill(&skills(&home, "gh"), "first");
+    let copy = |name: &str, body: &str, hash: Option<&str>| {
+        let source = home.skill(&home.scratch.join(name), body);
+        let real = home.hash(&source, ResourceKind::Directory);
+        let operation = skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            hash.unwrap_or(&real),
+        );
+        run(&home, &[operation])
+    };
+    let older = copy("second", "second", None)
+        .backup_id
+        .expect("an undo set");
+
+    let failed = copy("third", "third", Some("not-the-hash"));
+
+    assert!(failed.applied.is_empty(), "received {failed:?}");
+    assert!(
+        home.set(&older).exists(),
+        "expected the undo of the copy that worked to survive one that changed nothing"
+    );
+    assert_eq!(undo(&home, &older).restored.len(), 1);
+    assert!(
+        std::fs::read_to_string(destination.join("SKILL.md"))
+            .unwrap()
+            .contains("first")
+    );
+}
+
 #[test]
 fn prunes_backup_sets_beyond_the_configured_retention_count() {
     let mut home = Home::new("apply-prune");
@@ -631,6 +726,7 @@ fn prunes_backup_sets_beyond_the_configured_retention_count() {
             environment_id: None,
             pinned: None,
             last_copy_resource_keys: None,
+            shared_with: None,
         })
         .unwrap();
     home.fs.pin_mtime(&old, 0.0);
@@ -731,6 +827,7 @@ fn a_transferred_tree_is_staged_from_the_frame_and_undone() {
     let file = |relative: &str, path: std::path::PathBuf| TransferredFile {
         relative_path: relative.into(),
         contents: Arc::new(std::fs::read(path).unwrap()),
+        executable: false,
     };
     let mut operation = skill_op(
         &home,
@@ -755,6 +852,7 @@ fn a_transferred_tree_is_staged_from_the_frame_and_undone() {
     operation.directory = Some(DirectorySource::Files(vec![TransferredFile {
         relative_path: "../../.ssh/authorized_keys".into(),
         contents: Arc::new(b"key".to_vec()),
+        executable: false,
     }]));
     let refused = run(&home, &[operation]);
     assert_eq!(
@@ -767,6 +865,94 @@ fn a_transferred_tree_is_staged_from_the_frame_and_undone() {
             .contains("not a contained relative path")
     );
     assert!(!home.scratch.join(".ssh").exists() && !home.home.join(".ssh").exists());
+}
+
+/// The bit crosses in both halves: `library.read-tree` reports it and
+/// `library.apply` sets it.
+#[cfg(unix)]
+#[test]
+fn a_transferred_script_stays_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("apply-transferred-executable");
+    let root = home.scratch.join("source");
+    let source = home.skill(&root.join("gh"), "body");
+    std::fs::write(source.join("run.sh"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(
+        source.join("run.sh"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let read = crate::library::tree::read_library_tree(
+        &crate::library::fs::NativeLibraryFs,
+        &source.to_string_lossy(),
+        &root.to_string_lossy(),
+        crate::health::node_platform(),
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .unwrap();
+    let mut reported: Vec<_> = read
+        .files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file.executable))
+        .collect();
+    reported.sort_unstable();
+    assert_eq!(
+        reported,
+        [("SKILL.md", Some(false)), ("run.sh", Some(true))]
+    );
+
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let mut operation = skill_op(
+        &home,
+        "claude-skills",
+        &[".claude", "skills"],
+        &source,
+        &hash,
+    );
+    operation.directory = Some(DirectorySource::Files(
+        read.files
+            .iter()
+            .map(|file| TransferredFile {
+                relative_path: file.relative_path.clone(),
+                contents: Arc::new(std::fs::read(source.join(&file.relative_path)).unwrap()),
+                executable: file.executable == Some(true),
+            })
+            .collect(),
+    ));
+    let result = run(&home, &[operation]);
+    assert!(result.failed.is_empty(), "received {result:?}");
+    for (name, expected) in [("SKILL.md", 0), ("run.sh", 0o100)] {
+        let mode = std::fs::metadata(skills(&home, "gh").join(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o100,
+            expected,
+            "expected the owner's execute bit of {name} to be {expected:o} | received mode {mode:o}"
+        );
+    }
+}
+
+/// The umask of this process decides who may read a new file; the execute bit
+/// follows it instead of widening it.
+#[cfg(unix)]
+#[test]
+fn making_a_private_file_executable_keeps_it_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("apply-private-executable");
+    for (before, after) in [(0o600, 0o700), (0o644, 0o755), (0o640, 0o750)] {
+        let path = home.scratch.join(format!("{before:o}.sh"));
+        std::fs::write(&path, "x").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(before)).unwrap();
+        crate::library::mutation::disk::MutationFs::make_executable(
+            &crate::library::mutation::disk::NativeMutationFs,
+            &path,
+        )
+        .unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, after, "expected {before:o} to become {after:o}");
+    }
 }
 
 #[test]
@@ -946,4 +1132,285 @@ fn an_invalid_hash_verification_re_reads_the_destination() {
         home.hash(&destination, ResourceKind::Directory),
         "expected the re-read digest | received the empty placeholder"
     );
+}
+
+/// A skill whose `AGENTS.md` is a link to its own `SKILL.md`.
+fn linked_skill(home: &Home, at: &std::path::Path, body: &str) -> std::path::PathBuf {
+    let skill = home.skill(at, body);
+    link_file("SKILL.md", &skill.join("AGENTS.md"));
+    skill
+}
+
+fn assert_link_text(skill: &std::path::Path, step: &str) {
+    let text = std::fs::read_link(skill.join("AGENTS.md")).unwrap();
+    assert_eq!(
+        text.as_os_str(),
+        "SKILL.md",
+        "expected the link inside the skill to keep its own text after {step}"
+    );
+}
+
+#[test]
+fn a_relative_link_inside_a_skill_is_copied_as_it_is() {
+    let home = Home::new("apply-inner-link");
+    let source = linked_skill(&home, &home.scratch.join("source"), "body");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert!(
+        result.failed.is_empty(),
+        "expected the skill with a link inside to copy | received {result:?}"
+    );
+    assert_link_text(&skills(&home, "gh"), "a copy");
+}
+
+#[test]
+fn a_rolled_back_copy_leaves_the_links_of_the_old_skill_alone() {
+    let home = Home::new("apply-inner-link-rollback");
+    let destination = linked_skill(&home, &skills(&home, "gh"), "old");
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            "not-the-hash",
+        )],
+    );
+    assert_eq!(
+        (result.failed[0].reason, result.partial),
+        ("verification-failed", false),
+        "received {result:?}"
+    );
+    assert_link_text(&destination, "a rollback");
+}
+
+/// The path a link had in the source can lead outside the skill in the copy.
+#[test]
+fn a_link_that_leaves_the_copied_skill_fails_the_copy() {
+    let home = Home::new("apply-escaping-link");
+    let source = home.skill(&home.scratch.join("source"), "body");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    for beside in [
+        home.scratch.join("shared.md"),
+        home.path(&[".claude", "skills", "shared.md"]),
+    ] {
+        std::fs::write(beside, "outside").unwrap();
+    }
+    link_file("../shared.md", &source.join("AGENTS.md"));
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert_eq!(
+        result.failed.first().map(|failure| failure.reason),
+        Some("verification-failed"),
+        "expected a link out of the skill to be refused | received {result:?}"
+    );
+    assert!(!skills(&home, "gh").exists());
+}
+
+/// The source folder itself can be a link. Its text only reads right where
+/// that link is, so the copy leads to the same folder by its full path.
+#[test]
+fn copying_a_skill_that_is_itself_a_link_still_leads_to_its_content() {
+    let home = Home::new("apply-linked-source");
+    let real = home.skill(&home.path(&["dotfiles", "gh"]), "body");
+    let source = home.path(&["linked"]);
+    super::super::fakes::link_directory("dotfiles/gh", &source);
+    let hash = home.hash(&real, ResourceKind::Directory);
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert!(
+        result.failed.is_empty(),
+        "expected a linked source to copy | received {result:?}"
+    );
+    assert_eq!(
+        home.hash(&skills(&home, "gh"), ResourceKind::Directory),
+        hash
+    );
+}
+
+/// The store keeps one set, and `stuck` is an older one that cannot be deleted.
+#[test]
+fn a_backup_that_cannot_be_deleted_does_not_stop_a_copy() {
+    let mut home = Home::new("apply-stuck-backup");
+    home.store.retention_count = 1.0;
+    let stuck = home.backups.join("stuck");
+    home.skill(&stuck.join("claude-skills").join("gh"), "older");
+    home.store
+        .write_manifest(&crate::library::mutation::backup_store::BackupManifest {
+            version: 3,
+            backup_id: "stuck".into(),
+            created_at_ms: 0.0,
+            entries: Vec::new(),
+            operation: None,
+            environment_id: None,
+            pinned: None,
+            last_copy_resource_keys: None,
+            shared_with: None,
+        })
+        .unwrap();
+    home.fs.pin_mtime(&stuck, 0.0);
+    home.fs.fail(FsOp::Remove, "stuck", 0);
+    let destination = home.skill(&skills(&home, "gh"), "old");
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert_eq!(
+        (result.applied.len(), result.failed.len()),
+        (1, 0),
+        "expected the copy to succeed beside a stuck backup | received {result:?}"
+    );
+    assert!(home.fs.count(FsOp::Remove, "stuck") > 0);
+    assert_eq!(home.hash(&destination, ResourceKind::Directory), hash);
+}
+
+/// A skill with a read-only folder can be replaced, which moves it aside and
+/// deletes it, and so can the backup of it.
+#[cfg(unix)]
+#[test]
+fn replacing_a_skill_with_a_read_only_folder_leaves_nothing_beside_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("apply-read-only-folder");
+    let destination = home.skill(&skills(&home, "gh"), "old");
+    let refs = destination.join("refs");
+    std::fs::create_dir(&refs).unwrap();
+    std::fs::write(refs.join("a.md"), "a").unwrap();
+    std::fs::set_permissions(&refs, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert!(result.failed.is_empty(), "received {result:?}");
+    let names: Vec<_> = std::fs::read_dir(destination.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let purged = home.store.purge_set(&result.backup_id.unwrap());
+    // The scratch folder has to be deletable whatever the outcome.
+    for entry in std::fs::read_dir(destination.parent().unwrap()).unwrap() {
+        let refs = entry.unwrap().path().join("refs");
+        if refs.exists() {
+            std::fs::set_permissions(refs, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    assert_eq!(names, ["gh"], "expected only the new skill");
+    assert_eq!(purged, Ok(true), "expected its backup to be deletable");
+}
+
+/// Another program recreates the skill folder between the two renames of a
+/// swap, so neither the new copy nor the old one can take its place.
+#[test]
+fn a_swap_that_cannot_be_undone_keeps_the_backup_and_names_the_old_folder() {
+    let home = Home::new("apply-swap-stranded");
+    let destination = home.skill(&skills(&home, "gh"), "mine");
+    let first = home.path(&[".claude", "skills", "first"]);
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let moves = AtomicUsize::new(0);
+    let taken = destination.clone();
+    home.fs.before(
+        FsOp::Rename,
+        &format!("skills{}gh", std::path::MAIN_SEPARATOR),
+        move |_| {
+            if moves.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::fs::create_dir(&taken).unwrap();
+                std::fs::write(taken.join("SKILL.md"), "from another program").unwrap();
+            }
+        },
+    );
+    let operation = |slug: &str| {
+        let mut operation = skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        );
+        operation.slug = slug.into();
+        operation
+    };
+    let result = run(&home, &[operation("first"), operation("gh")]);
+
+    let previous = std::fs::read_dir(destination.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().ends_with(".previous"))
+        .expect("expected the old skill to be in a .previous folder");
+    assert!(
+        result.partial && result.applied.is_empty(),
+        "expected a partial result without copies | received {result:?}"
+    );
+    assert!(
+        result.failed[0]
+            .message
+            .contains(previous.to_str().unwrap()),
+        "expected the message to name {previous:?} | received {:?}",
+        result.failed[0].message
+    );
+    assert!(!first.exists(), "the copy that did land is rolled back");
+    let theirs = || std::fs::read_to_string(destination.join("SKILL.md")).unwrap();
+    assert_eq!(theirs(), "from another program");
+
+    let backup_id = result.backup_id.expect("expected the backup to be kept");
+    assert_eq!(
+        home.manifest(&backup_id)["entries"]
+            .as_array()
+            .map(Vec::len),
+        Some(1),
+        "only the stranded skill is left to restore"
+    );
+    let spared = undo(&home, &backup_id);
+    assert_eq!(
+        spared.skipped.first().map(|skipped| skipped.reason),
+        Some("changed-since-apply"),
+        "received {spared:?}"
+    );
+    assert_eq!(theirs(), "from another program");
+    std::fs::remove_dir_all(&destination).unwrap();
+    let restored = undo(&home, &backup_id);
+    assert_eq!(restored.restored.len(), 1, "received {restored:?}");
+    assert!(theirs().contains("mine"));
 }

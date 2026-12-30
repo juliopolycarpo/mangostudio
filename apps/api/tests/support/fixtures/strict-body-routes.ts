@@ -1,6 +1,7 @@
 /**
- * Inputs for `strict-body-contract.integration.test.ts`, which walks the real
- * route table. Keys are `METHOD /full/path/:pattern`, as Elysia lists a route.
+ * Inputs for the tests that walk the real route table:
+ * `strict-body-contract.integration.test.ts` and
+ * `routes-need-sign-in.integration.test.ts`. Keys are `METHOD /full/path/:pattern`, as Elysia lists a route.
  */
 
 /**
@@ -9,6 +10,7 @@
  * minimal value is not valid (`minProperties`, a required nested choice).
  */
 export const BASELINE_BODIES: Readonly<Record<string, unknown>> = {
+  'DELETE /api/git/worktrees': { chatId: 'chat-1', path: '/work/x', head: null },
   'POST /api/api-keys/': { name: 'contract', scope: 'full' },
   'POST /api/environments': {
     id: 'contract-env',
@@ -27,6 +29,9 @@ export const BASELINE_BODIES: Readonly<Record<string, unknown>> = {
   'POST /api/git/unstage': { chatId: 'chat-1', paths: ['a.txt'] },
   'POST /api/git/discard': { chatId: 'chat-1', paths: ['a.txt'], mode: 'tracked' },
   'POST /api/git/commit': { chatId: 'chat-1', title: 'feat: contract' },
+  'POST /api/git/stash/pop': { chatId: 'chat-1', hash: '0'.repeat(40) },
+  'POST /api/git/stash/apply': { chatId: 'chat-1', hash: '0'.repeat(40) },
+  'POST /api/git/stash/drop': { chatId: 'chat-1', hash: '0'.repeat(40) },
   'POST /api/library/propagate/undo': { backupId: 'backup-1' },
   'POST /api/mcp/servers': {
     name: 'Contract',
@@ -38,6 +43,16 @@ export const BASELINE_BODIES: Readonly<Record<string, unknown>> = {
     previewToken: 'a'.repeat(64),
     decisions: [{ key: 'k', decision: 'add' }],
   },
+};
+
+/** Path parameters whose schema TypeBox cannot create a value for, by name. */
+export const BASELINE_PARAMS: Readonly<Record<string, string>> = {
+  subjectKey: 'agent:contract',
+};
+
+/** Query strings valid for a schema TypeBox cannot create a value for, by route. */
+export const BASELINE_QUERIES: Readonly<Record<string, Record<string, string>>> = {
+  'GET /api/git/commit': { chatId: 'chat-1', hash: '0'.repeat(40) },
 };
 
 /**
@@ -161,10 +176,8 @@ export const OPEN_BODY_ROUTES: Readonly<Record<string, { reason: string; routes:
       'PUT /api/settings/app',
       'POST /api/settings/connectors',
       'POST /api/settings/connectors/:id/usage/reset',
-      'PUT /api/settings/connectors/:id/models',
+      'PATCH /api/settings/connectors/:id/models',
       'POST /api/settings/connectors/chatgpt/oauth/start',
-      'POST /api/settings/connectors/gemini',
-      'PUT /api/settings/connectors/gemini/:id/models',
       'PUT /api/settings/providers/:provider',
       'POST /api/settings/rule-files/preview',
       'PUT /api/skills/:skillKey',

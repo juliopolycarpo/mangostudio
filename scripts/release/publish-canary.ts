@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -10,12 +9,13 @@ import {
   publishVerifiedCanaryRelease,
 } from '../lib/canary-release-publisher';
 import { requiredEnv } from '../lib/runner';
+import { sha256OfBytes } from '../lib/script-guards';
 
 async function main(): Promise<void> {
   const raw = readFileSync(requiredEnv('EXPECTED_RELEASE'));
   const expectedDigest = process.env.EXPECTED_RELEASE_SHA256;
   if (expectedDigest !== undefined) {
-    const actual = createHash('sha256').update(raw).digest('hex');
+    const actual = sha256OfBytes(raw);
     if (!/^[a-f0-9]{64}$/.test(expectedDigest) || actual !== expectedDigest) {
       throw new Error(
         `Expected release plan SHA256: expected ${expectedDigest}; received ${actual}`

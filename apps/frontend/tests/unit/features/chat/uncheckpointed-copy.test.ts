@@ -96,3 +96,19 @@ describe('revertedMessage agreement', () => {
     );
   });
 });
+
+describe.each(locales)('a file tool without a saved copy (%s)', (locale, labels) => {
+  it('adds its own sentence to the result, beside the other classes', () => {
+    expect(revertedMessage(1, ['file'], labels, locale)).toBe(
+      `${labels.revertedOne.replace('{count}', '1')} ${labels.revertedWithUnrecorded}`
+    );
+    expect(revertedMessage(2, ['shell', 'file'], labels, locale)).toBe(
+      `${labels.revertedWithShellOther.replace('{count}', '2')} ${labels.revertedWithUnrecorded}`
+    );
+  });
+
+  it('leaves the warning about classes of tool to the other sources', () => {
+    expect(uncheckpointedWarning(['file'], labels)).toBeNull();
+    expect(uncheckpointedWarning(['mcp', 'file'], labels)).toBe(labels.uncheckpointedMcp);
+  });
+});

@@ -10,29 +10,33 @@ import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { useToast } from '@/components/ui/Toast';
 import { githubMessages } from '@/features/github/github-i18n';
+import { remoteFailureGuidance } from '@/features/workspace/remote-failure-guidance';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { discardUnsentDraft, useUnsentDraft } from '@/lib/unsent-drafts';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
-import { createPullRequest, pushCurrentBranch } from '../api';
+import { createPullRequest } from '../api';
+import { githubWriteErrorMessage } from '../lib/write-error-message';
 import { githubKeys } from '../queries';
 
-/**
- * A failure in the push half of the combined action, carrying the sentence that
- * describes it.
- *
- * A distinct type rather than a flag because the two halves fail for unrelated
- * reasons — a rejected push is about the remote, a rejected create is about
- * GitHub — and one toast for both sends the user looking in the wrong place.
- */
-class PushFailedError extends Error {}
+/** `title` is absent until typed, so an untouched one follows the branch. */
+interface PullRequestDraft {
+  readonly title?: string;
+  readonly body: string;
+  readonly draft: boolean;
+}
+
+const EMPTY_DRAFT: PullRequestDraft = { body: '', draft: false };
 
 interface CreatePrFormProps {
   readonly chatId: string;
+  /** Names the chat, repository and branch the typed text belongs to. */
+  readonly draftKey: string;
   /**
-   * True when the current branch has no upstream. Not a convenience flag: it
-   * decides whether the branch is pushed first, and getting it wrong is the
-   * difference between a pull request and a hung subprocess.
+   * True when the current branch has commits its upstream lacks, or no upstream.
+   * Not a convenience flag: it decides whether the branch is pushed first, and
+   * `gh` refuses a branch that is not fully pushed.
    */
   readonly needsPush: boolean;
   readonly defaultTitle: string;
@@ -42,24 +46,31 @@ interface CreatePrFormProps {
 /**
  * The create-pull-request form, with the push it usually needs first.
  *
- * `gh pr create` on a branch the remote has never seen prompts for where to
- * push it. Prompts are disabled on the runtime, so that prompt is not a
- * question — it is a hang, and then a failure, on precisely the branch somebody
- * most wants a pull request for. So when the branch has no upstream this runs
- * `POST /git/push` first, which already picks `--set-upstream` in that case,
- * and only then asks GitHub for the pull request. One button, because "push"
- * and "create the pull request" are one intention.
+ * `gh pr create` asks where to push a branch the remote has never seen. Prompts
+ * are disabled on the runtime, so it fails instead, on precisely the branch
+ * somebody most wants a pull request for. So the request asks the hub to push first.
+ * The hub does both: it alone can check, before the push, that a pull request can follow.
+ * One button, because "push" and "create the pull request" are one intention.
  *
  * @example
- * <CreatePrForm chatId={chatId} needsPush defaultTitle="Fix the rail" onDone={close} />
+ * <CreatePrForm chatId={chatId} draftKey={key} needsPush defaultTitle="Fix the rail" onDone={close} />
  */
-export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: CreatePrFormProps) {
+export function CreatePrForm({
+  chatId,
+  draftKey,
+  needsPush,
+  defaultTitle,
+  onDone,
+}: CreatePrFormProps) {
   const { t } = useI18n(githubMessages);
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [title, setTitle] = useState(defaultTitle);
-  const [body, setBody] = useState('');
-  const [draft, setDraft] = useState(false);
+  const [typed, editDraft] = useUnsentDraft(draftKey, EMPTY_DRAFT);
+  const { title = defaultTitle, body, draft } = typed;
+  const discardAndClose = () => {
+    discardUnsentDraft(draftKey);
+    onDone();
+  };
   // Set once the server says the pull request was created but could not be
   // read back; `url` is the link it recovered, if any.
   const [unreadable, setUnreadable] = useState<{ readonly url: string | null } | null>(null);
@@ -67,29 +78,21 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
   const bodyId = useId();
 
   const mutation = useMutation({
-    mutationFn: async (): Promise<GithubCreatePrResponse> => {
-      // Sequential, not concurrent: the pull request is only meaningful once
-      // the head branch exists on the remote.
-      //
-      // The push is wrapped rather than left to the shared error handler so the
-      // toast names the step that actually failed. "The pull request could not
-      // be created" after a rejected push is the wrong diagnosis — it sends the
-      // user looking at GitHub when the problem is their remote.
-      if (needsPush) {
-        try {
-          await pushCurrentBranch(chatId);
-        } catch (error) {
-          throw new PushFailedError(resolveApiErrorMessage(error, t.github.createPr.pushError));
-        }
-      }
-      return await createPullRequest({ chatId, title, body: body || undefined, draft });
-    },
+    mutationFn: (): Promise<GithubCreatePrResponse> =>
+      createPullRequest({
+        chatId,
+        title,
+        body: body || undefined,
+        draft,
+        ...(needsPush && { push: true }),
+      }),
     onSuccess: async (result) => {
       if (result.state === 'created-unreadable') {
         // The pull request exists; only its details could not be read back.
         // The form is replaced rather than left open with the draft in it,
         // because the obvious next click would open a duplicate.
         setUnreadable({ url: result.url });
+        discardUnsentDraft(draftKey);
         await queryClient.invalidateQueries({ queryKey: githubKeys.all });
         return;
       }
@@ -101,19 +104,26 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
         formatMessage(t.github.createPr.success, { number: String(result.pr.number) }),
         'success'
       );
+      // Before the await: the form may be unmounted by the time it returns.
+      discardUnsentDraft(draftKey);
       // Every list this could appear in, and the branch context that now has a
       // pull request where a moment ago it had none.
       await queryClient.invalidateQueries({ queryKey: githubKeys.all });
       onDone();
     },
     onError: (error) => {
-      // The push already produced the sentence that names its own failure;
-      // re-resolving it here would replace it with the create-PR fallback.
-      if (error instanceof PushFailedError) {
-        toast(error.message, 'error');
+      // A rejected push is about the remote, a rejected create about GitHub, so
+      // the toast names the half that failed.
+      if (error instanceof ApiError && error.details?.step === 'push') {
+        const { pushError } = t.github.createPr;
+        const guidance = remoteFailureGuidance(error, t.git.remote);
+        toast(
+          guidance ? `${pushError} ${guidance}` : resolveApiErrorMessage(error, pushError),
+          'error'
+        );
         return;
       }
-      toast(resolveApiErrorMessage(error, t.github.createPr.error), 'error');
+      toast(githubWriteErrorMessage(error, 'create', t.github), 'error');
     },
   });
 
@@ -155,7 +165,7 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
           id={titleId}
           label={t.github.createPr.titleLabel}
           value={title}
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={(event) => editDraft({ title: event.target.value })}
           placeholder={t.github.createPr.titlePlaceholder}
           maxLength={256}
         />
@@ -166,13 +176,16 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
           <Textarea
             id={bodyId}
             value={body}
-            onChange={(event) => setBody(event.target.value)}
+            onChange={(event) => editDraft({ body: event.target.value })}
             placeholder={t.github.createPr.bodyPlaceholder}
             rows={4}
           />
         </div>
         <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
-          <Checkbox checked={draft} onChange={(event) => setDraft(event.target.checked)} />
+          <Checkbox
+            checked={draft}
+            onChange={(event) => editDraft({ draft: event.target.checked })}
+          />
           {t.github.createPr.draftLabel}
         </label>
         {needsPush ? <Callout tone="warning">{t.github.createPr.pushHint}</Callout> : null}
@@ -184,7 +197,7 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
             type="button"
             variant="secondary"
             size="sm"
-            onClick={onDone}
+            onClick={discardAndClose}
             disabled={mutation.isPending}
           >
             {t.github.createPr.cancel}

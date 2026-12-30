@@ -6,8 +6,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { RuntimeId } from '@mangostudio/shared/environments';
@@ -28,14 +27,13 @@ import type { RuntimeCommandResult } from '../../../src/modules/environments/dom
 import { createEnvironmentEntityRoutes } from '../../../src/modules/environments/http/environment-entity-routes';
 import { createEnvironmentRepository } from '../../../src/modules/environments/infrastructure/environment-repository';
 import { RuntimeConnectionManager } from '../../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import {
   SecretStorageUnavailableError,
   type SecretStore,
 } from '../../../src/services/secret-store/store';
 import { DiagnosticWarnCapture } from '../../support/diagnostic-warn-capture';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
-import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const TEST_USER = {
   id: 'environment-error-leaks-user',
@@ -62,13 +60,11 @@ let restoreAuth: (() => void) | null = null;
 afterEach(async () => {
   restoreAuth?.();
   restoreAuth = null;
-  setRuntimeTokenStoreForTests(undefined);
-  for (const directory of scratchDirectories.splice(0)) {
-    removeFixtureDirSync({ role: 'environment-error-leaks', path: directory });
-  }
   await getDb().deleteFrom('environments').where('userId', '=', TEST_USER.id).execute();
   await getDb().deleteFrom('environment_toolchains').where('userId', '=', TEST_USER.id).execute();
 });
+
+const makeScratchDirectory = useFixtureDirs('environment-error-leaks');
 
 /** Named fake for a remote host: every command exits non-zero with a leaking stderr. */
 function failingSshRunnerFor(
@@ -226,14 +222,6 @@ const REMOTE_REMOVAL_SAMPLES: readonly RemoteRemovalSample[] = [
     messageIncludes: '(exit code 3)',
   },
 ];
-
-const scratchDirectories: string[] = [];
-
-function makeScratchDirectory(): string {
-  const directory = mkdtempSync(join(tmpdir(), 'environment-error-leaks-'));
-  scratchDirectories.push(directory);
-  return directory;
-}
 
 async function seedSshEnvironment(repository: ReturnType<typeof createTestApp>['repository']) {
   await repository.create({

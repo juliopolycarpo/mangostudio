@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../../tests/support/scratch-dirs';
 import { listTrackedFiles } from './tracked-files';
+
+const makeDir = useScratchDirs();
 
 const PORTABLE_PATHS = ['scripts/unicodé.ts', 'scripts/ trailing space .ts'];
 const LITERAL_PATHS = [
@@ -23,7 +24,7 @@ describe('QA tracked-file inventory', () => {
   });
 
   it('preserves literal Git filenames supported by the host filesystem', async () => {
-    const cwd = await mkdtemp(join(tmpdir(), 'qa-tracked-paths-'));
+    const cwd = makeDir('qa-tracked-paths-');
     // Win32 rejects control bytes and quotes before Git can index them. Keep
     // those records in the parser test above and exercise every legal name here.
     const paths = process.platform === 'win32' ? PORTABLE_PATHS : LITERAL_PATHS;
@@ -36,18 +37,14 @@ describe('QA tracked-file inventory', () => {
       ]);
       return { stdout, stderr, exitCode };
     };
-    try {
-      expect((await run(['git', 'init', '--quiet'])).exitCode).toBe(0);
-      expect((await run(['git', 'config', 'core.quotepath', 'true'])).exitCode).toBe(0);
-      for (const path of paths) await Bun.write(join(cwd, path), 'export const x = 1;\n');
-      expect((await run(['git', 'add', '--', 'scripts'])).exitCode).toBe(0);
-      // The previous newline reader did not recover literal paths from these records.
-      const quoted = await run(['git', 'ls-files']);
-      expect(quoted.stdout.split('\n').filter(Boolean).sort()).not.toEqual([...paths].sort());
-      expect((await listTrackedFiles(run)).sort()).toEqual([...paths].sort());
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
+    expect((await run(['git', 'init', '--quiet'])).exitCode).toBe(0);
+    expect((await run(['git', 'config', 'core.quotepath', 'true'])).exitCode).toBe(0);
+    for (const path of paths) await Bun.write(join(cwd, path), 'export const x = 1;\n');
+    expect((await run(['git', 'add', '--', 'scripts'])).exitCode).toBe(0);
+    // The previous newline reader did not recover literal paths from these records.
+    const quoted = await run(['git', 'ls-files']);
+    expect(quoted.stdout.split('\n').filter(Boolean).sort()).not.toEqual([...paths].sort());
+    expect((await listTrackedFiles(run)).sort()).toEqual([...paths].sort());
   });
 
   it('keeps an empty inventory distinct from Git failure or truncated transport', async () => {

@@ -12,9 +12,10 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { AppSettings } from '@mangostudio/shared/app-settings';
-import { DEFAULT_APP_SETTINGS, withOnboarding } from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { DEFAULT_ONBOARDING_STATE } from '@mangostudio/shared/onboarding';
+import { withOnboarding } from '@mangostudio/shared/test-utils';
 
 import { ApiError } from '../../../src/lib/utils';
 import { Route as AuthenticatedRoute } from '../../../src/routes/_authenticated';

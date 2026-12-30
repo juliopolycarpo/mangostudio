@@ -22,29 +22,26 @@ function status(overrides: Partial<GitStatus>): GitStatus {
 }
 
 describe('buildCommitContextWithMetadata', () => {
-  it('selects only the staged diff when the index contains changes', () => {
+  it('labels the diff as staged when the index contains changes', () => {
     const { context } = buildCommitContextWithMetadata({
       status: status({ staged: [{ path: 'staged.ts', status: 'modified' }] }),
-      stagedDiff: 'diff --git a/staged.ts b/staged.ts\n+staged content',
-      unstagedDiff: 'diff --git a/unstaged.ts b/unstaged.ts\n+unstaged content',
+      diff: 'diff --git a/staged.ts b/staged.ts\n+staged content',
       recentSubjects: ['feat(git): add repository panel'],
       maxDiffBytes: 16 * 1024,
     });
 
     expect(context).toContain('Selected diff (staged)');
     expect(context).toContain('staged content');
-    expect(context).not.toContain('unstaged content');
     expect(context).toContain('feat(git): add repository panel');
   });
 
-  it('uses the unstaged diff and lists untracked names when the index is empty', () => {
+  it('labels the diff as unstaged and lists untracked names when the index is empty', () => {
     const { context } = buildCommitContextWithMetadata({
       status: status({
         unstaged: [{ path: 'tracked.ts', status: 'modified' }],
         untracked: [{ path: 'new.ts', status: 'untracked' }],
       }),
-      stagedDiff: '',
-      unstagedDiff: 'diff --git a/tracked.ts b/tracked.ts\n+worktree content',
+      diff: 'diff --git a/tracked.ts b/tracked.ts\n+worktree content',
       recentSubjects: [],
       maxDiffBytes: 16 * 1024,
     });
@@ -58,7 +55,7 @@ describe('buildCommitContextWithMetadata', () => {
     const firstPrefix = 'diff --git a/first.ts b/first.ts\n--- a/first.ts\n+++ b/first.ts\n';
     const secondPrefix = 'diff --git a/second.ts b/second.ts\n--- a/second.ts\n+++ b/second.ts\n';
     const hunkHeader = '@@ -1,200 +1,200 @@ longFunctionName';
-    const stagedDiff = `${firstPrefix}${hunkHeader}\n${'+first line\n'.repeat(80)}${secondPrefix}${hunkHeader}\n${'+second line\n'.repeat(80)}`;
+    const diff = `${firstPrefix}${hunkHeader}\n${'+first line\n'.repeat(80)}${secondPrefix}${hunkHeader}\n${'+second line\n'.repeat(80)}`;
     const context = buildCommitContextWithMetadata({
       status: status({
         staged: [
@@ -66,8 +63,7 @@ describe('buildCommitContextWithMetadata', () => {
           { path: 'second.ts', status: 'modified' },
         ],
       }),
-      stagedDiff,
-      unstagedDiff: '',
+      diff,
       recentSubjects: [],
       maxDiffBytes: 220,
     });
@@ -91,8 +87,7 @@ describe('buildCommitContextWithMetadata', () => {
           { path: 'large.ts', status: 'modified' },
         ],
       }),
-      stagedDiff: `${largePrefix}${'+large line\n'.repeat(200)}${smallDiff}`,
-      unstagedDiff: '',
+      diff: `${largePrefix}${'+large line\n'.repeat(200)}${smallDiff}`,
       recentSubjects: [],
       maxDiffBytes: 600,
     });
@@ -105,9 +100,7 @@ describe('buildCommitContextWithMetadata', () => {
   it('lists binary files without embedding binary patch data', () => {
     const { context } = buildCommitContextWithMetadata({
       status: status({ staged: [{ path: 'asset.png', status: 'modified' }] }),
-      stagedDiff:
-        'diff --git a/asset.png b/asset.png\nnew file mode 100644\nindex 000..111\nGIT binary patch\nliteral 100\nsensitive-patch-data',
-      unstagedDiff: '',
+      diff: 'diff --git a/asset.png b/asset.png\nnew file mode 100644\nindex 000..111\nGIT binary patch\nliteral 100\nsensitive-patch-data',
       recentSubjects: [],
       maxDiffBytes: 16 * 1024,
     });

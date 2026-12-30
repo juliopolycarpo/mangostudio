@@ -3,21 +3,12 @@
  */
 
 import { realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 
 import { getCargoTargetDir, getRuntimeBinaryOverride } from './config';
+import { isStandaloneExecutable } from './standalone-executable';
 
-function isBunBinary(execPath: string): boolean {
-  const executableName = basename(execPath).toLowerCase();
-  return executableName === 'bun' || executableName === 'bun.exe';
-}
-
-/**
- * Returns true when the API is running as a compiled standalone executable.
- */
-export function isStandaloneExecutable(): boolean {
-  return !isBunBinary(process.execPath);
-}
+export { isStandaloneExecutable };
 
 function getExecutablePath(): string {
   try {

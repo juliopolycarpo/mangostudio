@@ -1,3 +1,4 @@
+import { setBounded } from '../../utils/bounded-map';
 import type { LibraryInvalidReason } from '../index';
 
 export interface CachedInstanceDisplay {
@@ -34,16 +35,6 @@ export const LIBRARY_SCAN_CACHE_TTL_MS = 2_000;
 const MAX_INSTANCE_HASH_ENTRIES = 4_096;
 const MAX_SCAN_ENTRIES = 32;
 
-function setBounded<K, V>(entries: Map<K, V>, key: K, value: V, maxEntries: number): void {
-  entries.delete(key);
-  entries.set(key, value);
-  while (entries.size > maxEntries) {
-    const oldest = entries.keys().next();
-    if (oldest.done) break;
-    entries.delete(oldest.value);
-  }
-}
-
 /**
  * Keeps byte hashes stable across scans and coalesces concurrent matrix loads.
  * A forced rescan replaces both entries instead of serving either cache level.
@@ -53,18 +44,18 @@ export class LibraryCache {
   private readonly scans = new Map<string, ScanEntry>();
 
   getOrComputeInstanceHash(
-    path: string,
+    key: string,
     fingerprint: string,
     force: boolean,
     compute: () => Promise<CachedInstanceHash>
   ): Promise<CachedInstanceHash> {
-    const cached = this.instanceHashes.get(path);
+    const cached = this.instanceHashes.get(key);
     if (!force && cached?.fingerprint === fingerprint) return cached.value;
 
     const value = compute();
-    setBounded(this.instanceHashes, path, { fingerprint, value }, MAX_INSTANCE_HASH_ENTRIES);
+    setBounded(this.instanceHashes, key, { fingerprint, value }, MAX_INSTANCE_HASH_ENTRIES);
     void value.catch(() => {
-      if (this.instanceHashes.get(path)?.value === value) this.instanceHashes.delete(path);
+      if (this.instanceHashes.get(key)?.value === value) this.instanceHashes.delete(key);
     });
     return value;
   }
@@ -99,5 +90,3 @@ export class LibraryCache {
     this.scans.clear();
   }
 }
-
-export const libraryCache = new LibraryCache();

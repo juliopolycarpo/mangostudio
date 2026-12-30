@@ -1,11 +1,13 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { beforeAll, describe, expect, it } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../tests/support/scratch-dirs';
 import { QA_METRICS_SCHEMA_VERSION, type QaMetricsEnvelope } from './metrics-envelope';
 import { measured } from './model/states';
 import { makeMetrics, makeProvenance } from './testing/metrics-fixture';
+
+const makeSuiteDir = useScratchDirs('all');
 
 const HEAD_SHA = `${'a'.repeat(39)}1`;
 const BASE_SHA = `${'b'.repeat(39)}2`;
@@ -45,12 +47,8 @@ const FOUND: ArtifactStatus = { found: true, reason: null };
 describe('render-report baseline handling', () => {
   let dir = '';
 
-  beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'render-report-'));
-  });
-
-  afterAll(async () => {
-    await rm(dir, { recursive: true, force: true });
+  beforeAll(() => {
+    dir = makeSuiteDir('render-report-');
   });
 
   /** Runs the real script the publisher workflow runs, against files on disk. */
@@ -184,12 +182,8 @@ describe('render-report head envelope base', () => {
   let dir = '';
   const validBase = () => JSON.stringify(baselineEnvelope(BASE_SHA));
 
-  beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'render-report-head-'));
-  });
-
-  afterAll(async () => {
-    await rm(dir, { recursive: true, force: true });
+  beforeAll(() => {
+    dir = makeSuiteDir('render-report-head-');
   });
 
   const renderHead = async (head: {

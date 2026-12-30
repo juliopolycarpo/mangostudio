@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
@@ -14,50 +13,25 @@ import { getDb } from '../../../src/db/database';
 import { updateAppSettings } from '../../../src/modules/app-settings/application/app-settings-service';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../src/services/providers/core/generation-deadline';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import type { AIProvider, TextGenerationRequest } from '../../../src/services/providers/types';
+import { getProvider } from '../../../src/services/providers/core/provider-registry';
+import type { TextGenerationRequest } from '../../../src/services/providers/types';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useProviderOverride } from '../../support/providers/fake-agent-provider';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
+/** More than the 1 MiB of output the runtime captures from one Git command. */
+const OVERSIZED_CONTENT = 'oversized filler\n'.repeat(100_000);
 const capturedRequests: TextGenerationRequest[] = [];
 let restoreAuth: (() => void) | null = null;
-let previousProvider: AIProvider | null = null;
+const installProvider = useProviderOverride();
 let providerOutput = '';
 
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
 async function createTempRepo(): Promise<string> {
-  const path = await realpath(await mkdtemp(join(tmpdir(), 'mango-commit-message-routes-')));
-  tempDirs.push(path);
-  await runFixtureGit(path, ['init']);
-  await runFixtureGit(path, ['config', 'user.email', 'commit-message@mangostudio.test']);
-  await runFixtureGit(path, ['config', 'user.name', 'Commit Message Test']);
-  await runFixtureGit(path, ['config', 'commit.gpgSign', 'false']);
-  // Developer machines may set core.hooksPath globally (e.g. to force
-  // Signed-off-by). Pointing at this repo's own hooks directory outranks
-  // the global path.
-  await runFixtureGit(path, ['config', 'core.hooksPath', join(path, '.git', 'hooks')]);
+  const path = await realpath(makeFixtureDir());
+  await initFixtureRepository(path);
   return path;
 }
 
@@ -68,9 +42,8 @@ async function seedCommit(workdir: string): Promise<void> {
 }
 
 function installFakeProvider(): void {
-  previousProvider = getProvider('openai-compatible');
-  registerProvider({
-    ...previousProvider,
+  installProvider({
+    ...getProvider('openai-compatible'),
     warmup: () => Promise.resolve(),
     generateText: (request) => {
       capturedRequests.push(request);
@@ -81,15 +54,8 @@ function installFakeProvider(): void {
 
 async function createRouteFixture(workdir: string, models = ['chat-model']) {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await Promise.all([
-    getDb()
-      .updateTable('chats')
-      .set({ workdir, textModel: 'chat-model' })
-      .where('id', '=', chat.id)
-      .execute(),
-    insertTestConnector(user.id, { enabledModels: models }),
-  ]);
+  const chat = await insertTestChat(user.id, { workdir, textModel: 'chat-model' });
+  await insertTestConnector(user.id, { enabledModels: models });
   const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
   restoreAuth = authenticated.restore;
   return { app: authenticated.app, chatId: chat.id, user };
@@ -109,19 +75,43 @@ function generateMessage(
   );
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
   providerOutput = '';
   capturedRequests.length = 0;
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-commit-message', path: path }))
-  );
 });
 
+const makeFixtureDir = useFixtureDirs('git-commit-message');
+
 describe('Git commit-message generation route', () => {
+  it.skipIf(!hasGit)('uses the model the chat last used when none was picked', async () => {
+    installFakeProvider();
+    providerOutput = 'feat: add a file';
+    const workdir = await createTempRepo();
+    await writeFile(join(workdir, 'new.txt'), 'new\n');
+    const { app, chatId } = await createRouteFixture(workdir, ['first-model', 'used-model']);
+    await getDb().updateTable('chats').set({ textModel: null }).where('id', '=', chatId).execute();
+    await getDb()
+      .insertInto('messages')
+      .values({
+        id: `reply-${chatId}`,
+        chatId,
+        role: 'ai',
+        text: 'Earlier answer',
+        timestamp: Date.now() - 1000,
+        isGenerating: 0,
+        modelName: 'used-model',
+        interactionMode: 'agent',
+      })
+      .execute();
+
+    const response = await generateMessage(app, chatId);
+
+    expect(response.status).toBe(200);
+    expect(capturedRequests.map((request) => request.modelName)).toEqual(['used-model']);
+  });
+
   it.skipIf(!hasGit)('uses only the staged diff and reports a clipped context', async () => {
     installFakeProvider();
     providerOutput = `Title: feat(git): generate commit messages.
@@ -192,6 +182,43 @@ Build the suggestion from the selected diff.`;
       expect(capturedRequests[0]?.prompt).toContain('chore: seed repository');
     }
   );
+
+  it.skipIf(!hasGit)('ignores an unstaged diff the runtime cannot return', async () => {
+    installFakeProvider();
+    providerOutput = 'fix: describe the staged change';
+    const workdir = await createTempRepo();
+    await seedCommit(workdir);
+    await writeFile(join(workdir, 'staged.txt'), 'staged content\n');
+    await runFixtureGit(workdir, ['add', 'staged.txt']);
+    await writeFile(join(workdir, 'tracked.txt'), OVERSIZED_CONTENT);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await generateMessage(app, chatId);
+
+    expect(await response.json()).toMatchObject({
+      title: 'fix: describe the staged change',
+      truncated: false,
+    });
+    expect(capturedRequests[0]?.prompt).toContain('staged content');
+  });
+
+  it.skipIf(!hasGit)('summarizes a selected diff the runtime cannot return', async () => {
+    installFakeProvider();
+    providerOutput = 'chore: regenerate the data';
+    const workdir = await createTempRepo();
+    await seedCommit(workdir);
+    await writeFile(join(workdir, 'tracked.txt'), OVERSIZED_CONTENT);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await generateMessage(app, chatId);
+
+    expect(await response.json()).toMatchObject({
+      title: 'chore: regenerate the data',
+      truncated: true,
+    });
+    expect(capturedRequests[0]?.prompt).toContain('The diff is too large to include.');
+    expect(capturedRequests[0]?.prompt).toMatch(/tracked\.txt \| \d+ /);
+  });
 
   it.skipIf(!hasGit)('generates in a repository without HEAD', async () => {
     installFakeProvider();
@@ -267,5 +294,38 @@ Build the suggestion from the selected diff.`;
 
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ code: 'GENERATION_EMPTY' });
+  });
+
+  async function refusedByProvider(message: string) {
+    installProvider({
+      ...getProvider('openai-compatible'),
+      warmup: () => Promise.resolve(),
+      generateText: () => Promise.reject(new Error(message)),
+    });
+    const workdir = await createTempRepo();
+    await seedCommit(workdir);
+    await writeFile(join(workdir, 'tracked.txt'), 'changed\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+    const response = await generateMessage(app, chatId);
+    return { status: response.status, body: (await response.json()) as { error: string } };
+  }
+
+  it.skipIf(!hasGit)("passes on the provider's reason without the secrets in it", async () => {
+    const { status, body } = await refusedByProvider(
+      '401 Incorrect API key: sk-proj-abcdef123456 at https://ada:hunter2@gateway.example/v1?key=t0ps3cret'
+    );
+
+    expect(body).toMatchObject({
+      error: '401 Incorrect API key: [key] at https://gateway.example/v1',
+      code: 'PROVIDER_ERROR',
+    });
+    expect(status).toBe(502);
+  });
+
+  it.skipIf(!hasGit)('cuts a page that a gateway answered with', async () => {
+    const { body } = await refusedByProvider(`502 Bad Gateway ${'<p>'.repeat(5_000)}`);
+
+    expect(body.error).toStartWith('502 Bad Gateway <p>');
+    expect(body.error).toHaveLength(500);
   });
 });

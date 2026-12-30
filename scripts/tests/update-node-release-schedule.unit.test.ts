@@ -1,10 +1,35 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  type GeneratedScheduleLine,
   latestVersionsFromIndex,
+  NODE_RELEASE_SCHEDULE_PATH,
   renderNodeReleaseSchedule,
   scheduleLinesFromUpstream,
 } from '../update-node-release-schedule';
+import { readText } from './support/read-text';
+
+/** Reads the values back out of the generated Rust table. */
+function readRustSchedule(source: string) {
+  const text = (block: string, field: string) =>
+    new RegExp(`${field}: (?:Some\\()?"([^"]*)"`).exec(block)?.[1];
+  const lines = source
+    .split('NodeReleaseLine {')
+    .slice(1)
+    .map(
+      (block) =>
+        ({
+          major: Number(/major: (\d+)/.exec(block)?.[1]),
+          start: text(block, 'start'),
+          lts: text(block, 'lts'),
+          maintenance: text(block, 'maintenance'),
+          end: text(block, 'end'),
+          codename: text(block, 'codename'),
+          latest: text(block, 'latest'),
+        }) as GeneratedScheduleLine
+    );
+  return { generatedAt: text(source, 'generated_at') ?? '', lines };
+}
 
 describe('update-node-release-schedule', () => {
   it('combines lifecycle dates with the latest patch for each release line', () => {
@@ -51,33 +76,29 @@ describe('update-node-release-schedule', () => {
     ]);
   });
 
-  it('renders a typed generated module', () => {
+  it('renders the Rust table with None for a value upstream does not have', () => {
     const source = renderNodeReleaseSchedule('2026-07-26', [
-      {
-        major: 24,
-        start: '2025-05-06',
-        lts: '2025-10-28',
-        maintenance: '2026-10-20',
-        end: '2028-04-30',
-        codename: 'krypton',
-        latest: '24.18.0',
-      },
+      { major: 24, start: '2025-05-06', lts: '2025-10-28', end: '2028-04-30', latest: '24.18.0' },
     ]);
 
-    expect(source).toContain("generatedAt: '2026-07-26'");
-    expect(source).toContain("codename: 'krypton'");
-    expect(source).toContain('as const satisfies NodeReleaseSchedule');
+    expect(source).toContain('generated_at: "2026-07-26"');
+    expect(source).toContain(`            lts: Some("2025-10-28"),
+            maintenance: None,
+            end: "2028-04-30",
+            codename: None,
+            latest: Some("24.18.0"),`);
   });
 
-  // `maintenance` is optional on purpose: a newly announced line that upstream
-  // has not dated yet must not abort the refresh, so it must not render either.
-  it('omits an undated maintenance line rather than emitting undefined', () => {
-    const source = renderNodeReleaseSchedule('2026-07-26', [
-      { major: 26, start: '2026-04-21', end: '2029-04-30' },
-    ]);
+  // The refresh once wrote to a path the table had moved away from.
+  it('renders the committed table back byte for byte', () => {
+    const committed = readText(NODE_RELEASE_SCHEDULE_PATH);
+    const { generatedAt, lines } = readRustSchedule(committed);
 
-    expect(source).not.toContain('maintenance');
-    expect(source).not.toContain('undefined');
+    expect(lines.length).toBeGreaterThan(0);
+    expect(
+      renderNodeReleaseSchedule(generatedAt, lines),
+      'run bun run update:node-release-schedule'
+    ).toBe(committed);
   });
 
   it('rejects malformed upstream lifecycle dates', () => {

@@ -14,7 +14,12 @@
  * a prompt is refused rather than assumed when there is nobody to ask.
  */
 
-import { isStateLive, readState, removeState, type ServerState } from '../../lib/server-state';
+import {
+  isStateLeftBehind,
+  readState,
+  removeState,
+  type ServerState,
+} from '../../lib/server-state';
 import { hubUrl } from '../../modules/machine/domain/hub-process';
 import type { SetupArgs } from '../args';
 import { ensureServeAuthSecret } from '../auth-secret-setup';
@@ -105,7 +110,7 @@ function reportIgnoredTarget(args: SetupArgs, state: ServerState, d: Required<Se
 async function probeHub(d: Required<SetupDeps>): Promise<HubProbe> {
   const state = await d.readState();
   if (!state) return { kind: 'absent' };
-  if (!isStateLive(state, (pid) => d.controller.isAlive(pid))) {
+  if (await isStateLeftBehind(state, d.controller)) {
     await d.removeState();
     return { kind: 'absent' };
   }
@@ -152,8 +157,9 @@ async function startHub(args: SetupArgs, d: Required<SetupDeps>): Promise<Server
 
   // Then, and while a terminal is still attached: a unit has no stdin, and a
   // hub that starts without a usable secret refuses every request it then
-  // accepts a connection for.
-  await d.ensureAuthSecret({ log: d.log });
+  // accepts a connection for. A script gets it stored in `.env`, the prompt's
+  // default: unlike the service question, that answer changes nothing else.
+  await d.ensureAuthSecret({ log: d.log, storeWithoutAsking: true });
 
   const target = {
     ...(args.host === undefined ? {} : { host: args.host }),

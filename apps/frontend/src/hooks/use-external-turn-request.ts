@@ -53,6 +53,11 @@ import { vendorSelection } from '@mangostudio/shared/external-agents/values';
 import type { ExternalTurnRequest } from '@mangostudio/shared/generation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useToast } from '@/components/ui/Toast';
+import { resolveApiErrorMessage } from '@/lib/utils';
+
+import { useI18n } from './use-i18n';
+
 /** Shared so a chat with no vendor choice keeps the same identity every render. */
 const NO_EXTERNAL_TURN_REQUEST: ExternalTurnRequest = {};
 
@@ -120,6 +125,8 @@ export function useExternalTurnRequest(
   currentChatId: string | null,
   options: ExternalTurnRequestOptions = {}
 ): ExternalTurnRequestState {
+  const { t } = useI18n();
+  const { toast } = useToast();
   const [scoped, setScoped] = useState<ScopedExternalTurnRequest>({
     chatId: currentChatId,
     touched: false,
@@ -189,7 +196,7 @@ export function useExternalTurnRequest(
     // catalog that differs for one render — another account's, a vendor
     // downgrade — permanently discard a stored model nobody asked to change.
     if (!chatId || !touched || !persist) return;
-    void persistRef.current?.(chatId, request).catch(() => {
+    void persistRef.current?.(chatId, request).catch((error: unknown) => {
       // Optimistic, so a rejected write has to take the pick back the way the
       // runner and permission writes do: a composer showing a model the chat
       // does not store would send the next turn under a model the user only
@@ -202,8 +209,9 @@ export function useExternalTurnRequest(
         persist: false,
       };
       setScoped(scopedRef.current);
+      toast(resolveApiErrorMessage(error, t.chat.runnerModelChangeFailed), 'error');
     });
-  }, [scoped]);
+  }, [scoped, t, toast]);
 
   const getExternalTurnRequest = useCallback(() => {
     const current = scopedRef.current;

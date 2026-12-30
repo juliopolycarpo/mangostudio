@@ -3,28 +3,20 @@
 // as a smaller complete total. Reads only files the test writes; nothing here
 // runs a test lane.
 
-import { afterAll, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
 import { TEST_LANES } from '../lib/test-lanes';
 import type { TestMetricsFragment } from '../qa-gate/model/fragment';
 import { junitXml, passingCases, receiptJson } from '../qa-gate/testing/junit-fixture';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const script = join(import.meta.dir, '..', 'qa-gate', 'collect-test-metrics.ts');
 const SHARDS = 2;
 const COLLECT_TIMEOUT = 30_000;
 
-const temps: string[] = [];
-const makeTemp = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'collect-lanes-'));
-  temps.push(dir);
-  return dir;
-};
-afterAll(async () => {
-  await Promise.all(temps.map((dir) => rm(dir, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs('all');
+const makeTemp = (): string => makeScratchDir('collect-lanes-');
 
 /** A complete SHARDS-shard run plus the unsharded lanes' own jobs, minus `lost` directories. */
 const writeRun = async (root: string, lost: readonly string[] = []): Promise<void> => {
@@ -50,15 +42,18 @@ const writeRun = async (root: string, lost: readonly string[] = []): Promise<voi
   }
 };
 
-const collect = async (dir: string, shardCount?: number): Promise<TestMetricsFragment> => {
+const collect = async (
+  dir: string,
+  shardCount?: number,
+  suiteExitCode = 0
+): Promise<TestMetricsFragment> => {
   const summary = join(dir, 'shard-summary.json');
   await Bun.write(
     summary,
     JSON.stringify({
       shards: SHARDS + TEST_LANES.filter((lane) => !lane.sharded).length,
-      exitCode: 0,
+      exitCode: suiteExitCode,
       durationSeconds: 12,
-      unhandledErrors: { errors: 0, headlines: [] },
     })
   );
   const proc = Bun.spawn({
@@ -78,7 +73,7 @@ describe('collect-test-metrics per-lane results', () => {
   it(
     'measures every lane of a complete run',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       await writeRun(join(dir, 'shards'));
 
       const fragment = await collect(dir, SHARDS);
@@ -93,10 +88,41 @@ describe('collect-test-metrics per-lane results', () => {
     COLLECT_TIMEOUT
   );
 
+  // A real Bun 1.5.0 report with one failed test and one error raised between tests.
+  it(
+    'counts an unhandled error once, as an error and not as a failed test',
+    async () => {
+      const dir = makeTemp();
+      await writeRun(join(dir, 'shards'));
+      const shared = TEST_LANES.find((lane) => lane.id === 'shared');
+      await Bun.write(
+        join(dir, 'shards/test-shard-1', shared?.junitPath ?? ''),
+        Bun.file(join(import.meta.dir, '../qa-gate/testing/fixtures/junit-bun-unhandled.xml'))
+      );
+
+      const { tests, lanes } = await collect(dir, SHARDS, 1);
+
+      expect(tests.state).toBe('measured');
+      expect('value' in tests && tests.value).toMatchObject({
+        exitCode: 1,
+        failed: 1,
+        failedFiles: 1,
+        errors: 1,
+        headlines: [
+          { message: '(unhandled error): boom between tests', originatedIn: 'tests/b.test.ts' },
+          { originatedIn: 'tests/b.test.ts' },
+        ],
+      });
+      const lane = lanes?.shared;
+      expect(lane && 'value' in lane && lane.value).toMatchObject({ failed: 1, errors: 1 });
+    },
+    COLLECT_TIMEOUT
+  );
+
   it(
     'reports sharded lanes partial when one shard never uploaded, and the suite with them',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       await writeRun(join(dir, 'shards'), ['test-shard-2']);
 
       const fragment = await collect(dir, SHARDS);
@@ -115,7 +141,7 @@ describe('collect-test-metrics per-lane results', () => {
   it(
     'reports the unsharded lane unavailable when its own job never uploaded',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       await writeRun(join(dir, 'shards'), ['test-shard-frontend']);
 
       const fragment = await collect(dir, SHARDS);
@@ -128,7 +154,7 @@ describe('collect-test-metrics per-lane results', () => {
   it(
     'cannot verify the shard set without a count and says so',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       await writeRun(join(dir, 'shards'));
 
       const fragment = await collect(dir);
@@ -145,7 +171,7 @@ describe('collect-test-metrics per-lane results', () => {
   it(
     'rejects a shard count that is not a positive integer',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const proc = Bun.spawn({
         cmd: ['bun', script, join(dir, 'summary.json'), join(dir, 'shards'), 'eight'],
         stdout: 'pipe',

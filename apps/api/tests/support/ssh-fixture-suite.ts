@@ -24,10 +24,8 @@ import { spawn } from 'node:child_process';
 import type { SshEnvironmentConfig } from '@mangostudio/shared/environments';
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 
-import {
-  createSshCommandRunner,
-  type SshChild,
-} from '../../src/modules/environments/infrastructure/ssh-command-runner';
+import type { PipedChild } from '../../src/modules/environments/infrastructure/piped-command';
+import { createSshCommandRunner } from '../../src/modules/environments/infrastructure/ssh-command-runner';
 import { sshClientPrefix, startThrowawaySshd, type ThrowawaySshd } from './ssh-fixture';
 
 /** True when the caller asked for the throwaway sshd (`MANGOSTUDIO_SSH_FIXTURE=1`). */
@@ -86,7 +84,7 @@ export function sshCommandRunnerFor(
   );
 }
 
-function spawnFixtureSsh(fixture: ThrowawaySshd, args: readonly string[]): SshChild {
+function spawnFixtureSsh(fixture: ThrowawaySshd, args: readonly string[]): PipedChild {
   return spawn('ssh', [...sshClientPrefix(fixture.knownHostsFile), ...args], {
     stdio: ['pipe', 'pipe', 'pipe'],
     ...HIDDEN_WINDOW,

@@ -8,15 +8,12 @@ import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { TEST_MANAGED_CONFIG_PATH } from '../../../src/lib/config';
-import { ConnectorNotFoundError } from '../../../src/modules/connectors/application/connector-errors';
 import { settingsRoutes } from '../../../src/routes/settings';
 import {
-  getProvider,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import { OpenAIAuthError, OpenAIConfigError } from '../../../src/services/providers/openai/index';
-import type { AIProvider } from '../../../src/services/providers/types';
-import { upsertSecretMetadata } from '../../../src/services/secret-store/metadata';
+  getSecretMetadataById,
+  listSecretMetadata,
+  upsertSecretMetadata,
+} from '../../../src/services/secret-store/metadata';
 import {
   allowAnyBaseUrl,
   type ConnectorListPayload,
@@ -31,6 +28,7 @@ import {
 } from '../../support/connectors';
 import { ensureTestUsers, insertTestConnector, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { testKeychain } from '../../support/mocks/app-secret-store';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
 
 const mockModule = moduleMockerFor(import.meta.dir);
@@ -94,19 +92,6 @@ describe('settings connectors routes', () => {
     // No connectors configured → no models enabled
     expect(payload.textModels).toEqual([]);
     expect(payload.imageModels).toEqual([]);
-  });
-
-  it('GET /settings/secrets/gemini (alias) returns empty connector list', async () => {
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(new Request('http://localhost/settings/secrets/gemini'));
-
-    expect(response.status).toBe(200);
-
-    const payload = (await response.json()) as ConnectorListPayload;
-    expect(Value.Check(ConnectorStatusSchema, payload)).toBe(true);
-    expect(payload.connectors.filter((connector) => connector.userId === TEST_USER.id)).toEqual([]);
   });
 
   it('GET /settings/connectors hides shared openai-compatible config-file connectors without baseUrl', async () => {
@@ -328,10 +313,10 @@ describe('deprecated cursor connector routes', () => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  Gemini aliases routes integration tests                           */
+/*  Gemini connector routes integration tests                         */
 /* ------------------------------------------------------------------ */
 
-describe('Gemini aliases API', () => {
+describe('Gemini connectors API', () => {
   beforeAll(() => ensureTestUsers(TEST_USER));
 
   // Per test, not once per block: the global afterEach restores the real
@@ -359,90 +344,101 @@ describe('Gemini aliases API', () => {
     });
   });
 
-  it('POST /settings/connectors/gemini adds a connector', async () => {
-    // We mock the gemini module to bypass actual validation which uses real fetch
-    await mockModule('../../../src/services/gemini', () => {
-      return {
-        getGeminiSecretStatus: () => Promise.resolve({ connectors: [] }),
-        addGeminiConnector: () =>
-          Promise.resolve({
-            id: 'mock-gemini-id',
-            name: 'Alias Connector',
-            provider: 'gemini',
-            configured: true,
-            source: 'database',
-            userId: TEST_USER.id,
-          }),
-        deleteGeminiConnector: () => Promise.resolve(),
-        updateConnectorModels: () => Promise.resolve(),
-        refreshGeminiModelCatalog: () => Promise.resolve(),
-      };
-    });
+  /** Answers Gemini key validation with `status`; every other request is forwarded. */
+  function fakeGeminiValidationFetch(status: number): typeof globalThis.fetch {
+    const originalFetch = globalThis.fetch;
+    return ((input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      return url.hostname === 'generativelanguage.googleapis.com'
+        ? Promise.resolve(new Response('{}', { status }))
+        : originalFetch(input, init);
+    }) as typeof globalThis.fetch;
+  }
 
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
+  function connectorRequest(path: string, method: string, body?: unknown): Request {
+    return new Request(`http://localhost/settings/connectors${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  const NEW_GEMINI_CONNECTOR = {
+    name: 'Gemini Connector',
+    provider: 'gemini',
+    apiKey: 'gemini-key-1234',
+    source: 'bun-secrets',
+  };
+
+  it('POST /settings/connectors stores a validated Gemini key and lists the connector', async () => {
+    const secretStore = testKeychain();
+    const user = await insertTestUser();
+    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
 
-    const response = await app.handle(
-      new Request('http://localhost/settings/connectors/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'Alias Connector',
-          provider: 'gemini',
-          apiKey: 'fake-alias-key',
-          source: 'bun-secrets',
-        }),
-      })
+    const response = await withFetch(fakeGeminiValidationFetch(200), () =>
+      app.handle(connectorRequest('', 'POST', NEW_GEMINI_CONNECTOR))
     );
 
     expect(response.status).toBe(200);
-    const connector = await response.json();
-    expect(connector).toHaveProperty('id');
-    expect(connector).toMatchObject({
-      name: 'Alias Connector',
-      provider: 'gemini',
-    });
+    const connector = (await response.json()) as ConnectorPayload;
+    expect(Value.Check(ConnectorResponseSchema, connector)).toBe(true);
+    expect(connector).toMatchObject({ name: 'Gemini Connector', provider: 'gemini' });
+    expect([...secretStore.store.entries()]).toEqual([
+      [`mangostudio:gemini-api-key:${connector.id}`, 'gemini-key-1234'],
+    ]);
+
+    const list = await app.handle(new Request('http://localhost/settings/connectors'));
+    const { connectors } = (await list.json()) as ConnectorListPayload;
+    expect(connectors.map(({ id }) => id)).toContain(connector.id);
   });
 
-  it('PUT /settings/connectors/gemini/:id/models updates models', async () => {
-    await mockModule('../../../src/services/gemini', () => {
-      return {
-        updateConnectorModels: () => Promise.resolve(),
-      };
-    });
+  it('POST /settings/connectors returns 422 and stores nothing for a rejected Gemini key', async () => {
+    const secretStore = testKeychain();
+    const user = await insertTestUser();
+    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
+    restoreAuth = restore;
 
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
+    const response = await withFetch(fakeGeminiValidationFetch(401), () =>
+      app.handle(connectorRequest('', 'POST', NEW_GEMINI_CONNECTOR))
+    );
+
+    expect(response.status).toBe(422);
+    expect(((await response.json()) as ErrorPayload).code).toBe(ERROR_CODES.VALIDATION);
+    expect(secretStore.store.size).toBe(0);
+    expect(await listSecretMetadata('gemini', user.id)).toEqual([]);
+  });
+
+  it('PATCH /settings/connectors/:id/models updates models', async () => {
+    const user = await insertTestUser();
+    const connector = await insertTestConnector(user.id, {
+      provider: 'gemini',
+      source: 'bun-secrets',
+    });
+    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
 
     const response = await app.handle(
-      new Request(`http://localhost/settings/connectors/gemini/mock-gemini-id/models`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          enabledModels: ['gemini-2.0-flash'],
-        }),
+      connectorRequest(`/${connector.id}/models`, 'PATCH', {
+        modelId: 'gemini-2.0-flash',
+        enabled: true,
       })
     );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true });
+    const row = await getSecretMetadataById(connector.id, user.id);
+    expect(row?.enabledModels).toBe(JSON.stringify(['gemini-2.0-flash']));
   });
 
-  it('PUT /settings/connectors/gemini/:id/models returns 404 for a missing connector', async () => {
-    await mockModule('../../../src/services/gemini', () => {
-      return {
-        updateConnectorModels: () => Promise.reject(new ConnectorNotFoundError()),
-      };
-    });
-
+  it('PATCH /settings/connectors/:id/models returns 404 for a missing connector', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
 
     const response = await app.handle(
-      new Request('http://localhost/settings/connectors/gemini/missing-gemini-id/models', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabledModels: ['gemini-2.0-flash'] }),
+      connectorRequest('/missing-gemini-id/models', 'PATCH', {
+        modelId: 'gemini-2.0-flash',
+        enabled: true,
       })
     );
 
@@ -453,25 +449,36 @@ describe('Gemini aliases API', () => {
     expect(payload).toEqual({ error: 'Connector not found.', code: ERROR_CODES.NOT_FOUND });
   });
 
-  it('DELETE /settings/connectors/gemini/:id removes a connector', async () => {
-    await mockModule('../../../src/services/gemini', () => {
-      return {
-        deleteGeminiConnector: () => Promise.resolve(),
-        refreshGeminiModelCatalog: () => Promise.resolve(),
-      };
+  it('DELETE /settings/connectors/:id removes the connector and its key', async () => {
+    const secretStore = testKeychain();
+    const user = await insertTestUser();
+    const connector = await insertTestConnector(user.id, {
+      provider: 'gemini',
+      source: 'bun-secrets',
     });
-
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
+    secretStore.store.set(`mangostudio:gemini-api-key:${connector.id}`, 'gemini-key-1234');
+    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
 
-    const response = await app.handle(
-      new Request(`http://localhost/settings/connectors/gemini/mock-gemini-id`, {
-        method: 'DELETE',
-      })
-    );
+    const response = await app.handle(connectorRequest(`/${connector.id}`, 'DELETE'));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true });
+    expect(secretStore.store.size).toBe(0);
+    expect(await getSecretMetadataById(connector.id, user.id)).toBeNull();
+  });
+
+  it('DELETE /settings/connectors/:id returns 404 for an unknown id', async () => {
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(connectorRequest('/missing-gemini-id', 'DELETE'));
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      error: 'Connector not found.',
+      code: ERROR_CODES.NOT_FOUND,
+    });
   });
 });
 
@@ -526,19 +533,10 @@ describe('openai connector routes', () => {
     )
   );
 
-  let originalOpenAIProvider: AIProvider;
-
-  beforeEach(() => {
-    // Save the real openai provider for restoration
-    originalOpenAIProvider = getProvider('openai');
-  });
-
   afterEach(() => {
     restoreAuth?.();
     restoreAuth = null;
     mock.restore();
-    // Restore the real openai provider
-    registerProvider(originalOpenAIProvider);
   });
 
   it('POST /settings/connectors with provider openai and no baseUrl returns 201', async () => {
@@ -758,7 +756,7 @@ describe('openai connector routes', () => {
     );
   });
 
-  it('PUT /settings/connectors/:id/models updates a shared OpenAI connector loaded from config-file', async () => {
+  it('PATCH /settings/connectors/:id/models updates a shared OpenAI connector loaded from config-file', async () => {
     const connectorId = 'shared-openai-config-connector';
 
     await upsertSecretMetadata({
@@ -780,9 +778,9 @@ describe('openai connector routes', () => {
 
     const response = await app.handle(
       new Request(`http://localhost/settings/connectors/${connectorId}/models`, {
-        method: 'PUT',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabledModels: ['gpt-4o'] }),
+        body: JSON.stringify({ modelId: 'gpt-4o', enabled: true }),
       })
     );
 
@@ -803,15 +801,15 @@ describe('openai connector routes', () => {
     expect(row?.enabledModels).toBe(JSON.stringify(['gpt-4o']));
   });
 
-  it('PUT /settings/connectors/:id/models returns 404 for a missing connector', async () => {
+  it('PATCH /settings/connectors/:id/models returns 404 for a missing connector', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(OPENAI_LIST_USER, settingsRoutes);
     restoreAuth = restore;
 
     const response = await app.handle(
       new Request('http://localhost/settings/connectors/missing-openai-id/models', {
-        method: 'PUT',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabledModels: ['gpt-4o'] }),
+        body: JSON.stringify({ modelId: 'gpt-4o', enabled: true }),
       })
     );
 
@@ -837,17 +835,10 @@ describe('openai project-scoped connector routes', () => {
   // assumption rather than pinning an order.
   beforeAll(() => ensureTestUsers(OPENAI_PROJ_USER, OPENAI_FAIL_USER));
 
-  let originalOpenAIProvider: AIProvider;
-
-  beforeEach(() => {
-    originalOpenAIProvider = getProvider('openai');
-  });
-
   afterEach(() => {
     restoreAuth?.();
     restoreAuth = null;
     mock.restore();
-    registerProvider(originalOpenAIProvider);
   });
 
   it('POST /settings/connectors stores organizationId and projectId nullably', async () => {
@@ -928,7 +919,7 @@ describe('openai project-scoped connector routes', () => {
     });
   });
 
-  it('PUT /settings/connectors/:id/models preserves organizationId and projectId for OpenAI connectors', async () => {
+  it('PATCH /settings/connectors/:id/models preserves organizationId and projectId for OpenAI connectors', async () => {
     await withFetch(makeOpenAISuccessFetch(globalThis.fetch), async () => {
       const { app, restore } = createAuthenticatedApiTestApp(OPENAI_PROJ_USER, settingsRoutes);
       restoreAuth = restore;
@@ -954,9 +945,9 @@ describe('openai project-scoped connector routes', () => {
 
       const updateResponse = await app.handle(
         new Request(`http://localhost/settings/connectors/${created.id}/models`, {
-          method: 'PUT',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enabledModels: ['gpt-4o'] }),
+          body: JSON.stringify({ modelId: 'gpt-4o', enabled: true }),
         })
       );
 
@@ -976,75 +967,63 @@ describe('openai project-scoped connector routes', () => {
     });
   });
 
-  it('POST /settings/connectors returns 401 when OpenAI rejects credentials', async () => {
-    // Stub validateOpenAIAuthContext at the module level so the route sees it.
-    await mockModule('../../../src/services/providers/openai/index', () => ({
-      validateOpenAIAuthContext: () =>
-        Promise.reject(
-          new OpenAIAuthError(
-            'OpenAI API key is invalid or expired. Verify your key and try again.',
-            401
-          )
-        ),
-      OpenAIAuthError,
-      OpenAIConfigError,
-    }));
+  // Vendor HTTP is faked, so each provider's own healthcheck runs.
+  it.each([
+    { provider: 'openai', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'openai', vendorStatus: 403, reason: 'key-rejected', status: 422 },
+    { provider: 'anthropic', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'deepseek', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'gemini', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'openai-compatible', vendorStatus: 401, reason: 'key-rejected', status: 422 },
+    { provider: 'openai-compatible', vendorStatus: 404, reason: 'request-refused', status: 422 },
+    { provider: 'anthropic', vendorStatus: 503, reason: 'provider-unavailable', status: 502 },
+    { provider: 'deepseek', vendorStatus: 429, reason: 'provider-unavailable', status: 502 },
+    {
+      provider: 'openai-compatible',
+      vendorStatus: undefined,
+      reason: 'provider-unavailable',
+      status: 502,
+    },
+  ])(
+    'POST /settings/connectors answers $status when $provider answers $vendorStatus',
+    async ({ provider, vendorStatus, reason, status }) => {
+      const apiKey = `sk-live-${provider}-${vendorStatus}-eeee`;
+      const vendor = (() =>
+        vendorStatus === undefined
+          ? Promise.reject(new TypeError('Unable to connect'))
+          : Promise.resolve(
+              Response.json(
+                { error: { message: `Incorrect API key provided: ${apiKey}` } },
+                { status: vendorStatus }
+              )
+            )) as unknown as typeof fetch;
 
-    const { app, restore } = createAuthenticatedApiTestApp(OPENAI_FAIL_USER, settingsRoutes);
-    restoreAuth = restore;
+      await withFetch(vendor, async () => {
+        const { app, restore } = createAuthenticatedApiTestApp(OPENAI_FAIL_USER, settingsRoutes);
+        restoreAuth = restore;
 
-    const response = await app.handle(
-      new Request('http://localhost/settings/connectors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'bad-openai-key',
-          apiKey: 'sk-bad-key-cccc',
-          source: 'config-file',
-          provider: 'openai',
-        }),
-      })
-    );
+        const response = await app.handle(
+          new Request('http://localhost/settings/connectors', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'refused-key',
+              apiKey,
+              source: 'config-file',
+              provider,
+              ...(provider === 'openai-compatible' && { baseUrl: 'https://93.184.216.34/v1' }),
+            }),
+          })
+        );
 
-    expect(response.status).toBe(401);
-
-    const payload = (await response.json()) as ErrorPayload;
-    expect(payload.error).toContain('invalid or expired');
-  });
-
-  it('POST /settings/connectors returns 403 when OpenAI denies org/project access', async () => {
-    await mockModule('../../../src/services/providers/openai/index', () => ({
-      validateOpenAIAuthContext: () =>
-        Promise.reject(
-          new OpenAIAuthError(
-            'OpenAI access denied. Check that your organization ID, project ID, and key permissions are correct.',
-            403
-          )
-        ),
-      OpenAIAuthError,
-      OpenAIConfigError,
-    }));
-
-    const { app, restore } = createAuthenticatedApiTestApp(OPENAI_FAIL_USER, settingsRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(
-      new Request('http://localhost/settings/connectors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: 'forbidden-openai-key',
-          apiKey: 'sk-forbidden-key-dddd',
-          source: 'config-file',
-          provider: 'openai',
-          organizationId: 'org-wrongorg',
-        }),
-      })
-    );
-
-    expect(response.status).toBe(403);
-
-    const payload = (await response.json()) as ErrorPayload;
-    expect(payload.error).toContain('organization ID');
-  });
+        const body = await response.text();
+        expect(response.status).toBe(status);
+        expect(body).not.toContain(apiKey);
+        expect(JSON.parse(body)).toMatchObject({
+          code: status === 502 ? ERROR_CODES.PROVIDER_ERROR : ERROR_CODES.VALIDATION,
+          details: { reason, ...(vendorStatus && { status: String(vendorStatus) }) },
+        });
+      });
+    }
+  );
 });

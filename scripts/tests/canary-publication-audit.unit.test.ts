@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
@@ -23,6 +22,9 @@ import {
   runAuditCanaryPublicationCli,
 } from '../release/audit-canary-publication';
 import type { CanaryTagProcess } from '../release/promote-canary-tags';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const REPOSITORY = 'owner/repo';
 const SOURCE = 'a'.repeat(40);
@@ -294,13 +296,9 @@ function missingPackages(registry: AuditRegistry, names: readonly string[]): voi
 }
 
 function producedCanaryVersion(rootVersion: string, source: string): string {
-  const directory = mkdtempSync(join(tmpdir(), 'fix-canary-publication-audit-producer-'));
-  try {
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: rootVersion }));
-    return canaryReleaseVersion(source, directory);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  const directory = makeDir('fix-canary-publication-audit-producer-');
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({ version: rootVersion }));
+  return canaryReleaseVersion(source, directory);
 }
 
 describe('fresh canary publication decisions', () => {
@@ -763,32 +761,28 @@ describe('approval origin parsing and recovery policy', () => {
 describe('read-only audit CLI', () => {
   test('writes actual receipts and decisions to a separate audit JSON file without OIDC', async () => {
     const { manifest, expected, dependencies } = await fixture();
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-publication-audit-cli-'));
-    try {
-      const manifestPath = join(directory, 'manifest.json');
-      const expectedPath = join(directory, 'expected.json');
-      const outputPath = join(directory, 'out', 'audit.json');
-      writeFileSync(manifestPath, JSON.stringify(manifest));
-      writeFileSync(expectedPath, JSON.stringify(expected));
-      const audit = await runAuditCanaryPublicationCli(
-        [manifestPath],
-        {
-          REPO: REPOSITORY,
-          SOURCE_SHA: SOURCE,
-          VERSION,
-          EXPECTED_RELEASE: expectedPath,
-          PUBLICATION_AUDIT: outputPath,
-          EXPECTED_MANIFEST_SHA256: digest(JSON.stringify(manifest)),
-          EXPECTED_RELEASE_SHA256: digest(JSON.stringify(expected)),
-        },
-        dependencies
-      );
-      expect(JSON.parse(readFileSync(outputPath, 'utf8'))).toEqual(audit);
-      expect(audit?.decision).toBe('noop');
-      expect(readFileSync(manifestPath, 'utf8')).toBe(JSON.stringify(manifest));
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const directory = makeDir('fix-canary-publication-audit-cli-');
+    const manifestPath = join(directory, 'manifest.json');
+    const expectedPath = join(directory, 'expected.json');
+    const outputPath = join(directory, 'out', 'audit.json');
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    writeFileSync(expectedPath, JSON.stringify(expected));
+    const audit = await runAuditCanaryPublicationCli(
+      [manifestPath],
+      {
+        REPO: REPOSITORY,
+        SOURCE_SHA: SOURCE,
+        VERSION,
+        EXPECTED_RELEASE: expectedPath,
+        PUBLICATION_AUDIT: outputPath,
+        EXPECTED_MANIFEST_SHA256: digest(JSON.stringify(manifest)),
+        EXPECTED_RELEASE_SHA256: digest(JSON.stringify(expected)),
+      },
+      dependencies
+    );
+    expect(JSON.parse(readFileSync(outputPath, 'utf8'))).toEqual(audit);
+    expect(audit?.decision).toBe('noop');
+    expect(readFileSync(manifestPath, 'utf8')).toBe(JSON.stringify(manifest));
   });
   test('shell outputs contain only fixed reason and boolean needs from actual partial receipts', async () => {
     const { manifest, expected, registry, github, dependencies } = await fixture();
@@ -797,67 +791,59 @@ describe('read-only audit CLI', () => {
     github.release = { status: 200, body: releaseRecord(TAG, 17, SOURCE, true) };
     github.releases = [github.release.body];
     github.assets = (github.assets as readonly unknown[]).slice(0, 1);
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-publication-audit-outputs-'));
-    try {
-      const manifestPath = join(directory, 'manifest.json');
-      const expectedPath = join(directory, 'expected.json');
-      const outputPath = join(directory, 'audit.json');
-      const shellPath = join(directory, 'github-output');
-      writeFileSync(manifestPath, JSON.stringify(manifest));
-      writeFileSync(expectedPath, JSON.stringify(expected));
-      await runAuditCanaryPublicationCli(
-        [manifestPath, expectedPath, outputPath],
-        { REPO: REPOSITORY, GITHUB_OUTPUT: shellPath, APPROVAL_ORIGIN: 'actions' },
-        dependencies
-      );
-      expect(readFileSync(shellPath, 'utf8')).toBe(
-        'npm_needed=true\npackages_needed=true\ntags_needed=true\ngithub_needed=true\nreason=partial-publication\n'
-      );
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const directory = makeDir('fix-canary-publication-audit-outputs-');
+    const manifestPath = join(directory, 'manifest.json');
+    const expectedPath = join(directory, 'expected.json');
+    const outputPath = join(directory, 'audit.json');
+    const shellPath = join(directory, 'github-output');
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    writeFileSync(expectedPath, JSON.stringify(expected));
+    await runAuditCanaryPublicationCli(
+      [manifestPath, expectedPath, outputPath],
+      { REPO: REPOSITORY, GITHUB_OUTPUT: shellPath, APPROVAL_ORIGIN: 'actions' },
+      dependencies
+    );
+    expect(readFileSync(shellPath, 'utf8')).toBe(
+      'npm_needed=true\npackages_needed=true\ntags_needed=true\ngithub_needed=true\nreason=partial-publication\n'
+    );
   });
   test('refuses changed pinned evidence, source identity and output clobbering before reads', async () => {
     const { manifest, expected, dependencies, registry } = await fixture();
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-publication-audit-cli-'));
-    try {
-      const manifestPath = join(directory, 'manifest.json');
-      const expectedPath = join(directory, 'expected.json');
-      const outputPath = join(directory, 'audit.json');
-      writeFileSync(manifestPath, JSON.stringify(manifest));
-      writeFileSync(expectedPath, JSON.stringify(expected));
-      await expect(
-        runAuditCanaryPublicationCli(
-          [manifestPath, expectedPath, outputPath],
-          { REPO: REPOSITORY, EXPECTED_MANIFEST_SHA256: 'f'.repeat(64) },
-          dependencies
-        )
-      ).rejects.toThrow('expected SHA256');
-      await expect(
-        runAuditCanaryPublicationCli(
-          [manifestPath, expectedPath, outputPath],
-          { REPO: REPOSITORY, EXPECTED_RELEASE_SHA256: 'f'.repeat(64) },
-          dependencies
-        )
-      ).rejects.toThrow('expected SHA256');
-      await expect(
-        runAuditCanaryPublicationCli(
-          [manifestPath, expectedPath, outputPath],
-          { REPO: REPOSITORY, SOURCE_SHA: OLD },
-          dependencies
-        )
-      ).rejects.toThrow('Canary audit source mismatch');
-      await expect(
-        runAuditCanaryPublicationCli(
-          [manifestPath, expectedPath, manifestPath],
-          { REPO: REPOSITORY },
-          dependencies
-        )
-      ).rejects.toThrow('expected path distinct');
-      expect(registry.calls).toEqual([]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const directory = makeDir('fix-canary-publication-audit-cli-');
+    const manifestPath = join(directory, 'manifest.json');
+    const expectedPath = join(directory, 'expected.json');
+    const outputPath = join(directory, 'audit.json');
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    writeFileSync(expectedPath, JSON.stringify(expected));
+    await expect(
+      runAuditCanaryPublicationCli(
+        [manifestPath, expectedPath, outputPath],
+        { REPO: REPOSITORY, EXPECTED_MANIFEST_SHA256: 'f'.repeat(64) },
+        dependencies
+      )
+    ).rejects.toThrow('expected SHA256');
+    await expect(
+      runAuditCanaryPublicationCli(
+        [manifestPath, expectedPath, outputPath],
+        { REPO: REPOSITORY, EXPECTED_RELEASE_SHA256: 'f'.repeat(64) },
+        dependencies
+      )
+    ).rejects.toThrow('expected SHA256');
+    await expect(
+      runAuditCanaryPublicationCli(
+        [manifestPath, expectedPath, outputPath],
+        { REPO: REPOSITORY, SOURCE_SHA: OLD },
+        dependencies
+      )
+    ).rejects.toThrow('Canary audit source mismatch');
+    await expect(
+      runAuditCanaryPublicationCli(
+        [manifestPath, expectedPath, manifestPath],
+        { REPO: REPOSITORY },
+        dependencies
+      )
+    ).rejects.toThrow('expected path distinct');
+    expect(registry.calls).toEqual([]);
   });
   test('CLI fresh-CI recovery refusal emits no approval or publisher outputs', async () => {
     const { manifest, expected, registry, github, dependencies } = await fixture();
@@ -867,26 +853,22 @@ describe('read-only audit CLI', () => {
     github.release = { status: 404, body: {} };
     github.tags.set(TAG, { status: 404, body: {} });
     github.releases = [];
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-publication-audit-ci-cli-'));
-    try {
-      const manifestPath = join(directory, 'manifest.json');
-      const expectedPath = join(directory, 'expected.json');
-      const outputPath = join(directory, 'audit.json');
-      const shellPath = join(directory, 'github-output');
-      writeFileSync(manifestPath, JSON.stringify(manifest));
-      writeFileSync(expectedPath, JSON.stringify(expected));
-      await expect(
-        runAuditCanaryPublicationCli(
-          [manifestPath, expectedPath, outputPath],
-          { REPO: REPOSITORY, APPROVAL_ORIGIN: 'ci', GITHUB_OUTPUT: shellPath },
-          dependencies
-        )
-      ).rejects.toThrow('original approval evidence');
-      expect(existsSync(outputPath)).toBe(false);
-      expect(existsSync(shellPath)).toBe(false);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const directory = makeDir('fix-canary-publication-audit-ci-cli-');
+    const manifestPath = join(directory, 'manifest.json');
+    const expectedPath = join(directory, 'expected.json');
+    const outputPath = join(directory, 'audit.json');
+    const shellPath = join(directory, 'github-output');
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    writeFileSync(expectedPath, JSON.stringify(expected));
+    await expect(
+      runAuditCanaryPublicationCli(
+        [manifestPath, expectedPath, outputPath],
+        { REPO: REPOSITORY, APPROVAL_ORIGIN: 'ci', GITHUB_OUTPUT: shellPath },
+        dependencies
+      )
+    ).rejects.toThrow('original approval evidence');
+    expect(existsSync(outputPath)).toBe(false);
+    expect(existsSync(shellPath)).toBe(false);
   });
   test('invalid CLI approval origin fails before reading inputs or publication state', async () => {
     const { dependencies, registry, github } = await fixture();

@@ -18,7 +18,7 @@ import userEvent from '@testing-library/user-event';
 
 import { MachinePage } from '../../../../src/features/environments/machine/components/MachinePage';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const STATUS: MachineStatus = {
   hub: {
@@ -107,7 +107,7 @@ const UPDATE_STATUS: MachineUpdateStatus = {
   canUpgrade: true,
 };
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 function mountScenario(
   status: MachineStatus = STATUS,
@@ -118,14 +118,12 @@ function mountScenario(
     .respondWithJson('GET', '/api/machine/status', { body: status })
     .respondWithJson('GET', '/api/machine/doctor', { body: doctor })
     .respondWithJson('GET', '/api/machine/logs?tail=200', { body: LOGS })
-    .respondWithJson('GET', '/api/machine/update', { body: update })
-    .install();
+    .respondWithJson('GET', '/api/machine/update', { body: update });
 }
 
 const LOCALE_STORAGE_KEY = 'mangostudio:locale';
 
 afterEach(() => {
-  scenario.restore();
   // Every other test in this file reads English; a leaked locale would make
   // them fail somewhere far from the test that set it.
   localStorage.removeItem(LOCALE_STORAGE_KEY);
@@ -151,7 +149,7 @@ describe('MachinePage', () => {
 
     await waitFor(() =>
       expect(screen.getByTestId('machine-doctor-summary').textContent).toBe(
-        '1 warnings, 0 failures'
+        'Warnings: 1, failures: 0'
       )
     );
     expect(screen.getByText('Runtime binary', { selector: 'span' })).toBeTruthy();
@@ -198,8 +196,7 @@ describe('MachinePage', () => {
           details: { reasons: 'client-not-loopback' },
         },
       })
-      .respondWithJson('GET', '/api/machine/update', { body: UPDATE_STATUS })
-      .install();
+      .respondWithJson('GET', '/api/machine/update', { body: UPDATE_STATUS });
     render(<MachinePage />);
     const refused = await screen.findByTestId('machine-logs-refused');
     expect(refused.textContent).toContain('was not opened from the machine the hub runs on');
@@ -612,6 +609,33 @@ describe('MachinePage', () => {
       ([, init]) => init?.method?.toUpperCase() === 'POST'
     );
     expect(posts).toHaveLength(1);
+  });
+
+  it.each([
+    ['restart', 'restarting-detached'],
+    ['restart', 'restarting-service'],
+    ['service-install', 'service-installed-handover'],
+  ])('drops the %s banner (%s) once another process answers', async (action, outcome) => {
+    mountScenario();
+    const path = action === 'restart' ? '/api/machine/restart' : '/api/machine/service';
+    scenario.respondWithJson('POST', path, {
+      status: 202,
+      body: { accepted: true, outcome, unit: 'mangostudio.service' },
+    });
+    render(<MachinePage />);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByTestId(`machine-${action}`));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Continue' }));
+    // The same process is still answering, so the banner stays.
+    await screen.findByTestId('machine-notice');
+
+    scenario.respondWithJson('GET', '/api/machine/status', {
+      body: { ...STATUS, hub: { ...STATUS.hub, pid: 43 } },
+    });
+    await user.click(screen.getByRole('button', { name: en.environments.actions.refresh }));
+
+    await waitFor(() => expect(screen.queryByTestId('machine-notice')).toBeNull());
   });
 
   it('shows what installed the hub and the release checker last answer', async () => {

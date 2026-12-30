@@ -4,6 +4,7 @@
  * onto the shared transition table, so no adapter can invent its own edges.
  */
 
+import { isMcpToolName } from '@mangostudio/shared/mcp/tool-naming';
 import {
   applyToolExecutionTransition,
   createToolExecutionSnapshot,
@@ -16,7 +17,7 @@ import {
 } from '@mangostudio/shared/tool-executions';
 
 import { classifyMcpCallFailure } from '../../../services/mcp/call-failure';
-import { isMcpToolName } from '../../../services/mcp/tool-naming';
+import { isAbortError } from '../../../services/runtime-client/remote-error-details';
 import { ToolArgumentError } from '../../../services/tools/arg-parsing';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
 import { SKILL_TOOL_NAME } from '../../../services/tools/builtin/skill';
@@ -153,7 +154,10 @@ export function classifyToolExecutionFailure(
   // signal initiated cancellation. The turn signal is the authoritative cause
   // in that race; otherwise a user stop is persisted as a server timeout.
   if (isAbortError(error) || parentSignal?.aborted) {
-    return { status: 'cancelled', reasonCode: 'user_cancelled' };
+    // Nobody pressed stop when the hub itself is going down.
+    const reasonCode =
+      parentSignal?.reason === 'server_restart' ? 'turn_aborted' : 'user_cancelled';
+    return { status: 'cancelled', reasonCode };
   }
   const mcpFailure = classifyMcpCallFailure(error);
   if (mcpFailure === 'timeout') return { status: 'timed_out', reasonCode: 'timeout' };
@@ -207,9 +211,4 @@ function classifySubagentDelegationFailure(
     default:
       return { status: 'failed', reasonCode: 'execution_error' };
   }
-}
-
-/** True when the thrown value is a DOM/Node AbortError (parent cancel). */
-export function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
 }

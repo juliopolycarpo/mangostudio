@@ -20,6 +20,7 @@
 // successful attempt-1 main push build job of this repository, whose commit is
 // an ancestor of the source with no runtime input path changed since) is the
 // independent proof that the producer's inputs are the source's.
+import { parseGitHubTimestamp } from './github-timestamp';
 import {
   parseRuntimeReuseArtifactName,
   type RuntimeBaseApi,
@@ -59,12 +60,6 @@ export interface RuntimeReuseReceipt {
 interface RuntimeJobRecord {
   readonly platform: string;
   readonly job: Record<string, unknown>;
-}
-
-function timestampMs(value: unknown, label: string): number {
-  const parsed = typeof value === 'string' ? Date.parse(value) : Number.NaN;
-  if (Number.isNaN(parsed)) throw invalidValue(label, 'an ISO timestamp', value);
-  return parsed;
 }
 
 /** The conclusion of the job's one step named `name`, or null when it has none. */
@@ -146,11 +141,14 @@ export function settleRuntimeReuse(
     // record beside its own. A record counts for this job only when it was created
     // while this job ran; the earlier attempt's record falls outside the window and is
     // not this job's claim. (Same producer, same name: `overwrite` replaces it.)
-    const startedAt = timestampMs(job.started_at, `runtime ${platform} job started_at`);
-    const completedAt = timestampMs(job.completed_at, `runtime ${platform} job completed_at`);
+    const startedAt = parseGitHubTimestamp(job.started_at, `runtime ${platform} job started_at`);
+    const completedAt = parseGitHubTimestamp(
+      job.completed_at,
+      `runtime ${platform} job completed_at`
+    );
     const mine = records.filter((record) => {
       if (record.parsed.platform !== platform) return false;
-      const createdAt = timestampMs(
+      const createdAt = parseGitHubTimestamp(
         record.artifact.created_at,
         `runtime ${platform} reuse record ${String(record.artifact.name)} created_at`
       );

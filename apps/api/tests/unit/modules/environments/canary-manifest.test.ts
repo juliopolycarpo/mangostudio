@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 
-import {
-  type CanaryManifest,
-  parseCanaryManifest,
-} from '../../../../src/modules/environments/domain/canary-manifest';
+import { parseCanaryManifest } from '../../../../src/modules/environments/domain/canary-manifest';
 
-const MANIFEST: CanaryManifest = {
+const MANIFEST = {
   schemaVersion: 1,
   channel: 'canary',
   version: '1.2.3-canary.abcdef0',
@@ -27,8 +24,11 @@ const MANIFEST: CanaryManifest = {
 };
 
 describe('parseCanaryManifest', () => {
-  it('round-trips the document the release script writes', () => {
-    expect(parseCanaryManifest(JSON.stringify(MANIFEST))).toEqual(MANIFEST);
+  it('reads the version and the commit of the document the release script writes', () => {
+    expect(parseCanaryManifest(JSON.stringify(MANIFEST))).toEqual({
+      version: MANIFEST.version,
+      sourceSha: MANIFEST.sourceSha,
+    });
   });
 
   // Treated as missing rather than fatal: a rolling release cut before this
@@ -41,17 +41,6 @@ describe('parseCanaryManifest', () => {
     ['another channel', JSON.stringify({ ...MANIFEST, channel: 'stable' })],
     ['a missing version', JSON.stringify({ ...MANIFEST, version: undefined })],
     ['an empty version', JSON.stringify({ ...MANIFEST, version: '' })],
-    ['pairs that are not a list', JSON.stringify({ ...MANIFEST, pairs: {} })],
-    ['a pair missing its runtime', JSON.stringify({ ...MANIFEST, pairs: [{ platform: 'x' }] })],
-    [
-      'a pair whose digest is not a string',
-      JSON.stringify({
-        ...MANIFEST,
-        pairs: [
-          { platform: 'x', hub: { asset: 'a', digest: 1 }, runtime: { asset: 'b', digest: '' } },
-        ],
-      }),
-    ],
   ])('returns null for %s', (_label, text) => {
     expect(parseCanaryManifest(text)).toBeNull();
   });

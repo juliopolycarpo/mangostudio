@@ -22,7 +22,8 @@ void mock.module('@/hooks/use-i18n', () => {
             chatgptUsageUsed: '{percent}% used',
             chatgptUsageResets: 'resets in {time}',
             chatgptUsageLimitReached: 'Limit reached',
-            chatgptUsageResetCredits: '{count} reset credits',
+            chatgptUsageResetCreditsOne: '{count} reset credit',
+            chatgptUsageResetCreditsOther: '{count} reset credits',
             chatgptUsageResetCreditsNextExpiry: 'next expires in {time}',
             chatgptUsageCreditsBalance: 'Credits: {balance}',
             chatgptUsageCreditsUnlimited: 'Unlimited credits',
@@ -134,7 +135,7 @@ describe('ChatGptUsageMeter', () => {
     );
 
     expect(screen.queryAllByRole('progressbar')).toHaveLength(0);
-    expect(screen.getByText(/1 reset credits/)).toBeInTheDocument();
+    expect(screen.getByText(/1 reset credit\b/)).toBeInTheDocument();
   });
 });
 

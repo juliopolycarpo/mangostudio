@@ -12,7 +12,7 @@
  * "Approve for this session" is telling the user how long it lasts, and a
  * MangoStudio-supplied "Allow" would quietly widen that.
  *
- * An approval that outlived its turn renders **expired**: a dead card is honest,
+ * An approval that outlived its turn or its deadline renders **expired**: a dead card is honest,
  * a live control that will never resolve is not.
  *
  * Once an option has been chosen the card becomes a record of it: the chosen
@@ -23,16 +23,20 @@
  */
 
 import type { ExternalApprovalOption } from '@mangostudio/shared/external-agents';
+import { EXTERNAL_QUESTION_CHOICE_LABEL_KEY } from '@mangostudio/shared/external-agents/values';
 import type { ExternalApprovalPart } from '@mangostudio/shared/types';
 import { AlertTriangle, Check } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
+import { resolveApiErrorMessage } from '@/lib/utils';
 import { answerExternalApproval } from '@/services/external-agent-service';
+
+import { readableRuleLabel } from '../lib/approval-rule-label';
 
 export interface ExternalApprovalCardProps {
   part: ExternalApprovalPart;
@@ -49,11 +53,16 @@ export function ExternalApprovalCard({ part, chatId = null }: ExternalApprovalCa
   const [optimisticDecision, setOptimisticDecision] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const expired = useApprovalExpiry(part);
+  // Set by the hub's refusal, never by this browser's clock, which may be nowhere near the
+  // clock the deadline was stamped with. The hub also reports a lapsed approval on the stream.
+  const [refusedAsExpired, setRefusedAsExpired] = useState(false);
+  const expired = refusedAsExpired && part.decisionSource === undefined;
 
-  // The persisted part is authoritative: a decision that reached the server wins
-  // over anything this card believes about its own click.
-  const decisionSource = part.decisionSource;
+  // The part is authoritative, with one exception: the end of the turn marks an approval as
+  // unanswered when no answer was echoed to this page, and the hub's acceptance of this card's
+  // own click says otherwise.
+  const isUnanswered = part.decisionSource === 'expired' || part.decisionSource === 'cancelled';
+  const decisionSource = isUnanswered && optimisticDecision !== null ? 'user' : part.decisionSource;
   const decision = part.decision ?? optimisticDecision;
   const pending = decisionSource === undefined && optimisticDecision === null;
   const interactive = pending && !expired && chatId !== null;
@@ -78,22 +87,35 @@ export function ExternalApprovalCard({ part, chatId = null }: ExternalApprovalCa
       // authorization. Recording it optimistically would show the option as
       // chosen, disable every button, and leave the user with no way to retry.
       if (result.status === 'rejected') {
-        setError(labels.submitError);
+        if (result.reason === 'expired') setRefusedAsExpired(true);
+        else setError(labels.submitError);
         return;
       }
       setOptimisticDecision(result.optionId ?? optionId);
-    } catch {
-      setError(labels.submitError);
+    } catch (submitFailure) {
+      setError(resolveApiErrorMessage(submitFailure, labels.submitError));
     } finally {
       setSubmitting(false);
     }
   };
 
+  // A vendor's question rides this card, and only its choices carry the key.
+  const isQuestion = part.options.every(
+    (option) => option.labelKey === EXTERNAL_QUESTION_CHOICE_LABEL_KEY
+  );
+
   return (
     <SectionCard
       label={headingFor(
         decisionSource ?? (expired ? 'expired' : answeredOption ? 'user' : undefined),
-        labels
+        isQuestion
+          ? {
+              title: labels.questionTitle,
+              answered: labels.questionAnswered,
+              expired: labels.questionExpired,
+              cancelled: labels.questionCancelled,
+            }
+          : labels
       )}
       className="w-full max-w-(--timeline-card-max) text-sm text-fg"
     >
@@ -134,33 +156,6 @@ export function ExternalApprovalCard({ part, chatId = null }: ExternalApprovalCa
       ) : null}
     </SectionCard>
   );
-}
-
-/**
- * Whether this approval has outlived its own deadline.
- *
- * The server seals an abandoned approval when the turn ends, which is the
- * durable answer. But a turn can outlive an approval's expiry — the vendor stops
- * waiting and carries on — and until the turn ends nothing tells the card, so
- * its buttons would stay live long after pressing one could do anything. The
- * timer is local and advisory; `decisionSource` still wins when it arrives.
- */
-function useApprovalExpiry(part: ExternalApprovalPart): boolean {
-  const [expired, setExpired] = useState(() => Date.now() >= part.expiresAtMs);
-
-  useEffect(() => {
-    if (part.decisionSource !== undefined) return;
-    const remaining = part.expiresAtMs - Date.now();
-    if (remaining <= 0) {
-      setExpired(true);
-      return;
-    }
-    setExpired(false);
-    const timer = setTimeout(() => setExpired(true), remaining);
-    return () => clearTimeout(timer);
-  }, [part.expiresAtMs, part.decisionSource]);
-
-  return expired && part.decisionSource === undefined;
 }
 
 function OptionButton({
@@ -223,13 +218,14 @@ function AnsweredOption({ option, label }: { option: ExternalApprovalOption; lab
  *
  * `labelKey` exists only for option ids MangoStudio itself recognizes, so a
  * vendor that supplied no text still gets a readable button. When the vendor
- * wrote the label, that is what the button says.
+ * wrote the label, that is what the button says; a command prefix inside it is
+ * only respelled, never reworded.
  */
 function optionLabel(
   option: ExternalApprovalOption,
   labels: { option: Record<string, string> }
 ): string {
-  if (option.rawLabel) return option.rawLabel;
+  if (option.rawLabel) return readableRuleLabel(option.id, option.rawLabel);
   const key = option.labelKey?.split('.').at(-1);
   return (key ? labels.option[key] : undefined) ?? option.id;
 }

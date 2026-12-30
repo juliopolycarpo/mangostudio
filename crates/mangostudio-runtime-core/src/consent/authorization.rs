@@ -1,9 +1,8 @@
 //! The real [`Authorization`]: what `runtime.json` actually grants, re-read
 //! on every call through a [`ConsentSource`].
 //!
-//! Mirrors `consent-gate.ts`'s `missingCapabilities`: the declared
-//! capability list a method needs (supplied by
-//! [`crate::ports::authorization::AuthorizationGuard`], from the contract
+//! What it answers is the declared capability list a method needs (supplied
+//! by [`crate::ports::authorization::AuthorizationGuard`], from the contract
 //! itself) filtered down to the ones the freshly-resolved `allow` set does
 //! not grant.
 //!

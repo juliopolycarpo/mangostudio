@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -11,6 +10,9 @@ import {
   PROTOCOL_PATHS,
 } from '../lib/protocol';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 // Two disjoint histories share this repository: the application's, and the
 // Mango Protocol's, which arrived through one `--no-ff` merge of an unrelated
@@ -22,49 +24,45 @@ const ROOT_CONFIG = readText('cliff.toml');
 const PROTOCOL_CONFIG = readText(PROTOCOL_CLIFF_CONFIG);
 
 function renderCanaryFixture(tags: readonly string[]): string {
-  const repo = mkdtempSync(join(tmpdir(), 'cliff-canary-'));
-  try {
-    const git = (...args: string[]) => {
-      const result = Bun.spawnSync({
-        cmd: ['git', '-C', repo, ...args],
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      if (result.exitCode !== 0) {
-        throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString()}`);
-      }
-    };
-    git('init', '-q', '-b', 'main');
-    // A non-owner identity in an explicitly unsigned repo: the only shape the
-    // local git wrapper lets a scratch commit through with.
-    git('config', 'user.email', 'changelog-fixture@example.com');
-    git('config', 'user.name', 'Changelog Fixture');
-    git('config', 'commit.gpgsign', 'false');
-    // A developer's `tag.gpgsign = true` turns `git tag <name>` into a signed
-    // annotated tag, which fails here with "no tag message?".
-    git('config', 'tag.gpgsign', 'false');
-    writeFileSync(join(repo, 'a.txt'), 'a');
-    git('add', '.');
-    git('commit', '-q', '-m', 'feat: the released feature');
-    git('tag', 'v1.0.0');
-    writeFileSync(join(repo, 'b.txt'), 'b');
-    git('add', '.');
-    git('commit', '-q', '-m', 'fix: a fix that went green on main');
-    for (const tag of tags) git('tag', tag);
-
-    const cliff = Bun.spawnSync({
-      cmd: ['bunx', 'git-cliff', '--config', join(ROOT_DIR, 'cliff.toml'), '--strip', 'header'],
-      cwd: repo,
+  const repo = makeDir('cliff-canary-');
+  const git = (...args: string[]) => {
+    const result = Bun.spawnSync({
+      cmd: ['git', '-C', repo, ...args],
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    if (cliff.exitCode !== 0) {
-      throw new Error(`git-cliff failed: ${cliff.stderr.toString()}`);
+    if (result.exitCode !== 0) {
+      throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString()}`);
     }
-    return cliff.stdout.toString();
-  } finally {
-    rmSync(repo, { force: true, recursive: true });
+  };
+  git('init', '-q', '-b', 'main');
+  // A non-owner identity in an explicitly unsigned repo: the only shape the
+  // local git wrapper lets a scratch commit through with.
+  git('config', 'user.email', 'changelog-fixture@example.com');
+  git('config', 'user.name', 'Changelog Fixture');
+  git('config', 'commit.gpgsign', 'false');
+  // A developer's `tag.gpgsign = true` turns `git tag <name>` into a signed
+  // annotated tag, which fails here with "no tag message?".
+  git('config', 'tag.gpgsign', 'false');
+  writeFileSync(join(repo, 'a.txt'), 'a');
+  git('add', '.');
+  git('commit', '-q', '-m', 'feat: the released feature');
+  git('tag', 'v1.0.0');
+  writeFileSync(join(repo, 'b.txt'), 'b');
+  git('add', '.');
+  git('commit', '-q', '-m', 'fix: a fix that went green on main');
+  for (const tag of tags) git('tag', tag);
+
+  const cliff = Bun.spawnSync({
+    cmd: ['bunx', 'git-cliff', '--config', join(ROOT_DIR, 'cliff.toml'), '--strip', 'header'],
+    cwd: repo,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  if (cliff.exitCode !== 0) {
+    throw new Error(`git-cliff failed: ${cliff.stderr.toString()}`);
   }
+  return cliff.stdout.toString();
 }
 
 describe('changelog partition', () => {

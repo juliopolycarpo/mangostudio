@@ -1,10 +1,10 @@
 import type { ResourceFormat, ResourceKind } from '@mangostudio/shared/library';
 
-import { warmProviderForRequest } from '../../../../services/providers/core/provider-readiness';
+import { raceAgainstAbort } from '../../../../lib/abort-race';
 import {
-  getProvider,
-  getProviderForModel,
-} from '../../../../services/providers/core/provider-registry';
+  type GeneratedShortText,
+  generateShortText,
+} from '../../../generation/application/generate-short-text';
 import { NoModelAvailableError, resolveModel } from '../../../generation/application/resolve-model';
 import {
   buildLibraryAgentAdapterPrompt,
@@ -25,13 +25,8 @@ interface GenerateAgentDraftInput {
   readonly signal?: AbortSignal;
 }
 
-interface GenerateAgentDraftResult {
-  readonly text: string;
-  readonly modelId: string;
-}
-
 export interface AgentStrategyDeps {
-  generate(input: GenerateAgentDraftInput): Promise<GenerateAgentDraftResult>;
+  generate(input: GenerateAgentDraftInput): Promise<GeneratedShortText>;
   readonly timeoutMs: number;
 }
 
@@ -74,14 +69,15 @@ export function createAgentStrategyAdapter(
         const signal = input.signal
           ? AbortSignal.any([input.signal, timeoutSignal])
           : timeoutSignal;
-        const generated = await withAbort(
+        const generated = await raceAgainstAbort(
           deps.generate({
             userId: input.userId,
             content: input.content,
             to: input.to,
             signal,
           }),
-          signal
+          signal,
+          () => signal.reason
         );
         if (Buffer.byteLength(generated.text, 'utf8') > AGENT_ADAPTER_MAX_OUTPUT_BYTES) {
           return {
@@ -145,52 +141,14 @@ function classifyAgentAdapterFailure(error: unknown): {
   };
 }
 
-function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    operation.then(
-      (result) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(result);
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error);
-      }
-    );
-  });
-}
-
-async function generateConfiguredAgentDraft(
-  input: GenerateAgentDraftInput
-): Promise<GenerateAgentDraftResult> {
-  const resolved = await resolveModel({ userId: input.userId, type: 'text' });
-  const provider = resolved.providerType
-    ? getProvider(resolved.providerType)
-    : await getProviderForModel(resolved.modelId, input.userId);
-  await warmProviderForRequest(provider.providerType, {
+function generateConfiguredAgentDraft(input: GenerateAgentDraftInput): Promise<GeneratedShortText> {
+  return generateShortText({
     userId: input.userId,
-    modelName: resolved.modelId,
-    purpose: 'text',
-  });
-  const generated = await provider.generateText({
-    userId: input.userId,
-    history: [],
     prompt: buildLibraryAgentAdapterPrompt(input.content, input.to),
     systemPrompt: LIBRARY_AGENT_ADAPTER_SYSTEM_PROMPT,
-    modelName: resolved.modelId,
-    modelCapabilities: resolved.capabilities,
     signal: input.signal,
-    generationConfig: {
-      thinkingEnabled: false,
-      reasoningEffort: 'low',
-      maxOutputTokens: AGENT_ADAPTER_MAX_OUTPUT_TOKENS,
-    },
+    maxOutputTokens: AGENT_ADAPTER_MAX_OUTPUT_TOKENS,
   });
-  return { text: generated.text, modelId: resolved.modelId };
 }
 
 export async function isAgentStrategyAvailable(userId: string): Promise<boolean> {

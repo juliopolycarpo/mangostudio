@@ -28,6 +28,7 @@ import { sanitizeShellEnv } from '@mangostudio/shared/process';
 import type { HubExternalAgentIsolation } from '@mangostudio/shared/runtime-contract';
 
 import { raceAgainstAbort } from '../../lib/abort-race';
+import { withoutHubLaunchEnv } from '../../lib/hub-launch-env';
 import { createDiagnosticLogger } from '../../lib/logger';
 import type { RuntimeLaunchCommand } from '../../lib/runtime-paths';
 import { resolveHandshakeTimeoutMs } from './handshake-budget';
@@ -178,7 +179,9 @@ export async function spawnRuntimeChild(
     // MANGO_HOME it resolves its release and its slot from. What it must not
     // inherit is a credential, and `sanitizeShellEnv` is the stricter of the
     // two about those — it also catches values that carry one in a URL.
-    env: sanitizeShellEnv({}, process.env),
+    // Nor this hub's own port, log and unit: a hub started in one of its
+    // terminals would take them for its own.
+    env: sanitizeShellEnv({}, withoutHubLaunchEnv(process.env)),
     stderrTailBytes: MAX_STDERR_BYTES,
     terminateGraceMs: STARTUP_TERMINATE_GRACE_MS,
     killGraceMs: KILL_GRACE_MS,

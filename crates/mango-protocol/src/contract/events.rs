@@ -58,11 +58,8 @@ impl<T: DeserializeOwned> TypedEventStream<T> {
                 continue;
             }
             let topic = &self.topic;
-            let decoded = serde_json::from_value(frame.payload.clone())
-                .map(|payload| TypedEvent {
-                    payload,
-                    frame: frame.clone(),
-                })
+            let decoded = T::deserialize(&frame.payload)
+                .map(|payload| TypedEvent { payload, frame })
                 .map_err(|error| {
                     RemoteError::new(
                         codes::INTERNAL,

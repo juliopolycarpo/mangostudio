@@ -17,15 +17,13 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { PropagationApply, RemovalApply } from '@mangostudio/shared/library';
-import type {
-  RuntimeLibraryApplyParams,
-  RuntimeLibraryRemoveParams,
-} from '@mangostudio/shared/runtime-contract';
 
 import { getDb } from '../../src/db/database';
 import { setLibraryLocationDefaultsForTest } from '../../src/modules/app-settings/application/app-settings-service';
 import { createEnvironmentService } from '../../src/modules/environments/application/environment-service';
 import { createEnvironmentRepository } from '../../src/modules/environments/infrastructure/environment-repository';
+import type { LibraryApplyBatch } from '../../src/modules/library/application/propagation-apply';
+import type { LibraryRemoveBatch } from '../../src/modules/library/application/removal-apply';
 import { backupPolicyFor } from '../../src/modules/library/infrastructure/backup-roots';
 import { connectHttpRuntime } from '../../src/services/runtime-client/connect-http-runtime';
 import type { RuntimeClient } from '../../src/services/runtime-client/runtime-client';
@@ -33,9 +31,7 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../src/services/runtime-client/runtime-connection-manager';
-import { setRuntimeTokenStoreForTests } from '../../src/services/runtime-client/runtime-token-secrets';
 import { insertTestUser } from './factories';
-import { InMemorySecretStore } from './mocks/mock-secret-store';
 import { cleanupMangoHome, type RustRuntimeBinary, scratchMangoHome } from './rust-runtime-binary';
 import { connectUntilListening, reserveEphemeralPort } from './rust-serve-dial';
 
@@ -95,15 +91,13 @@ export async function openLibraryFleet(
   user: LibraryFleetUser
 ): Promise<LibraryFleet> {
   await insertTestUser(user);
-  const store = new InMemorySecretStore();
-  setRuntimeTokenStoreForTests(store);
   const repository = createEnvironmentRepository(getDb());
   const manager = new RuntimeConnectionManager({
     resolveEnvironment: async (userId, environmentId) => repository.find(userId, environmentId),
     connectors: { http: connectHttpRuntime },
   });
   setRuntimeConnectionManagerForTests(manager);
-  const service = createEnvironmentService(repository, manager, () => undefined, store);
+  const service = createEnvironmentService(repository, manager, () => undefined);
   const children: ReturnType<typeof Bun.spawn>[] = [];
   const scratch: string[] = [];
 
@@ -184,7 +178,6 @@ export async function openLibraryFleet(
         await child.exited;
       }
       setRuntimeConnectionManagerForTests(undefined);
-      setRuntimeTokenStoreForTests(undefined);
       setLibraryLocationDefaultsForTest(null);
       for (const path of scratch) await cleanupMangoHome(path);
       await getDb().deleteFrom('activity_events').where('userId', '=', user.id).execute();
@@ -216,8 +209,8 @@ export type OperationTamper<O> = (operation: O, index: number, all: readonly O[]
  */
 export function tamperingApply(
   fleet: LibraryFleet,
-  tamper: OperationTamper<Operation<RuntimeLibraryApplyParams>>
-): (params: RuntimeLibraryApplyParams) => Promise<PropagationApply> {
+  tamper: OperationTamper<Operation<LibraryApplyBatch>>
+): (params: LibraryApplyBatch) => Promise<PropagationApply> {
   return async (params) => {
     const environmentId = namedEnvironment(params.environmentId);
     const client = await fleet.client(environmentId);
@@ -246,8 +239,8 @@ export function tamperingApply(
  */
 export function tamperingRemove(
   fleet: LibraryFleet,
-  tamper: OperationTamper<Operation<RuntimeLibraryRemoveParams>>
-): (params: RuntimeLibraryRemoveParams) => Promise<RemovalApply> {
+  tamper: OperationTamper<Operation<LibraryRemoveBatch>>
+): (params: LibraryRemoveBatch) => Promise<RemovalApply> {
   return async (params) => {
     const environmentId = namedEnvironment(params.environmentId);
     const client = await fleet.client(environmentId);

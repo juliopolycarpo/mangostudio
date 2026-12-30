@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../../lib/config';
 import { readText } from './read-text';
+import { useScratchDirs } from './scratch-dirs';
 import {
   classifySmokeStage,
   describePortHolder,
@@ -15,11 +15,7 @@ import {
   type SmokeStallEvidence,
 } from './smoke-stall-report';
 
-const scratchRoots: string[] = [];
-
-afterEach(() => {
-  for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
 
 const boot: SmokeEvent = { event: 'boot', pid: 7, at: 1_000 };
 const startup: SmokeEvent = { event: 'startup', pid: 7, at: 1_010 };
@@ -150,8 +146,7 @@ describe('describePortHolder', () => {
 
 describe('fake build smoke hub events', () => {
   async function runFakeHub(port: number): Promise<{ code: number | null; events: SmokeEvent[] }> {
-    const root = mkdtempSync(join(tmpdir(), 'mango-fake-hub-events-'));
-    scratchRoots.push(root);
+    const root = makeScratchDir('mango-fake-hub-events-');
     const eventsPath = join(root, 'events.jsonl');
     const hub = Bun.spawn(
       [

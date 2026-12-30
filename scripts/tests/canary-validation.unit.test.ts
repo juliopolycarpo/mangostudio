@@ -1,345 +1,23 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
-import { qualifyCanarySourceToFiles } from '../ci/qualify-canary-source';
 import { createCanaryGhApi } from '../lib/canary-gh-api';
-import {
-  type CanaryValidationApi,
-  type CanaryValidationSource,
-  qualifyCanarySource,
-} from '../lib/canary-validation';
+import { qualifyCanarySource } from '../lib/canary-validation';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
 import { ALL_BINARY_TARGETS } from '../lib/release-targets';
 import { runtimeBuildJobName, runtimeReuseArtifactName } from '../lib/runtime-base-reuse';
-import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+import {
+  ciNames,
+  earlierGreen,
+  FakeQualificationApi,
+  qualifiedSource as source,
+  runNames,
+  successfulJobs as jobs,
+  workflowRun as run,
+} from './support/fake-qualification-api';
 import { ghFailure, ghServing, ScriptedGhRunner } from './support/scripted-gh-runner';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
 import { extractJobBlock } from './support/workflow-blocks';
-
-const source: CanaryValidationSource = {
-  repository: 'owner/repo',
-  runId: 100,
-  runAttempt: 2,
-  sourceSha: 'a'.repeat(40),
-  pushBeforeSha: 'b'.repeat(40),
-};
-const ciNames = [
-  'CI Gate',
-  'Distribution / Build immutable distribution',
-  ...['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64', 'windows-x64', 'windows-arm64'].map(
-    (platform) => `Smoke — Binary / Binary ${platform}`
-  ),
-  'Smoke — Container / Container transport',
-];
-/** The runtime build job of every release platform, named as the Actions API names it. */
-const runtimeNames = ALL_BINARY_TARGETS.map((target) => runtimeBuildJobName(target.arch));
-/** Every job of the source run the qualification reads. */
-const runNames = [...ciNames, ...runtimeNames];
-
-/** Workflow ID and the jobs that prove a lane ran, for candidate commits other than the source. */
-const evidenceLanes = {
-  'cargo-shim.yml': { id: 43, jobs: ['Cargo Shim Gate'] },
-  // A green Protocol Gate alone can mean the compiled matrix was skipped for a prose-only push.
-  'protocol-ci.yml': {
-    id: 44,
-    jobs: ['Protocol Gate', 'TypeScript', 'cargo-deny', 'Schema equality and round trip'],
-  },
-  'codeql.yml': { id: 45, jobs: ['Analyze (rust)', 'Analyze (rust, windows)'] },
-} as const;
-/** A commit before the source whose Cargo Shim and Protocol CI runs on main were green. */
-const earlierGreen = 'e'.repeat(40);
-
-function run(
-  id: number,
-  workflow: string,
-  workflowId: number,
-  overrides: Record<string, unknown> = {}
-) {
-  return {
-    id,
-    workflow_id: workflowId,
-    path: `.github/workflows/${workflow}`,
-    repository: { full_name: source.repository },
-    head_repository: { full_name: source.repository },
-    head_sha: source.sourceSha,
-    event: 'push',
-    head_branch: 'main',
-    status: 'completed',
-    conclusion: 'success',
-    run_attempt: 2,
-    run_number: 20,
-    ...overrides,
-  };
-}
-function jobs(runId: number, names: readonly string[]) {
-  return names.map((name, index) => ({
-    id: runId * 100 + index,
-    run_id: runId,
-    name,
-    run_attempt: 1,
-    status: 'completed',
-    conclusion: 'success',
-    started_at: '2026-11-28T09:00:00Z',
-    completed_at: '2026-11-28T09:10:00Z',
-    // What a runtime job always has; the reuse rule reads its step conclusions.
-    steps: [{ name: 'Build runtime', number: 1, status: 'completed', conclusion: 'success' }],
-  }));
-}
-
-class FakeQualificationApi implements CanaryValidationApi {
-  readonly requests: string[] = [];
-  readonly values = new Map<string, unknown>();
-  constructor() {
-    this.values.set('actions/workflows/ci.yml', { id: 42 });
-    this.values.set(`git/commits/${source.sourceSha}`, {
-      sha: source.sourceSha,
-      tree: { sha: 'c'.repeat(40) },
-    });
-    this.values.set(`git/commits/${source.pushBeforeSha}`, {
-      sha: source.pushBeforeSha,
-      tree: { sha: 'd'.repeat(40) },
-    });
-    this.values.set('actions/runs/100/attempts/2', run(100, 'ci.yml', 42));
-    this.values.set('actions/runs/100/jobs?filter=all&per_page=100', jobs(100, runNames));
-    // No runtime reused a base: the source run holds no reuse record.
-    this.values.set('actions/runs/100/artifacts?per_page=100', []);
-    this.values.set(`compare/${'b'.repeat(40)}...${source.sourceSha}`, {
-      status: 'ahead',
-      base_commit: { sha: 'b'.repeat(40) },
-      merge_base_commit: { sha: 'b'.repeat(40) },
-      files: [{ filename: 'README.md', status: 'modified' }],
-    });
-    for (const path of [
-      'scripts/lib/rust-lanes.ts',
-      'scripts/lib/protocol.ts',
-      ...[
-        'ci.yml',
-        'distribution-build.yml',
-        'runtime-build.yml',
-        'smoke-binary.yml',
-        'smoke-container.yml',
-        'cargo-shim.yml',
-        'protocol-ci.yml',
-        'codeql.yml',
-      ].map((name) => `.github/workflows/${name}`),
-    ]) {
-      this.values.set(`contents/${path}?ref=${source.sourceSha}`, {
-        encoding: 'base64',
-        content: readFileSync(path).toString('base64'),
-      });
-    }
-    for (const [workflow, id, names] of [
-      ['cargo-shim.yml', 43, ['Cargo Shim Gate']],
-      // A push that ran the compiled matrix: Gate plus the matrix-free jobs.
-      ['protocol-ci.yml', 44, evidenceLanes['protocol-ci.yml'].jobs],
-      [
-        'codeql.yml',
-        45,
-        ['Analyze (javascript-typescript)', 'Analyze (rust)', 'Analyze (rust, windows)'],
-      ],
-    ] as const) {
-      this.values.set(`actions/workflows/${workflow}`, { id });
-      this.values.set(
-        `actions/workflows/${id}/runs?branch=main&event=push&head_sha=${source.sourceSha}&per_page=100`,
-        [run(id, workflow, id)]
-      );
-      this.values.set(`actions/runs/${id}/jobs?filter=all&per_page=100`, jobs(id, names));
-    }
-  }
-  readonly failures = new Map<string, string>();
-  get(path: string): unknown {
-    this.requests.push(path);
-    const key = path.replace('repos/owner/repo/', '');
-    const failure = this.failures.get(key);
-    if (failure) throw new Error(failure);
-    if (!this.values.has(key)) throw new Error(`Unexpected GitHub API request: ${path}`);
-    return this.values.get(key);
-  }
-  /** The CodeQL run succeeded with the Rust legs skipped by the relevance rule. */
-  skipRustLegs() {
-    // The runner keeps the unexpanded matrix expression as the name of a job skipped by `if`.
-    const unexpanded = `Analyze (${'$'}{{ matrix.label }})`;
-    const skipped = [unexpanded, unexpanded].map((name, index) => ({
-      id: 4590 + index,
-      run_id: 45,
-      name,
-      run_attempt: 1,
-      status: 'completed',
-      conclusion: 'skipped',
-    }));
-    this.values.set('actions/runs/45/jobs?filter=all&per_page=100', [
-      ...jobs(45, ['Analyze (javascript-typescript)']),
-      ...skipped,
-    ]);
-  }
-  /** Main's recorded analyses: one entry per category for each listed commit. */
-  recordRustAnalyses(entries: readonly { commit: string; categories?: readonly string[] }[]) {
-    this.values.set(
-      'code-scanning/analyses?ref=refs/heads/main&tool_name=CodeQL&per_page=100&page=1',
-      entries.flatMap(
-        ({ commit, categories = ['/language:rust', '/language:rust/windows'] }, index) =>
-          categories.map((category) => ({
-            ref: 'refs/heads/main',
-            commit_sha: commit,
-            analysis_key: '.github/workflows/codeql.yml:analyze-rust',
-            category,
-            error: '',
-            created_at: new Date(Date.UTC(2026, 10, 27, 12 - index)).toISOString(),
-            tool: { name: 'CodeQL' },
-          }))
-      )
-    );
-  }
-  /**
-   * The Actions side of a candidate: the codeql.yml run for `commit` with its Rust jobs and
-   * the pinned workflow bytes. Defaults describe a green push run on main.
-   */
-  recordCandidateRun(
-    commit: string,
-    options: {
-      branch?: string;
-      event?: string;
-      rustConclusion?: string;
-      windowsConclusion?: string;
-      workflowBytes?: string;
-    } = {}
-  ) {
-    this.recordWorkflowRun('codeql.yml', commit, {
-      ...options,
-      conclusions: [options.rustConclusion, options.windowsConclusion],
-    });
-  }
-  /**
-   * Actions evidence for `commit` in any lane workflow: its run listing keyed by head SHA, the
-   * jobs of that run and the workflow bytes at the commit. Defaults describe a green push run on
-   * main with every evidence job successful; `conclusions` overrides jobs by position.
-   */
-  recordWorkflowRun(
-    workflow: keyof typeof evidenceLanes,
-    commit: string,
-    options: {
-      branch?: string;
-      event?: string;
-      workflowBytes?: string;
-      conclusions?: readonly (string | undefined)[];
-    } = {}
-  ) {
-    const { id, jobs: names } = evidenceLanes[workflow];
-    // The workflow ID is part of the run ID so one commit can carry runs in several lanes.
-    const runId = 7000 + (id - 45) * 1000 + parseInt(commit.slice(0, 2), 16);
-    this.values.set(`contents/.github/workflows/${workflow}?ref=${commit}`, {
-      encoding: 'base64',
-      content: Buffer.from(
-        options.workflowBytes ?? readFileSync(`.github/workflows/${workflow}`, 'utf8')
-      ).toString('base64'),
-    });
-    this.values.set(`actions/workflows/${id}/runs?branch=main&head_sha=${commit}&per_page=100`, [
-      run(runId, workflow, id, {
-        head_sha: commit,
-        head_branch: options.branch ?? 'main',
-        event: options.event ?? 'push',
-      }),
-    ]);
-    this.values.set(
-      `actions/runs/${runId}/jobs?filter=all&per_page=100`,
-      jobs(runId, names).map((job, index) => ({
-        ...job,
-        conclusion: options.conclusions?.[index] ?? 'success',
-      }))
-    );
-  }
-  /**
-   * The newest-first runs the lane workflow lists for main, one bounded page per event (`push`
-   * unless a row says `workflow_dispatch`). Both pages always exist, as the real API answers an
-   * empty page. Rows only nominate: `conclusion` is what the row claims, and `runNumber`
-   * defaults to a descending sequence from 500.
-   */
-  recordLaneNominations(
-    workflow: keyof typeof evidenceLanes,
-    rows: readonly {
-      commit: string;
-      conclusion?: string;
-      event?: 'push' | 'workflow_dispatch';
-      runNumber?: number;
-    }[]
-  ) {
-    const { id } = evidenceLanes[workflow];
-    for (const event of ['push', 'workflow_dispatch'] as const) {
-      const page = rows.filter((row) => (row.event ?? 'push') === event);
-      this.values.set(
-        `actions/workflows/${id}/runs?branch=main&event=${event}&status=success&per_page=20`,
-        {
-          total_count: page.length,
-          workflow_runs: page.map((row, index) =>
-            run(9000 + index, workflow, id, {
-              event,
-              head_sha: row.commit,
-              conclusion: row.conclusion ?? 'success',
-              run_number: row.runNumber ?? 500 - index,
-            })
-          ),
-        }
-      );
-    }
-  }
-  /**
-   * A full push page of green runs older than anything else listed, on commits no test covers.
-   * The page is as full as the API's per_page, so a lister that read only it would see no
-   * covering run if the real one sat in another event's page.
-   */
-  recordFullPushPageOfOlderRuns(workflow: keyof typeof evidenceLanes, coveringRun: string) {
-    const unrelated = Array.from({ length: 20 }, (_, index) => ({
-      commit: (index + 10).toString(16).padStart(2, '0').repeat(20),
-      runNumber: 100 - index,
-    }));
-    this.recordLaneNominations(workflow, [
-      ...unrelated,
-      { commit: coveringRun, event: 'workflow_dispatch', runNumber: 600 },
-    ]);
-  }
-  /**
-   * Both lanes covered by a green push run on `commit`, with a docs-only range to the source.
-   * This is what a path-filtered skip needs from main's history.
-   */
-  coverLanesFrom(commit: string) {
-    for (const workflow of ['cargo-shim.yml', 'protocol-ci.yml'] as const) {
-      this.recordLaneNominations(workflow, [{ commit }]);
-      this.recordWorkflowRun(workflow, commit);
-    }
-    this.recordRange(commit, source.sourceSha, ['docs/guide.md']);
-  }
-  /** `ancestor...descendant` as a clean, linear range changing `files`. */
-  recordRange(ancestor: string, descendant: string, files: readonly string[]) {
-    this.values.set(`compare/${ancestor}...${descendant}`, {
-      status: files.length === 0 ? 'identical' : 'ahead',
-      base_commit: { sha: ancestor },
-      merge_base_commit: { sha: ancestor },
-      files: files.map((filename) => ({ filename, status: 'modified' })),
-    });
-  }
-  list(path: string, _key: string): readonly unknown[] {
-    const value = this.get(path);
-    if (!Array.isArray(value)) throw new Error(`Expected fake paginated array: ${path}`);
-    return value;
-  }
-  updateRun(id: number, patch: Record<string, unknown>) {
-    const key =
-      id === 100
-        ? 'actions/runs/100/attempts/2'
-        : `actions/workflows/${id}/runs?branch=main&event=push&head_sha=${source.sourceSha}&per_page=100`;
-    const previous = this.values.get(key);
-    if (Array.isArray(previous)) this.values.set(key, [{ ...previous[0], ...patch }]);
-    else this.values.set(key, { ...(previous as object), ...patch });
-  }
-  absent(id: number) {
-    this.values.set(
-      `actions/workflows/${id}/runs?branch=main&event=push&head_sha=${source.sourceSha}&per_page=100`,
-      []
-    );
-  }
-}
 
 describe('canary required validation producers', () => {
   test('records exact CI and sibling workflow producers, including reused jobs from earlier attempts', () => {
@@ -637,7 +315,7 @@ describe('canary required validation producers', () => {
         api.recordRange(source.pushBeforeSha as string, source.sourceSha, [
           'docs/protocol/README.md',
         ]);
-        api.values.set('actions/runs/44/jobs?filter=all&per_page=100', [
+        api.values.set('actions/runs/44/jobs?filter=all&per_page=30', [
           ...jobs(44, ['Protocol Gate']),
           ...jobs(44, ['TypeScript', 'cargo-deny', 'Schema equality and round trip']).map(
             (job) => ({ ...job, id: job.id + 10, conclusion: 'skipped' })
@@ -930,6 +608,33 @@ describe('canary required validation producers', () => {
         expect(() => qualifyCanarySource(source, api)).toThrow(
           `${earlierGreen} (difference unproven)`
         );
+      });
+
+      test.each([
+        ['covers the source when neither half holds a relevant change', 'docs/b.md', undefined],
+        ['still finds a relevant change in one half', 'crates/x/src/lib.rs', 'relevant change'],
+        ['stays unproven when a half does', undefined, 'difference unproven'],
+      ])('a range too long for one comparison %s', (_label, newerPath, refusal) => {
+        const middle = 'd'.repeat(40);
+        const api = new FakeQualificationApi();
+        api.absent(43);
+        api.absent(44);
+        api.coverLanesFrom(earlierGreen);
+        api.values.set(`compare/${earlierGreen}...${source.sourceSha}`, {
+          status: 'ahead',
+          base_commit: { sha: earlierGreen },
+          merge_base_commit: { sha: earlierGreen },
+          commits: [{ sha: middle }, { sha: source.sourceSha }],
+          files: Array.from({ length: 300 }, () => ({ filename: 'docs/a.md' })),
+        });
+        api.values.set(`compare/${source.sourceSha}...${earlierGreen}`, { status: 'behind' });
+        api.recordRange(earlierGreen, middle, ['docs/a.md']);
+        if (newerPath) api.recordRange(middle, source.sourceSha, [newerPath]);
+        else api.values.set(`compare/${middle}...${source.sourceSha}`, { status: 'diverged' });
+
+        const qualify = () => qualifyCanarySource(source, api);
+        if (refusal) expect(qualify).toThrow(refusal);
+        else expect(qualify().laneCoverage?.cargo.ranOnSource).toBe(false);
       });
 
       test('a file renamed from a Cargo Shim path to a docs path is relevant', () => {
@@ -1242,7 +947,7 @@ describe('canary required validation producers', () => {
 
     test('a failed Rust leg is never treated as skipped', () => {
       const api = skippedApi();
-      api.values.set('actions/runs/45/jobs?filter=all&per_page=100', [
+      api.values.set('actions/runs/45/jobs?filter=all&per_page=30', [
         ...jobs(45, ['Analyze (javascript-typescript)', 'Analyze (rust)']),
         { ...jobs(45, ['Analyze (rust, windows)'])[0], conclusion: 'failure' },
       ]);
@@ -1253,7 +958,7 @@ describe('canary required validation producers', () => {
 
     test('one analyzed and one skipped Rust leg is a partial verdict', () => {
       const api = skippedApi();
-      api.values.set('actions/runs/45/jobs?filter=all&per_page=100', [
+      api.values.set('actions/runs/45/jobs?filter=all&per_page=30', [
         ...jobs(45, ['Analyze (javascript-typescript)', 'Analyze (rust)']),
         { ...jobs(45, ['Analyze (rust, windows)'])[0], conclusion: 'skipped' },
       ]);
@@ -1264,7 +969,7 @@ describe('canary required validation producers', () => {
 
     test('the JavaScript analysis stays required when the Rust legs are skipped', () => {
       const api = skippedApi();
-      api.values.set('actions/runs/45/jobs?filter=all&per_page=100', []);
+      api.values.set('actions/runs/45/jobs?filter=all&per_page=30', []);
       api.recordRustAnalyses([{ commit: analyzed }]);
       api.recordRange(analyzed, source.sourceSha, ['docs/guide.md']);
       expect(() => qualifyCanarySource(source, api)).toThrow(
@@ -1334,7 +1039,7 @@ describe('canary required validation producers', () => {
             }
           : job
       );
-      api.values.set('actions/runs/100/jobs?filter=all&per_page=100', reusing);
+      api.values.set('actions/runs/100/jobs?filter=all&per_page=30', reusing);
       api.values.set('actions/runs/100/artifacts?per_page=100', [
         {
           id: 77,
@@ -1419,7 +1124,7 @@ describe('canary required validation producers', () => {
     test('a source run without a runtime build job cannot be explained and is rejected', () => {
       const api = new FakeQualificationApi();
       api.values.set(
-        'actions/runs/100/jobs?filter=all&per_page=100',
+        'actions/runs/100/jobs?filter=all&per_page=30',
         jobs(100, runNames).filter((job) => job.name !== runtimeBuildJobName(PLATFORM))
       );
       expect(() => qualifyCanarySource(source, api)).toThrow(
@@ -1430,7 +1135,7 @@ describe('canary required validation producers', () => {
     test('a failed runtime build job rejects the source before any reuse is read', () => {
       const api = new FakeQualificationApi();
       api.values.set(
-        'actions/runs/100/jobs?filter=all&per_page=100',
+        'actions/runs/100/jobs?filter=all&per_page=30',
         jobs(100, runNames).map((job) =>
           job.name === runtimeBuildJobName(PLATFORM) ? { ...job, conclusion: 'failure' } : job
         )
@@ -1472,7 +1177,7 @@ describe('canary required validation producers', () => {
     test(`smoke ${conclusion} blocks promotion despite successful Gate`, () => {
       const api = new FakeQualificationApi();
       api.values.set(
-        'actions/runs/100/jobs?filter=all&per_page=100',
+        'actions/runs/100/jobs?filter=all&per_page=30',
         jobs(100, runNames).map((job) => (job.name === ciNames[2] ? { ...job, conclusion } : job))
       );
       expect(() => qualifyCanarySource(source, api)).toThrow(
@@ -1482,7 +1187,7 @@ describe('canary required validation producers', () => {
   }
   test('an older successful job cannot hide a failed rerun job', () => {
     const api = new FakeQualificationApi();
-    api.values.set('actions/runs/100/jobs?filter=all&per_page=100', [
+    api.values.set('actions/runs/100/jobs?filter=all&per_page=30', [
       ...jobs(100, runNames),
       { ...jobs(100, runNames)[2], run_attempt: 2, conclusion: 'failure' },
     ]);
@@ -1493,7 +1198,7 @@ describe('canary required validation producers', () => {
   test('rebuilding the distribution invalidates older smoke qualification', () => {
     const api = new FakeQualificationApi();
     api.values.set(
-      'actions/runs/100/jobs?filter=all&per_page=100',
+      'actions/runs/100/jobs?filter=all&per_page=30',
       jobs(100, runNames).map((job) =>
         job.name === ciNames[1] || job.name === 'CI Gate' ? { ...job, run_attempt: 2 } : job
       )
@@ -1504,9 +1209,9 @@ describe('canary required validation producers', () => {
   });
   test('missing and ambiguous mandatory jobs cannot be interpreted as successful skips', () => {
     const api = new FakeQualificationApi();
-    api.values.set('actions/runs/100/jobs?filter=all&per_page=100', jobs(100, runNames).slice(1));
+    api.values.set('actions/runs/100/jobs?filter=all&per_page=30', jobs(100, runNames).slice(1));
     expect(() => qualifyCanarySource(source, api)).toThrow('CI Gate: expected exactly one');
-    api.values.set('actions/runs/100/jobs?filter=all&per_page=100', [
+    api.values.set('actions/runs/100/jobs?filter=all&per_page=30', [
       ...jobs(100, runNames),
       ...jobs(100, ['CI Gate']),
     ]);
@@ -1528,88 +1233,6 @@ describe('canary required validation producers', () => {
     expect(api.requests).toEqual([]);
   });
 });
-
-const fakeQualificationGitHubCli = `#!/usr/bin/env bun
-const args = process.argv.slice(2);
-if (process.env.FAKE_API_FAILURE === 'true') { console.error('fixture denied API read'); process.exit(1); }
-const path = args.at(-1).replace('repos/owner/repo/', '');
-const values = JSON.parse(await Bun.file(process.env.FAKE_API_VALUES).text());
-if (!(path in values)) { console.error('Unexpected API request: ' + path); process.exit(2); }
-const value = values[path];
-if (args.includes('--paginate')) {
-  if (process.env.FAKE_MALFORMED_PAGE === 'true') console.log(JSON.stringify([{}]));
-  else if (process.env.FAKE_EMPTY_PAGES === 'true') console.log('[]');
-  else console.log(JSON.stringify([{
-    ...(process.env.FAKE_MISSING_COUNT === 'true' ? {} : { total_count: value.length + (process.env.FAKE_INCOMPLETE_PAGES === 'true' ? 1 : 0) }),
-    [path.includes('/jobs?') ? 'jobs' : path.includes('/artifacts?') ? 'artifacts' : 'workflow_runs']: value,
-  }]));
-} else console.log(JSON.stringify(value));
-`;
-
-test.each([
-  'success',
-  'api-failure',
-  'malformed-page',
-  'missing-count',
-  'incomplete-pages',
-  'empty-pages',
-])(
-  'qualification CLI: %s',
-  (scenario) => {
-    const directory = mkdtempSync(join(tmpdir(), 'canary-qualification-cli-'));
-    try {
-      const api = new FakeQualificationApi();
-      const apiValues = join(directory, 'api.json');
-      writeFileSync(apiValues, JSON.stringify(Object.fromEntries(api.values)));
-      installFakeCli(directory, 'gh', fakeQualificationGitHubCli);
-      const output = join(directory, 'output');
-      const receiptPath = join(directory, 'receipt.json');
-      const result = Bun.spawnSync(['bun', './scripts/ci/qualify-canary-source.ts'], {
-        env: {
-          ...fakeCliEnvironment(directory),
-          REPO: source.repository,
-          SOURCE_RUN_ID: String(source.runId),
-          SOURCE_RUN_ATTEMPT: String(source.runAttempt),
-          SOURCE_SHA: source.sourceSha,
-          VERIFIED_PUSH_BEFORE_SHA: source.pushBeforeSha,
-          QUALIFICATION_RECEIPT: receiptPath,
-          GITHUB_OUTPUT: output,
-          FAKE_API_VALUES: apiValues,
-          FAKE_API_FAILURE: String(scenario === 'api-failure'),
-          FAKE_MALFORMED_PAGE: String(scenario === 'malformed-page'),
-          FAKE_MISSING_COUNT: String(scenario === 'missing-count'),
-          FAKE_INCOMPLETE_PAGES: String(scenario === 'incomplete-pages'),
-          FAKE_EMPTY_PAGES: String(scenario === 'empty-pages'),
-        },
-      });
-      expect(result.exitCode).toBe(scenario === 'success' ? 0 : 1);
-      if (scenario === 'success') {
-        expect(readFileSync(output, 'utf8')).toBe('builder_attempt=1\nqualified=true\n');
-        expect(JSON.parse(readFileSync(receiptPath, 'utf8')).source).toEqual(source);
-      } else {
-        expect(existsSync(receiptPath)).toBe(false);
-        expect(existsSync(output)).toBe(false);
-        expect(result.stderr.toString()).toContain(
-          scenario === 'api-failure'
-            ? 'fixture denied API read'
-            : scenario === 'malformed-page'
-              ? 'expected page.jobs array'
-              : scenario === 'missing-count'
-                ? 'expected page.total_count nonnegative safe integer'
-                : scenario === 'incomplete-pages'
-                  ? 'expected complete jobs collection'
-                  : 'expected nonempty paginated array'
-        );
-      }
-    } finally {
-      removeFakeCliDirectory(directory);
-    }
-    // The success scenario reads every fixture value: about 13 fake gh calls,
-    // each a launcher and a Bun start on Windows. That took 0.5 to 1.7 s on an
-    // idle runner and past 15 s beside two root workers and api-unit (#2661).
-  },
-  60_000
-);
 
 test.each([true, null, 'false', 0])(
   'refuses explicitly truncated or malformed comparison marker %j',
@@ -1653,7 +1276,7 @@ test('qualifies the frozen successful attempt while a later rerun changes mutabl
     run(100, 'ci.yml', 42, { run_attempt: 3, status: 'in_progress', conclusion: null })
   );
   const previous = jobs(100, runNames);
-  api.values.set('actions/runs/100/jobs?filter=all&per_page=100', [
+  api.values.set('actions/runs/100/jobs?filter=all&per_page=30', [
     ...previous,
     ...previous.map((job) => ({
       ...job,
@@ -1668,7 +1291,7 @@ test('qualifies the frozen successful attempt while a later rerun changes mutabl
   expect(api.requests).not.toContain('repos/owner/repo/actions/runs/100');
 });
 
-describe('qualifyCanarySourceToFiles over the shared retry client', () => {
+describe('qualifyCanarySource over the shared retry client', () => {
   const BASE = 'repos/owner/repo/';
   const BAD_GATEWAY = 'gh: Bad Gateway (HTTP 502)';
   const workflowRead = (name: string) => [
@@ -1677,11 +1300,6 @@ describe('qualifyCanarySourceToFiles over the shared retry client', () => {
   ];
 
   function setup() {
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-qualify-retry-'));
-    const files = {
-      receiptPath: join(directory, 'receipt.json'),
-      githubOutputPath: join(directory, 'out'),
-    };
     const environment = new RecordedRetryEnvironment();
     const runner = new ScriptedGhRunner(
       ghServing(new FakeQualificationApi().values, {
@@ -1695,81 +1313,57 @@ describe('qualifyCanarySourceToFiles over the shared retry client', () => {
       })
     );
     const api = createCanaryGhApi(runner, new GitHubRetry(STANDARD_RETRY_POLICY, environment));
-    return { directory, files, environment, runner, api };
+    return { environment, runner, api };
   }
 
-  test('a 502 on the first read is retried and the receipt and outputs are written', () => {
-    const { directory, files, environment, runner, api } = setup();
-    try {
-      runner.script(workflowRead('ci.yml'), ghFailure(BAD_GATEWAY));
-      const receipt = qualifyCanarySourceToFiles(source, files, api);
-      expect(receipt).toEqual(qualifyCanarySource(source, new FakeQualificationApi()));
-      expect(JSON.parse(readFileSync(files.receiptPath, 'utf8')).source).toEqual(source);
-      expect(readFileSync(files.githubOutputPath, 'utf8')).toBe(
-        'builder_attempt=1\nqualified=true\n'
-      );
-      expect(runner.callsOf(workflowRead('ci.yml'))).toBe(2);
-      expect(environment.waits).toEqual([5_000]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+  test('a 502 on the first read is retried and the source qualifies', () => {
+    const { environment, runner, api } = setup();
+    runner.script(workflowRead('ci.yml'), ghFailure(BAD_GATEWAY));
+    const receipt = qualifyCanarySource(source, api);
+    expect(receipt).toEqual(qualifyCanarySource(source, new FakeQualificationApi()));
+    expect(runner.callsOf(workflowRead('ci.yml'))).toBe(2);
+    expect(environment.waits).toEqual([5_000]);
   });
 
-  test('a persistent 502 on the CI jobs listing names the request and writes nothing', () => {
-    const { directory, files, environment, runner, api } = setup();
-    try {
-      const jobsRead = [
-        'api',
-        '--paginate',
-        '--slurp',
-        `${BASE}actions/runs/100/jobs?filter=all&per_page=100`,
-      ];
-      runner.always(jobsRead, ghFailure(BAD_GATEWAY));
-      expect(() => qualifyCanarySourceToFiles(source, files, api)).toThrow(
-        `GitHub API GET ${BASE}actions/runs/100/jobs?filter=all&per_page=100 (all pages): expected successful gh exit 0 | received: exit 1 | stderr: ${BAD_GATEWAY}`
-      );
-      expect(runner.callsOf(jobsRead)).toBe(3);
-      expect(environment.waits).toEqual([5_000, 10_000]);
-      expect(existsSync(files.receiptPath)).toBe(false);
-      expect(existsSync(files.githubOutputPath)).toBe(false);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+  test('a persistent 502 on the CI jobs listing names the request', () => {
+    const { environment, runner, api } = setup();
+    const jobsRead = [
+      'api',
+      '--paginate',
+      '--slurp',
+      `${BASE}actions/runs/100/jobs?filter=all&per_page=30`,
+    ];
+    runner.always(jobsRead, ghFailure(BAD_GATEWAY));
+    expect(() => qualifyCanarySource(source, api)).toThrow(
+      `GitHub API GET ${BASE}actions/runs/100/jobs?filter=all&per_page=30 (all pages): expected successful gh exit 0 | received: exit 1 | stderr: ${BAD_GATEWAY}`
+    );
+    expect(runner.callsOf(jobsRead)).toBe(3);
+    expect(environment.waits).toEqual([5_000, 10_000]);
   });
 
   test('a 404 is not retried', () => {
-    const { directory, files, environment, runner, api } = setup();
-    try {
-      runner.always(workflowRead('ci.yml'), ghFailure('gh: Not Found (HTTP 404)'));
-      expect(() => qualifyCanarySourceToFiles(source, files, api)).toThrow(
-        'expected successful gh exit 0 | received: exit 1 | stderr: gh: Not Found (HTTP 404)'
-      );
-      expect(runner.calls).toHaveLength(1);
-      expect(environment.waits).toEqual([]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const { environment, runner, api } = setup();
+    runner.always(workflowRead('ci.yml'), ghFailure('gh: Not Found (HTTP 404)'));
+    expect(() => qualifyCanarySource(source, api)).toThrow(
+      'expected successful gh exit 0 | received: exit 1 | stderr: gh: Not Found (HTTP 404)'
+    );
+    expect(runner.calls).toHaveLength(1);
+    expect(environment.waits).toEqual([]);
   });
 
   test('the dozens of reads share one 60 s wait budget instead of 60 s each', () => {
-    const { directory, files, environment, runner, api } = setup();
-    try {
-      const names = ['ci.yml', 'distribution-build.yml', 'smoke-binary.yml', 'smoke-container.yml'];
-      // Four reads each fail twice and then succeed: 4 * (5 s + 10 s) spends the budget.
-      for (const name of names) {
-        runner.script(workflowRead(name), ghFailure(BAD_GATEWAY), ghFailure(BAD_GATEWAY));
-      }
-      // The fifth read finds no wait left, so its first 502 is final.
-      runner.always(workflowRead('cargo-shim.yml'), ghFailure(BAD_GATEWAY));
-      expect(() => qualifyCanarySourceToFiles(source, files, api)).toThrow(
-        `GitHub API GET ${BASE}contents/.github/workflows/cargo-shim.yml?ref=${source.sourceSha}: expected successful gh exit 0`
-      );
-      expect(environment.waits).toEqual([
-        5_000, 10_000, 5_000, 10_000, 5_000, 10_000, 5_000, 10_000,
-      ]);
-      expect(runner.callsOf(workflowRead('cargo-shim.yml'))).toBe(1);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
+    const { environment, runner, api } = setup();
+    const names = ['ci.yml', 'distribution-build.yml', 'smoke-binary.yml', 'smoke-container.yml'];
+    // Four reads each fail twice and then succeed: 4 * (5 s + 10 s) spends the budget.
+    for (const name of names) {
+      runner.script(workflowRead(name), ghFailure(BAD_GATEWAY), ghFailure(BAD_GATEWAY));
     }
+    // The fifth read finds no wait left, so its first 502 is final.
+    runner.always(workflowRead('cargo-shim.yml'), ghFailure(BAD_GATEWAY));
+    expect(() => qualifyCanarySource(source, api)).toThrow(
+      `GitHub API GET ${BASE}contents/.github/workflows/cargo-shim.yml?ref=${source.sourceSha}: expected successful gh exit 0`
+    );
+    expect(environment.waits).toEqual([5_000, 10_000, 5_000, 10_000, 5_000, 10_000, 5_000, 10_000]);
+    expect(runner.callsOf(workflowRead('cargo-shim.yml'))).toBe(1);
   });
 });

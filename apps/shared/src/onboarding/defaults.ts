@@ -1,6 +1,7 @@
 import Value from 'typebox/value';
 
 import { type ChatRunnerConfiguration, ChatRunnerConfigurationSchema } from '../chat/schemas';
+import { isRecord } from '../utils/is-record';
 import {
   ID_MAX_LENGTH,
   ONBOARDING_STEP_IDS,
@@ -16,10 +17,6 @@ export const DEFAULT_ONBOARDING_STATE: OnboardingState = {
   welcomeAcknowledged: false,
   skippedSteps: [],
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isOnboardingStepId(value: unknown): value is OnboardingStepId {
   return typeof value === 'string' && (ONBOARDING_STEP_IDS as readonly string[]).includes(value);

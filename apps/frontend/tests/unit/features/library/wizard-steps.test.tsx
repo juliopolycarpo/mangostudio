@@ -23,7 +23,7 @@ import {
 import { formatMessage } from '../../../../src/lib/i18n-format';
 import { flushAsyncRender, screen, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { destination, location, preview, previewEntry, sourceGroup } from './fixtures';
+import { destination, preview, previewEntry, sourceGroup } from './fixtures';
 
 const divergentPreview = preview([
   previewEntry({
@@ -32,7 +32,7 @@ const divergentPreview = preview([
       sourceGroup({
         contentHash: '7c21e8',
         instanceCount: 1,
-        locationIds: ['cursor-skills'],
+        placements: [{ environmentId: 'local', locationId: 'cursor-skills' }],
         contentLocationId: 'cursor-skills',
       }),
     ],
@@ -77,6 +77,27 @@ describe('ConflictStep', () => {
     expect(screen.getByTestId('conflict-entry')).toHaveAttribute('data-resolved', 'false');
     for (const radio of screen.getAllByRole('radio')) {
       expect(radio).not.toBeChecked();
+    }
+  });
+
+  it('offers every choice of a resource as one group, each version under its own name', async () => {
+    const draft = initialDraft(divergentPreview);
+    await renderWithRouter(
+      <ConflictStep
+        preview={divergentPreview}
+        draft={draft}
+        unresolved={unresolvedEntries(divergentPreview, draft)}
+        onResolve={() => undefined}
+      />
+    );
+
+    // Arrow keys move inside one group only, and a screen reader counts its members.
+    const groups = screen.getAllByRole<HTMLInputElement>('radio').map((radio) => radio.name);
+    expect(new Set(groups)).toEqual(new Set(['resolution:skill:gh']));
+    for (const { contentHash } of divergentPreview.entries[0]?.sourceGroups ?? []) {
+      expect(
+        screen.getByRole('radio', { name: new RegExp(`^${contentHash.slice(0, 6)}`) })
+      ).toBeInTheDocument();
     }
   });
 
@@ -152,7 +173,6 @@ describe('DestinationStep', () => {
         environmentName={(id: string) => id}
         preview={shared}
         draft={initialDraft(shared)}
-        locations={[location()]}
         onToggle={() => undefined}
       />
     );
@@ -168,12 +188,12 @@ describe('DestinationStep', () => {
   });
 
   it.each([
-    { blockedReason: 'read-only-location', id: 'cursor-skills-builtin', access: 'read-only' },
-    { blockedReason: 'location-scan-failed', id: 'cursor-skills', access: 'read-write' },
-    { blockedReason: 'location-disabled', id: 'cursor-skills', access: 'read-write' },
+    { blockedReason: 'read-only-location', id: 'cursor-skills-builtin' },
+    { blockedReason: 'location-scan-failed', id: 'cursor-skills' },
+    { blockedReason: 'location-disabled', id: 'cursor-skills' },
   ] as const)(
     'disables a destination blocked by $blockedReason and says why',
-    async ({ blockedReason, id, access }) => {
+    async ({ blockedReason, id }) => {
       const blocked = preview([
         previewEntry({
           destinations: [
@@ -192,9 +212,6 @@ describe('DestinationStep', () => {
           environmentName={(id: string) => id}
           preview={blocked}
           draft={initialDraft(blocked)}
-          locations={[
-            location({ id, access, writable: access === 'read-write', targetIds: ['cursor'] }),
-          ]}
           onToggle={() => undefined}
         />
       );
@@ -224,7 +241,6 @@ describe('DestinationStep', () => {
         environmentName={(id: string) => id}
         preview={blocked}
         draft={initialDraft(blocked)}
-        locations={[location({ id: 'cursor-skills' })]}
         onToggle={() => undefined}
       />
     );
@@ -252,7 +268,6 @@ describe('DestinationStep', () => {
         environmentName={(id: string) => id}
         preview={unwritable}
         draft={initialDraft(unwritable)}
-        locations={[location({ id: 'claude-skills', writable: false })]}
         onToggle={() => undefined}
       />
     );
@@ -273,7 +288,6 @@ describe('DestinationStep', () => {
         environmentName={(id: string) => id}
         preview={single}
         draft={initialDraft(single)}
-        locations={[location()]}
         onToggle={() => undefined}
       />
     );
@@ -377,6 +391,26 @@ describe('ReviewStep', () => {
 
     expect(screen.getByTestId('adaptation-acknowledge')).not.toBeChecked();
     expect(screen.getByText(en.library.adaptation.strategy.agent)).toBeInTheDocument();
+  });
+
+  it('names a converted copy that is in sync by the version it holds', async () => {
+    const synced = preview([
+      previewEntry({
+        destinations: [
+          destination({
+            locationId: 'cursor-rules',
+            currentContentHash: 'wrapped',
+            outcomes: [{ winnerContentHash: 'a3f9c1', operation: 'noop' }],
+          }),
+        ],
+      }),
+    ]);
+
+    await renderReview(synced, 'cursor-rules');
+
+    const row = screen.getByTestId('review-row');
+    expect(row).toHaveTextContent('a3f9c1');
+    expect(row).not.toHaveTextContent('wrapp');
   });
 
   it('summarizes how many files are written and backed up', async () => {

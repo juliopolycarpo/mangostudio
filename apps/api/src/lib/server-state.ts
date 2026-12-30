@@ -95,8 +95,14 @@ export async function writeState(
   path: string = getPidFilePath()
 ): Promise<void> {
   const tmp = `${path}.${state.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await rename(tmp, path);
+  try {
+    await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    await rename(tmp, path);
+  } catch (error) {
+    // Best effort: a failed removal must not replace the write error.
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** Remove the state file, ignoring a missing file. // Usage: await removeState() */
@@ -151,7 +157,7 @@ export type StateProcess = 'hub' | 'stale' | 'unconfirmed';
 export const START_TIME_TOLERANCE_MS = 5_000;
 
 /**
- * Who owns the pid a state file names. For the commands that signal it; read-only callers keep
+ * Who owns the pid a state file names. For the commands that signal it or start a hub; read-only callers keep
  * plain liveness (`isStateLive`), since this can cost a process spawn.
  *
  * 1. Dead: stale.
@@ -178,6 +184,20 @@ export async function classifyStateProcess(
   const startedMs = await probe.startTimeMs(state.pid);
   if (startedMs === undefined) return 'unconfirmed';
   return startedMs > state.startedAt + START_TIME_TOLERANCE_MS ? 'unconfirmed' : 'hub';
+}
+
+/**
+ * True when no hub is behind `state`, asked by a process that has not started one: the pid is
+ * stale, or it is this process's own. A crashed hub's pid can come back to the next `serve`
+ * (a container restarted over the same volume), and there `classifyStateProcess` would answer
+ * `hub`.
+ * // Usage: if (await isStateLeftBehind(state, controller)) await removeState();
+ */
+export async function isStateLeftBehind(
+  state: ServerState,
+  probe: StateProcessProbe
+): Promise<boolean> {
+  return state.pid === process.pid || (await classifyStateProcess(state, probe)) === 'stale';
 }
 
 /**

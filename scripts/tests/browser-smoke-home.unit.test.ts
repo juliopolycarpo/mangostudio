@@ -1,13 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
@@ -22,22 +14,21 @@ import {
   type SmokeHomeHost,
   smokeHubEnv,
 } from '../../tests/browser-smoke/support/smoke-home';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 /** A sandbox standing in for the machine: its own temp dir and "real" home. */
 let sandbox: string;
 let host: SmokeHomeHost;
 
 beforeEach(() => {
-  sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'smoke-home-test-')));
+  sandbox = realpathSync(makeDir('smoke-home-test-'));
   const tmpDir = join(sandbox, 'tmp');
   const realHome = join(sandbox, 'home');
   mkdirSync(tmpDir);
   mkdirSync(join(realHome, '.mango'), { recursive: true });
   host = { tmpDir, realHome };
-});
-
-afterEach(() => {
-  rmSync(sandbox, { recursive: true, force: true });
 });
 
 describe('describeSmokeHomeShape', () => {
@@ -326,6 +317,10 @@ describe('smokeHubEnv', () => {
     expect(env.API_HOST, `expected API_HOST: ${SMOKE_HUB_HOST} | received: ${env.API_HOST}`).toBe(
       '127.0.0.1'
     );
+  });
+
+  test('opens sign-up, which the specs with an account of their own need', () => {
+    expect(smokeHubEnv(root(), { ALLOW_SIGN_UP: 'false' }, host).ALLOW_SIGN_UP).toBe('true');
   });
 
   test('ignores a developer-exported database path or hub home', () => {

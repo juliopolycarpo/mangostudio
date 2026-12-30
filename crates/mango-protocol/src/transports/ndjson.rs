@@ -462,20 +462,29 @@ where
         self.closure = Some(closure);
     }
 
-    async fn expire_first_hello(&mut self) {
+    /// Ends the port from the receive side, unless a close was already elected:
+    /// hands the closure to the caller and writes `farewell`, if there is one.
+    async fn end_inbound(&mut self, closure: PortClosure, farewell: Option<Close>) {
         if !self.writer.elect_close(IpcClose::Inbound) {
             return;
         }
-        let close = FirstHelloDeadline::timeout_close();
-        // Persist before yielding so cancellation cannot lose the closure notification.
-        self.record_closure(PortClosure::Closed {
-            code: Some(close.code),
-            reason: close.reason.clone(),
-        });
+        // Recorded before the await, never after: `recv` is cancel-safe, and a
+        // closure written on the far side of an await is one a caller that
+        // lost a `select!` race would never be told about.
+        self.record_closure(closure);
         self.writer
             .clone()
-            .finish_close(Some(close), self.max_frame_bytes)
+            .finish_close(farewell, self.max_frame_bytes)
             .await;
+    }
+
+    async fn expire_first_hello(&mut self) {
+        let close = FirstHelloDeadline::timeout_close();
+        let closure = PortClosure::Closed {
+            code: Some(close.code),
+            reason: close.reason.clone(),
+        };
+        self.end_inbound(closure, Some(close)).await;
     }
 
     /// Decodes the first `count` bytes of the read buffer. A refused record
@@ -494,55 +503,31 @@ where
     /// a record without its terminator is an incomplete frame, not a refusal
     /// (stdio.md, Streams).
     async fn on_eof(&mut self) {
-        if !self.writer.elect_close(IpcClose::Inbound) {
-            return;
-        }
-        // Recorded before the await, never after: `recv` is cancel-safe, and a
-        // closure written on the far side of an await is one a caller that
-        // lost a `select!` race would never be told about.
-        self.record_closure(PortClosure::Closed {
+        let closure = PortClosure::Closed {
             code: None,
             reason: None,
-        });
-        self.writer
-            .clone()
-            .finish_close(None, self.max_frame_bytes)
-            .await;
+        };
+        self.end_inbound(closure, None).await;
     }
 
     /// The transport itself broke. The message is the only thing that tells an
     /// operator a broken pipe apart from a peer that left politely; both are a
     /// `4000` release to the session.
     async fn on_failure(&mut self, error: &std::io::Error) {
-        if !self.writer.elect_close(IpcClose::Inbound) {
-            return;
-        }
-        self.record_closure(PortClosure::Closed {
+        let closure = PortClosure::Closed {
             code: None,
             reason: Some(error.to_string()),
-        });
-        self.writer
-            .clone()
-            .finish_close(None, self.max_frame_bytes)
-            .await;
+        };
+        self.end_inbound(closure, None).await;
     }
 
     async fn refuse(&mut self, error: CodecError) {
-        if !self.writer.elect_close(IpcClose::Inbound) {
-            return;
-        }
         let code = close_code_for_codec_error(&error);
-        let reason = error.to_string();
-        self.record_closure(PortClosure::ProtocolError { error, code });
-        self.writer
-            .clone()
-            .finish_close(
-                Some(Close {
-                    code,
-                    reason: Some(reason),
-                }),
-                self.max_frame_bytes,
-            )
+        let farewell = Close {
+            code,
+            reason: Some(error.to_string()),
+        };
+        self.end_inbound(PortClosure::ProtocolError { error, code }, Some(farewell))
             .await;
     }
 }
@@ -610,12 +595,14 @@ enum IpcClose {
 #[derive(Debug)]
 struct WriterState<W> {
     /// Taken and dropped when the port ends. Dropping is what actually closes
-    /// the underlying handle: `poll_shutdown` is a no-op on a child's stdin
-    /// and a flush on a Windows named pipe, so a peer waiting for end of file
-    /// would wait for ever on a handle that was only "shut down".
+    /// the underlying handle: `poll_shutdown` only flushes a Windows named
+    /// pipe, and is a no-op on a child's stdin before tokio 1.55, so a peer
+    /// waiting for end of file could wait for ever on a handle that was only
+    /// "shut down".
     writer: Option<W>,
-    /// False once the stream ended or refused a write; every later write is
-    /// reported as the transport being gone rather than retried.
+    /// False once the stream ended, refused a write or was left holding part
+    /// of a record; every later write is reported as the transport being gone
+    /// rather than retried.
     writable: bool,
 }
 
@@ -698,28 +685,28 @@ impl<W: AsyncWrite + Unpin + Send> SharedWriter<W> {
         if *ending.borrow_and_update() || !state.writable {
             return SendOutcome::Closed;
         }
-        let Some(writer) = state.writer.as_mut() else {
+        let WriterState { writer, writable } = &mut *state;
+        let Some(writer) = writer.as_mut() else {
             return SendOutcome::Closed;
         };
+        // Not writable again until the whole record is out. A session that is
+        // closing drops a send its peer never took, and a farewell appended to
+        // half a line would reach the peer as a corrupt record.
+        *writable = false;
         // A peer that stopped reading would hold this write, and the guard
         // with it, for the life of the process. Whoever ends the port evicts
         // it instead; the half-written line does not matter, because the
         // handle is about to be dropped.
         let written = tokio::select! {
             biased;
-            () = ended(&mut ending) => {
-                state.writable = false;
-                return SendOutcome::Closed;
-            }
+            () = ended(&mut ending) => return SendOutcome::Closed,
             written = write_record(writer, &line) => written,
         };
-        match written {
-            Ok(()) => SendOutcome::Sent,
-            Err(_) => {
-                state.writable = false;
-                SendOutcome::Closed
-            }
+        if written.is_err() {
+            return SendOutcome::Closed;
         }
+        *writable = true;
+        SendOutcome::Sent
     }
 
     /// The farewell of §10 and then the end of the writable half: the one
@@ -771,10 +758,11 @@ impl<W: AsyncWrite + Unpin + Send> SharedWriter<W> {
 
     /// Ends the writable half once, whatever ended the port.
     ///
-    /// The handle is dropped, not merely shut down. `poll_shutdown` is a no-op
-    /// on a child's stdin and a flush on a Windows named pipe, so a peer that
-    /// treats end of file as the session ending — which spawn.md says a
-    /// conforming child does — only ever sees it because the handle went.
+    /// The handle is dropped, not merely shut down. `poll_shutdown` only
+    /// flushes a Windows named pipe, and is a no-op on a child's stdin before
+    /// tokio 1.55. A peer that treats end of file as the session ending — which
+    /// spawn.md says a conforming child does — sees it on every supported tokio
+    /// because the handle went.
     async fn shut_down(&self) {
         // Flipped before the lock is asked for, never after: a write blocked
         // on a peer that stopped reading holds the guard, and the whole point
@@ -1080,6 +1068,33 @@ mod tests {
         assert_eq!(
             raw.read_all().await,
             "{\"type\":\"close\",\"code\":4000,\"reason\":\"bye\"}\n"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_farewell_follows_a_record_whose_send_was_dropped_halfway() {
+        let (mut peer, stream) = duplex(16);
+        let (reader, writer) = tokio::io::split(stream);
+        let (mut tx, _rx) = NdjsonPort::new(reader, writer).split();
+        let request = Frame::Req(Request {
+            id: "r-1".into(),
+            method: "test.echo".into(),
+            params: Value::String("x".repeat(256)),
+        });
+        let sent = serde_json::to_string(&request).expect("the frame encodes");
+        tokio::time::timeout(Duration::from_millis(1), tx.send(request))
+            .await
+            .expect_err("the pipe is too small for the frame");
+
+        let mut seen = String::new();
+        let (_, read) = tokio::join!(
+            tx.close(close_codes::RELEASED, Some("bye".into())),
+            peer.read_to_string(&mut seen),
+        );
+        read.expect("the stream ends");
+        assert!(
+            sent.starts_with(&seen),
+            "expected only the start of the dropped record; received {seen:?}"
         );
     }
 

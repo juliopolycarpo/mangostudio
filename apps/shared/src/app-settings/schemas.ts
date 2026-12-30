@@ -20,15 +20,8 @@ import { OnboardingStateSchema } from '../onboarding/schemas';
 import { ProfileIdSchema } from '../profiles';
 import { PromptSettingsSchema } from '../prompt-rules';
 import { ReasoningEffortSchema } from '../provider-settings';
-import { REALTIME_WRITER_ID_HEADER } from '../realtime/schemas';
+import { RevisionedWriteHeadersSchema } from '../realtime/schemas';
 import { WorkspaceSettingsSchema } from '../workspaces';
-
-export const ImageQualitySchema = Type.Union([
-  Type.Literal('512px'),
-  Type.Literal('1K'),
-  Type.Literal('2K'),
-  Type.Literal('4K'),
-]);
 
 export const ChatTitleSettingsSchema = Type.Object({
   autoRenameEnabled: Type.Boolean(),
@@ -42,7 +35,8 @@ export const ChatTitleSettingsSchema = Type.Object({
 
 export const MultiAgentSettingsSchema = Type.Object({
   enabled: Type.Boolean(),
-  traceVisibility: Type.Union([Type.Literal('compact'), Type.Literal('full'), Type.Literal('off')]),
+  /** Whether the chat shows a card for each sub-agent run. The runs are stored either way. */
+  traceVisibility: Type.Union([Type.Literal('on'), Type.Literal('off')]),
   maxDepth: Type.Integer({ minimum: 0, maximum: 3 }),
   maxSubagentCalls: Type.Integer({
     minimum: MAX_SUBAGENT_CALLS_MIN,
@@ -149,13 +143,6 @@ const ExternalAgentSettingsPutSchema = Type.Object({
 
 const AppSettingsFieldsSchema = {
   promptSettings: PromptSettingsSchema,
-  globalImageQuality: ImageQualitySchema,
-  thinkingEnabled: Type.Boolean(),
-  reasoningEffort: ReasoningEffortSchema,
-  maxToolIterations: Type.Integer({
-    minimum: MAX_TOOL_ITERATIONS_MIN,
-    maximum: MAX_TOOL_ITERATIONS_MAX,
-  }),
   multiAgentSettings: MultiAgentSettingsSchema,
   contextSettings: ContextSettingsSchema,
   chatTitleSettings: ChatTitleSettingsSchema,
@@ -164,6 +151,27 @@ const AppSettingsFieldsSchema = {
   chatDisplaySettings: ChatDisplaySettingsSchema,
   externalApiSettings: ExternalApiSettingsSchema,
   externalAgentSettings: ExternalAgentSettingsSchema,
+} as const;
+
+/**
+ * Fields no turn reads any more. The agent, the request and the provider's
+ * setting decide the first three, and the image tool's own setting the image
+ * quality. A tab opened before they were removed still sends them with every
+ * save, so the body accepts them and nothing stores them.
+ */
+const RetiredAppSettingsFieldsSchema = {
+  thinkingEnabled: Type.Boolean(),
+  reasoningEffort: ReasoningEffortSchema,
+  maxToolIterations: Type.Integer({
+    minimum: MAX_TOOL_ITERATIONS_MIN,
+    maximum: MAX_TOOL_ITERATIONS_MAX,
+  }),
+  globalImageQuality: Type.Union([
+    Type.Literal('512px'),
+    Type.Literal('1K'),
+    Type.Literal('2K'),
+    Type.Literal('4K'),
+  ]),
 } as const;
 
 export const AppSettingsSchema = Type.Object({
@@ -220,26 +228,15 @@ export const AppSettingsResponseSchema = Type.Object({
 export const AppSettingsPutBodySchema = Type.Partial(
   Type.Object({
     ...AppSettingsFieldsSchema,
+    ...RetiredAppSettingsFieldsSchema,
     externalAgentSettings: ExternalAgentSettingsPutSchema,
     profileSettings: ProfileSettingsMapPutSchema,
   })
 );
 
-/**
- * Optional headers on a settings patch: the precondition for one built from a
- * prior response, and the writing tab's id, which the hub echoes on the
- * realtime invalidation so that tab can recognise its own write.
- *
- * The writer id is deliberately a bare string here: a malformed one must cost
- * the tab a redundant refetch, never a rejected save. The hub drops it from the
- * event instead (see `RealtimeWriterIdSchema`).
- */
-export const AppSettingsPutHeadersSchema = Type.Object({
-  'if-match': Type.Optional(Type.String()),
-  [REALTIME_WRITER_ID_HEADER]: Type.Optional(Type.String()),
-});
+/** Optional headers on a settings patch: the precondition for one built from a prior response. */
+export const AppSettingsPutHeadersSchema = RevisionedWriteHeadersSchema;
 
-export type ImageQuality = Static<typeof ImageQualitySchema>;
 export type DiffPreviewMode = Static<typeof DiffPreviewModeSchema>;
 export type ChatDisplaySettings = Static<typeof ChatDisplaySettingsSchema>;
 export type ChatTitleSettings = Static<typeof ChatTitleSettingsSchema>;

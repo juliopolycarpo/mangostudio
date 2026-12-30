@@ -2,6 +2,7 @@ import { isExternalAgentTargetId } from '@mangostudio/shared/external-agents/val
 import type { CoreMessages } from '@mangostudio/shared/i18n';
 
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 import { EventRule } from './EventRule';
 
@@ -27,7 +28,7 @@ function resolveLabel(
   switch (event) {
     case 'cursor_lost':
       return {
-        label: t.chat.cursorLost.replace('{detail}', detail ?? ''),
+        label: formatMessage(t.chat.cursorLost, { detail: detail ?? '' }),
         severity: 'info',
       };
     // Normally folded into the turn's error card by `MessageParts`, which says the
@@ -51,17 +52,16 @@ function resolveLabel(
     // vendor text — the vendor's own name for itself never reaches here.
     case 'external_session_adopted':
       return {
-        label: t.chat.systemEvents.externalSessionAdopted.replace(
-          '{vendor}',
-          externalVendorLabel(detail, t)
-        ),
+        label: formatMessage(t.chat.systemEvents.externalSessionAdopted, {
+          vendor: externalVendorLabel(detail, t),
+        }),
         severity: 'info',
       };
     // Legacy: Cursor now streams real tool_call/tool_result parts; this case
     // only renders historical persisted messages.
     case 'cursor_internal_tool_call':
       return {
-        label: t.chat.systemEvents.cursorInternalToolCall.replace('{tool}', detail ?? ''),
+        label: formatMessage(t.chat.systemEvents.cursorInternalToolCall, { tool: detail ?? '' }),
         severity: 'info',
       };
     default:

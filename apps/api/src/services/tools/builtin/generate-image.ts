@@ -5,14 +5,18 @@
 
 import type { ImageGenerationErrorCode } from '@mangostudio/shared/generation';
 
+import { getDb } from '../../../db/database';
+import { getSavedAppSettings } from '../../../modules/app-settings/infrastructure/app-settings-repository';
 import {
   IMAGE_ABANDONED_ERROR,
   IMAGE_ABANDONED_ERROR_CODE,
 } from '../../../modules/generation/application/image-interruption';
 import { resolveModel } from '../../../modules/generation/application/resolve-model';
+import { describeTurnFailure } from '../../../modules/generation/application/turn-failure';
 import { generateId } from '../../../utils/id';
+import { recordProviderTurn } from '../../providers/core/provider-observability';
 import { warmProviderForRequest } from '../../providers/core/provider-readiness';
-import { getProvider, getProviderForModel } from '../../providers/core/provider-registry';
+import { getProvider } from '../../providers/core/provider-registry';
 import type { ImageGenerationRequest, ImageGenerationResult } from '../../providers/types';
 import {
   getOptionalString,
@@ -22,7 +26,6 @@ import {
 } from '../arg-parsing';
 import {
   buildToolExecutionTimeoutDescriptor,
-  TOOL_EXECUTION_TIMEOUT_SECONDS_DEFAULT,
   ToolExecutionTimedOutError,
 } from '../execution-timeout';
 import { registerTool } from '../registry';
@@ -33,6 +36,15 @@ export const GENERATE_IMAGE_TOOL_NAME = 'generate_image';
 export const GENERATE_IMAGE_DEFAULT_QUALITY = '1K';
 const GENERATE_IMAGE_DEFAULT_MAX_IMAGES = 4;
 const GENERATE_IMAGE_HARD_MAX_IMAGES = 8;
+/**
+ * Time allowed per image when sizing the limit of a call. The images of a call are made one after
+ * another under one limit, and OpenAI says a complex prompt may take up to 2 minutes.
+ */
+const GENERATE_IMAGE_SECONDS_PER_IMAGE = 150;
+export const GENERATE_IMAGE_TIMEOUT_SECONDS_DEFAULT =
+  GENERATE_IMAGE_DEFAULT_MAX_IMAGES * GENERATE_IMAGE_SECONDS_PER_IMAGE;
+export const GENERATE_IMAGE_TIMEOUT_SECONDS_MAX =
+  GENERATE_IMAGE_HARD_MAX_IMAGES * GENERATE_IMAGE_SECONDS_PER_IMAGE;
 export const GENERATE_IMAGE_AUTO_MODEL = 'auto';
 
 const QUALITY_OPTIONS = ['512px', '1K', '2K', '4K'] as const;
@@ -44,6 +56,8 @@ export interface GenerateImageToolPlan {
   quality: string;
   requestedModel?: string;
   imageIds: string[];
+  /** What the call asked for and will not get, for the model to pass on. */
+  notes: string[];
 }
 
 export interface CreateGenerateImageToolPlanInput {
@@ -60,6 +74,8 @@ interface GenerateImageToolCompletedOutcome {
   modelName: string;
   generationTime: string;
   createdAt: number;
+  /** The quality the image was made at: the planned one, or what the model offers instead. */
+  quality: string;
 }
 
 interface GenerateImageToolFailedOutcome {
@@ -91,6 +107,10 @@ export interface GenerateImageToolResult {
     generationTime?: string;
   }>;
   count: number;
+  /** Set when only some images were made, so the model neither calls it done nor pays for all again. */
+  message?: string;
+  /** Requested settings that were dropped or changed; absent when there were none. */
+  notes?: string[];
 }
 
 interface GenerateImageToolSettings {
@@ -100,11 +120,10 @@ interface GenerateImageToolSettings {
   letAiDecideQuality: boolean;
 }
 
-const definition = buildDefinitionFromMaxImages(GENERATE_IMAGE_DEFAULT_MAX_IMAGES);
+const definition = buildDefinition(normalizeGenerateImageToolSettings({}));
 
 export function buildGenerateImageToolDefinition(settings: EffectiveToolSettings): ToolDefinition {
-  const toolSettings = normalizeGenerateImageToolSettings(settings.parameters);
-  return buildDefinitionFromMaxImages(toolSettings.maxImagesPerCall);
+  return buildDefinition(normalizeGenerateImageToolSettings(settings.parameters));
 }
 
 export function createGenerateImageToolPlan(
@@ -113,13 +132,25 @@ export function createGenerateImageToolPlan(
 ): GenerateImageToolPlan {
   const settings = normalizeGenerateImageToolSettings(input.parameters);
   const prompt = getRequiredString(args.prompt, 'prompt');
-  const count = getRequestedImageCount(args.count, settings.maxImagesPerCall);
+  const requestedCount = getRequestedImageCount(args.count);
+  const count = Math.min(requestedCount, settings.maxImagesPerCall);
   const quality = getImageQuality(
     settings.letAiDecideQuality ? args.quality : undefined,
     settings.defaultQuality
   );
   const model = getOptionalString(args.model, 'model') ?? settings.defaultModel;
   const imageIds = buildImageIds(count, input.imageIds);
+  const notes: string[] = [];
+  if (requestedCount > count) {
+    notes.push(
+      `${requestedCount} images were requested, but one call makes at most ${count} (a setting of the user).`
+    );
+  }
+  if (typeof args.quality === 'string' && args.quality.trim() && args.quality.trim() !== quality) {
+    notes.push(
+      `The requested quality "${args.quality}" was not used: the user's settings fix it at "${quality}".`
+    );
+  }
 
   return {
     toolCallId: input.toolCallId,
@@ -128,6 +159,7 @@ export function createGenerateImageToolPlan(
     quality,
     requestedModel: model === GENERATE_IMAGE_AUTO_MODEL ? undefined : model,
     imageIds,
+    notes,
   };
 }
 
@@ -136,6 +168,7 @@ export async function* generateImagesForToolPlan(
   context: { userId: string; signal?: AbortSignal }
 ): AsyncGenerator<GenerateImageToolOutcome> {
   let modelName: string | undefined;
+  let systemPrompt: string | undefined;
   let providerGenerateImage:
     ((request: ImageGenerationRequest) => Promise<ImageGenerationResult>) | undefined;
 
@@ -146,25 +179,28 @@ export async function* generateImagesForToolPlan(
       type: 'image',
     });
     modelName = resolvedModel.modelId;
-    const provider = resolvedModel.providerType
-      ? getProvider(resolvedModel.providerType)
-      : await getProviderForModel(modelName, context.userId);
+    const provider = getProvider(resolvedModel.providerType);
     if (!provider.generateImage) {
       throw new Error('The resolved provider does not support image generation.');
     }
     await warmProviderForRequest(provider.providerType, {
       userId: context.userId,
       modelName,
-      purpose: 'image',
     });
-    providerGenerateImage = (request) => {
+    const { promptSettings } = await getSavedAppSettings(getDb(), context.userId);
+    systemPrompt = promptSettings.imageSystemPrompt.trim() || undefined;
+    providerGenerateImage = async (request) => {
       if (!provider.generateImage) {
-        return Promise.reject(
-          new Error('The resolved provider does not support image generation.')
-        );
+        throw new Error('The resolved provider does not support image generation.');
       }
 
-      return provider.generateImage(request);
+      const result = await provider.generateImage(request);
+      recordProviderTurn({
+        userId: context.userId,
+        provider: provider.providerType,
+        kind: 'image',
+      });
+      return result;
     };
   } catch (error) {
     yield* failEveryPlannedImage(plan, error, modelName);
@@ -184,10 +220,11 @@ export async function* generateImagesForToolPlan(
 
     const startedAt = Date.now();
     try {
-      const { imageUrl } = await rejectAtDeadline(
+      const { imageUrl, usedImageSize = plan.quality } = await rejectAtDeadline(
         providerGenerateImage({
           userId: context.userId,
           prompt: plan.prompt,
+          ...(systemPrompt ? { systemPrompt } : {}),
           imageSize: plan.quality,
           modelName,
           signal: context.signal,
@@ -203,6 +240,7 @@ export async function* generateImagesForToolPlan(
         modelName,
         generationTime: formatDurationSince(startedAt),
         createdAt: Date.now(),
+        quality: usedImageSize,
       };
     } catch (error) {
       // Now that the signal reaches the provider, this catch also runs for a
@@ -234,8 +272,20 @@ export async function* generateImagesForToolPlan(
 }
 
 export function summarizeGenerateImageToolResult(
+  plan: Pick<GenerateImageToolPlan, 'quality' | 'notes'>,
   outcomes: GenerateImageToolOutcome[]
 ): GenerateImageToolResult {
+  const notes = [...plan.notes];
+  const otherQuality = outcomes.find(
+    (outcome): outcome is GenerateImageToolCompletedOutcome =>
+      outcome.type === 'completed' && outcome.quality !== plan.quality
+  );
+  if (otherQuality) {
+    notes.push(
+      `Made at quality "${otherQuality.quality}", not "${plan.quality}": ` +
+        `"${otherQuality.modelName}" is not offered at "${plan.quality}" here.`
+    );
+  }
   const images = outcomes
     .filter((outcome): outcome is GenerateImageToolCompletedOutcome => outcome.type === 'completed')
     .map((outcome) => ({
@@ -257,7 +307,21 @@ export function summarizeGenerateImageToolResult(
     images,
     ...(errors.length > 0 ? { errors } : {}),
     count: images.length,
+    ...(images.length > 0 && errors.length > 0
+      ? {
+          message:
+            `Made ${images.length} of ${outcomes.length} images; ${errors.length} failed. ` +
+            'The finished images are kept and shown to the user. Tell the user what is missing, ' +
+            `and to try again ask only for the missing images (count: ${errors.length}).`,
+        }
+      : {}),
+    ...(notes.length > 0 ? { notes } : {}),
   };
+}
+
+/** True when any requested image is missing: such a call is a failed call, not a success. */
+export function hasFailedImages(result: Pick<GenerateImageToolResult, 'errors'>): boolean {
+  return (result.errors?.length ?? 0) > 0;
 }
 
 async function execute(
@@ -275,9 +339,13 @@ async function execute(
     signal: context.signal,
   })) {
     outcomes.push(outcome);
+    if (outcome.type === 'completed') {
+      const { type: _type, ...image } = outcome;
+      context.onImageGenerated?.(image);
+    }
   }
 
-  return summarizeGenerateImageToolResult(outcomes);
+  return summarizeGenerateImageToolResult(plan, outcomes);
 }
 
 /** Registers this built-in tool. // Usage: register() */
@@ -298,10 +366,15 @@ export function register(): void {
         maxImagesPerCall: GENERATE_IMAGE_DEFAULT_MAX_IMAGES,
         defaultModel: GENERATE_IMAGE_AUTO_MODEL,
         letAiDecideQuality: false,
-        timeoutSeconds: TOOL_EXECUTION_TIMEOUT_SECONDS_DEFAULT,
+        timeoutSeconds: GENERATE_IMAGE_TIMEOUT_SECONDS_DEFAULT,
       },
       parameterDescriptors: [
-        buildToolExecutionTimeoutDescriptor(),
+        buildToolExecutionTimeoutDescriptor({
+          defaultSeconds: GENERATE_IMAGE_TIMEOUT_SECONDS_DEFAULT,
+          maxSeconds: GENERATE_IMAGE_TIMEOUT_SECONDS_MAX,
+          description:
+            'Maximum time for one call. Its images are made one after another and share this time.',
+        }),
         {
           name: 'letAiDecideQuality',
           label: 'Let AI decide quality',
@@ -344,7 +417,11 @@ export function register(): void {
   });
 }
 
-function buildDefinitionFromMaxImages(maxImagesPerCall: number): ToolDefinition {
+function buildDefinition({
+  defaultQuality,
+  letAiDecideQuality,
+  maxImagesPerCall,
+}: GenerateImageToolSettings): ToolDefinition {
   return {
     name: GENERATE_IMAGE_TOOL_NAME,
     description:
@@ -364,11 +441,16 @@ function buildDefinitionFromMaxImages(maxImagesPerCall: number): ToolDefinition 
           description:
             'Number of images to generate in this call. Omit or pass null to generate one.',
         },
-        quality: {
-          type: 'string',
-          enum: [...QUALITY_OPTIONS],
-          description: `Quality preset. Omit or pass null to use the configured default of ${GENERATE_IMAGE_DEFAULT_QUALITY}.`,
-        },
+        // Offered only when the user lets the model choose: otherwise it would be ignored.
+        ...(letAiDecideQuality
+          ? {
+              quality: {
+                type: 'string',
+                enum: [...QUALITY_OPTIONS],
+                description: `Quality preset. Omit or pass null to use the configured default of ${defaultQuality}.`,
+              },
+            }
+          : {}),
         model: {
           type: 'string',
           description: 'Image-capable model ID. Omit or pass null to use the configured default.',
@@ -391,13 +473,13 @@ function normalizeGenerateImageToolSettings(
   return { defaultQuality, maxImagesPerCall, defaultModel, letAiDecideQuality };
 }
 
-function getRequestedImageCount(value: unknown, maxImagesPerCall: number): number {
+function getRequestedImageCount(value: unknown): number {
   if (value === undefined || value === null) return 1;
   if (typeof value !== 'number' || !Number.isInteger(value)) {
     throw new ToolArgumentError('Field "count" must be an integer.');
   }
   if (value < 1) throw new ToolArgumentError('Field "count" must be at least 1.');
-  return Math.min(value, maxImagesPerCall);
+  return value;
 }
 
 function getSettingsMaxImages(value: unknown): number {
@@ -499,5 +581,5 @@ function formatDurationSince(startedAt: number): string {
 }
 
 function errorToMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Image generation failed';
+  return error instanceof Error ? describeTurnFailure(error).message : 'Image generation failed';
 }

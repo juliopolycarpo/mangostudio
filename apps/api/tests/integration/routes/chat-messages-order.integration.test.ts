@@ -2,7 +2,12 @@ import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
 import { getDb } from '../../../src/db/database';
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
-import { insertTestChat, insertTestUser, type UserFixture } from '../../support/factories';
+import {
+  insertTestChat,
+  insertTestMessage,
+  insertTestUser,
+  type UserFixture,
+} from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 
 /**
@@ -223,18 +228,11 @@ describe('GET /chats/:id/messages?order=desc', () => {
     await seedTranscript(chatId, 100);
 
     const first = await fetchPage(chatId, 'desc');
-    await getDb()
-      .insertInto('messages')
-      .values({
-        id: `${chatId}-late`,
-        chatId,
-        role: 'user' as const,
-        text: 'late',
-        timestamp: BASE_TIMESTAMP + 10_000,
-        isGenerating: 0,
-        interactionMode: 'chat' as const,
-      })
-      .execute();
+    await insertTestMessage(chatId, {
+      id: `${chatId}-late`,
+      text: 'late',
+      timestamp: BASE_TIMESTAMP + 10_000,
+    });
     const second = await fetchPage(chatId, 'desc', first.nextCursor);
 
     expectRows(chatId, second, '1-50');

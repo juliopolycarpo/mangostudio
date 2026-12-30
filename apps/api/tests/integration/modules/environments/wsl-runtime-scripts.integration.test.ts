@@ -12,36 +12,30 @@
  * these scripts expand, so nothing here touches the real runtime home.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readlink, stat, writeFile } from 'node:fs/promises';
-import { tmpdir, type } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { mkdir, readdir, readlink, stat, writeFile } from 'node:fs/promises';
+import { type } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  runtimePushArchiveScript,
+  runtimePushBinaryScript,
+} from '../../../../src/modules/environments/domain/runtime-push';
+import {
   CONFIG_LOCK_BUSY_EXIT,
-  INSTALL_ARCHIVE_SCRIPT,
-  INSTALL_BINARY_SCRIPT,
   parseDistroSlotProbe,
   PROBE_SLOT_SCRIPT,
   REMOVE_LEGACY_RUNTIME_SCRIPT,
   VERSION_SCRIPT,
   WRITE_CONFIG_SCRIPT,
 } from '../../../../src/modules/environments/domain/wsl-runtime-release';
-import { removeFixtureDir } from '../../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../../support/remove-fixture-dir';
 
+const INSTALL_ARCHIVE_SCRIPT = runtimePushArchiveScript('wsl');
+const INSTALL_BINARY_SCRIPT = runtimePushBinaryScript('wsl');
 const hasPosixShell = process.platform !== 'win32';
-const homes: string[] = [];
 
-afterEach(async () => {
-  for (const home of homes.splice(0))
-    await removeFixtureDir({ role: 'wsl-runtime-scripts', path: home });
-});
-
-async function distroHome(): Promise<string> {
-  const home = await mkdtemp(join(tmpdir(), 'mango-distro-home-'));
-  homes.push(home);
-  return home;
-}
+const distroHome = useFixtureDirs('wsl-runtime-scripts');
 
 interface ScriptRun {
   readonly exitCode: number;
@@ -77,7 +71,7 @@ function slotPath(home: string, ...segments: readonly string[]): string {
 
 describe.skipIf(!hasPosixShell)('WSL install scripts against a real shell', () => {
   it('installs a version, marks it executable, and points current at it', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     const bytes = new TextEncoder().encode('#!/bin/sh\necho 1.2.3\n');
 
     const run = await runScript(home, INSTALL_BINARY_SCRIPT, { stdin: bytes, args: ['1.2.3'] });
@@ -98,7 +92,7 @@ describe.skipIf(!hasPosixShell)('WSL install scripts against a real shell', () =
   });
 
   it('moves current to the new version on an upgrade', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     await runScript(home, INSTALL_BINARY_SCRIPT, {
       stdin: new TextEncoder().encode('#!/bin/sh\necho old\n'),
       args: ['1.2.3'],
@@ -114,8 +108,33 @@ describe.skipIf(!hasPosixShell)('WSL install scripts against a real shell', () =
     expect(await Bun.file(slotPath(home, '1.2.3', 'mangostudio-runtime')).exists()).toBe(true);
   });
 
+  // `external-agents` is where a serving runtime runs its agent probes; `1.0.9` is a push that was
+  // cut off before it published.
+  it('prunes old and unfinished versions, and keeps folders that are not versions', async () => {
+    const home = distroHome();
+    await Bun.write(slotPath(home, 'external-agents', 'probe', 'state'), 'in use');
+    await Bun.write(slotPath(home, '1.0.9', 'mangostudio-runtime.incoming'), 'half');
+    for (const version of ['1.2.3', '1.2.4', '1.2.5']) {
+      const run = await runScript(home, INSTALL_BINARY_SCRIPT, {
+        stdin: new TextEncoder().encode('runtime'),
+        args: [version],
+      });
+      expect(run.exitCode).toBe(0);
+    }
+
+    expect((await readdir(slotPath(home))).sort()).toEqual([
+      '1.2.4',
+      '1.2.5',
+      'current',
+      'external-agents',
+    ]);
+    expect(await Bun.file(slotPath(home, 'external-agents', 'probe', 'state')).text()).toBe(
+      'in use'
+    );
+  });
+
   it('leaves nothing staged behind under the version directory', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     await runScript(home, INSTALL_BINARY_SCRIPT, {
       stdin: new TextEncoder().encode('runtime'),
       args: ['1.2.3'],
@@ -126,8 +145,8 @@ describe.skipIf(!hasPosixShell)('WSL install scripts against a real shell', () =
   });
 
   it('unpacks the one member that matters out of a real archive', async () => {
-    const home = await distroHome();
-    const staging = await distroHome();
+    const home = distroHome();
+    const staging = distroHome();
     await writeFile(join(staging, 'mangostudio-runtime'), 'the runtime');
     await writeFile(join(staging, 'mangostudio'), 'the hub, which must not be extracted');
     // Built the way `scripts/release/archive-assets.ts` builds a platform
@@ -152,7 +171,7 @@ describe.skipIf(!hasPosixShell)('WSL install scripts against a real shell', () =
   });
 
   it('takes a hostile version as a directory name, never as a command', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     const hostile = '1.0; touch "$HOME/pwned"; #';
 
     const run = await runScript(home, INSTALL_BINARY_SCRIPT, {
@@ -169,7 +188,7 @@ describe.skipIf(!hasPosixShell)('WSL install scripts against a real shell', () =
 
 describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () => {
   it('round-trips a config through the write and probe scripts', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     const config = { schemaVersion: 1, slot: 'wsl', version: '1.2.3', profile: 'readonly' };
 
     const written = await runScript(home, WRITE_CONFIG_SCRIPT, {
@@ -184,7 +203,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
   });
 
   it('reports the home directory even when there is no config yet', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     const probe = parseDistroSlotProbe((await runScript(home, PROBE_SLOT_SCRIPT)).stdout);
 
     expect(probe.home).toBe(home);
@@ -193,7 +212,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
   });
 
   it('reports the real platform even when no binary is installed', async () => {
-    const home = await distroHome();
+    const home = distroHome();
 
     const probe = parseDistroSlotProbe((await runScript(home, PROBE_SLOT_SCRIPT)).stdout);
 
@@ -207,7 +226,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
   });
 
   it("reads the installed runtime's own reported version off the current link", async () => {
-    const home = await distroHome();
+    const home = distroHome();
     await runScript(home, INSTALL_BINARY_SCRIPT, {
       stdin: new TextEncoder().encode('#!/bin/sh\necho 9.9.9\n'),
       args: ['9.9.9'],
@@ -224,7 +243,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
     // the home/platform/config read down with it, or provisioning's
     // self-healing reinstall path (wsl-provisioner.ts `ensure`) never gets a
     // chance to run.
-    const home = await distroHome();
+    const home = distroHome();
 
     const probe = await runScript(home, PROBE_SLOT_SCRIPT);
     expect(probe.exitCode).toBe(0);
@@ -234,7 +253,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
   });
 
   it('takes the runtime lock, and leaves it released', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     const run = await runScript(home, WRITE_CONFIG_SCRIPT, {
       stdin: new TextEncoder().encode('{"schemaVersion":1,"slot":"wsl"}\n'),
     });
@@ -246,7 +265,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
   });
 
   it('refuses rather than overwriting a config somebody else is writing', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     await Bun.write(
       slotPath(home, 'runtime.json'),
       '{"schemaVersion":1,"slot":"wsl","profile":"readonly"}'
@@ -267,7 +286,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
   }, 20_000);
 
   it('tells a config it cannot read apart from one that is not there', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     // A directory where the file belongs makes `cat` fail with EISDIR, which no
     // amount of privilege bypasses — unlike a chmod, which root ignores.
     await mkdir(slotPath(home, 'runtime.json'), { recursive: true });
@@ -285,7 +304,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
   });
 
   it('removes the unversioned binary and says it did', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     await Bun.write(join(home, '.mango/bin/mangostudio-runtime'), 'the old layout');
 
     const run = await runScript(home, REMOVE_LEGACY_RUNTIME_SCRIPT);
@@ -297,7 +316,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
   });
 
   it('says nothing and succeeds when there was never an old binary', async () => {
-    const home = await distroHome();
+    const home = distroHome();
 
     const run = await runScript(home, REMOVE_LEGACY_RUNTIME_SCRIPT);
     expect(run.exitCode).toBe(0);
@@ -305,7 +324,7 @@ describe.skipIf(!hasPosixShell)('WSL config scripts against a real shell', () =>
   });
 
   it('keeps a directory that holds something else', async () => {
-    const home = await distroHome();
+    const home = distroHome();
     await Bun.write(join(home, '.mango/bin/mangostudio-runtime'), 'the old layout');
     await Bun.write(join(home, '.mango/bin/something-the-user-put-here'), 'not ours');
 

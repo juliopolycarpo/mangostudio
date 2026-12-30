@@ -11,22 +11,12 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { EnvironmentSelector } from '../../../src/features/environments/components/EnvironmentSelector';
+import { localEnvironment } from '../../support/fixtures/local-environment';
 import { render } from '../../support/harness/render';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const ENVIRONMENTS: Environment[] = [
-  {
-    id: 'local',
-    name: 'Local',
-    transportKind: 'in-process',
-    config: {},
-    enabled: true,
-    allowInstalls: false,
-    virtual: true,
-    createdAt: null,
-    updatedAt: null,
-    status: { state: 'connected' },
-  },
+  localEnvironment(),
   {
     id: 'remote-dev',
     name: 'Remote dev',
@@ -149,6 +139,51 @@ describe('EnvironmentSelector', () => {
       scenario.restore();
     }
   });
+
+  it.each([
+    ['one machine', [localEnvironment()], 'max-sm:hidden'],
+    ['several machines', ENVIRONMENTS, 'max-sm:pb-2'],
+  ] as const)(
+    'takes its own line on a phone only for a choice: %s',
+    async (_name, body, expected) => {
+      const scenario = createFetchScenario();
+      scenario.respondWithJson('GET', '/api/environments', { body: [...body] }).install();
+      const phoneClasses = (testId: string) =>
+        [...(screen.getByTestId(testId).firstElementChild?.classList ?? [])].filter((name) =>
+          name.startsWith('max-sm:')
+        );
+
+      try {
+        render(
+          <>
+            <div data-testid="header">
+              <EnvironmentSelector
+                environmentId="local"
+                ownPhoneRow
+                onEnvironmentChange={jest.fn()}
+              />
+            </div>
+            <div data-testid="page">
+              <EnvironmentSelector environmentId="local" onEnvironmentChange={jest.fn()} />
+            </div>
+          </>
+        );
+
+        // Until the listing lands, nothing says that there is a choice.
+        expect(phoneClasses('header')).toEqual(['max-sm:hidden']);
+        await waitFor(() =>
+          expect(screen.getAllByTestId('environment-selector')[0]).toHaveAttribute(
+            'data-state',
+            'connected'
+          )
+        );
+        expect(phoneClasses('header')).toEqual([expected]);
+        expect(phoneClasses('page')).toEqual([]);
+      } finally {
+        scenario.restore();
+      }
+    }
+  );
 
   it('refuses to open while disabled', async () => {
     const scenario = createFetchScenario();

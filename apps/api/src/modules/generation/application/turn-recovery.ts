@@ -8,6 +8,7 @@ import {
 import {
   isTurnCheckpointPart,
   type ResumeInterruptedTurn,
+  TURN_RECOVERY_MAX_CALLS,
   type TurnCheckpointPart,
   type TurnInterruptionReasonCode,
 } from '@mangostudio/shared/turn-recovery';
@@ -15,17 +16,24 @@ import type { MessagePart } from '@mangostudio/shared/types';
 import type { Kysely, Transaction } from 'kysely';
 
 import type { Database } from '../../../db/types';
+import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { generateId } from '../../../utils/id';
 import { linkAttachmentsToMessage } from '../../attachments/infrastructure/attachment-repository';
 import {
   foldCheckpointDeltasIntoRows,
   withCheckpointSnapshot,
 } from '../../messages/infrastructure/message-checkpoint-deltas';
+import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
 import { insertMessage } from '../../messages/infrastructure/message-repository';
+import { recordRecoveredImages } from '../infrastructure/conversation-persistence';
 import { IMAGE_ABANDONED_ERROR, IMAGE_ABANDONED_ERROR_CODE } from './image-interruption';
 import type { ResolvedModel } from './resolve-model';
 import { classifyToolRetrySafety } from './tool-retry-safety';
-import { createTurnCheckpointPart, refreshTurnCheckpointPart } from './turn-checkpoint';
+import {
+  collectCompletedCalls,
+  createTurnCheckpointPart,
+  refreshTurnCheckpointPart,
+} from './turn-checkpoint';
 
 const RECOVERY_PROMPT_MAX_LENGTH = 16_000;
 const RECOVERY_RESULT_INITIAL_LENGTH = 512;
@@ -96,31 +104,48 @@ export async function inspectInterruptedTurnResume(
     db
   );
   if (!message) throw new TurnRecoveryNotFoundError();
-  const { checkpoint } = readRecoveryMessage(message);
+  const { checkpoint, parts } = readRecoveryMessage(message);
   assertResumeAvailable(checkpoint, input.recovery);
+  // Sealing the turn gave every incomplete call an error result of the hub's own.
+  const incompleteIds = new Set(checkpoint.incompleteCalls.map((call) => call.callId));
+  const completedCalls = collectCompletedCalls(parts).filter(
+    (call) => !incompleteIds.has(call.callId)
+  );
 
   return {
     sourceMessageId: message.id,
     checkpoint,
-    effectivePrompt: buildRecoveryPrompt(checkpoint, input.recovery.retryCallIds),
+    effectivePrompt: buildRecoveryPrompt(checkpoint, input.recovery.retryCallIds, completedCalls),
     modelName: checkpoint.modelName,
     agentId: checkpoint.agentId,
   };
 }
 
-export function reserveInterruptedTurnResume(
-  input: {
-    readonly chatId: string;
-    readonly userId: string;
-    readonly displayPrompt: string;
-    readonly attachmentIds?: string[];
-    readonly recovery: ResumeInterruptedTurn;
-    readonly inspected: InspectedTurnResume;
-    readonly resolvedModel: ResolvedModel;
-    readonly agentId: AgentId;
-    readonly agentName?: string;
-    readonly onTurnReserved: (assistantMessageId: string) => void;
-  },
+type ReserveTurnResumeInput = {
+  readonly chatId: string;
+  readonly userId: string;
+  readonly displayPrompt: string;
+  readonly attachmentIds?: string[];
+  readonly recovery: ResumeInterruptedTurn;
+  readonly inspected: InspectedTurnResume;
+  readonly resolvedModel: ResolvedModel;
+  readonly agentId: AgentId;
+  readonly agentName?: string;
+  readonly onTurnReserved: (assistantMessageId: string) => void;
+};
+
+/** Stores the rows of a resumed turn, then tells every tab of the user that the chat is answering. */
+export async function reserveInterruptedTurnResume(
+  input: ReserveTurnResumeInput,
+  db: Kysely<Database>
+): Promise<ReservedTurnResume> {
+  const reserved = await insertResumedTurn(input, db);
+  publishChatListInvalidation(input.userId);
+  return reserved;
+}
+
+function insertResumedTurn(
+  input: ReserveTurnResumeInput,
   db: Kysely<Database>
 ): Promise<ReservedTurnResume> {
   return db.transaction().execute(async (trx) => {
@@ -213,6 +238,7 @@ export function reserveInterruptedTurnResume(
   });
 }
 
+/** Takes the notice off an interrupted turn, in every open page. */
 export async function dismissInterruptedTurn(
   input: { readonly chatId: string; readonly messageId: string; readonly userId: string },
   db: Kysely<Database>
@@ -229,6 +255,7 @@ export async function dismissInterruptedTurn(
     .where('parts', '=', message.parts)
     .executeTakeFirst();
   if (result.numUpdatedRows === 0n) throw new TurnRecoveryConflictError();
+  publishChatListInvalidation(input.userId);
 }
 
 /**
@@ -246,7 +273,7 @@ export async function assertTurnCanCancel(
 ): Promise<{ readonly kind: 'checkpointed' | 'external' }> {
   const message = await getOwnedRecoveryMessage(input.chatId, input.messageId, input.userId, db);
   if (!message) throw new TurnRecoveryNotFoundError();
-  const parts = parseMessageParts(message.parts);
+  const parts = messagePartsOrEmpty(message.parts);
 
   const externalTurn = parts.find(isExternalTurnPart);
   if (externalTurn) {
@@ -258,7 +285,9 @@ export async function assertTurnCanCancel(
 
   const checkpoint = parts.find(isTurnCheckpointPart);
   if (!checkpoint) throw new TurnRecoveryNotFoundError();
-  if (message.isGenerating !== 1 || checkpoint.status !== 'active') {
+  // A retried tool call runs under the checkpoint its turn already ended with.
+  const isRunning = checkpoint.status === 'active' || isToolOnlyRetryInProgress(parts);
+  if (message.isGenerating !== 1 || !isRunning) {
     throw new TurnRecoveryConflictError('This turn is no longer running.');
   }
   return { kind: 'checkpointed' };
@@ -322,7 +351,7 @@ async function interruptCheckpointedMessageIn(
   const [row] = await foldCheckpointDeltasIntoRows([stored], db);
   if (!row) return false;
 
-  const parsed = parseMessageParts(row.parts);
+  const parsed = messagePartsOrEmpty(row.parts);
   const checkpoint = parsed.find(isTurnCheckpointPart);
   if (
     input.checkpointedBefore !== undefined &&
@@ -363,7 +392,10 @@ async function interruptCheckpointedMessageIn(
     .where('id', '=', input.messageId)
     .where('isGenerating', '=', 1)
     .executeTakeFirst();
-  return result.numUpdatedRows > 0n;
+  if (result.numUpdatedRows === 0n) return false;
+  // Only the final write of a turn lists its images, and this turn never got there.
+  await recordRecoveredImages({ messageId: input.messageId, parts: parsed }, db);
+  return true;
 }
 
 export async function reconcileStaleTurns(
@@ -406,9 +438,18 @@ export async function reconcileStaleTurns(
   return reconciled;
 }
 
+/**
+ * Tells the model where an interrupted turn stood. `completedCalls` are all calls
+ * of the turn, oldest first; the checkpoint holds only the newest. The prompt
+ * lists as many of the newest as fit and counts and names the others.
+ *
+ * @example
+ * buildRecoveryPrompt(checkpoint, ['call-7'], collectCompletedCalls(parts));
+ */
 export function buildRecoveryPrompt(
   checkpoint: TurnCheckpointPart,
-  retryCallIds: readonly string[]
+  retryCallIds: readonly string[],
+  completedCalls: TurnCheckpointPart['completedCalls'] = checkpoint.completedCalls
 ): string {
   const retryIds = new Set(retryCallIds);
   const prefix = [
@@ -428,24 +469,21 @@ export function buildRecoveryPrompt(
     todoSnapshot: checkpoint.todoSnapshot,
     todoSnapshotOmitted: false,
     omittedCompletedTodoCount: 0,
-    completedCallLimit: null,
+    completedCallLimit: Math.min(completedCalls.length, TURN_RECOVERY_MAX_CALLS),
     summarizeIncompleteCalls: false,
   };
 
   const render = () => {
-    const completedCalls = selectCompletedCalls(
-      checkpoint.completedCalls,
-      state.completedCallLimit
-    );
-    const kept = new Set(completedCalls);
-    const omittedCompletedCalls = checkpoint.completedCalls.filter((call) => !kept.has(call));
+    const listedCalls = selectCompletedCalls(completedCalls, state.completedCallLimit);
+    const kept = new Set(listedCalls);
+    const omittedCompletedCalls = completedCalls.filter((call) => !kept.has(call));
     // Only succeeded omissions are actionable: repeating one re-applies a side
     // effect the checkpoint already recorded, while a failed call is safe to retry.
     const omittedSucceededCallNames = summarizeCallNames(
       omittedCompletedCalls.filter((call) => !call.isError)
     );
-    const succeeded = completedCalls.filter((call) => !call.isError);
-    const failed = completedCalls.filter((call) => call.isError);
+    const succeeded = listedCalls.filter((call) => !call.isError);
+    const failed = listedCalls.filter((call) => call.isError);
     const omittedIncompleteCalls = state.summarizeIncompleteCalls
       ? checkpoint.incompleteCalls.filter((call) => !retryIds.has(call.callId))
       : [];
@@ -510,7 +548,7 @@ export function buildRecoveryPrompt(
     () => truncateTodoContents(state),
     () => dropCompletedTodos(state),
     () => omitTodoSnapshot(state),
-    () => reduceCompletedCallLimit(state, checkpoint.completedCalls.length),
+    () => reduceCompletedCallLimit(state),
     () =>
       summarizeIncompleteCalls(state, checkpoint.incompleteCalls.length, selectedRetryCalls.length),
     () => trimAssistantTextToFloor(state, 0),
@@ -553,7 +591,7 @@ interface RecoveryPromptState {
   todoSnapshot: TurnCheckpointPart['todoSnapshot'];
   todoSnapshotOmitted: boolean;
   omittedCompletedTodoCount: number;
-  completedCallLimit: number | null;
+  completedCallLimit: number;
   summarizeIncompleteCalls: boolean;
 }
 
@@ -570,9 +608,8 @@ function summarizeCallNames(calls: readonly { readonly name: string }[]): string
  */
 function selectCompletedCalls(
   completedCalls: TurnCheckpointPart['completedCalls'],
-  limit: number | null
+  limit: number
 ): TurnCheckpointPart['completedCalls'] {
-  if (limit === null) return completedCalls;
   if (limit === 0) return [];
   const kept = new Set(completedCalls.filter((call) => !call.isError).slice(-limit));
   if (kept.size < limit) {
@@ -625,8 +662,8 @@ function omitTodoSnapshot(state: RecoveryPromptState): boolean {
   return true;
 }
 
-function reduceCompletedCallLimit(state: RecoveryPromptState, totalCount: number): boolean {
-  const currentCount = state.completedCallLimit ?? totalCount;
+function reduceCompletedCallLimit(state: RecoveryPromptState): boolean {
+  const currentCount = state.completedCallLimit;
   if (currentCount === 0) return false;
   state.completedCallLimit =
     currentCount > RECOVERY_COMPLETED_CALL_INITIAL_LIMIT
@@ -664,20 +701,10 @@ function readRecoveryMessage(message: OwnedRecoveryMessage): {
   checkpoint: TurnCheckpointPart;
   parts: MessagePart[];
 } {
-  const parts = parseMessageParts(message.parts);
+  const parts = messagePartsOrEmpty(message.parts);
   const checkpoint = parts.find(isTurnCheckpointPart);
   if (!checkpoint) throw new TurnRecoveryNotFoundError();
   return { checkpoint, parts };
-}
-
-function parseMessageParts(raw: string | null): MessagePart[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as MessagePart[]) : [];
-  } catch {
-    return [];
-  }
 }
 
 function getOwnedRecoveryMessage(

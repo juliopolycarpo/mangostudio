@@ -8,6 +8,8 @@ zero to a working peer.
 bun add @mangostudio/protocol
 ```
 
+It needs Bun 1.5 or Node 22. On Windows, older Bun releases can lose a reply from a spawned child.
+
 The core entry (`@mangostudio/protocol`) is browser-safe. Transports that need the operating
 system live under subpaths: `./stdio`, `./ipc`, `./spawn`. `./ws` and `./in-process` are
 runtime-neutral. `./testing` is the shared transport test suite.
@@ -27,6 +29,13 @@ const session = new Session(port, {
 const remote = await session.ready; // both hellos exchanged, minors negotiated
 console.log(remote.peer.name, remote.effectiveMinor);
 ```
+
+A session may be created some turns after its port. Every port in the SDK holds the frames that
+arrive while nobody listens, then delivers them in order, with a closure that followed them
+last. What a remote peer can make a port hold is bounded by one frame limit; past it the port
+closes with `4400`. A listener of your own counts: with `port.onFrame` attached, frames go to it
+and are not kept for the session. With only `port.onClosed` attached, a closure is reported at once
+and the held frames are dropped, so attach it in the same turn as the session.
 
 Both peers send `hello` as soon as the transport opens; there is no client and no server at
 this layer. `ready` rejects with a `RemoteError` of code `PROTOCOL_MISMATCH` when the majors
@@ -91,10 +100,8 @@ WSL and container wrappers are argv arrays the application builds.
 default) and the child still has not exited — stuck in `D` state, or a Windows process whose
 `kill()` returned `false` — it gives up rather than waiting forever, and does not invent a
 status. `child.exited` is the promise with no deadline; it always waits for the real exit, so a
-caller that needs to know for certain awaits that one instead. It resolves behind the stdout frames
-the launcher had already received, so closing the port from the `exited` continuation does not drop
-them; bytes still in the pipe at that moment are not waited for, so a caller that needs the whole
-stream waits for the port's closure.
+caller that needs to know for certain awaits that one instead. Bytes still in the stdout pipe at that
+moment are not waited for, so a caller that needs the whole stream waits for the port's closure.
 
 **Local socket.** A Unix domain socket or a Windows named pipe, NDJSON framed:
 
@@ -212,6 +219,9 @@ session.onClose(({ code, reason, fatal }) => {
 // `handlerGraceMs`; `closeNow` is the synchronous form for a caller that cannot await.
 await session.close(4000, 'released');
 ```
+
+The codec writes a lone surrogate in any string, such as a message cut in the middle of an emoji,
+as U+FFFD: a Rust peer cannot decode one and would close the session with `4400`.
 
 Use the contract helper for typed calls; the raw API is for tooling and for the reserved
 `rpc.*` space, of which the protocol defines one method:

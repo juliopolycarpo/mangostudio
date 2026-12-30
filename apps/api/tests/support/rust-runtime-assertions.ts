@@ -23,14 +23,7 @@ import { join } from 'node:path';
 import type { RemoteError } from '@mangostudio/protocol';
 import { rejectionOf } from '@mangostudio/protocol/testing';
 import { LIBRARY_LOCATION_DEFINITIONS } from '@mangostudio/shared/library/host';
-import {
-  createBackupStoreDeps,
-  hashResourceAt,
-  LibraryCache,
-  listBackupSets,
-  readBackupManifest,
-  scanLibraryInstances,
-} from '@mangostudio/shared/library/machine';
+import { LibraryCache, scanLibraryInstances } from '@mangostudio/shared/library/machine';
 import {
   effectiveTools,
   type RuntimeCapabilityManifest,
@@ -42,6 +35,8 @@ import {
 
 import type { RuntimeClient } from '../../src/services/runtime-client/runtime-client';
 import { ToolArgumentError } from '../../src/services/tools/arg-parsing';
+import { listBackupSets, readBackupManifest } from './library-backup-reader';
+import { recordedFileAccess } from './recorded-file-access';
 
 /**
  * Asserts `runtime.health`'s shape field-by-field against what
@@ -379,6 +374,7 @@ export async function assertRustRuntimeSnapshotMethods(
     exists: true,
     contentBase64: before.toString('base64'),
     hash: beforeHash,
+    ...(await recordedFileAccess(path)),
   });
   expect(await client.snapshot.hash({ path })).toMatchObject({ hash: beforeHash });
   const after = Buffer.from('changed bytes');
@@ -480,7 +476,13 @@ export async function assertRustRuntimeLibraryMethods(
       pathEnv,
     })
   ).toEqual({
-    files: [{ relativePath: 'SKILL.md', contentBase64: Buffer.from(skillText).toString('base64') }],
+    files: [
+      {
+        relativePath: 'SKILL.md',
+        contentBase64: Buffer.from(skillText).toString('base64'),
+        ...(process.platform !== 'win32' && { executable: false }),
+      },
+    ],
   });
 
   const { locations } = await client.library.locations({ pathEnv });
@@ -508,11 +510,15 @@ export async function assertRustRuntimeLibraryMethods(
   ]);
   expect(typeof sources.homeDir).toBe('string');
 
-  await assertRustRuntimeLibraryWrites(client, directory, pathEnv);
+  const hashOfQualified = async (): Promise<string | undefined> => {
+    const { entries } = await client.library.scan({ locationSettings, force: true, pathEnv });
+    return entries.find((entry) => entry.ref.slug === 'qualified')?.instance.contentHash;
+  };
+  await assertRustRuntimeLibraryWrites(client, directory, pathEnv, hashOfQualified);
 }
 
 /**
- * The write lane, and the hub's own backup store reading what the runtime
+ * The write lane, and the tests' own backup reader over what the runtime
  * wrote, against the `qualified` skill {@link assertRustRuntimeLibraryMethods}
  * left in place. Sets the deleted TypeScript runtime wrote are replayed by
  * `crates/mangostudio-runtime/src/library/mutation/ts_backup_compat_tests.rs`.
@@ -520,16 +526,18 @@ export async function assertRustRuntimeLibraryMethods(
 async function assertRustRuntimeLibraryWrites(
   client: RuntimeClient,
   directory: string,
-  pathEnv: { readonly env: Readonly<Record<string, string>> }
+  pathEnv: { readonly env: Readonly<Record<string, string>> },
+  hashOfQualified: () => Promise<string | undefined>
 ): Promise<void> {
   const skills = pathEnv.env.SKILLS_DIR ?? '';
   const backupRoot = join(directory, 'library-backups');
-  const tsStore = createBackupStoreDeps({ backupRoot });
+  const backupStore = { backupRoot };
   const source = join(skills, 'qualified');
-  const hash = await hashResourceAt(source, 'directory');
+  const hash = (await hashOfQualified()) ?? '';
+  expect(hash).toMatch(/^[0-9a-f]{64}$/);
   const body = await readFile(join(source, 'SKILL.md'));
 
-  // Rust writes a transferred tree; TypeScript reads the set it left.
+  // Rust writes a transferred tree; the independent reader reads the set it left.
   const applied = await client.library.apply({
     backupRoot,
     pathEnv,
@@ -550,7 +558,7 @@ async function assertRustRuntimeLibraryWrites(
   });
   expect(applied.failed).toEqual([]);
   const applySet = applied.backupId ?? '';
-  expect(await readBackupManifest(applySet, tsStore)).toMatchObject({
+  expect(await readBackupManifest(applySet, backupStore)).toMatchObject({
     version: 3,
     operation: 'propagation',
     environmentId: 'rust-qualification',
@@ -575,11 +583,11 @@ async function assertRustRuntimeLibraryWrites(
   expect(removed.failed).toEqual([]);
   const removalSet = removed.backupId ?? '';
   expect((await client.library.backups({ backupRoot })).sets).toEqual(
-    await listBackupSets(tsStore)
+    await listBackupSets(backupStore)
   );
   const restored = await client.library.undo({ backupRoot, backupId: removalSet, pathEnv });
   expect(restored.restored.map((entry) => entry.locationId)).toEqual(['mango-skills']);
-  expect(await hashResourceAt(source, 'directory')).toBe(hash);
+  expect(await hashOfQualified()).toBe(hash);
 
   expect((await client.library.undo({ backupRoot, backupId: applySet, pathEnv })).removed).toEqual([
     { locationId: 'mango-skills', destinationPath: join(skills, 'copied') },

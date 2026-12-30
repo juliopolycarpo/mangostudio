@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -9,6 +8,9 @@ import {
   setCargoManifestVersion,
 } from '../lib/cargo-version';
 import { readCargoLockVersion, readCargoManifestVersion } from '../lib/release-version';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const MANIFEST = [
   '[package]',
@@ -78,17 +80,13 @@ describe('setCargoLockVersion', () => {
 
 describe('round-trips through the release-version readers', () => {
   test('a stamped manifest + lockfile read back the stamped version', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'mango-cargo-stamp-'));
-    try {
-      const manifestPath = join(dir, 'Cargo.toml');
-      const lockPath = join(dir, 'Cargo.lock');
-      writeFileSync(manifestPath, setCargoManifestVersion(MANIFEST, CANARY));
-      writeFileSync(lockPath, setCargoLockVersion(LOCKFILE, 'mangostudio', CANARY));
+    const dir = makeDir('mango-cargo-stamp-');
+    const manifestPath = join(dir, 'Cargo.toml');
+    const lockPath = join(dir, 'Cargo.lock');
+    writeFileSync(manifestPath, setCargoManifestVersion(MANIFEST, CANARY));
+    writeFileSync(lockPath, setCargoLockVersion(LOCKFILE, 'mangostudio', CANARY));
 
-      expect(readCargoManifestVersion(manifestPath)).toBe(CANARY);
-      expect(readCargoLockVersion(lockPath, 'mangostudio')).toBe(CANARY);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(readCargoManifestVersion(manifestPath)).toBe(CANARY);
+    expect(readCargoLockVersion(lockPath, 'mangostudio')).toBe(CANARY);
   });
 });

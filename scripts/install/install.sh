@@ -4,7 +4,7 @@
 # https://github.com/juliopolycarpo/mangostudio/releases/latest/download/install.sh.
 # The hub binary also embeds this file verbatim (see
 # apps/api/src/modules/updates/infrastructure/embedded-installers.ts) and runs
-# it locally for `--use`, `--prune`, and `--uninstall`.
+# it locally for an upgrade, `--use`, `--prune`, and `--uninstall`.
 #
 # This script is the only thing that writes the install layout under
 # MANGOSTUDIO_INSTALL_DIR. Forward-compatibility rule: an older binary's
@@ -41,8 +41,9 @@ Flags:
   --local <archive>  Install from a local archive (.tar.gz release archive or .tgz npm tarball)
   --use <version>    Point at an already installed version without downloading
   --rollback         Point at the version that was current before the last switch
-  --prune            Remove installed versions other than current and previous
-  --uninstall        Remove the install root and the linked binary
+  --prune            Remove installed versions other than current, previous and running ones
+  --uninstall        Remove the installed versions, the installer's own files and the linked
+                     binary; the install root goes only if nothing else is in it
   --help             Show this help message
 
 Environment:
@@ -424,6 +425,20 @@ write_origin_record() {
   mv -f "$tmp" "$file"
 }
 
+# The version to roll back to from <current>. The record is written after the
+# pointer moves, so a run that stopped in between left it naming the version
+# that was current before: that one is the rollback target, not the
+# previousVersion beside it, which is one step older or missing.
+rollback_version() {
+  local file="$1" current="$2" recorded
+  recorded="$(origin_field "$file" version)"
+  if [ -n "$recorded" ] && [ "$recorded" != "$current" ]; then
+    printf '%s\n' "$recorded"
+  else
+    origin_field "$file" previousVersion
+  fi
+}
+
 # Record a pointer swap (fresh install, --use, --rollback). source_kind empty
 # carries over the previous record's source (a pointer-only republish did not
 # download anything new); source_sha empty drops the field (only a canary
@@ -444,11 +459,11 @@ record_origin() {
     while IFS= read -r extra_line; do ORIGIN_EXTRA_LINES+=("$extra_line"); done < <(origin_unknown_lines "$file")
 
     # A repair install, a retried upgrade, or `--use <current>` reports
-    # old_version == new_version: the pointer never actually moved. Keep the
-    # rollback anchor pointing at whatever it already recorded instead of
-    # collapsing previousVersion onto the version that is not changing.
+    # old_version == new_version: the pointer does not move in this run. Keep
+    # the rollback target instead of collapsing previousVersion onto the
+    # version that is not changing.
     if [ "$new_version" = "$old_version" ]; then
-      previous_version="$(origin_field "$file" previousVersion)"
+      previous_version="$(rollback_version "$file" "$new_version")"
     fi
   fi
 
@@ -516,42 +531,28 @@ same_directory() {
   [ -d "$1" ] && [ -d "$2" ] && [ "$1" -ef "$2" ]
 }
 
-# Whether <path> lies inside <root>, however either is spelled (see
-# same_directory): true when some ancestor of <path> is the root directory.
-path_is_inside() {
-  local root="$1" path="$2" parent
-  # A relative target resolves from the link's directory, not from here.
-  case "$path" in /*) ;; *) return 1 ;; esac
-  while :; do
-    parent="${path%/*}"
-    # No slash left to strip, or nothing before it: the walk has run out.
-    { [ "$parent" = "$path" ] || [ -z "$parent" ]; } && return 1
-    same_directory "$parent" "$root" && return 0
-    path="$parent"
-  done
-}
-
-# A pre-`current` install: the bin link (or the no-symlink wrapper) points
-# straight at "<root>/<version>/mangostudio".
-legacy_target_version() {
-  local root="$1" bin_link="$2" target='' version version_dir
+# The entry of <root> the bin link (or the no-symlink wrapper) runs the hub
+# from: "<root>/<entry>/mangostudio", with `current` or a version as the entry.
+# Fails for a link to anywhere else.
+linked_root_entry() {
+  local root="$1" bin_link="$2" target='' entry entry_dir
   if [ -L "$bin_link" ]; then
     target="$(readlink "$bin_link")"
   elif [ -f "$bin_link" ]; then
-    target="$(sed -n -E 's/^exec "([^"]+)".*/\1/p' "$bin_link")" || true
+    target="$(sed -n -E 's/^exec "([^"]+)".*/\1/p' "$bin_link" 2>/dev/null)" || true
   fi
   [ -n "$target" ] || return 1
 
   case "$target" in
     */*/mangostudio)
-      version_dir="${target%/mangostudio}"
-      version="${version_dir##*/}"
-      case "$version" in
-        [0-9]*.[0-9]*.[0-9]*)
-          # The version directory must sit directly in the root. It need not
-          # exist (a legacy link can dangle), so compare its parent.
-          if same_directory "${version_dir%/*}" "$root"; then
-            printf '%s\n' "$version"
+      entry_dir="${target%/mangostudio}"
+      entry="${entry_dir##*/}"
+      case "$entry" in
+        current | [0-9]*.[0-9]*.[0-9]*)
+          # The entry must sit directly in the root. It need not exist (the
+          # link can dangle), so compare its parent.
+          if same_directory "${entry_dir%/*}" "$root"; then
+            printf '%s\n' "$entry"
             return 0
           fi
           ;;
@@ -559,6 +560,98 @@ legacy_target_version() {
       ;;
   esac
   return 1
+}
+
+# A pre-`current` install: the bin link points straight at a version.
+legacy_target_version() {
+  local entry
+  entry="$(linked_root_entry "$1" "$2")" || return 1
+  [ "$entry" != 'current' ] || return 1
+  printf '%s\n' "$entry"
+}
+
+# Whether <dir> is a version this installer (or the Cargo launcher) put there.
+# The name alone proves nothing in a shared root such as /opt, where another
+# program can keep a 1.2.3 of its own: the hub has to be in it. A symlink is
+# never ours.
+is_installed_version() {
+  case "${1##*/}" in
+    [0-9]*.[0-9]*.[0-9]*) [ ! -L "$1" ] && [ -f "${1}/mangostudio" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# Whether the record names <dir> as one an earlier prune could not remove. That
+# prune may have deleted the hub before it stopped at another file, which leaves
+# nothing in the directory for is_installed_version to know it by.
+is_prune_pending() {
+  case "${1##*/}" in
+    [0-9]*.[0-9]*.[0-9]*) ;;
+    *) return 1 ;;
+  esac
+  [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  # Not grep -q: it stops reading at the match, and pipefail would report the
+  # broken pipe of the command before it.
+  origin_array_field "${1%/*}/install-origin.json" prunePending \
+    | grep -Fx -- "${1##*/}" >/dev/null
+}
+
+# The executables that run from the install root, one path per line, resolved to
+# their real location. Fails on a host that cannot tell. A replaced file keeps its
+# path, with " (deleted)" after it on Linux.
+running_install_executables() {
+  local listed
+  if [ -d /proc/self ] && [ -L /proc/self/exe ]; then
+    # Processes of other users, and ones that end meanwhile, make ls exit non-zero.
+    listed="$(ls -l /proc/[0-9]*/exe 2>/dev/null)" || true
+    printf '%s\n' "$listed" | sed -n 's/^.* -> //p'
+    return 0
+  fi
+  lsof_install_executables
+}
+
+# The same for macOS, which has no /proc and always has lsof.
+lsof_install_executables() {
+  local listed
+  have_command lsof || return 1
+  # Exits 1 when nothing matches.
+  listed="$(lsof -a -c mangostudio -d txt -Fn 2>/dev/null)" || true
+  # In a C locale, which is what the hub's upgrade gives this script, lsof writes the bytes
+  # of an accented letter as \xc3\xa9.
+  printf '%b\n' "$listed" | sed -n 's/^n//p'
+}
+
+# Whether <dir> is under one of the executables in <running>. The hub starts its
+# runtime from its own directory, also long after an upgrade moved `current` on,
+# so a running version is never removed.
+is_running_version() {
+  local dir="$1" running="$2" physical
+  physical="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+  case "
+${running}" in
+    *"
+${physical}/"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Whether <version> is what the install points at now or rolls back to.
+is_current_or_previous() {
+  local root="$1" version="$2" current
+  current="$(resolve_current_version_or_legacy "$root")" || current=''
+  [ "$version" = "$current" ] \
+    || [ "$version" = "$(rollback_version "${root}/install-origin.json" "$current")" ]
+}
+
+# Whether the process that made a scratch directory still runs. Its id is the last
+# part of the name: .install-<version>.<pid>, .staging-<version>-<pid>. A copy
+# install.ps1 set aside ends in a guid instead and has no owner to wait for.
+is_scratch_in_use() {
+  local owner="${1##*[-.]}"
+  case "$owner" in
+    '' | 0 | *[!0-9]*) return 1 ;;
+  esac
+  kill -0 "$owner" 2>/dev/null
 }
 
 resolve_current_version_or_legacy() {
@@ -959,12 +1052,12 @@ finish_install() {
 
   # The smoke check ran on the scratch copy, so the lock is held only for the
   # swap itself: no launcher or second installer can move a tree in between
-  # the rm and the mv.
+  # the rm and the mv. It is kept until the record names the version, because
+  # the prune of another upgrade would remove one that nothing points at yet.
   acquire_version_lock "$INSTALL_ROOT" "$version" || exit 1
   rm -rf "$install_dir"
   mv "$tmp_install" "$install_dir"
   INSTALL_SCRATCH=''
-  release_version_lock
 
   local old_version=''
   old_version="$(resolve_current_version_or_legacy "$INSTALL_ROOT")" || old_version=''
@@ -972,9 +1065,11 @@ finish_install() {
   swap_current "$INSTALL_ROOT" "$version"
   link_binary "$BIN_DIR" "${INSTALL_ROOT}/current/mangostudio"
   record_origin "$INSTALL_ROOT" "$ORIGIN_KIND" "$version" "$old_version" "$source_kind" "$source_sha"
+  release_version_lock
 
   log "Installed MangoStudio ${version} to ${install_dir}"
   log "Linked ${BIN_DIR}/mangostudio"
+  if [ "$ORIGIN_KIND" = 'upgrade' ]; then prune_after_upgrade; fi
   print_path_hint "$BIN_DIR"
   print_next_steps
 }
@@ -1087,39 +1182,64 @@ do_use() {
 do_rollback() {
   local file="${INSTALL_ROOT}/install-origin.json"
   [ -f "$file" ] || fail 'no install-origin.json found; nothing to roll back to'
-  local previous
-  previous="$(origin_field "$file" previousVersion)"
+  local current previous
+  current="$(resolve_current_version_or_legacy "$INSTALL_ROOT")" || current=''
+  previous="$(rollback_version "$file" "$current")"
   [ -n "$previous" ] || fail 'no previous version recorded to roll back to'
   do_use "$previous"
 }
 
-do_prune() {
-  local current=''
-  current="$(resolve_current_version_or_legacy "$INSTALL_ROOT")" || current=''
-  [ -n "$current" ] || fail 'no current version recorded; nothing to prune against'
-
-  local previous=''
-  if [ -f "${INSTALL_ROOT}/install-origin.json" ]; then
-    previous="$(origin_field "${INSTALL_ROOT}/install-origin.json" previousVersion)"
+# The last step of an upgrade the hub runs. The new version is in place by now, so
+# nothing that goes wrong here may fail the upgrade, and no other installer's lock
+# is worth more than a few seconds of it: what stays is removed next time.
+prune_after_upgrade() {
+  local status=0
+  INSTALL_LOCK_TIMEOUT_MS=5000
+  # Not `(do_prune) || ...`: that would turn errexit off inside the prune too.
+  set +e
+  (
+    set -e
+    do_prune
+  )
+  status=$?
+  set -e
+  if [ "$status" -ne 0 ]; then
+    log 'Old versions were not all removed; the next upgrade tries again.'
   fi
+}
+
+do_prune() {
+  resolve_current_version_or_legacy "$INSTALL_ROOT" >/dev/null \
+    || fail 'no current version recorded; nothing to prune against'
+
+  local running='' can_tell_running=1
+  running="$(running_install_executables)" || can_tell_running=0
 
   local -a remaining=()
   local dir name
-  for dir in "$INSTALL_ROOT"/*/; do
-    [ -d "$dir" ] || continue
+  for dir in "$INSTALL_ROOT"/*; do
+    is_installed_version "$dir" || is_prune_pending "$dir" || continue
     name="$(basename "$dir")"
-    case "$name" in
-      [0-9]*.[0-9]*.[0-9]*) : ;;
-      *) continue ;;
-    esac
-    [ "$name" = "$current" ] && continue
-    [ -n "$previous" ] && [ "$name" = "$previous" ] && continue
+    if is_current_or_previous "$INSTALL_ROOT" "$name"; then continue; fi
+    if [ "$can_tell_running" = 0 ]; then
+      log "Kept ${name} (cannot tell whether it is running without lsof)"
+      continue
+    fi
+    if is_running_version "$dir" "$running"; then
+      log "Kept ${name}, which is still running"
+      continue
+    fi
 
     # A launcher installing this version holds its lock while it moves a tree
     # in; a prune that outwaits it leaves the version for the next run.
     if ! acquire_version_lock "$INSTALL_ROOT" "$name"; then
       log "Could not remove ${name} (another installer holds its lock; run again once it finishes)"
       remaining+=("$name")
+      continue
+    fi
+    # The installer that held the lock may have made this version the current one.
+    if is_current_or_previous "$INSTALL_ROOT" "$name"; then
+      release_version_lock
       continue
     fi
     if rm -rf "$dir" 2>/dev/null; then
@@ -1135,10 +1255,14 @@ do_prune() {
   # Leftover scratch directories from an install/upgrade that failed before
   # the swap (extract_archive) or was interrupted mid-flight. They never
   # match the version glob above, so a plain prune leaves them to accumulate
-  # forever; sweep them explicitly.
-  for dir in "$INSTALL_ROOT"/.install-*/ "$INSTALL_ROOT"/.staging-*/ "$INSTALL_ROOT"/.rollback-*/; do
+  # forever; sweep them explicitly. The one of a live process is not left over:
+  # an upgrade runs this script from its own.
+  for dir in "$INSTALL_ROOT"/.install-[0-9]*.[0-9]*.[0-9]*/ \
+    "$INSTALL_ROOT"/.staging-[0-9]*.[0-9]*.[0-9]*/ \
+    "$INSTALL_ROOT"/.rollback-[0-9]*.[0-9]*.[0-9]*/; do
     [ -d "$dir" ] || continue
     name="$(basename "$dir")"
+    if is_scratch_in_use "$name"; then continue; fi
     if rm -rf "$dir" 2>/dev/null; then
       log "Removed ${name}"
     else
@@ -1149,35 +1273,53 @@ do_prune() {
   record_prune "$INSTALL_ROOT" "${remaining[@]+"${remaining[@]}"}"
 }
 
+# Remove what this installer and the Cargo launcher create in the root, by name,
+# and the root itself only once it is empty: MANGOSTUDIO_INSTALL_DIR may name a
+# directory other programs use.
 do_uninstall() {
-  local -a removed=()
+  local root="$INSTALL_ROOT" record="${INSTALL_ROOT}/install-origin.json"
+  local entry recorded
+  local -a versions=()
 
-  if [ -L "$BIN_LINK" ]; then
-    local target
-    target="$(readlink "$BIN_LINK")"
-    if path_is_inside "$INSTALL_ROOT" "$target"; then
-      rm -f "$BIN_LINK"
-      removed+=("$BIN_LINK")
-    fi
-  elif [ -f "$BIN_LINK" ] && grep -q "exec \"${INSTALL_ROOT}/" "$BIN_LINK" 2>/dev/null; then
+  if linked_root_entry "$root" "$BIN_LINK" >/dev/null; then
     rm -f "$BIN_LINK"
-    removed+=("$BIN_LINK")
+    log "Removed ${BIN_LINK}"
+    # Only a bin directory inside the root is the installer's to remove.
+    entry="${BIN_LINK%/*}"
+    if same_directory "${entry%/*}" "$root"; then rmdir "$entry" 2>/dev/null || true; fi
   fi
 
-  if [ -d "$INSTALL_ROOT" ]; then
-    rm -rf "$INSTALL_ROOT"
-    removed+=("$INSTALL_ROOT")
-  fi
-
-  if [ "${#removed[@]}" -eq 0 ]; then
-    log 'Nothing to uninstall.'
+  for entry in "$root"/*; do
+    if is_installed_version "$entry" || is_prune_pending "$entry"; then versions+=("$entry"); fi
+  done
+  recorded="$(origin_field "$record" version)"
+  if [ "${#versions[@]}" -eq 0 ] && [ -z "$recorded" ]; then
+    log "No MangoStudio install found in ${root}; nothing in it was removed."
     return
   fi
 
-  local item
-  for item in "${removed[@]}"; do
-    log "Removed ${item}"
-  done
+  if entry="$(current_version "$root")" \
+    && { [ "$entry" = "$recorded" ] || is_installed_version "${root}/${entry}"; }; then
+    rm -f "${root}/current"
+  fi
+  if [ "${#versions[@]}" -gt 0 ]; then rm -rf "${versions[@]}"; fi
+  # A pattern that matches nothing stays a literal name, which rm -f ignores.
+  rm -rf "$root"/.current.[0-9]* \
+    "$root"/.install-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.staging-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.rollback-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.launcher-staging-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.launcher-trash-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.launcher-[0-9]*.[0-9]*.[0-9]*.lock \
+    "$root"/install-origin.json.tmp.[0-9]*
+  # Last, so that an uninstall that stopped halfway still finds an install.
+  rm -f "$record"
+
+  if rmdir "$root" 2>/dev/null; then
+    log "Removed ${root}"
+  else
+    log "Removed MangoStudio from ${root} and kept the directory, which has other files in it"
+  fi
 }
 
 # Clears TMP_DIR on the way out without letting the trap's own exit status

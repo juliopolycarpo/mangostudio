@@ -400,6 +400,147 @@ describe('GithubPanel', () => {
     }
   });
 
+  it('asks the repository again too, although it had answered "not signed in"', async () => {
+    const user = userEvent.setup();
+    const signedOut = { state: 'not-authenticated' };
+    const { scenario } = await renderPanel({ inbox: signedOut, prs: signedOut });
+    try {
+      scenario.respondWithJson('GET', '/api/github/inbox?refresh=true', {
+        body: { state: 'ok', cachedAt: 2_000, items: [INBOX_ITEM] },
+      });
+      scenario.respondWithJson('GET', PRS_PATH, { body: OK_PRS_WRITABLE });
+
+      await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+      expect(await screen.findByText('Tighten the runtime probe cache')).toBeVisible();
+      expect(await screen.findByText(PR.title)).toBeVisible();
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  it('says why the pull request could not be created', async () => {
+    const user = userEvent.setup();
+    const { scenario } = await renderPanel({
+      gitState: {
+        ...GIT_REPO_STATE,
+        status: {
+          ...GIT_REPO_STATE.status,
+          branch: { name: 'feat/x', upstream: 'origin/feat/x', ahead: 0, behind: 0 },
+        },
+      },
+    });
+    try {
+      scenario.respondWithJson('POST', '/api/github/pr', {
+        status: 409,
+        body: {
+          error: 'Server text',
+          code: 'GITHUB_WRITE_FAILED',
+          details: { operation: 'create', reason: 'pull-request-exists' },
+        },
+      });
+      await user.click(await screen.findByRole('button', { name: 'Create pull request' }));
+      await user.click(await screen.findByRole('button', { name: 'Create pull request' }));
+
+      expect(
+        await screen.findByText(
+          'The pull request could not be created. This branch already has an open pull request.'
+        )
+      ).toBeVisible();
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  it('says why the branch could not be pushed for a new pull request', async () => {
+    const user = userEvent.setup();
+    const { scenario } = await renderPanel({
+      gitState: {
+        ...GIT_REPO_STATE,
+        status: { ...GIT_REPO_STATE.status, branch: { name: 'feat/x', ahead: 0, behind: 0 } },
+      },
+    });
+    try {
+      // The hub pushes, after it checked that a pull request can follow. The panel
+      // sending a push of its own would reach the unregistered `/api/git/push`.
+      scenario.respondWithJson('POST', '/api/github/pr', {
+        status: 422,
+        body: { error: 'Server text', code: 'AUTH_REQUIRED', details: { step: 'push' } },
+      });
+      await user.click(await screen.findByRole('button', { name: 'Create pull request' }));
+      await user.click(
+        await screen.findByRole('button', { name: 'Push the branch and create the pull request' })
+      );
+
+      expect(
+        await screen.findByText(/^The branch could not be pushed.*credential helper/)
+      ).toBeVisible();
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  describe('on the branch that pull requests merge into', () => {
+    const ON_MAIN = {
+      ...GIT_REPO_STATE,
+      status: {
+        ...GIT_REPO_STATE.status,
+        branch: { name: 'main', upstream: 'origin/main', ahead: 1, behind: 0 },
+      },
+    };
+    const MAIN_IS_BASE = { ...OK_PRS_WRITABLE, checkedOutBaseBranch: 'main' };
+
+    it('says what to do instead of offering the form', async () => {
+      const { scenario } = await renderPanel({ gitState: ON_MAIN, prs: MAIN_IS_BASE });
+      try {
+        expect(
+          await screen.findByText(/^Pull requests merge into main.*create a new branch/)
+        ).toBeVisible();
+        expect(screen.queryByRole('button', { name: 'Create pull request' })).toBeNull();
+
+        act(() => {
+          requestGithubCreatePr();
+        });
+        await flushAsyncRender();
+        expect(screen.queryByLabelText('Title')).toBeNull();
+      } finally {
+        scenario.restore();
+      }
+    });
+
+    it('offers the form on a new branch the list does not know of yet', async () => {
+      const { scenario } = await renderPanel({ prs: MAIN_IS_BASE });
+      try {
+        expect(await screen.findByRole('button', { name: 'Create pull request' })).toBeVisible();
+      } finally {
+        scenario.restore();
+      }
+    });
+
+    it('says that nothing was pushed when the hub knows better than the panel', async () => {
+      const user = userEvent.setup();
+      const { scenario } = await renderPanel({ gitState: ON_MAIN });
+      try {
+        scenario.respondWithJson('POST', '/api/github/pr', {
+          status: 409,
+          body: {
+            error: 'Server text',
+            code: 'GITHUB_WRITE_FAILED',
+            details: { operation: 'create', reason: 'head-is-base' },
+          },
+        });
+        await user.click(await screen.findByRole('button', { name: 'Create pull request' }));
+        await user.click(
+          await screen.findByRole('button', { name: 'Push the branch and create the pull request' })
+        );
+
+        expect(await screen.findByText(/Nothing was pushed: .* Create a new branch/)).toBeVisible();
+      } finally {
+        scenario.restore();
+      }
+    });
+  });
+
   it('keeps the review queue when only the repository has no remote', async () => {
     const { scenario } = await renderPanel({
       inbox: { state: 'ok', cachedAt: Date.now(), items: [INBOX_ITEM] },
@@ -511,6 +652,75 @@ describe('GithubPanel', () => {
         scenario.restore();
       }
     });
+  });
+
+  it('asks before a checkout leaves commits that no branch has', async () => {
+    const user = userEvent.setup();
+    const tip = 'e'.repeat(40);
+    const { scenario } = await renderPanel({ prs: OK_PRS_WRITABLE });
+    const bodies: unknown[] = [];
+    const answer = scenario.fetchMock.getMockImplementation();
+    if (!answer) throw new Error('(github-panel): expected an installed fetch scenario');
+    scenario.fetchMock.mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      if (!request.url.includes('/api/github/pr/checkout')) return answer(input, init);
+      bodies.push(await request.json());
+      return bodies.length === 1
+        ? Response.json(
+            { error: 'No branch.', code: 'DETACHED_COMMITS', details: { tip } },
+            { status: 409 }
+          )
+        : Response.json({ state: 'ok', pr: PR });
+    });
+    try {
+      const repo = within(screen.getByTestId('github-repo-section'));
+      await repo.findByText('Build the GitHub rail panel');
+      await user.click(repo.getByRole('button', { name: 'Open menu' }));
+      await user.click(await screen.findByText('Check out this branch'));
+
+      const dialog = await screen.findByRole('dialog', { name: 'These commits are on no branch' });
+      expect(dialog).toHaveTextContent('eeeeeee');
+      await user.click(within(dialog).getByRole('button', { name: 'Go on without a branch' }));
+      await flushAsyncRender();
+
+      expect(bodies).toEqual([
+        { chatId: CHAT_ID, number: PR.number },
+        { chatId: CHAT_ID, number: PR.number, abandonCommit: tip },
+      ]);
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  it('names the Git operation that stops a pull request checkout', async () => {
+    const user = userEvent.setup();
+    const { scenario } = await renderPanel({ prs: OK_PRS_WRITABLE });
+    const answer = scenario.fetchMock.getMockImplementation();
+    if (!answer) throw new Error('(github-panel): expected an installed fetch scenario');
+    scenario.fetchMock.mockImplementation((input, init) =>
+      new Request(input, init).url.includes('/api/github/pr/checkout')
+        ? Promise.resolve(
+            Response.json(
+              {
+                error: 'The sentence of the hub.',
+                code: 'GIT_OPERATION_UNFINISHED',
+                details: { operation: 'rebase' },
+              },
+              { status: 409 }
+            )
+          )
+        : answer(input, init)
+    );
+    try {
+      const repo = within(screen.getByTestId('github-repo-section'));
+      await repo.findByText('Build the GitHub rail panel');
+      await user.click(repo.getByRole('button', { name: 'Open menu' }));
+      await user.click(await screen.findByText('Check out this branch'));
+
+      await screen.findByText(/^Branches cannot be switched while "git rebase" is in progress\./);
+    } finally {
+      scenario.restore();
+    }
   });
 
   /**
@@ -684,8 +894,7 @@ describe('GithubPanel', () => {
   });
 
   /**
-   * A detached checkout has no branch for `readCurrentBranch()` to name, and
-   * `gh pr create` needs one to push. Offering the button anyway means a form
+   * A detached checkout has no branch, and `gh pr create` needs one. Offering the button anyway means a form
    * fully filled out fails with a generic server error instead of never
    * appearing in the first place.
    */
@@ -714,8 +923,8 @@ describe('GithubPanel', () => {
   });
 
   /**
-   * `gh pr create --head` skips pushing outright, so a branch that already has
-   * an upstream but sits ahead of it still needs the combined push-then-create
+   * `gh pr create` refuses a branch that is not fully pushed, so one that has an
+   * upstream but sits ahead of it still needs the combined push-then-create
    * path — not just a branch with no upstream at all.
    */
   it('offers to push first when the branch has an upstream but is ahead of it', async () => {

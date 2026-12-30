@@ -32,12 +32,12 @@ import {
 import { Elysia, status, t } from 'elysia';
 
 import { apiErrorStatus } from '../../../lib/api-error-status';
-import { requireAuth } from '../../../plugins/auth-middleware';
 import {
   type ExternalNativeSessionRefusalCode,
   type ExternalNativeSessionService,
   externalNativeSessionService,
 } from '../application/external-native-sessions';
+import { requireUserId } from './require-user-id';
 
 const SessionQuerySchema = t.Object({
   environmentId: t.Optional(EnvironmentIdSchema),
@@ -49,11 +49,6 @@ const SessionQuerySchema = t.Object({
 });
 
 const AdoptResponseSchema = t.Object({ chat: ChatSchema });
-
-const UNAUTHENTICATED = {
-  error: 'Authentication required.',
-  code: ERROR_CODES.UNAUTHORIZED,
-} as const;
 
 /**
  * How a refusal reads over HTTP.
@@ -69,12 +64,14 @@ function statusFor(code: ExternalNativeSessionRefusalCode): 400 | 403 | 409 | 50
   switch (code) {
     case 'unreachable':
     case 'resolve-failed':
+    case 'not-ready':
       return 503;
     case 'isolation-unproven':
       return 403;
     case 'unsupported':
     case 'unavailable':
     case 'no-workspace':
+    case 'workspace-required':
       return 400;
     case 'stale':
     case 'held':
@@ -87,6 +84,7 @@ function errorCodeFor(code: ExternalNativeSessionRefusalCode): string {
     case 'unreachable':
       return ERROR_CODES.ENVIRONMENT_UNAVAILABLE;
     case 'resolve-failed':
+    case 'not-ready':
       return ERROR_CODES.PROVIDER_ERROR;
     case 'isolation-unproven':
       return ERROR_CODES.PERMISSION_DENIED;
@@ -94,6 +92,8 @@ function errorCodeFor(code: ExternalNativeSessionRefusalCode): string {
       return ERROR_CODES.CONFLICT;
     case 'held':
       return ERROR_CODES.EXTERNAL_SESSION_HELD;
+    case 'workspace-required':
+      return ERROR_CODES.EXTERNAL_SESSIONS_NEED_WORKSPACE;
     default:
       return ERROR_CODES.VALIDATION;
   }
@@ -116,7 +116,7 @@ export function createExternalSessionRoutes(
   sessions: ExternalNativeSessionService = externalNativeSessionService
 ) {
   return new Elysia()
-    .use(requireAuth)
+    .use(requireUserId)
     .get(
       '/external-agents/sessions',
       {
@@ -131,11 +131,7 @@ export function createExternalSessionRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ query, user }) => {
-        const userId = user?.id;
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
+      async ({ query, userId }) => {
         if (!isExternalAgentTargetId(query.targetId)) {
           return status(404, { error: 'Unknown external agent.', code: ERROR_CODES.NOT_FOUND });
         }
@@ -171,11 +167,7 @@ export function createExternalSessionRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ body, user, set }) => {
-        const userId = user?.id;
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
+      async ({ body, userId, set }) => {
         const adopted = await sessions.adopt({
           userId,
           environmentId: body.environmentId,

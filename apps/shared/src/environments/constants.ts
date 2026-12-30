@@ -11,6 +11,15 @@ export const LOCAL_ENVIRONMENT_ID = 'local' as const;
 export const LOCAL_ENVIRONMENT_NAME = 'Local' as const;
 
 /**
+ * How to call a runtime from the folder it was just downloaded to. A shell looks
+ * up a bare name on `PATH` only, and nothing puts the runtime there.
+ */
+export const DOWNLOADED_RUNTIME_COMMAND = {
+  posix: './mangostudio-runtime',
+  windows: '.\\mangostudio-runtime.exe',
+} as const;
+
+/**
  * How many mounts one environment may declare.
  *
  * A bound rather than a policy: each entry is an argv pair the hub constructs,
@@ -18,3 +27,6 @@ export const LOCAL_ENVIRONMENT_NAME = 'Local' as const;
  * "the project, and maybe its cache" needs.
  */
 export const CONTAINER_MAX_MOUNTS = 8;
+
+/** `uid:gid`, both numeric: a name would have to exist in the user's image. */
+export const CONTAINER_RUN_AS_PATTERN = '^[0-9]{1,10}:[0-9]{1,10}$';

@@ -10,7 +10,11 @@ import {
 } from '@mangostudio/shared/external-agents';
 
 import type { OwnedChatRecord } from '../../../../src/modules/chats/infrastructure/chat-repository';
-import { createExternalTurnConfigurationResolver } from '../../../../src/modules/external-agents/application/external-turn-configuration';
+import {
+  createExternalTurnConfigurationResolver,
+  vendorAccountFingerprintOf,
+} from '../../../../src/modules/external-agents/application/external-turn-configuration';
+import { UNVERIFIED_VENDOR_ACCOUNT } from '../../../../src/modules/external-agents/infrastructure/external-session-continuation-repository';
 
 /**
  * Which model a turn runs as, resolved server-side.
@@ -51,6 +55,8 @@ function descriptor(overrides: Partial<ExternalAgentDescriptor> = {}): ExternalA
 
 function chat(selection: OwnedChatRecord['runnerModelSelection'] = {}): OwnedChatRecord {
   return {
+    model: null,
+    textModel: null,
     runner: { kind: 'external', targetId: 'claude' },
     runnerPermissions: { level: 'default', routing: 'user' },
     runnerModelSelection: selection,
@@ -372,5 +378,23 @@ describe('an adapter answer with nothing to check a permission pair against', ()
 
     expect(result).toMatchObject({ ok: false, message: PAIR_REFUSED });
     expect(result).not.toHaveProperty('notReady');
+  });
+});
+
+describe('the account a turn is bound to', () => {
+  it('tells a failed account check from an account without an identity', async () => {
+    const resolved = await resolverWith(
+      DEFAULT_EXTERNAL_AGENT_SETTINGS,
+      descriptor({ authState: 'unknown' })
+    )({ ...BASE, chat: chat() });
+
+    expect({
+      failedCheck: resolved.ok && resolved.vendorAccountFingerprint,
+      apiKey: vendorAccountFingerprintOf({ authState: 'signed-in', account: { label: 'API key' } }),
+      chatgpt: vendorAccountFingerprintOf({
+        authState: 'signed-in',
+        account: { label: 'ChatGPT', fingerprint: 'account-a' },
+      }),
+    }).toEqual({ failedCheck: UNVERIFIED_VENDOR_ACCOUNT, apiKey: null, chatgpt: 'account-a' });
   });
 });

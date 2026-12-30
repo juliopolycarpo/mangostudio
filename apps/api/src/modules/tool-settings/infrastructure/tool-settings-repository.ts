@@ -69,13 +69,8 @@ export async function upsertToolSettings(
 function parseSettingsRow(
   row: Pick<UserToolSettingsSelect, 'enabled' | 'parametersJson'>
 ): EffectiveToolSettings {
-  const parsed = safeJsonParse(row.parametersJson);
   return {
     enabled: row.enabled !== 0,
-    parameters: isParameterRecord(parsed) ? parsed : {},
+    parameters: safeJsonParse(row.parametersJson) ?? {},
   };
-}
-
-function isParameterRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

@@ -1,7 +1,6 @@
 //! Identity-isolation attestation for this runtime's credential home.
 //!
-//! A port of `apps/runtime/src/services/external-agents/isolation.ts`. The
-//! external-agents cycle rests on the vendor owning authentication, which is
+//! Hosting external agents rests on the vendor owning authentication, which is
 //! only sound when the vendor credentials this process would use belong to
 //! the MangoStudio user whose turn runs. This module reports what it can
 //! **establish** and nothing more: there is no "assume yes" branch, no
@@ -56,6 +55,17 @@ const VENDOR_HOME_VARIABLES: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
 /// Vendor subdirectories guarded under `$XDG_CONFIG_HOME`. The base itself is
 /// not guarded: a config volume without vendor directories exposes nothing.
 const XDG_VENDOR_SUBDIRECTORIES: [&str; 3] = ["claude", "codex", "cursor"];
+
+/// Sign-in files, and the one subdirectory holding such a file, inside a vendor directory. Each
+/// can be a symlink of its own. Other entries are not followed: a `skills` or settings link into a
+/// mounted workspace shares no sign-in.
+const VENDOR_SIGN_IN_ENTRIES: [&str; 5] = [
+    ".credentials.json",
+    "auth.json",
+    "cli-config.json",
+    "antigravity-cli",
+    "antigravity-cli/antigravity-oauth-token",
+];
 
 /// Domain prefix separating [`host_local_digest_key`] from the published
 /// fingerprint: one is key material, the other leaves the machine.
@@ -156,8 +166,11 @@ pub(crate) fn container_isolation(
 /// A mount at or under a vendor path refuses (one credential file is enough).
 /// A mount at or above the credential home or a vendor path refuses (an
 /// ancestor brings them along), except `/`, which every container has as its
-/// own rootfs. An unresolvable home yields `false`; the caller's attestation
-/// then fails on the same home anyway. Paths compare as `/`-separated strings:
+/// own rootfs. Each vendor path counts as written and as resolved, because the
+/// mount table names the target of a `~/.claude` symlink, never the link. A link
+/// that cannot be followed refuses: nothing shows where it leads. An
+/// unresolvable home yields `false`; the caller's attestation then fails on the
+/// same home anyway. Paths compare as `/`-separated strings:
 /// mountinfo is Linux-only.
 ///
 /// # Example
@@ -173,7 +186,9 @@ pub(crate) fn has_vendor_credential_mount(
     let Some(home) = realpath(home) else {
         return false;
     };
-    let vendor_paths = vendor_credential_paths(&home, env);
+    let Some(vendor_paths) = vendor_credential_paths(&home, env) else {
+        return true;
+    };
     let mut ancestor_targets = vec![home];
     ancestor_targets.extend(vendor_paths.iter().cloned());
 
@@ -223,9 +238,9 @@ pub(crate) fn detect_account_fingerprint_key() -> Option<AccountKey> {
     account_fingerprint_key(host_local_digest_key(&home, &secret)?)
 }
 
-/// The account key for a [`host_local_digest_key`]: the hex text's own bytes, the
-/// way `codex/adapter.ts` handed the same string to `createHmac`, so every
-/// fingerprint equals the one the TypeScript adapter stored on a continuation.
+/// The account key for a [`host_local_digest_key`]: the hex text's own bytes,
+/// not the bytes it decodes to. Continuations saved by older installs hold
+/// fingerprints keyed that way, and a new one must equal them.
 /// Takes the fresh digest's buffer so the adapter adds no intermediate copy.
 ///
 /// # Example
@@ -321,38 +336,57 @@ fn stat_identity(path: &Path) -> Option<(u64, u64)> {
 /// reuse; Unix, where the attestation matters most, has no such gap.
 fn realpath(path: &Path) -> Option<String> {
     let resolved = std::fs::canonicalize(path).ok()?;
-    Some(strip_verbatim_prefix(&resolved.to_string_lossy()))
+    let resolved = resolved.to_string_lossy();
+    Some(
+        mangostudio_runtime_core::verbatim_path::simplify_verbatim(&resolved)
+            .unwrap_or_else(|| resolved.into_owned()),
+    )
 }
 
-fn strip_verbatim_prefix(path: &str) -> String {
-    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{share}");
-    }
-    path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
-}
-
-/// Vendor directories themselves: defaults under `home`, then relocations.
-/// A relocation whose realpath fails is kept verbatim, never dropped.
-fn vendor_credential_paths(home: &str, env: &HashMap<String, String>) -> Vec<String> {
-    let mut paths: Vec<String> = VENDOR_CREDENTIAL_PATHS
+/// Vendor directories (defaults under `home`, then relocations) and their sign-in entries, each
+/// as written and as resolved. `None` when one is a symlink that cannot be followed.
+fn vendor_credential_paths(home: &str, env: &HashMap<String, String>) -> Option<Vec<String>> {
+    let mut written: Vec<String> = VENDOR_CREDENTIAL_PATHS
         .iter()
         .map(|relative| join(home, relative))
         .collect();
-    for variable in VENDOR_HOME_VARIABLES {
-        if let Some(relocated) = non_empty(env, variable) {
-            paths.push(realpath(Path::new(relocated)).unwrap_or_else(|| relocated.to_owned()));
-        }
-    }
-    let Some(xdg) = non_empty(env, "XDG_CONFIG_HOME") else {
-        return paths;
-    };
-    let base = realpath(Path::new(xdg)).unwrap_or_else(|| xdg.to_owned());
-    paths.extend(
-        XDG_VENDOR_SUBDIRECTORIES
+    written.extend(
+        VENDOR_HOME_VARIABLES
             .iter()
-            .map(|vendor| join(&base, vendor)),
+            .filter_map(|variable| non_empty(env, variable))
+            .map(str::to_owned),
     );
-    paths
+    if let Some(base) = non_empty(env, "XDG_CONFIG_HOME") {
+        written.extend(
+            XDG_VENDOR_SUBDIRECTORIES
+                .iter()
+                .map(|vendor| join(base, vendor)),
+        );
+    }
+    let sign_in_entries: Vec<String> = written
+        .iter()
+        .flat_map(|vendor| VENDOR_SIGN_IN_ENTRIES.map(|entry| join(vendor, entry)))
+        .collect();
+    written.extend(sign_in_entries);
+
+    let mut paths = Vec::with_capacity(written.len() * 2);
+    for path in written {
+        let target = Path::new(&path);
+        for ancestor in target.ancestors() {
+            if let Some(resolved) = realpath(ancestor) {
+                // A path not created yet will appear wherever its nearest existing parent leads.
+                let mut resolved = PathBuf::from(resolved);
+                resolved.extend(target.strip_prefix(ancestor).into_iter().flatten());
+                paths.push(resolved.to_string_lossy().into_owned());
+                break;
+            }
+            if ancestor.is_symlink() {
+                return None;
+            }
+        }
+        paths.push(path);
+    }
+    Some(paths)
 }
 
 fn non_empty<'a>(env: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
@@ -444,7 +478,6 @@ fn read_mount_info() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Ports `apps/runtime/tests/unit/services/external-agent-isolation.test.ts`.
     //! Container cases are Unix-only: mountinfo paths are `/`-separated.
 
     use super::*;
@@ -696,16 +729,6 @@ mod tests {
     }
 
     #[test]
-    fn strips_the_windows_verbatim_prefix() {
-        assert_eq!(strip_verbatim_prefix(r"\\?\C:\Users\ada"), r"C:\Users\ada");
-        assert_eq!(
-            strip_verbatim_prefix(r"\\?\UNC\server\share"),
-            r"\\server\share"
-        );
-        assert_eq!(strip_verbatim_prefix("/home/ada"), "/home/ada");
-    }
-
-    #[test]
     fn cgroup_detection_names_every_engine() {
         for engine in ["docker", "containerd", "podman", "lxc", "kubepods"] {
             assert!(
@@ -750,6 +773,84 @@ mod tests {
                 "vendor rule: a mounted {vendor} must refuse"
             );
         }
+    }
+
+    /// `ln -s /data/claude ~/.claude` on a shared volume: the mount table names `/data`, not the
+    /// link.
+    #[cfg(unix)]
+    #[test]
+    fn container_refuses_vendor_links_that_lead_onto_a_mount() {
+        use std::os::unix::fs::symlink;
+
+        for (link, target_exists) in [
+            (".claude", true),
+            (".codex", true),
+            (".cursor", true),
+            (".gemini", true),
+            (".claude.json", true),
+            (".config/cursor", true),
+            // The vendor directory below a linked `.config` is not created yet.
+            (".config", true),
+            // The volume has no directory for this vendor yet.
+            (".claude", false),
+            (".config", false),
+            (".claude/.credentials.json", true),
+            (".codex/auth.json", true),
+            (".cursor/cli-config.json", true),
+            (".gemini/antigravity-cli", true),
+            (".gemini/antigravity-cli/antigravity-oauth-token", true),
+        ] {
+            let (_dir, home) = temp_home("mangostudio-container-home-");
+            let (_volume_dir, volume) = temp_home("mangostudio-shared-volume-");
+            let link_path = Path::new(&home).join(link);
+            std::fs::create_dir_all(link_path.parent().expect("the link has a parent")).unwrap();
+            let target = Path::new(&volume).join("shared");
+            if target_exists {
+                std::fs::create_dir(&target).unwrap();
+            }
+            symlink(&target, &link_path).unwrap();
+            for mount_point in [Path::new(&volume), &target] {
+                let isolation = container_isolation(
+                    Path::new(&home),
+                    &host_secret(),
+                    Some(&mount_line(&mount_point.to_string_lossy())),
+                    &no_env(),
+                );
+                assert_eq!(
+                    isolation,
+                    None,
+                    "vendor rule: ~/{link} linked to {} (exists: {target_exists}) must refuse a \
+                     mount at {}",
+                    target.display(),
+                    mount_point.display()
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn container_attests_links_that_share_no_sign_in() {
+        use std::os::unix::fs::symlink;
+
+        let (_dir, home) = temp_home("mangostudio-container-home-");
+        let (_volume_dir, volume) = temp_home("mangostudio-shared-volume-");
+        // A vendor directory linked to the container's own disk, and one shared `skills` folder.
+        let own = Path::new(&home).join("dotfiles/claude");
+        std::fs::create_dir_all(&own).unwrap();
+        symlink(&own, Path::new(&home).join(".claude")).unwrap();
+        symlink(&volume, own.join("skills")).unwrap();
+        let isolation = container_isolation(
+            Path::new(&home),
+            &host_secret(),
+            Some(&mount_line(&volume)),
+            &no_env(),
+        );
+        assert_eq!(
+            method_of(isolation.as_ref()),
+            Some(IdentityIsolationMethod::Container),
+            "expected container attestation when only skills lead onto a mount"
+        );
     }
 
     #[cfg(unix)]

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { AddConnectorBodySchema } from '@mangostudio/shared/connectors';
 import Value from 'typebox/value';
@@ -8,17 +8,15 @@ import {
   getContinuationStrategy,
 } from '../../../../src/services/providers/core/continuation-runtime';
 import {
-  parseDeepSeekLoopState,
-  streamDeepSeekAgentTurn,
-} from '../../../../src/services/providers/deepseek/agent-stream';
+  getProviderObservabilityLogs,
+  getProviderObservabilityMetrics,
+  resetProviderObservability,
+} from '../../../../src/services/providers/core/provider-observability';
+import { streamDeepSeekAgentTurn } from '../../../../src/services/providers/deepseek/agent-stream';
 import {
   createDeepSeekClient,
   validateDeepSeekApiKey,
 } from '../../../../src/services/providers/deepseek/client';
-import {
-  buildDeepSeekAgentMessages,
-  buildDeepSeekRequestBody,
-} from '../../../../src/services/providers/deepseek/message-mapper';
 import {
   fetchDeepSeekModels,
   getDeepSeekFallbackModels,
@@ -27,16 +25,15 @@ import {
 import {
   buildDeepSeekChatMessages,
   buildDeepSeekSystemPrompt,
+  buildDeepSeekThinkingParams,
   normalizeDeepSeekReasoningEffort,
 } from '../../../../src/services/providers/deepseek/normalizers';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  ChatTurnContext,
-} from '../../../../src/services/providers/types';
+import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
+import { advanceFakeClock } from '../../../support/fake-clock';
 import { expectTurnCompletedEnvelope } from '../../../support/providers/contract-assertions';
 import {
   chainChunks,
+  createFakeChatCompletionsClient,
   stopChunk,
   textDeltaChunk,
 } from '../../../support/providers/fake-chat-completions';
@@ -65,10 +62,21 @@ function createModelListFetch(
     );
 }
 
-function buildHistory(
-  turns: Array<{ id: string; role: 'user' | 'ai'; text: string }>
-): ChatTurnContext[] {
-  return turns.map((t) => ({ id: t.id, role: t.role, text: t.text }));
+/** A models endpoint that never answers: the request ends only when its signal aborts. */
+const hangingModelListFetch = (
+  _input: string | URL | Request,
+  init?: RequestInit
+): Promise<Response> =>
+  new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new Error('fake request aborted')), {
+      once: true,
+    });
+  });
+
+function deepSeekProbeTimeouts() {
+  return getProviderObservabilityMetrics('any-user').providers.find(
+    ({ provider }) => provider === 'deepseek'
+  )?.probeTimeouts;
 }
 
 interface CompletedEvent {
@@ -134,7 +142,26 @@ describe('DeepSeek provider foundation', () => {
   });
 
   it('validates API keys through the DeepSeek models endpoint', async () => {
-    await validateDeepSeekApiKey({ apiKey: 'sk-test-key', fetchImpl: createModelListFetch() });
+    const fetchModels = mock(createModelListFetch());
+
+    await validateDeepSeekApiKey({ apiKey: 'sk-test-key', fetchImpl: fetchModels });
+
+    expect(fetchModels).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchModels.mock.calls[0] ?? [];
+    expect(url).toBe('https://api.deepseek.com/models');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer sk-test-key');
+  });
+
+  it('rejects an API key the DeepSeek models endpoint refuses', async () => {
+    const validation = validateDeepSeekApiKey({
+      apiKey: 'sk-test-key',
+      fetchImpl: createModelListFetch(401),
+    });
+
+    await expect(validation).rejects.toMatchObject({
+      name: 'DeepSeekValidationError',
+      message: 'DeepSeek API key validation failed for https://api.deepseek.com.',
+    });
   });
 
   it('maps discovered models to DeepSeek capabilities', async () => {
@@ -161,15 +188,75 @@ describe('DeepSeek provider foundation', () => {
     });
   });
 
+  it.each(['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash-vision-exp'])(
+    'gives %s tools, reasoning and the 1M window',
+    (modelId) => {
+      expect(toDeepSeekModelInfo(modelId)).toMatchObject({
+        inputTokenLimit: 1_048_576,
+        capabilities: { reasoning: true, tools: true, reasoningWithTools: true },
+      });
+    }
+  );
+
   it('marks compatibility aliases with safe capabilities', () => {
     expect(toDeepSeekModelInfo('deepseek-reasoner')).toMatchObject({
       capabilities: { reasoning: true, tools: false, reasoningWithTools: false },
     });
+  });
+
+  // https://api-docs.deepseek.com/quick_start/pricing
+  it('falls back to the models DeepSeek names today', () => {
     expect(getDeepSeekFallbackModels().map((model) => model.modelId)).toEqual([
-      'deepseek-v4-flash',
+      'deepseek-flash',
       'deepseek-v4-pro',
-      'deepseek-chat',
-      'deepseek-reasoner',
+    ]);
+  });
+});
+
+describe('DeepSeek models request timeout', () => {
+  beforeEach(() => {
+    resetProviderObservability();
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    resetProviderObservability();
+  });
+
+  it('counts a key validation as one healthcheck and names the base URL to the caller only', async () => {
+    const outcome = validateDeepSeekApiKey({
+      apiKey: 'sk-test-key',
+      fetchImpl: hangingModelListFetch,
+    }).catch((error: unknown) => error);
+    await advanceFakeClock(5_000);
+
+    const message = 'DeepSeek API key validation timed out for https://api.deepseek.com.';
+    expect(await outcome).toMatchObject({ name: 'DeepSeekValidationError', message });
+    expect(deepSeekProbeTimeouts()).toEqual([
+      { operation: 'healthcheck', timeoutCount: 1 },
+      { operation: 'model-list', timeoutCount: 0 },
+    ]);
+    expect(getProviderObservabilityLogs().entries).toMatchObject([
+      {
+        provider: 'deepseek',
+        operation: 'healthcheck',
+        message: 'DeepSeek API key validation timed out.',
+      },
+    ]);
+  });
+
+  it('counts a listing as one model-list', async () => {
+    const outcome = fetchDeepSeekModels({
+      apiKey: 'sk-test-key',
+      fetchImpl: hangingModelListFetch,
+    }).catch((error: unknown) => error);
+    await advanceFakeClock(5_000);
+
+    expect(await outcome).toMatchObject({ message: 'DeepSeek model listing timed out.' });
+    expect(deepSeekProbeTimeouts()).toEqual([
+      { operation: 'healthcheck', timeoutCount: 0 },
+      { operation: 'model-list', timeoutCount: 1 },
     ]);
   });
 });
@@ -179,24 +266,14 @@ describe('DeepSeek provider foundation', () => {
 // ---------------------------------------------------------------------------
 
 describe('normalizeDeepSeekReasoningEffort', () => {
-  it('maps low to high', () => {
-    expect(normalizeDeepSeekReasoningEffort('low')).toBe('high');
-  });
-
-  it('maps medium to high', () => {
-    expect(normalizeDeepSeekReasoningEffort('medium')).toBe('high');
-  });
-
-  it('keeps high as high', () => {
-    expect(normalizeDeepSeekReasoningEffort('high')).toBe('high');
-  });
-
-  it('maps xhigh to max', () => {
-    expect(normalizeDeepSeekReasoningEffort('xhigh')).toBe('max');
-  });
-
-  it('keeps max as max', () => {
-    expect(normalizeDeepSeekReasoningEffort('max')).toBe('max');
+  it.each([
+    ['low', 'low'],
+    ['medium', 'high'],
+    ['high', 'high'],
+    ['xhigh', 'high'],
+    ['max', 'max'],
+  ] as const)('sends %s as %s', (effort, sent) => {
+    expect(normalizeDeepSeekReasoningEffort(effort)).toBe(sent);
   });
 });
 
@@ -274,195 +351,48 @@ describe('buildDeepSeekChatMessages', () => {
 });
 
 // ---------------------------------------------------------------------------
-// buildDeepSeekAgentMessages
+// buildDeepSeekThinkingParams
 // ---------------------------------------------------------------------------
 
-describe('buildDeepSeekAgentMessages', () => {
-  const history = buildHistory([
-    { id: '1', role: 'user', text: 'What is the weather?' },
-    { id: '2', role: 'ai', text: 'The weather is sunny.' },
-  ]);
+describe('buildDeepSeekThinkingParams', () => {
+  it('sends the thinking switch and the effort in the DeepSeek scale', () => {
+    expect(
+      buildDeepSeekThinkingParams('deepseek-v4-pro', {
+        thinkingEnabled: true,
+        reasoningEffort: 'medium',
+      })
+    ).toEqual({ thinking: { type: 'enabled' }, reasoning_effort: 'high' });
+  });
 
-  it('includes system prompt when provided', () => {
-    const messages = buildDeepSeekAgentMessages({
-      systemPrompt: 'You are a helpful assistant.',
+  it('sends nothing without settings, or for a model that has no thinking switch', () => {
+    const off = { thinkingEnabled: false, reasoningEffort: 'high' as const };
+
+    expect(buildDeepSeekThinkingParams('deepseek-v4-pro', undefined)).toEqual({});
+    expect(buildDeepSeekThinkingParams('deepseek-chat', off)).toEqual({});
+    expect(buildDeepSeekThinkingParams('deepseek-reasoner', off)).toEqual({});
+    expect(buildDeepSeekThinkingParams('deepseek-flash', off)).toEqual({
+      thinking: { type: 'disabled' },
+    });
+  });
+
+  it('a turn with thinking off tells DeepSeek, which thinks by default', async () => {
+    let sent: Record<string, unknown> = {};
+    const client = createFakeChatCompletionsClient((params) => {
+      sent = params;
+      return Promise.resolve(chainChunks(textDeltaChunk('Hi'), stopChunk()));
+    });
+
+    const turn = streamDeepSeekAgentTurn(client as never, {
+      userId: 'test-user',
       history: [],
+      prompt: 'Hi',
+      modelName: 'deepseek-v4-pro',
+      generationConfig: { thinkingEnabled: false, reasoningEffort: 'high' },
     });
+    for await (const _event of turn) void _event;
 
-    expect(messages[0]).toEqual({ role: 'system', content: 'You are a helpful assistant.' });
-  });
-
-  it('omits system prompt when not provided', () => {
-    const messages = buildDeepSeekAgentMessages({ history: [] });
-
-    expect(messages.some((m) => m.role === 'system')).toBe(false);
-  });
-
-  it('builds replay from history', () => {
-    const messages = buildDeepSeekAgentMessages({ history });
-
-    expect(messages).toContainEqual({ role: 'user', content: 'What is the weather?' });
-    expect(messages).toContainEqual({ role: 'assistant', content: 'The weather is sunny.' });
-  });
-
-  it('includes loop messages after history', () => {
-    const loopMessages = [{ role: 'assistant', content: 'Intermediate thought.' }];
-    const messages = buildDeepSeekAgentMessages({ history, loopMessages });
-
-    const idx1 = messages.findIndex((m) => m.content === 'What is the weather?');
-    const idx2 = messages.findIndex((m) => m.content === 'Intermediate thought.');
-    expect(idx2).toBeGreaterThan(idx1);
-  });
-
-  it('adds tool results as tool role messages', () => {
-    const messages = buildDeepSeekAgentMessages({
-      history,
-      toolResults: [{ callId: 'call_1', name: 'get_weather', result: '{"temp":22}' }],
-    });
-
-    expect(messages).toContainEqual({
-      role: 'tool',
-      tool_call_id: 'call_1',
-      content: '{"temp":22}',
-    });
-  });
-
-  it('adds user prompt when no tool results', () => {
-    const messages = buildDeepSeekAgentMessages({
-      history: [],
-      prompt: 'Hello!',
-    });
-
-    expect(messages).toContainEqual({ role: 'user', content: 'Hello!' });
-  });
-
-  it('prefers tool results over user prompt', () => {
-    const messages = buildDeepSeekAgentMessages({
-      history: [],
-      prompt: 'This should not appear',
-      toolResults: [{ callId: 'c1', name: 'tool', result: 'result' }],
-    });
-
-    expect(messages.some((m) => m.content === 'This should not appear')).toBe(false);
-    expect(messages.some((m) => m.role === 'tool')).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// buildDeepSeekRequestBody
-// ---------------------------------------------------------------------------
-
-describe('buildDeepSeekRequestBody', () => {
-  it('includes stream and stream_options', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: false,
-    });
-
-    expect(body.stream).toBe(true);
-    expect(body.stream_options).toEqual({ include_usage: true });
-  });
-
-  it('includes thinking when enabled', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: true,
-      reasoningEffort: 'high',
-    });
-
-    expect(body.thinking).toEqual({ type: 'enabled' });
-    expect(body.reasoning_effort).toBe('high');
-  });
-
-  it('normalizes reasoning effort according to DeepSeek mapping', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: true,
-      reasoningEffort: 'medium',
-    });
-
-    expect(body.reasoning_effort).toBe('high');
-  });
-
-  it('omits thinking config when thinking is disabled', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: false,
-    });
-
-    expect(body.thinking).toBeUndefined();
-    expect(body.reasoning_effort).toBeUndefined();
-  });
-
-  it('includes tools when provided', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: false,
-      tools: [
-        {
-          type: 'function',
-          function: { name: 'get_weather', description: 'Get weather', parameters: {} },
-        },
-      ],
-    });
-
-    expect(body.tools).toHaveLength(1);
-    expect(body.tool_choice).toBe('auto');
-  });
-
-  it('omits tools when empty', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: false,
-      tools: [],
-    });
-
-    expect(body.tools).toBeUndefined();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// parseDeepSeekLoopState
-// ---------------------------------------------------------------------------
-
-describe('parseDeepSeekLoopState', () => {
-  it('returns null for null input', () => {
-    expect(parseDeepSeekLoopState(null)).toBeNull();
-  });
-
-  it('returns null for undefined input', () => {
-    expect(parseDeepSeekLoopState(undefined)).toBeNull();
-  });
-
-  it('returns null for malformed JSON', () => {
-    expect(parseDeepSeekLoopState('not-json')).toBeNull();
-  });
-
-  it('returns null for wrong provider', () => {
-    const state = JSON.stringify({ provider: 'openai-compatible', loopMessages: [] });
-    expect(parseDeepSeekLoopState(state)).toBeNull();
-  });
-
-  it('parses valid loop state', () => {
-    const state = JSON.stringify({
-      provider: 'deepseek',
-      loopMessages: [{ role: 'assistant', content: 'Hello' }],
-    });
-    const parsed = parseDeepSeekLoopState(state);
-    expect(parsed).not.toBeNull();
-    expect(parsed?.provider).toBe('deepseek');
-    expect(parsed?.loopMessages).toHaveLength(1);
-  });
-
-  it('returns null when loopMessages is not an array', () => {
-    const state = JSON.stringify({ provider: 'deepseek', loopMessages: 'not-array' });
-    expect(parseDeepSeekLoopState(state)).toBeNull();
+    expect(sent.thinking).toEqual({ type: 'disabled' });
+    expect(sent).not.toHaveProperty('reasoning_effort');
   });
 });
 
@@ -600,23 +530,6 @@ describe('streamDeepSeekAgentTurn', () => {
     expect(assistantMsg?.reasoning_content).toBeUndefined();
   });
 
-  it('includes cache metrics in provider state when DeepSeek returns them', async () => {
-    const stream = chainChunks(
-      textDeltaChunk('Cached response'),
-      stopChunk(),
-      deepSeekUsageChunk(100, 20, 80, 20)
-    );
-    const events: unknown[] = [];
-    for await (const ev of collect(baseReq, stream)) events.push(ev);
-
-    const completed = events.find(isCompletedEvent);
-    expect(completed).toBeDefined();
-
-    const state = parseProviderState((completed as CompletedEvent).providerState as string);
-    expect(state.promptCacheHitTokens).toBe(80);
-    expect(state.promptCacheMissTokens).toBe(20);
-  });
-
   it('captures provider-reported prompt tokens in the completion envelope', async () => {
     const stream = chainChunks(
       textDeltaChunk('Token usage'),
@@ -632,6 +545,16 @@ describe('streamDeepSeekAgentTurn', () => {
       providerReportedInputTokens: 100,
     });
     expect(envelope?.context?.contextLimit).toBe(1_048_576);
+  });
+
+  it('omits context when usage is not reported', async () => {
+    const events = [];
+    for await (const ev of collect(baseReq, chainChunks(textDeltaChunk('Hi'), stopChunk()))) {
+      events.push(ev);
+    }
+
+    const completed = events.find(isCompletedEvent);
+    expect(parseProviderState(completed?.providerState as string).context).toBeUndefined();
   });
 
   it('emits turn_error on API failure', async () => {

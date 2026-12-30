@@ -21,7 +21,7 @@ use rmcp::service::{
 use rmcp::service::{NotificationContext, RequestContext, RunningServiceCancellationToken};
 use rmcp::transport::IntoTransport;
 use rmcp::transport::streamable_http_client::{
-    StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
+    StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
 };
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
 use serde_json::{Map, Value, json};
@@ -35,7 +35,11 @@ use super::client::{
 use super::content;
 use super::elicitation_order::{ObservedLines, SchemaOrder};
 use super::elicitation_schema::flatten_elicitation_schema;
-use super::http::{McpHttp, endpoint_url, header_map, http_client, should_fall_back_to_sse};
+use super::form_clock::{self, Expired, FORM_WAIT_LIMIT, FormGate};
+use super::http::{
+    HttpError, McpHttp, endpoint_url, header_map, http_client, session_survives,
+    should_fall_back_to_sse, shown_address,
+};
 use super::process::{GuardedStdioSpawner, ProcessOwner, StartError, StdioSpawner};
 use super::sse::LegacySse;
 use super::stdio::stdio_launch;
@@ -44,6 +48,7 @@ use super::types::{
     timeout_from,
 };
 use mangostudio_runtime_core::json_size::serialized_len;
+use mangostudio_runtime_core::ports::audit::lock;
 
 /// Upper bound on list pages, so a server that never stops paginating cannot hold a request.
 const MAX_PAGES: usize = 256;
@@ -51,6 +56,8 @@ const MAX_PAGES: usize = 256;
 /// 64 KiB [`content::MCP_RESULT_MAX_BYTES`] result cap (4 MiB). [`MAX_PAGES`] alone bounds page
 /// count, not page size, so without this a hostile server could grow the list without bound.
 const MAX_LIST_BYTES: usize = 64 * content::MCP_RESULT_MAX_BYTES;
+/// Longest text a failure quotes from a server's error response.
+const MAX_FAILURE_CHARS: usize = 300;
 /// Bound on delivering a `notifications/cancelled` after a caller gives up.
 const CANCEL_NOTICE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The MCP revision this client advertises, pinned to what the TypeScript SDK 1.30 host sends
@@ -64,6 +71,7 @@ type SdkService = RunningService<RoleClient, Handler>;
 struct ActiveCall {
     id: String,
     cancel: CancellationToken,
+    forms: FormGate,
 }
 
 type Active = Arc<std::sync::Mutex<Option<ActiveCall>>>;
@@ -98,17 +106,14 @@ impl ClientHandler for Handler {
             ..
         } = request
         else {
-            (self.hooks.diagnostic)(
-                "mcp_elicitation_unsupported_mode",
-                &[("serverSlug", &self.slug), ("mode", "url")],
-            );
-            return Ok(ElicitResult::new(RmcpElicitationAction::Cancel));
+            // `rmcp` answers a mode `get_info` does not declare with -32602 and never calls this
+            // handler for it; the enum still needs the arm.
+            return Err(ErrorData::invalid_params(
+                "client does not support this elicitation mode",
+                None,
+            ));
         };
-        let active = self
-            .active
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
+        let active = lock(&self.active).clone();
         let Some(active) = active else {
             (self.hooks.diagnostic)(
                 "mcp_elicitation_outside_tool_call",
@@ -118,6 +123,8 @@ impl ClientHandler for Handler {
         };
         let schema = serde_json::to_value(&requested_schema).unwrap_or(Value::Null);
         let cancel = active.cancel.child_token();
+        // Stops the call's time limit for as long as the question is out.
+        let mut form = active.forms.open();
         let mut answer = (self.hooks.elicit)(ElicitationRequest {
             tool_call_id: active.id,
             message,
@@ -133,6 +140,9 @@ impl ClientHandler for Handler {
                 answer.await
             }
         };
+        if !matches!(answer.action, ElicitationAction::Cancel) {
+            form.answered();
+        }
         Ok(elicit_result(answer))
     }
 
@@ -254,7 +264,12 @@ impl SdkConnector {
             (stdout, owned.stdin),
         )
         .await
-        .and_then(|result| result.map_err(|error| connect_failure(config)(error.to_string())));
+        .and_then(|result| {
+            result.map_err(|error| {
+                let target = format!("command \"{command}\"");
+                connect_failure(config)(initialize_failure(&target, &error))
+            })
+        });
         match initialized {
             Ok(service) => finish(config, service, Some(process), context.hooks).await,
             Err(failure) => {
@@ -282,6 +297,7 @@ impl SdkConnector {
         let timeout =
             timeout_from(config.timeout_ms, &config.slug).map_err(connect_failure(config))?;
         let url = endpoint_url(raw).map_err(connect_failure(config))?;
+        let address = shown_address(&url);
         let headers = header_map(&secrets.headers).map_err(connect_failure(config))?;
         let client = http_client().map_err(connect_failure(config))?;
         let order = Arc::new(SchemaOrder::default());
@@ -292,11 +308,17 @@ impl SdkConnector {
                 .reinit_on_expired_session(false),
         );
         let handler = self.handler(config, &context.hooks, &order);
-        match Self::initialize(handler, config, timeout, &context.cancel, streamable).await? {
-            Ok(service) => return finish(config, service, None, context.hooks).await,
-            Err(error) if should_fall_back_to_sse(&error) => {}
-            Err(error) => return Err(connect_failure(config)(error.to_string())),
-        }
+        let refusal =
+            match Self::initialize(handler, config, timeout, &context.cancel, streamable).await? {
+                Ok(service) => return finish(config, service, None, context.hooks).await,
+                Err(error) => {
+                    let refusal = initialize_failure(&address, &error);
+                    if !should_fall_back_to_sse(&error) {
+                        return Err(connect_failure(config)(refusal));
+                    }
+                    refusal
+                }
+            };
         let opened = tokio::select! {
             biased;
             () = context.cancel.cancelled() => {
@@ -317,11 +339,16 @@ impl SdkConnector {
                     timeout.as_millis()
                 ))
             })?
-            .map_err(|error| connect_failure(config)(error.0))?;
+            .map_err(|error| {
+                connect_failure(config)(format!(
+                    "{refusal}; it is no older SSE server either: {}",
+                    error.0
+                ))
+            })?;
         let handler = self.handler(config, &context.hooks, &order);
         let service = Self::initialize(handler, config, timeout, &context.cancel, legacy)
             .await?
-            .map_err(|error| connect_failure(config)(error.to_string()))?;
+            .map_err(|error| connect_failure(config)(initialize_failure(&address, &error)))?;
         finish(config, service, None, context.hooks).await
     }
 }
@@ -399,6 +426,55 @@ fn connect_failure(config: &McpConfig) -> impl Fn(String) -> McpFailure + '_ {
             config.slug
         ))
     }
+}
+
+/// Why the server behind `target` (a command or an address) did not complete the handshake.
+///
+/// The SDK's own text names its Rust types and quotes whole messages, so it is used only where it
+/// has neither.
+///
+/// # Example
+/// ```ignore
+/// initialize_failure("http://localhost:3000/mcp", &error);
+/// // "could not reach http://localhost:3000/mcp: Connection refused (os error 111)"
+/// ```
+fn initialize_failure(target: &str, error: &ClientInitializeError) -> String {
+    match error {
+        ClientInitializeError::TransportError { error, .. } => {
+            match error.error.downcast_ref::<StreamableHttpError<HttpError>>() {
+                Some(StreamableHttpError::Client(HttpError::Request(error))) => {
+                    format!("could not reach {target}: {}", root_cause(error))
+                }
+                Some(StreamableHttpError::Client(status @ HttpError::Status { .. })) => {
+                    format!("{target} answered {}", shortened(&status.to_string()))
+                }
+                Some(error) => {
+                    format!("{target} did not answer as an MCP server: {}", brief(error))
+                }
+                None => format!(
+                    "{target} stopped answering: {}",
+                    shortened(&root_cause(error.error.as_ref()))
+                ),
+            }
+        }
+        ClientInitializeError::ConnectionClosed(_) => {
+            format!("{target} ended the connection before it answered")
+        }
+        ClientInitializeError::ExpectedInitResponse(_)
+        | ClientInitializeError::ExpectedInitResult(_) => {
+            format!("{target} did not answer as an MCP server")
+        }
+        other => shortened(&other.to_string()),
+    }
+}
+
+/// The text of the innermost error, which is the one the operating system or the server gave.
+fn root_cause(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut cause = error;
+    while let Some(source) = cause.source() {
+        cause = source;
+    }
+    cause.to_string()
 }
 
 /// The failure a connect reports when its stdio server did not start.
@@ -502,11 +578,12 @@ impl McpClient for SdkClient {
             let request = ClientRequest::CallToolRequest(CallToolRequest::new(params));
             // The service's FIFO gate runs one call per session at a time, so the active call is
             // unambiguous; it is cleared on every exit path by the guard below.
-            let _active = ActiveGuard::set(&self.active, tool_call_id, &options.cancel);
+            let forms = FormGate::default();
+            let _active = ActiveGuard::set(&self.active, tool_call_id, &options.cancel, &forms);
             // Anything but a well-formed tool result is a failed call, as the TypeScript SDK's
             // result validation makes it; the result's content is then normalized, not trusted.
             let ServerResult::CallToolResult(result) =
-                request_once(&self.peer, request, &options).await?
+                request_with_forms(&self.peer, request, &options, &forms).await?
             else {
                 return Err(unexpected("tools/call"));
             };
@@ -629,13 +706,19 @@ impl McpClient for SdkClient {
 struct ActiveGuard<'a>(&'a Active);
 
 impl<'a> ActiveGuard<'a> {
-    fn set(active: &'a Active, id: Option<String>, cancel: &CancellationToken) -> Self {
+    fn set(
+        active: &'a Active,
+        id: Option<String>,
+        cancel: &CancellationToken,
+        forms: &FormGate,
+    ) -> Self {
         let id = id
             .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty());
-        *active.lock().unwrap_or_else(|poison| poison.into_inner()) = id.map(|id| ActiveCall {
+        *lock(active) = id.map(|id| ActiveCall {
             id,
             cancel: cancel.clone(),
+            forms: forms.clone(),
         });
         Self(active)
     }
@@ -643,7 +726,7 @@ impl<'a> ActiveGuard<'a> {
 
 impl Drop for ActiveGuard<'_> {
     fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
+        *lock(self.0) = None;
     }
 }
 
@@ -730,6 +813,17 @@ async fn request_once(
     request: ClientRequest,
     options: &RequestOptions,
 ) -> Result<ServerResult, McpFailure> {
+    // Only a tool call can raise a form, so this gate never opens.
+    request_with_forms(peer, request, options, &FormGate::default()).await
+}
+
+/// [`request_once`] for a request whose time limit stops while `forms` has a form open.
+async fn request_with_forms(
+    peer: &Peer<RoleClient>,
+    request: ClientRequest,
+    options: &RequestOptions,
+    forms: &FormGate,
+) -> Result<ServerResult, McpFailure> {
     if options.cancel.is_cancelled() {
         return Err(McpFailure::cancelled("the MCP request was cancelled"));
     }
@@ -745,17 +839,32 @@ async fn request_once(
             "cancelled",
             McpFailure::cancelled("the MCP request was cancelled"),
         ),
-        reply = tokio::time::timeout(options.timeout, handle.await_response()) => match reply {
+        reply = form_clock::within(
+            handle.await_response(),
+            options.timeout,
+            FORM_WAIT_LIMIT,
+            forms,
+        ) => match reply {
             Ok(reply) => return reply.map_err(service_failure),
-            Err(_) => (
-                "request timeout",
-                McpFailure::call(CallFailure::Timeout, "MCP error -32001: Request timed out"),
-            ),
+            Err(expired) => ("request timeout", timed_out(&expired)),
         },
     };
     let notice = CancelledNotificationParam::new(Some(id), Some(reason.to_owned()));
     let _ = tokio::time::timeout(CANCEL_NOTICE_TIMEOUT, notifier.notify_cancelled(notice)).await;
     Err(failure)
+}
+
+/// The failure of a request that ran out of the limit `expired` names.
+fn timed_out(expired: &Expired) -> McpFailure {
+    let message = match expired {
+        Expired::Call => "MCP error -32001: Request timed out".to_owned(),
+        Expired::Form => format!(
+            "MCP error -32001: Request timed out: the server's form had no answer within {} \
+             minutes",
+            FORM_WAIT_LIMIT.as_secs() / 60
+        ),
+    };
+    McpFailure::call(CallFailure::Timeout, message)
 }
 
 /// Maps an SDK failure onto the hub's classification, with the TypeScript SDK's message text.
@@ -765,9 +874,8 @@ fn service_failure(error: ServiceError) -> McpFailure {
             CallFailure::Other,
             format!("MCP error {}: {}", error.code.0, error.message),
         ),
-        ServiceError::TransportClosed
-        | ServiceError::TransportSend(_)
-        | ServiceError::Cancelled { .. } => McpFailure::call(
+        ServiceError::TransportSend(error) => transport_failure(error.error.as_ref()),
+        ServiceError::TransportClosed | ServiceError::Cancelled { .. } => McpFailure::call(
             CallFailure::ServerClosed,
             "MCP error -32000: Connection closed",
         ),
@@ -775,6 +883,41 @@ fn service_failure(error: ServiceError) -> McpFailure {
             McpFailure::call(CallFailure::Timeout, "MCP error -32001: Request timed out")
         }
         other => McpFailure::call(CallFailure::Other, other.to_string()),
+    }
+}
+
+/// Maps a request the transport could not complete: `server_closed` ends the session, so only a
+/// failure that leaves the session unusable gets it.
+fn transport_failure(error: &(dyn std::error::Error + Send + Sync + 'static)) -> McpFailure {
+    match error.downcast_ref::<StreamableHttpError<HttpError>>() {
+        Some(error) if session_survives(error) => McpFailure::call(
+            CallFailure::Other,
+            format!("the MCP server refused the request: {}", brief(error)),
+        ),
+        Some(StreamableHttpError::SessionExpired) => McpFailure::call(
+            CallFailure::ServerClosed,
+            "MCP error -32000: Connection closed: the server no longer knows this session",
+        ),
+        Some(error @ StreamableHttpError::Client(HttpError::Status { .. })) => McpFailure::call(
+            CallFailure::ServerClosed,
+            format!("MCP error -32000: Connection closed: {}", brief(error)),
+        ),
+        _ => McpFailure::call(
+            CallFailure::ServerClosed,
+            "MCP error -32000: Connection closed",
+        ),
+    }
+}
+
+/// An error's text without the rest of a long response body.
+fn brief(error: &StreamableHttpError<HttpError>) -> String {
+    shortened(&error.to_string())
+}
+
+fn shortened(text: &str) -> String {
+    match text.char_indices().nth(MAX_FAILURE_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_owned(),
     }
 }
 
@@ -1353,6 +1496,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_question_that_waits_past_the_call_limit_still_gets_its_answer_through() {
+        let (config, _log, _dir) = logged_fixture("elicit-slow");
+        let limit = Duration::from_millis(500);
+        let (mut hooks, _log) = recording(accept_pro());
+        hooks.elicit = Arc::new(move |_request: ElicitationRequest| {
+            Box::pin(async move {
+                tokio::time::sleep(limit * 3).await;
+                accept_pro()
+            }) as super::super::client::ElicitFuture
+        });
+        let client = connected_with(&config, hooks).await;
+        let result = client
+            .call_tool(
+                "ask".into(),
+                Map::new(),
+                Some("call-slow".into()),
+                RequestOptions {
+                    timeout: limit,
+                    cancel: CancellationToken::new(),
+                },
+            )
+            .await
+            .unwrap_or_else(|failure| {
+                panic!("expected the answer to reach the server | received {failure:?}")
+            });
+        assert_eq!(
+            result["contentText"],
+            json!(r#"{"action":"accept","content":{"tier":"pro"}}"#)
+        );
+        client.close().await.expect("closes");
+    }
+
+    #[tokio::test]
     async fn the_servers_field_order_survives_the_sdk() {
         let (config, _log, _dir) = logged_fixture("elicit-order");
         let (hooks, log) = recording(ElicitationAnswer {
@@ -1379,7 +1555,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn url_mode_and_questions_outside_a_tool_call_are_cancelled_with_diagnostics() {
+    async fn url_mode_is_refused_and_a_question_outside_a_tool_call_is_cancelled() {
         let (config, _log, _dir) = logged_fixture("elicit-refused");
         let (hooks, log) = recording(accept_pro());
         let client = connected_with(&config, hooks).await;
@@ -1392,7 +1568,12 @@ mod tests {
             )
             .await
             .expect("the url question is answered");
-        assert_eq!(url["contentText"], json!(r#"{"action":"cancel"}"#));
+        assert_eq!(
+            url["contentText"],
+            json!(
+                r#"{"code":-32602,"message":"client does not support elicitation mode \"url\""}"#
+            )
+        );
         let outside = client
             .call_tool("ask".into(), Map::new(), Some("   ".into()), options())
             .await
@@ -1404,10 +1585,7 @@ mod tests {
         );
         assert_eq!(
             *log.diagnostics.lock().unwrap(),
-            vec![
-                "mcp_elicitation_unsupported_mode",
-                "mcp_elicitation_outside_tool_call"
-            ]
+            vec!["mcp_elicitation_outside_tool_call"]
         );
         client.close().await.expect("closes");
     }
@@ -1572,6 +1750,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_a_refusal_of_the_session_itself_is_server_closed() {
+        let closed = CallFailure::ServerClosed;
+        for (status, error_id, expected, text) in [
+            (404, None, closed, "no longer knows this session"),
+            (404, Some("null"), closed, "no longer knows this session"),
+            (400, None, closed, "HTTP 400: refused"),
+            (400, Some("null"), closed, "No valid session"),
+            (400, Some("\"server-error\""), closed, "No valid session"),
+            (200, Some("null"), CallFailure::Other, "No valid session"),
+            (429, None, CallFailure::Other, "HTTP 429: refused"),
+            (500, None, CallFailure::Other, "HTTP 500: refused"),
+            (500, Some("null"), CallFailure::Other, "HTTP 500"),
+        ] {
+            let server = FakeHttpMcpServer::start(Mode::RefusesRequests { status, error_id }).await;
+            let client = connect_http(&http_config(&server.url))
+                .await
+                .unwrap_or_else(|failure| panic!("expected a session | received {failure:?}"));
+            let answered =
+                tokio::time::timeout(Duration::from_secs(10), client.list_tools(options()))
+                    .await
+                    .unwrap_or_else(|_| {
+                        panic!(
+                            "expected HTTP {status} with error id {error_id:?} to fail at once | \
+                             received no answer within 10 s"
+                        )
+                    });
+            let failure = answered.expect_err("expected a refused request");
+            assert!(
+                failure.kind == FailureKind::Call(expected) && failure.message.contains(text),
+                "expected {expected:?} containing \"{text}\" for HTTP {status} with error id \
+                 {error_id:?} | received {failure:?}"
+            );
+            client.close().await.expect("the HTTP session closes");
+        }
+    }
+
+    #[test]
+    fn a_failure_quotes_a_bounded_part_of_an_error_body() {
+        let failure = transport_failure(&StreamableHttpError::Client(HttpError::Status {
+            status: 500,
+            body: "é".repeat(5_000),
+        }));
+        let received = failure.message.chars().count();
+        assert!(
+            received < 400,
+            "expected a message under 400 characters | received {received}"
+        );
+    }
+
+    #[tokio::test]
     async fn a_4xx_initialize_falls_back_to_legacy_sse() {
         for (post_status, large_error) in [
             (400, false),
@@ -1658,6 +1886,60 @@ mod tests {
             .err()
             .expect("expected a refused connection to fail");
         assert_eq!(failure.kind, super::super::types::FailureKind::Connection);
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_address_is_named_without_its_credentials_or_type_names() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address");
+        drop(listener);
+        let failure = connect_http(&http_config(&format!(
+            "http://ada:hunter2@{address}/mcp?key=hunter2#hunter2"
+        )))
+        .await
+        .err()
+        .expect("expected a refused connection to fail");
+        let expected = format!(
+            "Failed to connect to MCP server \"remote\": could not reach http://{address}/mcp: "
+        );
+        assert!(
+            failure.message.starts_with(&expected),
+            "expected a message starting with {expected:?} | received {:?}",
+            failure.message
+        );
+        for unwanted in ["rmcp", "::", "hunter2", "error sending request"] {
+            assert!(
+                !failure.message.contains(unwanted),
+                "expected no {unwanted:?} in the message | received {:?}",
+                failure.message
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_address_that_is_no_mcp_server_is_named_with_its_answer() {
+        let server = FakeHttpMcpServer::start(Mode::Status(404)).await;
+        let failure = connect_http(&http_config(&server.url))
+            .await
+            .err()
+            .expect("expected HTTP 404 on both transports to fail the connect");
+        let expected = format!("{} answered HTTP 404", server.url);
+        assert!(
+            failure.message.contains(&expected) && !failure.message.contains("rmcp"),
+            "expected {expected:?} and no SDK type name | received {:?}",
+            failure.message
+        );
+    }
+
+    #[test]
+    fn a_command_that_ends_early_is_named() {
+        assert_eq!(
+            initialize_failure(
+                "command \"files-mcp\"",
+                &ClientInitializeError::ConnectionClosed("initialize response".to_owned())
+            ),
+            "command \"files-mcp\" ended the connection before it answered"
+        );
     }
 
     #[tokio::test]

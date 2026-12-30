@@ -5,6 +5,7 @@ import { Kysely } from 'kysely';
 import { Migrator } from 'kysely/migration';
 
 import { redactBackupDatabase } from '../../../src/backup/privacy';
+import { hadAccounts } from '../../../src/db/accounts';
 import { createBunSqliteDialect } from '../../../src/db/bun-sqlite-dialect';
 import { allMigrations } from '../../../src/db/migrations';
 import type { Database } from '../../../src/db/types';
@@ -172,6 +173,72 @@ it('keeps the text of a turn running during capture but not the provider state i
     const bytes = Buffer.from(sqlite.serialize());
     expect(bytes.includes('delta-provider-state-secret')).toBe(false);
     expect(bytes.includes('row-provider-state-secret')).toBe(false);
+  } finally {
+    await db.destroy();
+  }
+});
+
+it('keeps the choices saved for a provider and removes anything that could be a credential', () => {
+  const db = new SQLiteDatabase(':memory:');
+  try {
+    db.exec('CREATE TABLE user_provider_settings(id TEXT, provider TEXT, settingsJson TEXT)');
+    const choices = {
+      thinkingEnabled: false,
+      reasoningEffort: 'low',
+      maxOutputTokens: 4096,
+      maxToolIterations: 25,
+      providerCompactionEnabled: false,
+      promptCachePreference: 'off',
+      parallelToolCallsEnabled: true,
+    };
+    const insert = db.query('INSERT INTO user_provider_settings VALUES (?, ?, ?)');
+    insert.run('known', 'openai', JSON.stringify({ ...choices, apiKey: 'unknown-field-secret' }));
+    insert.run(
+      'misplaced',
+      'gemini',
+      JSON.stringify({ thinkingEnabled: true, reasoningEffort: 'misplaced-secret' })
+    );
+    insert.run('unreadable', 'deepseek', 'unreadable-secret');
+
+    redactBackupDatabase(db, true);
+
+    const rows = db.query('SELECT id, settingsJson FROM user_provider_settings').all() as {
+      id: string;
+      settingsJson: string;
+    }[];
+    expect(
+      Object.fromEntries(rows.map((row) => [row.id, JSON.parse(row.settingsJson) as unknown]))
+    ).toEqual({ known: choices, misplaced: { thinkingEnabled: true }, unreadable: {} });
+    expect(Buffer.from(db.serialize()).includes('secret')).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+
+it('remembers that accounts were deleted, without what was left of them', async () => {
+  const sqlite = new SQLiteDatabase(':memory:');
+  const db = new Kysely<Database>({ dialect: createBunSqliteDialect(sqlite) });
+  try {
+    const { error } = await new Migrator({
+      db,
+      provider: { getMigrations: () => Promise.resolve(allMigrations) },
+    }).migrateToLatest();
+    if (error) throw new Error('Backup privacy fixture migration failed.', { cause: error });
+    await db.insertInto('account_deletions').values({ id: 'deletion', deletedAt: 1 }).execute();
+    await db
+      .insertInto('pending_removals')
+      .values({ id: 'deletion', createdAt: 1, leftoversJson: '{"attachments":["private.txt"]}' })
+      .execute();
+
+    redactBackupDatabase(sqlite, true);
+
+    // Without the row a restored hub that was emptied would count as new and open sign-up.
+    expect(await hadAccounts(db)).toBe(true);
+    expect(await db.selectFrom('account_deletions').selectAll().execute()).toEqual([
+      { id: 'deletion', deletedAt: 1 },
+    ]);
+    // The names are files of the machine the backup came from.
+    expect(await db.selectFrom('pending_removals').selectAll().execute()).toEqual([]);
   } finally {
     await db.destroy();
   }

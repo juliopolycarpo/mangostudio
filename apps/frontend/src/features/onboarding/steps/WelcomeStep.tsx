@@ -7,13 +7,14 @@
 
 import { FolderTree, ShieldCheck, Sparkles } from 'lucide-react';
 
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
 import { StepFrame } from '../StepFrame';
 
 export function WelcomeStep() {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.welcome;
   const points = [
     { key: 'folder', Icon: FolderTree, text: s.folderPoint },

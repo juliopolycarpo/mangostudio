@@ -32,7 +32,7 @@ function BannerWithClient() {
   queryClient = useQueryClient() as unknown as TestQueryClient;
   return <UpdateBanner />;
 }
-const { createFetchScenario } = await import('../../../support/mocks/create-fetch-scenario');
+const { installFetchScenario } = await import('../../../support/mocks/create-fetch-scenario');
 
 const UPDATE_DISMISSED_KEY = 'mangostudio:update-dismissed';
 const LOCALE_STORAGE_KEY = 'mangostudio:locale';
@@ -76,15 +76,14 @@ const NO_UPDATE_STATUS: MachineUpdateStatus = {
   check: { ...BASE_CHECK, updateAvailable: false, latestVersion: undefined },
 };
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 function mountScenario(status: MachineUpdateStatus) {
-  scenario.respondWithJson('GET', '/api/machine/update', { body: status }).install();
+  scenario.respondWithJson('GET', '/api/machine/update', { body: status });
 }
 
 afterEach(() => {
   queryClient = undefined;
-  scenario.restore();
   window.localStorage.removeItem(UPDATE_DISMISSED_KEY);
   localStorage.removeItem(LOCALE_STORAGE_KEY);
 });
@@ -160,11 +159,9 @@ describe('UpdateBanner', () => {
     await user.click(screen.getByTestId('machine-update-banner-dismiss'));
     expect(screen.queryByTestId('machine-update-banner')).toBeNull();
 
-    scenario
-      .respondWithJson('GET', '/api/machine/update', {
-        body: { ...SELF_MANAGED_STATUS, check: { ...BASE_CHECK, latestVersion: '0.4.0' } },
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/machine/update', {
+      body: { ...SELF_MANAGED_STATUS, check: { ...BASE_CHECK, latestVersion: '0.4.0' } },
+    });
     await act(async () => {
       await queryClient?.invalidateQueries();
     });

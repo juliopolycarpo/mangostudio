@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
+import type { McpServer } from '@mangostudio/shared/mcp';
 import {
   REALTIME_WRITER_ID_HEADER,
   type RealtimeInvalidateEvent,
@@ -10,12 +14,16 @@ import {
 } from '@mangostudio/shared/realtime';
 import Value from 'typebox/value';
 
+import { loadConfigForTest } from '../../../src/lib/config';
+import { mcpServerRoutes } from '../../../src/modules/mcp-servers/http/mcp-server-routes';
 import { settingsRoutes } from '../../../src/routes/settings';
 import {
   createRealtimeBus,
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
+import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 const TEST_USER = {
   id: 'settings-realtime-user',
@@ -49,18 +57,6 @@ function settingsScopes(): (readonly SettingsScope[] | undefined)[] {
     .map((event) => event.scopes);
 }
 
-function jsonRequest(
-  path: string,
-  body: unknown,
-  extraHeaders: Record<string, string> = {}
-): Request {
-  return new Request(`http://localhost${path}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...extraHeaders },
-    body: JSON.stringify(body),
-  });
-}
-
 /** The writer id each published settings event carries, `undefined` when it has none. */
 function settingsWriterIds(): (string | undefined)[] {
   return events
@@ -86,7 +82,10 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/app', { ...DEFAULT_APP_SETTINGS, thinkingEnabled: true })
+      jsonRequest('/settings/app', 'PUT', {
+        ...DEFAULT_APP_SETTINGS,
+        externalApiSettings: { enabled: true },
+      })
     );
 
     expect(response.status).toBe(200);
@@ -100,7 +99,8 @@ describe('settings realtime invalidation', () => {
     const response = await app.handle(
       jsonRequest(
         '/settings/app',
-        { thinkingEnabled: true },
+        'PUT',
+        { externalApiSettings: { enabled: true } },
         { [REALTIME_WRITER_ID_HEADER]: 'tab-writer-1' }
       )
     );
@@ -114,7 +114,9 @@ describe('settings realtime invalidation', () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
 
-    const response = await app.handle(jsonRequest('/settings/app', { thinkingEnabled: true }));
+    const response = await app.handle(
+      jsonRequest('/settings/app', 'PUT', { externalApiSettings: { enabled: true } })
+    );
 
     expect(response.status).toBe(200);
     expect(settingsWriterIds()).toEqual([undefined]);
@@ -130,7 +132,8 @@ describe('settings realtime invalidation', () => {
     const response = await app.handle(
       jsonRequest(
         '/settings/app',
-        { thinkingEnabled: true },
+        'PUT',
+        { externalApiSettings: { enabled: true } },
         { [REALTIME_WRITER_ID_HEADER]: 'w'.repeat(65) }
       )
     );
@@ -148,14 +151,16 @@ describe('settings realtime invalidation', () => {
     await app.handle(
       jsonRequest(
         '/settings/app',
-        { thinkingEnabled: true },
+        'PUT',
+        { externalApiSettings: { enabled: true } },
         { [REALTIME_WRITER_ID_HEADER]: 'tab-a' }
       )
     );
     await app.handle(
       jsonRequest(
         '/settings/app',
-        { thinkingEnabled: false },
+        'PUT',
+        { externalApiSettings: { enabled: false } },
         { [REALTIME_WRITER_ID_HEADER]: 'tab-b' }
       )
     );
@@ -168,7 +173,7 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/providers/openai', { thinkingEnabled: true })
+      jsonRequest('/settings/providers/openai', 'PUT', { thinkingEnabled: true })
     );
 
     expect(response.status).toBe(200);
@@ -180,11 +185,72 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/tools/get_current_datetime', { enabled: false })
+      jsonRequest('/settings/tools/get_current_datetime', 'PUT', { enabled: false })
     );
 
     expect(response.status).toBe(200);
     expect(settingsScopes()).toEqual([['tool']]);
+  });
+
+  it('publishes the agent section, naming the tab, for every write to an agent', async () => {
+    const agentsDir = mkdtempSync(join(tmpdir(), 'mango-agent-realtime-'));
+    loadConfigForTest({
+      agents: { dir: agentsDir },
+      auth: { secret: 'test-secret-at-least-32-characters-long', url: '' },
+    });
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
+    restoreAuth = restore;
+    const agent = {
+      name: 'Realtime agent',
+      description: '',
+      role: 'primary',
+      systemPrompt: '',
+      toolNames: [],
+      toolsEnabled: true,
+      subagentIds: [],
+      metadata: {},
+    };
+    const headers = { [REALTIME_WRITER_ID_HEADER]: 'tab-writer-1' };
+    const url = '/settings/agents/user:realtime-agent';
+
+    try {
+      const statuses = [
+        await app.handle(jsonRequest('/settings/agents', 'POST', agent, headers)),
+        await app.handle(jsonRequest(url, 'PUT', agent, headers)),
+        await app.handle(jsonRequest(url, 'PUT', agent, { ...headers, 'if-match': '"old"' })),
+        await app.handle(jsonRequest(url, 'DELETE', undefined, headers)),
+      ].map((response) => response.status);
+
+      // The refused write in the middle changed nothing, so it announces nothing.
+      expect(statuses).toEqual([200, 200, 409, 200]);
+      expect(settingsScopes()).toEqual([['agent'], ['agent'], ['agent']]);
+      expect(settingsWriterIds()).toEqual(['tab-writer-1', 'tab-writer-1', 'tab-writer-1']);
+    } finally {
+      removeFixtureDirSync({ role: 'settings-realtime-agents', path: agentsDir });
+    }
+  });
+
+  it('publishes the mcp section, naming the tab, for every write to a server', async () => {
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, mcpServerRoutes);
+    restoreAuth = restore;
+    const headers = { [REALTIME_WRITER_ID_HEADER]: 'tab-writer-1' };
+
+    const created = (await (
+      await app.handle(
+        jsonRequest(
+          '/mcp/servers',
+          'POST',
+          { name: 'Realtime', slug: 'realtime', transport: 'stdio', command: 'bun', args: [] },
+          headers
+        )
+      )
+    ).json()) as McpServer;
+    const url = `/mcp/servers/${created.id}`;
+    await app.handle(jsonRequest(url, 'PUT', { enabled: false }, headers));
+    await app.handle(jsonRequest(url, 'DELETE', undefined, headers));
+
+    expect(settingsScopes()).toEqual([['mcp'], ['mcp'], ['mcp']]);
+    expect(settingsWriterIds()).toEqual(['tab-writer-1', 'tab-writer-1', 'tab-writer-1']);
   });
 
   it('does not publish when the write is rejected', async () => {
@@ -192,7 +258,7 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/tools/not_a_real_tool', { enabled: false })
+      jsonRequest('/settings/tools/not_a_real_tool', 'PUT', { enabled: false })
     );
 
     expect(response.status).toBe(404);
@@ -204,7 +270,10 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/app', { ...DEFAULT_APP_SETTINGS, thinkingEnabled: true })
+      jsonRequest('/settings/app', 'PUT', {
+        ...DEFAULT_APP_SETTINGS,
+        externalApiSettings: { enabled: true },
+      })
     );
 
     expect(response.status).toBe(200);

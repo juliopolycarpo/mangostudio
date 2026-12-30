@@ -8,16 +8,18 @@
  * stops at.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { DEFAULT_APP_SETTINGS, onboardingFor } from '@mangostudio/shared/app-settings';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { readOpenChat, storeOpenChat } from '@/features/chat/lib/open-chat-store';
+
+import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import { render } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 void mock.module('@/lib/realtime/realtime-client', () => ({
   bindRealtimeClientToUser: jest.fn(),
@@ -25,14 +27,15 @@ void mock.module('@/lib/realtime/realtime-client', () => ({
   getRealtimeClient: () => ({ subscribe: () => () => undefined }),
 }));
 
+const { EMPTY_MODEL_CATALOG } = await import('@/utils/model-utils');
 const { OnboardingWizard } = await import('@/features/onboarding/OnboardingWizard');
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 /**
  * The scenario's own responder, taken before any test swaps it. A test that
- * needs a request left hanging replaces the implementation on a mock the whole
- * file shares, so `afterEach` has to be able to put this one back.
+ * leaves one request hanging replaces the implementation and hands every other
+ * request to this one.
  */
 const respondFromScenario = scenario.fetchMock.getMockImplementation();
 
@@ -54,7 +57,10 @@ function emptyMachine() {
         discoveredImageModels: [],
       },
     })
-    .respondWithJson('GET', '/api/machine/status', { body: machineStatus() });
+    .respondWithJson('GET', '/api/machine/status', { body: machineStatus() })
+    .respondWithJson('POST', '/api/workspace/fs/validate', {
+      body: { ok: true, resolvedPath: '/home/dev/project' },
+    });
 }
 
 function machineStatus() {
@@ -123,12 +129,6 @@ beforeEach(() => {
   scenario.respondWithJson('GET', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
   scenario.respondWithJson('PUT', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
   emptyMachine();
-  scenario.install();
-});
-
-afterEach(() => {
-  if (respondFromScenario) scenario.fetchMock.mockImplementation(respondFromScenario);
-  scenario.restore();
 });
 
 describe('OnboardingWizard', () => {
@@ -190,11 +190,122 @@ describe('OnboardingWizard', () => {
 
     render(<OnboardingWizard onDone={() => undefined} />);
 
-    // Folder is satisfied — the environment exists and a path is stored — so
+    // Folder is satisfied — the machine says the stored path is there — so
     // the toolchain is the first real question left.
     await waitFor(() =>
       expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/toolchain/i)
     );
+  });
+
+  it('reopens at the folder step, and says why, when the chosen folder was deleted', async () => {
+    const local = { id: 'local', name: 'Local', kind: 'local', transportKind: 'local' };
+    scenario
+      .respondWithJson('GET', '/api/settings/app', {
+        body: settingsWith({ welcomeAcknowledged: true, workdir: '/home/dev/project' }),
+      })
+      .respondWithJson('GET', '/api/environments', { body: [local] })
+      .respondWithJson('POST', '/api/workspace/fs/validate', {
+        body: { ok: false, reason: 'not-found' },
+      });
+
+    render(<OnboardingWizard onDone={() => undefined} />);
+
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+        en.onboarding.folder.title
+      )
+    );
+    expect(screen.getByTestId('onboarding-workdir-unusable')).toHaveTextContent(
+      en.workspace.validationReasons.notFound
+    );
+    expect(
+      screen.getByTestId('onboarding-step-folder').querySelector('[data-status]')
+    ).toHaveAttribute('data-status', 'pending');
+  });
+
+  it('asks about a deleted folder again when the person made it anew and picks it', async () => {
+    const workdir = '/home/dev/project';
+    const settings = settingsWith({ welcomeAcknowledged: true, workdir });
+    scenario
+      .respondWithJson('GET', '/api/settings/app', { body: settings })
+      .respondWithJson('PUT', '/api/settings/app', { body: settings })
+      .respondWithJson('GET', '/api/environments', {
+        body: [{ id: 'local', name: 'Local', kind: 'local', transportKind: 'local' }],
+      })
+      .respondWithJson('POST', '/api/workspace/fs/validate', {
+        body: { ok: false, reason: 'not-found' },
+      })
+      .respondWithJson('GET', '/api/workspace/fs?environmentId=local', {
+        body: {
+          path: workdir,
+          parent: '/home/dev',
+          entries: [],
+          home: '/home/dev',
+          roots: ['/'],
+          separator: '/',
+        },
+      });
+    render(<OnboardingWizard onDone={() => undefined} />);
+    await screen.findByTestId('onboarding-workdir-unusable');
+
+    scenario.respondWithJson('POST', '/api/workspace/fs/validate', {
+      body: { ok: true, resolvedPath: workdir },
+    });
+    await userEvent.click(screen.getByTestId('onboarding-choose-folder'));
+    const select = await screen.findByRole('button', { name: en.workspace.selectFolder });
+    await waitFor(() => expect(select).toBeEnabled());
+    await userEvent.click(select);
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('onboarding-workdir-unusable')).not.toBeInTheDocument()
+    );
+    expect(
+      screen.getByTestId('onboarding-step-folder').querySelector('[data-status]')
+    ).toHaveAttribute('data-status', 'satisfied');
+  });
+
+  // The next chat's picker started from the home folder, with an empty Recent list.
+  it.each([
+    { machine: 'Local', environmentId: 'local', recent: ['/home/dev/project', '/srv/older'] },
+    { machine: 'another machine', environmentId: 'box', recent: undefined },
+  ])('lists a folder chosen on $machine as recent only when it is on Local', async (row) => {
+    const settings = {
+      ...settingsWith({ welcomeAcknowledged: true, environmentId: row.environmentId }),
+      workspaceSettings: {
+        ...DEFAULT_APP_SETTINGS.workspaceSettings,
+        recentWorkdirs: ['/srv/older', '/home/dev/project'],
+      },
+    };
+    scenario
+      .respondWithJson('GET', '/api/settings/app', { body: settings })
+      .respondWithJson('PUT', '/api/settings/app', { body: settings })
+      .respondWithJson('GET', `/api/workspace/fs?environmentId=${row.environmentId}`, {
+        body: {
+          path: '/home/dev/project',
+          parent: '/home/dev',
+          entries: [],
+          home: '/home/dev',
+          roots: ['/'],
+          separator: '/',
+        },
+      });
+    render(<OnboardingWizard onDone={() => undefined} />);
+    await userEvent.click(await screen.findByTestId('onboarding-step-folder'));
+    await userEvent.click(await screen.findByTestId('onboarding-choose-folder'));
+    const select = await screen.findByRole('button', { name: en.workspace.selectFolder });
+    await waitFor(() => expect(select).toBeEnabled());
+    await userEvent.click(select);
+
+    await waitFor(() => {
+      const put = scenario.fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The fixture expects the request body to contain serialized JSON.
+      const body = JSON.parse(String(put?.[1]?.body ?? '{}')) as {
+        profileSettings?: { default: { onboarding: { workdir?: string } } };
+        workspaceSettings?: { recentWorkdirs: readonly string[] };
+      };
+      expect(body.profileSettings?.default.onboarding.workdir).toBe('/home/dev/project');
+      expect(body.workspaceSettings?.recentWorkdirs).toEqual(row.recent && [...row.recent]);
+    });
   });
 
   it('says a step is not available here rather than leaving it looking unfinished', async () => {
@@ -261,6 +372,7 @@ describe('OnboardingWizard', () => {
       body: { messages: [], nextCursor: null },
     });
 
+    storeOpenChat('older-chat');
     render(<OnboardingWizard onDone={onDone} />);
     await waitFor(() => expect(screen.getByTestId('onboarding-step-chat')).toBeInTheDocument());
     await userEvent.click(screen.getByTestId('onboarding-step-chat'));
@@ -269,6 +381,7 @@ describe('OnboardingWizard', () => {
     await userEvent.click(screen.getByTestId('onboarding-open-chat'));
 
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('/'));
+    expect(readOpenChat(), '(chat opened after setup)').toBe('chat-1');
     const put = scenario.fetchMock.mock.calls.find(
       (call) => String(call[1]?.method).toUpperCase() === 'PUT'
     );
@@ -295,21 +408,47 @@ describe('OnboardingWizard', () => {
     expect(screen.queryByText(en.onboarding.agents.noneFound)).not.toBeInTheDocument();
   });
 
+  it('lists only the agent CLIs that are installed, and says so when none is', async () => {
+    // The hub describes every CLI it knows, so its answer is never an empty list.
+    const notInstalled = (['claude', 'cursor'] as const).map((targetId) =>
+      externalAgentDescriptor({
+        targetId,
+        installed: false,
+        authState: 'signed-out',
+        unavailableReason: 'not-installed',
+      })
+    );
+    const respondWith = (agents: unknown[]) =>
+      scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
+        body: { environmentId: 'local', agents },
+      });
+    respondWith(notInstalled);
+
+    const view = render(<OnboardingWizard onDone={() => undefined} />);
+    await userEvent.click(await screen.findByTestId('onboarding-step-agents'));
+
+    expect(await screen.findByText(en.onboarding.agents.noneFound)).toBeInTheDocument();
+    expect(screen.queryByTestId('onboarding-runner-claude')).not.toBeInTheDocument();
+    view.unmount();
+
+    respondWith([externalAgentDescriptor(), ...notInstalled]);
+    render(<OnboardingWizard onDone={() => undefined} />);
+    await userEvent.click(await screen.findByTestId('onboarding-step-agents'));
+
+    expect(await screen.findByTestId('onboarding-runner-codex')).toBeInTheDocument();
+    expect(screen.queryByTestId('onboarding-runner-claude')).not.toBeInTheDocument();
+  });
+
   it('keeps an unusable runner readable instead of fading the row, with a warning that says why', async () => {
     scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
       body: {
         environmentId: 'local',
         agents: [
-          {
-            targetId: 'codex',
-            environmentId: 'local',
-            installed: true,
+          externalAgentDescriptor({
             discoveryState: 'determined',
             authState: 'signed-out',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
+          }),
         ],
       },
     });
@@ -337,16 +476,12 @@ describe('OnboardingWizard', () => {
       body: {
         environmentId: 'local',
         agents: [
-          {
+          externalAgentDescriptor({
             targetId: 'claude',
-            environmentId: 'local',
-            installed: true,
             discoveryState: 'determined',
             authState: 'unknown',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
+          }),
         ],
       },
     });
@@ -374,27 +509,17 @@ describe('OnboardingWizard', () => {
       body: {
         environmentId: 'local',
         agents: [
-          {
-            targetId: 'codex',
-            environmentId: 'local',
-            installed: true,
+          externalAgentDescriptor({
             discoveryState: 'determined',
-            authState: 'signed-in',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
-          {
+          }),
+          externalAgentDescriptor({
             targetId: 'claude',
-            environmentId: 'local',
-            installed: true,
             discoveryState: 'determined',
             authState: 'signed-out',
             loginCommand: 'claude auth login',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
+          }),
         ],
       },
     });
@@ -439,16 +564,10 @@ describe('OnboardingWizard', () => {
       body: {
         environmentId: 'local',
         agents: [
-          {
-            targetId: 'codex',
-            environmentId: 'local',
-            installed: true,
+          externalAgentDescriptor({
             discoveryState: 'determined',
-            authState: 'signed-in',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
+          }),
         ],
       },
     });
@@ -580,6 +699,10 @@ describe('OnboardingWizard', () => {
     scenario.respondWithJson('GET', '/api/settings/app', {
       body: settingsWith({ welcomeAcknowledged: true, workdir: '/home/dev/project' }),
     });
+    // Without a model the step does not send.
+    scenario.respondWithJson('GET', '/api/settings/models', {
+      body: { ...EMPTY_MODEL_CATALOG, textModels: [{ modelId: 'test-model' }] },
+    });
     if (!respondFromScenario) throw new Error('scenario fetch mock has no implementation');
     const respond = respondFromScenario;
     scenario.fetchMock.mockImplementation((input, init) => {
@@ -596,6 +719,7 @@ describe('OnboardingWizard', () => {
     await userEvent.click(screen.getByTestId('onboarding-step-chat'));
     await waitFor(() => expect(screen.getByTestId('onboarding-send-prompt')).toBeInTheDocument());
 
+    await waitFor(() => expect(screen.getByTestId('onboarding-send-prompt')).toBeEnabled());
     await userEvent.click(screen.getByTestId('onboarding-send-prompt'));
 
     await waitFor(() => expect(screen.getByTestId('onboarding-skip-all')).toBeDisabled());

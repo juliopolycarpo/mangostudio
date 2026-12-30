@@ -1,5 +1,4 @@
 import {
-  isActiveToolExecutionStatus,
   resolveToolCallStatus,
   type ToolExecutionSnapshot,
   type ToolExecutionStatus,
@@ -29,14 +28,12 @@ export interface ToolCallEntry {
   name: string;
   args: Record<string, unknown>;
   result: string | null;
-  isError?: boolean;
   /** Normalized lifecycle status (legacy parts inferred from their result). */
   status: ToolExecutionStatus;
   /** Lifecycle snapshot, when the part was written by the unified pipeline. */
   execution?: ToolExecutionSnapshot;
   /** The reader, not the model, asked for this call (a retry). */
   initiatedBy?: 'user';
-  isPending: boolean;
 }
 
 /** Maps the leader part index of each multi-call run to its rendered entries. */
@@ -120,10 +117,8 @@ export function toToolCallEntry(
     name: call.name,
     args: call.args,
     result: result?.content ?? null,
-    isError: result?.isError ?? (status === 'failed' || status === 'timed_out' || undefined),
     status,
     execution: call.execution,
     ...(call.initiatedBy === 'user' ? { initiatedBy: 'user' as const } : {}),
-    isPending: isActiveToolExecutionStatus(status),
   };
 }

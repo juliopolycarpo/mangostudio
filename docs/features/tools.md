@@ -70,6 +70,12 @@ interface ToolSettingsMetadata {
 }
 ```
 
+The title, the description and the parameter texts here are English, and the settings pages use them
+only for a tool they have no text for. The text a reader sees is in `settings.tools` of the
+[dictionaries](../architecture/i18n.md): `builtin` by tool name, `parameters` by parameter name, and
+`parametersOf` for a parameter that means something else on one tool. `tool-texts.test.ts` fails
+when a registered tool or parameter has no text. The model reads `definition`, which stays English.
+
 ## Built-in Tools
 
 The sections below are selected examples, not an exhaustive schema reference. The
@@ -123,9 +129,9 @@ Creates one or more images via image generation models during a text chat turn.
 
 - **Tool name:** `generate_image`
 - **Category:** `image`
-- **Parameters:** `prompt` (required), `count` (1–4), `quality`, `model`
-- **Settings:** `timeoutSeconds` (5s–600s, default 30s), `maxImagesPerCall`, `defaultQuality`, `defaultModel`, `letAiDecideQuality`
-- **Execution:** Plans images via `createGenerateImageToolPlan()`, streams per-image outcomes, summarizes into a single result. Honors the configured `timeoutSeconds` execution budget.
+- **Parameters:** `prompt` (required), `count` (1 up to `maxImagesPerCall`), `model`, and `quality` only while `letAiDecideQuality` is on
+- **Settings:** `timeoutSeconds` (5s–1200s, default 600s), `maxImagesPerCall`, `defaultQuality`, `defaultModel`, `letAiDecideQuality`
+- **Execution:** Plans images via `createGenerateImageToolPlan()`, streams per-image outcomes, summarizes into a single result. The images are made one after another, and `timeoutSeconds` covers the whole call: the default allows 150 seconds for each of the four images a call may make by default. Raise it with `maxImagesPerCall`. A sub-agent's call also ends at the sub-agent timeout. When only some images were made, the call counts as failed and the result says how many are missing, so the model does not report it as done; the finished images are kept. `notes` in the result says what was not honoured: images above `maxImagesPerCall`, a `quality` the user's settings fix, or a size the image model does not offer. The user's `imageSystemPrompt` goes with every image. See [image sizes](image-generation.md#image-sizes).
 
 ### `get_current_datetime`
 
@@ -166,6 +172,21 @@ Reads the contents of a file from disk, as line-numbered text or as raw bytes.
   read-before-overwrite guard satisfiable for a binary file — no bypass argument exists on
   `write_file`.
 
+### Line endings in file edits
+
+Models write plain line feeds, also after reading a file with CRLF endings. When every line break
+of the file is CRLF and the call has no carriage return, `edit_file`, `replace_range` and
+`apply_patch` match its line breaks as CRLF and save the new lines with CRLF. In a file with
+mixed endings, or when the call has a carriage return, the text is matched and saved as given.
+Lines the call does not replace keep their endings.
+
+`write_file`, `create_file` and `apply_patch`'s `Add File` save the content as given. They supply
+the whole file, so the result has the endings of the content, and `write_file` is how a model
+converts a CRLF file to LF.
+
+The runtime does this, not the hub. An environment with an older runtime saves plain line feeds
+and refuses a multi-line `edit_file` on a CRLF file, until its runtime is updated.
+
 ### `list_directory`
 
 Lists files and directories at a path.
@@ -184,7 +205,10 @@ Finds filesystem paths matching a glob pattern on the selected runtime.
 - **Category:** `system`
 - **Parameters:** `pattern` (required, supports `*`, `**`, `?`, `[]`, `{a,b}`, `!`), `cwd` (optional base directory; absolute, `~`-prefixed, or relative to the chat working directory; defaults to the chat working directory; requires an absolute `cwd` when none is bound)
 - **Settings:** `allowedPaths`, `deniedPaths`, `maxResults` (1–5,000; default 200), `includeDotfiles` (default `false`), `absolute` (default `false`)
-- **Execution:** [`glob.ts`](../../apps/api/src/services/tools/builtin/glob.ts) resolves the target `cwd` and calls `runtime.fs.glob()` with the result cap and path policy. The runtime finds matching files and directories and reports `truncated` when capped.
+- **Execution:** [`glob.ts`](../../apps/api/src/services/tools/builtin/glob.ts) resolves the target `cwd` and calls `runtime.fs.glob()` with the result cap and path policy. The runtime finds matching files and directories and reports `truncated` when capped, or when it had to leave out a directory it may not read.
+- **Skipped directories:** A search does not enter a directory named `node_modules` unless `pattern` or `cwd` names `node_modules`; the directory itself can still be a match. Dependencies usually outnumber the project's own files and would use up the result limit. `skippedNodeModules` in the result counts the directories left out. Hidden files and directories are left out unless `pattern` or `cwd` names them or `includeDotfiles` is on; `skippedHidden` counts those the pattern would otherwise reach, except `.git`. Other generated directories, such as `dist`, `target` or `vendor`, are searched, because projects also keep their own files under those names. A remote runtime older than this rule searches `node_modules` too.
+- **Depth:** `pattern` is matched against the path relative to `cwd`: `*.ts` finds files directly in `cwd`, `**/*.ts` at any depth. The `glob` filter of [`grep`](#grep) differs for a pattern without a slash.
+- **Excluding:** a leading `!` lists what the rest of the pattern does not match, comparing it with the whole path: `!**/*.test.ts` leaves out tests at any depth, `!*.ts` only the `.ts` files directly in `cwd`. Hidden files and `node_modules` stay out as above, and an excluding pattern does not name them. A remote runtime older than this rule applies `!` to the first path component only.
 - **Result paths:** re-anchored from `cwd` to the chat working directory, so a match can be passed
   straight into `read_file`. `absolute: true` opts out and returns absolute paths.
 
@@ -196,8 +220,12 @@ Searches files for lines matching a regular expression.
 - **Category:** `system`
 - **Parameters:** `pattern` (required regex), `path` (optional file or directory; absolute, `~`-prefixed, or relative to the chat working directory; defaults to the bound directory, otherwise requires an absolute path), `glob` (optional file filter for directory searches), `caseInsensitive`
 - **Settings:** `allowedPaths`, `deniedPaths`, `maxResults` (1–5,000; default 100), `maxMatchesPerFile` (default 20), `maxFileSizeBytes` (default 1 MB), `includeDotfiles`
-- **Safety:** Files containing a null byte in the first 8 KiB are treated as binary and skipped; files above `maxFileSizeBytes` are skipped. The probe window is shared with `read_file`, so a file grep will search is a file `read_file` will open. The runtime validates the JavaScript regular expression and reports invalid patterns as `GrepPatternError`.
-- **Execution:** [`grep.ts`](../../apps/api/src/services/tools/builtin/grep.ts) resolves the target path and calls `runtime.fs.grep()` with the pattern, optional glob filter, limits, and path policy. The runtime searches the file or directory and returns `{ file, line, text }` matches.
+- **Filter:** a `glob` without a slash matches file names at any depth, so `*.ts` finds `src/a.ts`. With a slash it matches paths relative to the searched folder, as [`glob`](#glob) does: `src/*.ts`, or `./*.ts` for the folder itself. A leading `!` excludes what the rest matches, under the same two forms: `!*.test.ts` skips those names at any depth, `!src/lib/**` skips that folder ([`glob`](#glob), "Excluding").
+- **Line endings:** lines end at a line feed, and one carriage return before it is part of the line break: in a CRLF file `;$` matches as in an LF file, and `text` comes without the carriage return. A pattern that asks for a carriage return (`\r$`) keeps it on the lines, so it still finds CRLF files. A remote runtime older than this rule keeps the carriage return on every line.
+- **Left-out files:** A folder search leaves out hidden entries, files above `maxFileSizeBytes`, binary files (a null byte in the first 8 KiB) and files it cannot read. The result counts them in `skippedHidden`, `skippedLargeFiles`, `skippedBinaryFiles` and `skippedUnreadableFiles`, each only when there are any, and `filesScanned` counts only files that were searched. A file named in `path` is searched up to 10 MB, or up to `maxFileSizeBytes` when that is higher; if it cannot be searched, the call fails with the reason. A named file that reports a size of 0, as files in `/proc` do, is read; a folder search does not read such files. A file that grows past the limit while it is read is searched up to its last whole line within the limit, and the result says `truncated`. A remote runtime older than these rules matches `*.ts` only directly in the folder and skips files without a count.
+- **Safety:** The probe window is shared with `read_file`, so a file grep will search is a file `read_file` will open. The runtime validates the JavaScript regular expression and reports invalid patterns as `GrepPatternError`.
+- **Execution:** [`grep.ts`](../../apps/api/src/services/tools/builtin/grep.ts) resolves the target path and calls `runtime.fs.grep()` with the pattern, optional glob filter, limits, and path policy. The runtime searches the file or directory and returns `{ file, line, text }` matches. A line longer than 2,000 characters is cut and ends in `…[truncated]`, as in `read_file`. `truncated` also covers a directory it may not read and a file it could not finish.
+- **Skipped directories:** `node_modules` is left out unless `path` or `glob` names it, under the same rule as [`glob`](#glob), and `skippedNodeModules` counts the directories left out.
 - **Result paths:** `matches[].file` is re-anchored from the search root to the chat working
   directory, for both directory and single-file searches, so a match can be passed straight into
   `read_file`.
@@ -211,23 +239,26 @@ Run a shell command and return its captured `stdout`, `stderr`, exit code, and t
 - **Parameters:** `command` (required), `cwd` (optional working directory; absolute, `~`-prefixed, or relative to the chat working directory)
 - **Settings:** `timeoutSeconds` (5s–600s, default 30s), `maxOutputBytes` (1KB–1MB per stream, default 100KB), `checkpointWorkspaceWrites` (default off; snapshots the git-listed files under the chat workdir around each command so a revert can restore them, up to 500 files / 16 MiB, adding roughly 0.1–1.5 s per command; changes are found by comparing files before and after, so a file another program edits during the command is recorded as the command's; see the checkpoint boundary in [agent-playbooks.md](../reference/agent-playbooks.md))
 - **Availability:** `registerTools()` registers all three definitions. Turn capability resolution exposes only shells listed by the selected runtime’s capability manifest, with shell consent and user enablement also required. The API host’s `PATH` does not decide a remote environment’s shell availability.
-- **Safety:** Disabled by default (`enabledByDefault: false`); requires explicit opt-in. The selected runtime enforces the execution timeout and per-stream `maxOutputBytes` cap (flagged via `truncated`). Parent abort (user cancel or stream teardown) is tracked separately from timeout and does not surface as a timeout error.
-- **Execution:** [`_shell-tool.ts`](../../apps/api/src/services/tools/builtin/_shell-tool.ts) resolves the selected runtime client, working directory, toolchain, and environment policy, then calls `runtime.shell.run()`. The Rust runtime owns interpreter spawning, output capture, and process cleanup. The returned `ShellCommandResult.termination.kind` is `exited`, `timed_out`, `aborted`, or `signalled`; the hub turns timeout and abort results into the corresponding tool errors.
+- **Safety:** Disabled by default (`enabledByDefault: false`); requires explicit opt-in. The selected runtime enforces the execution timeout and per-stream `maxOutputBytes` cap (flagged via `truncated`). Parent abort (user cancel or stream teardown) is tracked separately from timeout and does not surface as a timeout error. On Linux and macOS a command that is cut off gets SIGTERM and two seconds to clean up before it is killed; on Windows it is ended at once.
+- **Background processes:** Whatever a command leaves running is ended when the command returns, also with `nohup`. The exit code does not show it, so the result then carries `endedBackgroundProcesses: true` and the tool description says the same. On Linux and macOS a process that moved to its own session (`setsid`) is not ended and not reported.
+- **Concurrency:** One runtime runs up to 16 shell commands at once, in slots of their own, so they never hold up git, `gh` or health calls. Another 16 can wait. The timeout starts when a slot is free; a command that finds the queue full, or waits 60 seconds, fails with a message that says it did not run.
+- **Execution:** [`_shell-tool.ts`](../../apps/api/src/services/tools/builtin/_shell-tool.ts) resolves the selected runtime client, working directory, toolchain, and environment policy, then calls `runtime.shell.run()`. The Rust runtime owns interpreter spawning, output capture, and process cleanup. The returned `ShellCommandResult.termination.kind` is `exited`, `timed_out`, `aborted`, or `signalled`; the hub turns timeout and abort results into the corresponding tool errors. The error result keeps the `stdout` and `stderr` captured until then, within `maxOutputBytes`, with `truncated: true` when a stream had reached that limit. The tool description given to the model names the `timeoutSeconds` in force.
 
 ## Settings Policy
 
 The settings policy (`settings-policy.ts`) provides pure functions for:
 
-| Function                                       | Purpose                                                   |
-| ---------------------------------------------- | --------------------------------------------------------- |
-| `getDefaultToolSettings(tool)`                 | Returns defaults from tool metadata                       |
-| `mergeToolSettings(tool, saved?, updates?)`    | Three-way merge: defaults < saved < overrides             |
-| `normalizeToolParameters(tool, params)`        | Validates parameter names, types, min/max, allowed values |
-| `getToolDefinitionsForTools(tools, settings?)` | Filters enabled tools and produces definitions            |
+| Function                                    | Purpose                                                   |
+| ------------------------------------------- | --------------------------------------------------------- |
+| `getDefaultToolSettings(tool)`              | Returns defaults from tool metadata                       |
+| `mergeToolSettings(tool, saved?, updates?)` | Three-way merge: defaults < saved < overrides             |
+| `normalizeToolParameters(tool, params)`     | Validates parameter names, types, min/max, allowed values |
+
+A `string` parameter whose text must name something carries `format` (`timezone` or `locale`). `assertToolParameterTexts()` refuses a new value `Intl` does not know, and the page says so before it sends one. Values already stored are not checked: one that failed would reset the whole tool to its defaults.
 
 Parameter normalization throws `ToolParameterError` with a descriptive message on invalid values. The `executeTool()` function catches this via `getSafeEffectiveToolSettings()` and falls back to defaults to prevent corrupted saved settings from breaking tool execution.
 
-Long-running builtins (`bash`, `zsh`, `powershell`, `generate_image`) expose a `timeoutSeconds` setting (5–600, default 30). The chat execution layer reads this value and cancels the tool call when the budget is exceeded; shell tools also forward the abort signal so timed-out or cancelled child processes are killed instead of orphaned. Shell tools distinguish timeout from parent abort in `ShellCommandResult.termination` so only genuine timeouts surface the timeout error message. Tools without `timeoutSeconds` keep the 30-second default.
+Long-running builtins expose a `timeoutSeconds` setting: 5–600 with default 30 for `bash`, `zsh` and `powershell`, 5–1200 with default 600 for `generate_image`. The chat execution layer reads this value and cancels the tool call when the budget is exceeded; shell tools also forward the abort signal so timed-out or cancelled child processes are killed instead of orphaned. Shell tools distinguish timeout from parent abort in `ShellCommandResult.termination` so only genuine timeouts surface the timeout error message. Tools without `timeoutSeconds` keep the 30-second default.
 
 ## Tool Settings API
 
@@ -378,7 +409,7 @@ export function registerTools(): void {
 
 The complete path is `app.ts` → `registerApplicationServices()` → `registerTools()` →
 `registerMyTool()` → `registerTool(MY_TOOL)`. After startup, `getTool('my_tool')` and
-`getToolDescriptors()` discover it; `getAllToolDefinitions()` includes this default-enabled
-example. Per-turn capability resolution still applies the agent and user policies described
-above. Run the registration, preload-smoke, and strict-schema tests through the isolated
+`getToolDescriptors()` discover it. The example is enabled by default, and per-turn capability
+resolution adds its definition to the provider request when the agent and user policies
+described above allow it. Run the registration, preload-smoke, and strict-schema tests through the isolated
 [API test commands](../reference/testing.md); do not add an import to `tools/index.ts`.

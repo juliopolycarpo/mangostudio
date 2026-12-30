@@ -7,7 +7,10 @@
  * Missing or stale data renders as unknown, never as zero.
  */
 
-import type { ExternalAccountLimits } from '@mangostudio/shared/external-agents';
+import type {
+  ExternalAccountLimits,
+  ExternalAgentDescriptor,
+} from '@mangostudio/shared/external-agents';
 import { interpretExternalAccountLimits } from '@mangostudio/shared/external-agents/values';
 import { RefreshCw } from 'lucide-react';
 
@@ -17,6 +20,21 @@ import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
 import { describeAccountLimits } from './account-limits-copy';
+import { useExternalAccountLimits } from './use-external-account-limits';
+
+/**
+ * The chip for one agent: loads its cached quota and offers a manual refresh,
+ * never polls. Mount it only for a descriptor that has a quota to show, because
+ * every mounted one holds a cache entry.
+ */
+export function ExternalAccountLimitsChipFor({
+  descriptor,
+}: {
+  descriptor: ExternalAgentDescriptor;
+}) {
+  const { limits, refreshing, refresh } = useExternalAccountLimits(descriptor);
+  return <ExternalAccountLimitsChip limits={limits} refreshing={refreshing} onRefresh={refresh} />;
+}
 
 export function ExternalAccountLimitsChip({
   limits,

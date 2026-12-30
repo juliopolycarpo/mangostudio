@@ -56,7 +56,7 @@ export function ToolCallGroupBlock({
   latestFileChangeId = null,
   isLiveTurn = false,
 }: ToolCallGroupBlockProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const display = useChatDisplaySettings();
   const name = calls[0].name;
   const labels = t.tools.labels as Record<string, string> | undefined;
@@ -139,7 +139,7 @@ export function ToolCallGroupBlock({
         // already counts what the group touched, and the opened group lists every
         // member, so on a phone the room goes to the target.
         count={moreCount > 0 ? moreLabel : null}
-        summary={summary ? formatToolSummary(summary, t.tools.summary) : null}
+        summary={summary ? formatToolSummary(summary, t.tools.summary, locale) : null}
         duration={duration === null ? null : formatToolDuration(duration)}
       >
         <span className={cn('shrink-0 font-mono font-medium', toneTextClass(tone))}>{label}</span>

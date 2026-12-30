@@ -50,17 +50,11 @@ export function createProcessController(): ProcessController {
   };
 }
 
-/**
- * How long a caller waits for a hub to stand down, and how often it looks.
- * Shared so the budget cannot go out of step between the commands that stop a
- * hub — the unit's own `serve` waits 15s on the state-file holder, so a longer
- * one here would outlast the hand-over it exists for.
- */
-export const STOP_TIMEOUT_MS = 10_000;
+/** How often a caller that waits for a hub to stand down looks. */
 export const STOP_POLL_INTERVAL_MS = 200;
 
 /** Poll until the pid exits or the timeout elapses; true if it exited. */
-// Usage: await waitForExit(controller, pid, { timeoutMs: 10_000, intervalMs: 200, now, sleep });
+// Usage: await waitForExit(controller, pid, { timeoutMs: HUB_SHUTDOWN_WAIT_MS, intervalMs: 200, now, sleep });
 export async function waitForExit(
   controller: ProcessController,
   pid: number,
@@ -83,7 +77,8 @@ export async function waitForExit(
 export const HARD_STOP_TIMEOUT_MS = 1_000;
 
 /**
- * How long the CLI waits for the pid to exit after the hub accepted a shutdown request. It
+ * How long the CLI waits for the pid to exit after a SIGTERM, or after the hub accepted a
+ * shutdown request. Every command that stops a hub uses it, so none of them can give up early. It
  * outlasts the hub's own stop watchdog ({@link SHUTDOWN_BUDGET_MS}) by a margin for the process
  * to exit, so the CLI never ends a hub that is still inside its budget: when a stop does overrun,
  * it is the hub's watchdog that gives up first.
@@ -92,7 +87,7 @@ export const HUB_SHUTDOWN_WAIT_MS = SHUTDOWN_BUDGET_MS + 500;
 
 /**
  * The whole of a win32 stop: the request, the wait after it, the hard stop. One deadline taken
- * when `terminateHub` starts, kept under the 15s a successor or a unit's `serve` waits on the
+ * when `terminateHub` starts, kept under the 20s a successor or a unit's `serve` waits on the
  * predecessor (`RESTART_WAIT_TIMEOUT_MS` in `restart-handshake.ts`, which imports this module, so
  * it is only named here); a test pins both orderings.
  */
@@ -155,7 +150,7 @@ export async function terminateHub(
 
   if ((d.platform ?? process.platform) !== 'win32') {
     d.controller.terminate(state.pid);
-    return await wait(options.timeoutMs ?? STOP_TIMEOUT_MS);
+    return await wait(options.timeoutMs ?? HUB_SHUTDOWN_WAIT_MS);
   }
 
   const deadline = d.now() + HUB_STOP_DEADLINE_MS;

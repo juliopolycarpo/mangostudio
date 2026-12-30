@@ -1,4 +1,4 @@
-import { normalizeApiErrorBody } from '@mangostudio/shared/errors';
+import { ERROR_CODES, normalizeApiErrorBody } from '@mangostudio/shared/errors';
 import { type ClassValue, clsx } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 
@@ -68,11 +68,37 @@ export class ApiError extends Error {
   }
 }
 
+interface ApiResult {
+  readonly data: unknown;
+  readonly error: { readonly value: unknown } | null;
+}
+
+/**
+ * Awaits an Eden call and returns its success body, throwing `ApiError` for any
+ * failed status. The body type is inferred from the route. A caller that answers
+ * one status itself reads `error` directly, where Eden types it per status.
+ *
+ * @example const todos = await unwrapApi(client.api.chats({ id }).todos.get());
+ */
+export async function unwrapApi<Result extends ApiResult>(
+  request: Promise<Result>
+): Promise<Extract<Result, { readonly error: null }>['data']> {
+  const { data, error } = await request;
+  if (error) throw new ApiError(error.value);
+  return data;
+}
+
 /**
  * Picks the user-facing message for a failed request: the API's own error text
  * when the server sent one, otherwise the caller's localized label.
+ *
+ * For a Git command that failed, the API's text is only "Commit failed.", so the
+ * label comes first and what Git or its hook printed goes on the lines below it.
  */
 export function resolveApiErrorMessage(error: unknown, localizedFallback: string): string {
-  if (error instanceof ApiError) return error.serverMessage ?? localizedFallback;
-  return localizedFallback;
+  if (!(error instanceof ApiError)) return localizedFallback;
+  if (error.code === ERROR_CODES.GIT_COMMAND_FAILED && error.details?.stderr) {
+    return `${localizedFallback}\n${error.details.stderr}`;
+  }
+  return error.serverMessage ?? localizedFallback;
 }

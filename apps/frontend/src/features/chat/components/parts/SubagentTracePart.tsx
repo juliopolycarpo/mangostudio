@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Chip } from '@/components/ui/Chip';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 
 import { DisclosureChevron } from '../DisclosureChevron';
@@ -36,12 +37,16 @@ interface SubagentTracePartProps {
  */
 export function SubagentTracePart({ part }: SubagentTracePartProps) {
   const { t } = useI18n();
+  const plural = usePlural();
   const [expanded, setExpanded] = useState(false);
   const labels = t.chat.feed;
   const statusLabel = getSubagentStatusLabel(part.status, labels);
   const toolCountLabel =
     part.toolCallCount > 0
-      ? formatMessage(labels.subagentTools, { count: String(part.toolCallCount) })
+      ? plural(
+          { one: labels.subagentToolsOne, other: labels.subagentToolsOther },
+          part.toolCallCount
+        )
       : labels.subagentNoTools;
 
   return (

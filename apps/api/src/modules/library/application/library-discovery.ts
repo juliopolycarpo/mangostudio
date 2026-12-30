@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+
 import type { AppSettings } from '@mangostudio/shared/app-settings';
 import { libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import {
@@ -21,6 +23,7 @@ import type { Database } from '../../../db/types';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
 import { hubLibraryDiscoveryCache } from '../infrastructure/library-cache';
 import { createLibraryPathEnv } from '../infrastructure/location-probe';
+import { type ComparableHashes, readComparableHashes } from './comparable-content';
 import { resolveLibraryCoverage } from './coverage-resolver';
 import { describeDivergence, type InstanceComparison } from './divergence';
 
@@ -65,9 +68,11 @@ export function discoverLibraryResourcesFromSettings(
     kinds: options.kinds,
     locationPathOverrides: options.locationPathOverrides,
   });
-  // The runtime scan builds the same target list under a `flat:` prefix. The
-  // prefixes are what keep the two apart when they share one cache instance:
-  // this memo holds grouped `LibraryResource[]`, that one holds flat entries.
+  // Scope joins the key alongside the resolved path, which is what carries the
+  // root: the same location under two workspace roots is two absolute paths and
+  // therefore two entries. Scope is redundant with that today and is in the key
+  // anyway, so a location that ever resolves to the same path at two scopes
+  // cannot silently share one memo entry.
   const signature = `grouped:\n${targets
     .map((target) => `${target.scope}\0${target.locationId}\0${target.path}`)
     .sort()
@@ -82,22 +87,23 @@ export function discoverLibraryResourcesFromSettings(
         locationSettings,
         pathEnv,
         force,
-        now: options.now,
         cache,
         kinds: options.kinds,
         locationPathOverrides: options.locationPathOverrides,
-        cacheScan: false,
       });
-      const locationDiagnostics = scanned.locationDiagnostics ?? [];
+      const comparable = await readComparableHashes(scanned.instances, ({ path }) =>
+        readFile(path, 'utf8')
+      );
+      const locationDiagnostics = [...(scanned.locationDiagnostics ?? []), ...comparable.failed];
       // A file where a directory was expected cannot hide a preferred copy.
       // Other failures leave precedence unresolved for Hub-local skill selection.
       const uncertainLocations = locationDiagnostics.filter(
         ({ reason }) => reason !== 'not-directory'
       );
       return {
-        resources: groupResources(scanned.instances, uncertainLocations),
+        resources: groupResources(scanned.instances, uncertainLocations, comparable.hashes),
         unreadableEntries: [...scanned.unreadableEntries],
-        locationDiagnostics: [...locationDiagnostics],
+        locationDiagnostics,
       };
     }
   );
@@ -105,7 +111,8 @@ export function discoverLibraryResourcesFromSettings(
 
 function groupResources(
   scanned: readonly ReadLibraryInstance[],
-  diagnostics?: readonly LibraryLocationDiagnostic[]
+  diagnostics?: readonly LibraryLocationDiagnostic[],
+  comparableHashes?: ComparableHashes
 ): LibraryResource[] {
   const failedLocations = diagnostics?.length
     ? new Set(diagnostics.map(({ locationId }) => locationId))
@@ -116,7 +123,11 @@ function groupResources(
   for (const entry of scanned) {
     const key = resourceKey(entry.ref.kind, entry.ref.slug);
     const instances = byKey.get(key) ?? [];
-    instances.push({ instance: entry.instance, whitespaceHash: entry.whitespaceHash });
+    instances.push({
+      instance: entry.instance,
+      whitespaceHash: entry.whitespaceHash,
+      comparableHash: comparableHashes?.get(entry.instance),
+    });
     byKey.set(key, instances);
     refByKey.set(key, entry.ref);
   }
@@ -146,9 +157,10 @@ function groupResources(
  */
 export function groupLibraryScanEntries(
   scanned: readonly ReadLibraryInstance[],
-  diagnostics?: readonly LibraryLocationDiagnostic[]
+  diagnostics?: readonly LibraryLocationDiagnostic[],
+  comparableHashes?: ComparableHashes
 ): LibraryResource[] {
-  return groupResources(scanned, diagnostics);
+  return groupResources(scanned, diagnostics, comparableHashes);
 }
 
 export function resetLibraryDiscoveryCache(): void {

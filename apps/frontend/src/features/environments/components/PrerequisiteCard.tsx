@@ -11,6 +11,7 @@ import type { RuntimeStatus } from '@mangostudio/shared/environments';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
+import { environmentsMessages } from '../environments-i18n';
 import { effectiveInstallation, versionLabel } from '../format';
 import { useProbeRuntime } from '../hooks/use-runtime-status';
 import { useToolIdentities } from '../identity/use-tool-identities';
@@ -26,7 +27,7 @@ interface PrerequisiteCardProps {
 }
 
 export function PrerequisiteCard({ status, environmentId }: PrerequisiteCardProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const e = t.environments;
   const probe = useProbeRuntime(environmentId);
   const { resolve } = useToolIdentities();

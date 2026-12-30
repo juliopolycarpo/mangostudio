@@ -46,6 +46,12 @@ export function CopyCommandBlock({ recipe, message, environmentId }: CopyCommand
   // Every blocker is stated: a guard refusal does not make an unsupported
   // platform stop being the other reason this cannot run here.
   if (!recipe.supported) reasons.push({ key: 'unsupported', text: s.unsupported });
+  if (!recipe.runnable) {
+    reasons.push({
+      key: 'unrunnable',
+      text: s.unrunnable[recipe.unrunnableReason ?? 'vendor-undocumented'],
+    });
+  }
   if (recipe.missingRequirements.length > 0) {
     reasons.push({
       key: 'missing-requirements',

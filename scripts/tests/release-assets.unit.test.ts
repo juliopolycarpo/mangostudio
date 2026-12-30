@@ -160,7 +160,7 @@ describe('createReleaseAssetPlan', () => {
 describe('selectCanaryAssets', () => {
   const plan = () => createReleaseAssetPlan({ version: '1.2.3', rootDir: '/repo' });
 
-  test('publishes complete raw pairs for the curated platforms only', () => {
+  test('publishes every raw runtime, and raw hubs for the curated platforms only', () => {
     expect(selectCanaryAssets(plan()).rawBinaries).toEqual([
       'mangostudio-1.2.3-linux-x64',
       'mangostudio-runtime-1.2.3-linux-x64',
@@ -168,6 +168,12 @@ describe('selectCanaryAssets', () => {
       'mangostudio-runtime-1.2.3-darwin-arm64',
       'mangostudio-1.2.3-windows-x64.exe',
       'mangostudio-runtime-1.2.3-windows-x64.exe',
+      // A canary hub starts these in containers and on other machines.
+      'mangostudio-runtime-1.2.3-linux-arm64',
+      'mangostudio-runtime-1.2.3-windows-arm64.exe',
+      'mangostudio-runtime-1.2.3-darwin-x64',
+      'mangostudio-runtime-1.2.3-linux-x64-musl',
+      'mangostudio-runtime-1.2.3-linux-arm64-musl',
     ]);
     expect(CANARY_PAIR_PLATFORMS).not.toContain('linux-arm64');
   });
@@ -221,6 +227,20 @@ describe('selectCanaryAssets', () => {
 
     expect(() => selectCanaryAssets(missingRuntime)).toThrow(
       /linux-x64 has no complete hub\+runtime pair/
+    );
+  });
+
+  test('refuses a plan without the runtime of an uncurated platform', () => {
+    const full = plan();
+    const missingRuntime = {
+      ...full,
+      rawBinaries: full.rawBinaries.filter(
+        (asset) => !(asset.platform === 'linux-arm64' && asset.kind === 'runtime')
+      ),
+    };
+
+    expect(() => selectCanaryAssets(missingRuntime)).toThrow(
+      /linux-arm64 has no runtime in the release plan/
     );
   });
 });

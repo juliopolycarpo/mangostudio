@@ -3,12 +3,11 @@
  *
  * Sometimes Cursor's copy of a skill genuinely ought to diverge from Claude's,
  * and a matrix that keeps flagging it trains people to ignore the flag. An
- * acknowledgement silences one specific divergence — it is keyed by the exact
- * set of content hashes accepted, so editing any copy retires it and the
- * resource starts reporting divergent again.
+ * acknowledgement silences one specific divergence: it lists the versions the
+ * user accepted, on every machine the wizard read. It holds for any copies made
+ * up of those versions, so looking at one machine alone still honours it, and a
+ * copy with any other content makes the resource report divergent again.
  */
-
-import { createHash } from 'node:crypto';
 
 import {
   type InvalidLibraryInstance,
@@ -21,17 +20,23 @@ import {
 } from '@mangostudio/shared/library';
 
 import { getDb } from '../../../db/database';
-import {
-  assertRequestedProfileId,
-  ProfileMismatchError,
-  resolveActiveProfileId,
-} from '../../../lib/profile-context';
+import { compareText } from '../../../lib/compare-text';
+import { resolveActiveProfileId } from '../../../lib/profile-context';
+import { computeHash } from '../../../utils/hash';
 import { LibraryRequestError } from '../domain/library-request-error';
 import {
   createDivergenceAckRepository,
+  type DivergenceAckRecord,
   type DivergenceAckRepository,
 } from '../infrastructure/divergence-ack-repository';
+import {
+  comparableHashAt,
+  type ContentVersion,
+  groupByVersion,
+  type VersionedCopy,
+} from './divergence';
 import { discoverLibraryResources } from './library-discovery';
+import { requireActiveProfileId } from './preview-request';
 
 export interface DivergenceAckDeps {
   repository: DivergenceAckRepository;
@@ -55,31 +60,27 @@ function resolveDeps(overrides: Partial<DivergenceAckDeps>): DivergenceAckDeps {
   };
 }
 
-function activeProfileId(userId: string, requested?: string) {
-  try {
-    return assertRequestedProfileId(requested, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
-}
-
 /** Stable digest of an accepted divergence, independent of hash order. */
 export function divergenceKeyFor(contentHashes: readonly string[]): string {
-  return createHash('sha256')
-    .update(`mangostudio/library/divergence\0${normalizeHashes(contentHashes).join('\n')}`)
-    .digest('hex');
+  return computeHash(
+    `mangostudio/library/divergence\0${normalizeHashes(contentHashes).join('\n')}`
+  );
 }
 
 /**
  * The distinct versions a user is being asked to accept. Copies the scanner
  * could not read carry no content and are not part of the divergence.
  */
-export function readableContentHashes(resource: LibraryResource): string[] {
-  return normalizeHashes(
-    resource.instances.flatMap((instance) => (instance.valid ? [instance.contentHash] : []))
+function readableCopies(resource: LibraryResource): VersionedCopy[] {
+  return resource.instances.flatMap((instance) =>
+    instance.valid
+      ? [
+          {
+            contentHash: instance.contentHash,
+            comparableHash: comparableHashAt(resource, instance),
+          },
+        ]
+      : []
   );
 }
 
@@ -138,7 +139,7 @@ export async function acknowledgeDivergence(
   overrides: Partial<DivergenceAckDeps> = {}
 ): Promise<LibraryDivergenceAck> {
   const deps = resolveDeps(overrides);
-  const profileId = activeProfileId(userId, request.profileId);
+  const profileId = requireActiveProfileId(userId, request.profileId);
   const ref = parseResourceKey(request.resourceKey);
   if (!ref) {
     throw new LibraryRequestError(422, `Invalid library resource key: "${request.resourceKey}".`);
@@ -164,8 +165,8 @@ export async function acknowledgeDivergence(
       `Cannot acknowledge divergence for "${request.resourceKey}". The copy at "${unverified.locationId}" could not be verified (${unverified.invalidReason}).`
     );
   }
-  const contentHashes = readableContentHashes(resource);
-  if (contentHashes.length < 2) {
+  const versions = groupByVersion(readableCopies(resource));
+  if (versions.length < 2) {
     throw new LibraryRequestError(
       422,
       `Library resource "${request.resourceKey}" is not divergent.`
@@ -173,15 +174,22 @@ export async function acknowledgeDivergence(
   }
   // Accepting a divergence the client never saw would mute a version the user
   // has not looked at, so a rescan that disagrees rejects rather than records.
-  const divergenceKey = divergenceKeyFor(contentHashes);
-  if (divergenceKeyFor(request.contentHashes) !== divergenceKey) {
+  // The client names each version by the file hash the scan lists for it.
+  const listed = versions.map(({ contentHash }) => contentHash);
+  if (divergenceKeyFor(request.contentHashes) !== divergenceKeyFor(listed)) {
     throw new LibraryRequestError(
       409,
       `Library resource "${request.resourceKey}" changed since it was reviewed. Rescan and try again.`
     );
   }
 
-  return storeAcknowledgement(deps, userId, profileId, request.resourceKey, contentHashes);
+  return storeAcknowledgement(
+    deps,
+    userId,
+    profileId,
+    request.resourceKey,
+    normalizeHashes(versions.map(({ version }) => version))
+  );
 }
 
 /**
@@ -233,7 +241,7 @@ export async function recordDivergenceAck(
   overrides: Partial<DivergenceAckDeps> = {}
 ): Promise<LibraryDivergenceAck> {
   const deps = resolveDeps(overrides);
-  const profileId = activeProfileId(userId, request.profileId);
+  const profileId = requireActiveProfileId(userId, request.profileId);
   if (!parseResourceKey(request.resourceKey)) {
     throw new LibraryRequestError(422, `Invalid library resource key: "${request.resourceKey}".`);
   }
@@ -281,22 +289,21 @@ export async function forgetDivergenceAck(
  * copy excludes that resource's entire hash set from acknowledgement checks
  * until all its copies can be read.
  */
-function readableHashesByKey(resources: readonly LibraryResource[]): Map<string, string[]> {
-  const hashes = new Map<string, string[]>();
+function readableVersionsByKey(
+  resources: readonly LibraryResource[]
+): Map<string, ContentVersion<VersionedCopy>[]> {
+  const copies = new Map<string, VersionedCopy[]>();
   const incomplete = new Set<string>();
   for (const resource of resources) {
     if (incomplete.has(resource.key)) continue;
     if (findUnverifiedLibraryCopy(resource)) {
       incomplete.add(resource.key);
-      hashes.delete(resource.key);
+      copies.delete(resource.key);
       continue;
     }
-    hashes.set(resource.key, [
-      ...(hashes.get(resource.key) ?? []),
-      ...readableContentHashes(resource),
-    ]);
+    copies.set(resource.key, [...(copies.get(resource.key) ?? []), ...readableCopies(resource)]);
   }
-  return new Map([...hashes].map(([key, found]) => [key, normalizeHashes(found)] as const));
+  return new Map([...copies].map(([key, found]) => [key, groupByVersion(found)] as const));
 }
 
 export interface AcknowledgedKeysOptions {
@@ -310,13 +317,30 @@ export interface AcknowledgedKeysOptions {
 }
 
 /**
+ * A version is accepted under its own hash or under the hash of any of its
+ * files: records made while copies were told apart by file hold the latter.
+ */
+function acceptsAll(
+  record: DivergenceAckRecord,
+  versions: readonly ContentVersion<VersionedCopy>[]
+): boolean {
+  const accepted = new Set(record.contentHashes);
+  return versions.every(
+    ({ version, members }) =>
+      accepted.has(version) || members.some(({ contentHash }) => accepted.has(contentHash))
+  );
+}
+
+/**
  * Which of these resources the user has already accepted as divergent, dropping
  * acknowledgements whose content has moved on. Pruning here rather than on a
  * schedule keeps "the flag returns when the content changes again" true without
  * a background job that could lag behind the next scan.
  *
  * `resources` may hold several entries per key, one per machine scanned; they
- * are compared as one merged set of versions.
+ * are compared as one merged set of versions. Only a version the user never
+ * accepted retires a row: a missing one may be on a machine this caller did not
+ * ask about.
  *
  * @example
  * const kept = await acknowledgedResourceKeys(userId, [onLocal, onRemote]);
@@ -330,27 +354,54 @@ export async function acknowledgedResourceKeys(
   const deps = resolveDeps(overrides);
   const profileId = resolveActiveProfileId({ userId });
   const complete = options.complete !== false;
-  const hashesByKey = readableHashesByKey(resources);
-  const records = await deps.repository.listFor(userId, profileId, [...hashesByKey.keys()]);
+  const versionsByKey = readableVersionsByKey(resources);
+  const records = await deps.repository.listFor(userId, profileId, [...versionsByKey.keys()]);
 
   const current = new Set<string>();
   const expired: string[] = [];
   for (const record of records) {
-    const hashes = hashesByKey.get(record.resourceKey);
-    if (!hashes || record.divergenceKey !== divergenceKeyFor(hashes)) {
+    const versions = versionsByKey.get(record.resourceKey) ?? [];
+    if (!acceptsAll(record, versions)) {
       expired.push(record.resourceKey);
       continue;
     }
     // A match over an incomplete scan proves nothing: the machine that could
     // not answer may hold a version the user never accepted.
-    if (complete) current.add(record.resourceKey);
+    if (complete && versions.length > 1) current.add(record.resourceKey);
   }
   if (complete) await deps.repository.remove(userId, profileId, expired);
   return current;
 }
 
-function normalizeHashes(contentHashes: readonly string[]): string[] {
-  return [...new Set(contentHashes)].sort((left, right) =>
-    left < right ? -1 : left > right ? 1 : 0
+/**
+ * Marks the divergent resources of one machine's scan that the user decided to
+ * keep different. Reads only: a page view never retires an acknowledgement.
+ *
+ * @example
+ * const resources = await markKeptDifferent(userId, scan.resources);
+ */
+export async function markKeptDifferent(
+  userId: string,
+  resources: readonly LibraryResource[],
+  overrides: Partial<DivergenceAckDeps> = {}
+): Promise<LibraryResource[]> {
+  const divergent = resources.filter(({ divergence }) => divergence === 'divergent');
+  if (divergent.length === 0) return [...resources];
+  const deps = resolveDeps(overrides);
+  const versionsByKey = readableVersionsByKey(divergent);
+  const records = await deps.repository.listFor(userId, resolveActiveProfileId({ userId }), [
+    ...versionsByKey.keys(),
+  ]);
+  const kept = new Set(
+    records
+      .filter((record) => acceptsAll(record, versionsByKey.get(record.resourceKey) ?? []))
+      .map(({ resourceKey }) => resourceKey)
   );
+  return resources.map((resource) =>
+    kept.has(resource.key) ? { ...resource, keptDifferent: true as const } : resource
+  );
+}
+
+function normalizeHashes(contentHashes: readonly string[]): string[] {
+  return [...new Set(contentHashes)].sort(compareText);
 }

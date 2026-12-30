@@ -32,6 +32,7 @@ const LOADED_CHATS = [
 function pagingWith(overrides: Partial<ChatPaging>): ChatPaging {
   return {
     hasMore: true,
+    canLoadMore: true,
     isLoadingMore: false,
     loadFailed: false,
     loadMore: jest.fn(() => Promise.resolve()),
@@ -45,6 +46,9 @@ function renderSidebar(
 ) {
   return render(
     <Sidebar
+      width={256}
+      onResize={() => {}}
+      onResizeEnd={() => {}}
       currentPage="chat"
       onNavigate={jest.fn()}
       chats={LOADED_CHATS}
@@ -129,7 +133,7 @@ describe('sidebar chat paging', () => {
   });
 
   it('says a page is loading and watches nothing until it lands', () => {
-    const paging = pagingWith({ isLoadingMore: true });
+    const paging = pagingWith({ canLoadMore: false, isLoadingMore: true });
     renderSidebar(paging);
 
     expect(screen.getByRole('status')).toHaveTextContent(en.sidebar.loadingMore);
@@ -140,7 +144,7 @@ describe('sidebar chat paging', () => {
   });
 
   it('leaves a failed page to the reader, who retries with the button', () => {
-    const paging = pagingWith({ loadFailed: true });
+    const paging = pagingWith({ canLoadMore: false, loadFailed: true });
     renderSidebar(paging);
 
     observer.setInView([''], LIST_END_ATTRIBUTE);
@@ -292,7 +296,19 @@ describe('sidebar pinned chat', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Deep chat' }));
 
-    expect(onSelectChat).toHaveBeenCalledWith('c-deep');
+    expect(onSelectChat.mock.calls[0]?.[0]).toBe('c-deep');
+  });
+
+  it.each([
+    ['Enter, Space or a screen reader', 0, true],
+    ['a pointer', 1, false],
+  ])('says a chat chosen by %s', (_how, detail, byKeyboard) => {
+    const onSelectChat = jest.fn();
+    renderSidebar(pagingWith({}), { onSelectChat });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Newest chat' }), { detail });
+
+    expect(onSelectChat).toHaveBeenCalledWith(expect.any(String), { byKeyboard });
   });
 
   it('does not save an untouched name of a pinned chat as a rename', () => {

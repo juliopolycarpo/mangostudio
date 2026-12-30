@@ -38,15 +38,17 @@ export function useSignOut(): {
   }, [isSigningOut, session?.user, navigate]);
 
   const signOut = useCallback(async () => {
+    const reportFailure = () => {
+      setSigningOut(false);
+      toast(t.auth.logoutError, 'error');
+    };
     setSigningOut(true);
-    await authClient.signOut({
-      fetchOptions: {
-        onError: () => {
-          setSigningOut(false);
-          toast(t.auth.logoutError, 'error');
-        },
-      },
-    });
+    try {
+      await authClient.signOut({ fetchOptions: { onError: reportFailure } });
+    } catch {
+      // No answer from the hub rejects the call; `onError` only hears refusals.
+      reportFailure();
+    }
   }, [t.auth.logoutError, toast]);
 
   return { signOut, isSigningOut };

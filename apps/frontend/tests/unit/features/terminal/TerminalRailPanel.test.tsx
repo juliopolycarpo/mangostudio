@@ -1,17 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
 import type { TerminalSession } from '@mangostudio/shared/terminal';
 import userEvent from '@testing-library/user-event';
 
 import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 // Stubbed so the panel test never needs a real WebSocket or an xterm mount —
 // the socket protocol has its own coverage in `use-terminal-socket.test.ts`
 // and the xterm mount has its own in `TerminalView.test.tsx`.
-function TerminalViewStub({ sessionId }: { sessionId: string }) {
-  return <div data-testid="terminal-view-stub">{sessionId}</div>;
+function TerminalViewStub({ sessionId, takesFocus }: { sessionId: string; takesFocus?: boolean }) {
+  return (
+    <div data-testid="terminal-view-stub" data-takes-focus={String(takesFocus)}>
+      {sessionId}
+    </div>
+  );
 }
 
 void mock.module('../../../../src/features/terminal/TerminalView', () => ({
@@ -46,15 +50,7 @@ function session(overrides: Partial<TerminalSession> = {}): TerminalSession {
 }
 
 describe('TerminalRailPanel', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   function mockAvailable(): void {
     fetchScenario.respondWithJson(
@@ -220,6 +216,75 @@ describe('TerminalRailPanel', () => {
     return fetchScenario.fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').length;
   }
 
+  it('gives the keyboard to a session it just opened, not to one it shows again', async () => {
+    const user = userEvent.setup();
+    const first = session();
+    const second = session({ id: 'term-2', title: 'Terminal 2' });
+    const listOf = (sessions: TerminalSession[]) =>
+      fetchScenario.respondWithJson(
+        'GET',
+        `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
+        { body: { sessions } }
+      );
+    const expectShown = (id: string, takesFocus: boolean) =>
+      waitFor(() => {
+        const view = screen.getByTestId('terminal-view-stub');
+        expect({ id: view.textContent, takesFocus: view.dataset.takesFocus }).toEqual({
+          id,
+          takesFocus: String(takesFocus),
+        });
+      });
+    mockAvailable();
+    listOf([first]);
+    render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
+    await expectShown('term-1', false);
+
+    listOf([first, second]);
+    fetchScenario.respondWithJson('POST', '/api/terminals', {
+      status: 201,
+      body: { session: second },
+    });
+    await user.click(screen.getByRole('button', { name: 'New terminal' }));
+    await expectShown('term-2', true);
+
+    const selectTab = (id: string) =>
+      user.click(within(screen.getByTestId(`terminal-tab-${id}`)).getByRole('tab'));
+    await selectTab('term-1');
+    await expectShown('term-1', false);
+    await selectTab('term-2');
+    await expectShown('term-2', false);
+  });
+
+  it('comes back to the tab that was open, and to the first once that one is closed', async () => {
+    const user = userEvent.setup();
+    const first = session();
+    const second = session({ id: 'term-2', title: 'Terminal 2' });
+    const listOf = (sessions: TerminalSession[]) =>
+      fetchScenario.respondWithJson(
+        'GET',
+        `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
+        { body: { sessions } }
+      );
+    const shown = async () => (await screen.findByTestId('terminal-view-stub')).textContent;
+    const openPanel = () =>
+      render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
+    mockAvailable();
+    listOf([first, second]);
+
+    const { unmount } = openPanel();
+    const tab = await screen.findByTestId('terminal-tab-term-2');
+    await user.click(within(tab).getByRole('tab'));
+    unmount();
+
+    const again = openPanel();
+    expect(await shown()).toBe('term-2');
+    again.unmount();
+
+    listOf([first]);
+    openPanel();
+    expect(await shown()).toBe('term-1');
+  });
+
   it('shows the refusal reason of a rejected open and returns the button to idle', async () => {
     const user = userEvent.setup();
     mockAvailable();
@@ -319,5 +384,42 @@ describe('TerminalRailPanel', () => {
     expect(fetchScenario.fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(
       true
     );
+  });
+
+  it('says a rename was refused', async () => {
+    const user = userEvent.setup();
+    mockAvailable();
+    fetchScenario.respondWithJson(
+      'GET',
+      `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
+      { body: { sessions: [session()] } }
+    );
+    fetchScenario.respondWithJson('PATCH', '/api/terminals/term-1', {
+      status: 500,
+      body: { error: 'Internal error', code: 'INTERNAL' },
+    });
+
+    render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
+    await user.click(await screen.findByRole('button', { name: 'Rename terminal' }));
+    await user.type(screen.getByLabelText('Terminal name'), ' two{Enter}');
+
+    expect(await screen.findByText('Could not rename the terminal. Try again.')).toBeVisible();
+  });
+
+  it('offers a retry when the list cannot be read', async () => {
+    const user = userEvent.setup();
+    const listUrl = `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`;
+    mockAvailable();
+    fetchScenario.respondWithJson('GET', listUrl, {
+      status: 500,
+      body: { error: 'Internal error', code: 'INTERNAL' },
+    });
+
+    render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the terminals.');
+
+    fetchScenario.respondWithJson('GET', listUrl, { body: { sessions: [session()] } });
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByTestId('terminal-tab-term-1')).toHaveTextContent('Terminal 1');
   });
 });

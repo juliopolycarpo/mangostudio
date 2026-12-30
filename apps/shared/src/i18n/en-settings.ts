@@ -1,15 +1,17 @@
-import type { Messages } from './types';
+import type { FeatureMessages } from './types';
 
 /**
- * The English `settings` namespace. It is not part of the eager dictionary: the
- * frontend loads it with the settings route (see `lib/locale-dictionaries.ts`).
+ * The English `settings` namespace, none of which is in the eager dictionary. The
+ * lazy chunks that read it import this file, so the strings arrive with the code
+ * that renders them (see `FeatureNamespace` in `types.ts`).
  */
-export const messages: Pick<Messages, 'settings'> = {
+export const messages: FeatureMessages<'settings'> = {
   settings: {
     autoSave: {
       saving: 'Saving…',
       saved: 'Saved',
       error: 'Not saved',
+      textKept: 'Not saved. Your text is still here, and editing it sends it again.',
     },
     groups: {
       general: 'Preferences',
@@ -20,6 +22,7 @@ export const messages: Pick<Messages, 'settings'> = {
     },
     tabs: {
       general: 'General',
+      account: 'Account',
       connectors: 'Connectors',
       providers: 'Providers',
       appearance: 'Appearance',
@@ -70,21 +73,18 @@ export const messages: Pick<Messages, 'settings'> = {
         newChat: 'Continue in summarized chat',
         off: 'Turn prompts off',
       },
-      providerCompactionLabel: 'Allow provider-side compaction',
-      providerCompactionDescription:
-        'When supported, let the provider compact cursor-based state near your warning threshold.',
       warningThresholdLabel: 'Warning threshold',
       warningThresholdDescription:
         'Show compaction choices when context usage reaches this percentage of the window.',
       dangerThresholdLabel: 'Danger threshold',
       dangerThresholdDescription:
-        'Escalate the warning tone at this percentage of the window, before the hard stop.',
-      hardStopThresholdLabel: 'Hard stop threshold',
+        'Make the warning stronger at this percentage of the window, before the critical threshold.',
+      hardStopThresholdLabel: 'Critical threshold',
       hardStopThresholdDescription:
-        'Treat context pressure as critical at or above this percentage of the window.',
+        'Show the strongest warning from this percentage of the window. The chat is not stopped.',
       thresholdsLabel: 'Thresholds',
       thresholdsDescription:
-        'When the context gauge warns, escalates and stops, as a share of the window.',
+        'When the context warning appears and when it gets stronger, as a share of the window.',
       summaryModelLabel: 'Preferred summary model',
       summaryModelDescription:
         'Use the current chat model or force a specific text model for summaries.',
@@ -99,13 +99,21 @@ export const messages: Pick<Messages, 'settings'> = {
       customRulesDescription:
         'Add paths to custom .md files to be included in generation requests.',
       textSystemPromptLabel: 'Default text system prompt',
+      textSystemPromptHint:
+        'Used by the Default agent in text chats while it has no system prompt of its own. Other agents use only their own.',
+      defaultAgentOwnPromptTitle: 'The Default agent has a system prompt of its own',
+      defaultAgentOwnPromptHint:
+        'Its chats use that one, so changes here do not reach them. Clear the prompt of the Default agent to use this one.',
+      openAgents: 'Open agents',
       textSystemPromptPlaceholder:
         'e.g. You are a helpful creative partner. Be concise and insightful…',
       imageSystemPromptLabel: 'Default image system prompt',
+      imageSystemPromptHint: 'Sent before the prompt of every image a chat makes.',
       imageSystemPromptPlaceholder:
         'e.g. Always generate images in a cinematic style with dramatic lighting…',
       enabledLabel: 'Enabled',
       injectionRoleLabel: 'Injection role',
+      injectionRoleHint: 'A system prompt rule is sent with every message.',
       injectionRoleSystem: 'Send as system prompt',
       injectionRoleUser: 'Send as user prompt',
       frequencyLabel: 'Frequency',
@@ -118,6 +126,15 @@ export const messages: Pick<Messages, 'settings'> = {
       removeRule: 'Remove',
       rulePathLabel: 'Path',
       rulePathPlaceholder: 'e.g. ~/my-projects/rules.md',
+      rulePathProblem: 'This file is not sent: {reason}',
+    },
+    editConflict: {
+      title: 'This was changed somewhere else',
+      description:
+        'Another tab or program saved a newer version after you started. Your edits are still here and are not saved.',
+      keepMine: 'Keep my edits',
+      loadSaved: 'Load the saved version',
+      refused: 'Not saved: a newer version was saved somewhere else.',
     },
     agents: {
       title: 'Agents',
@@ -126,6 +143,11 @@ export const messages: Pick<Messages, 'settings'> = {
       createTitle: 'New agent',
       newAgentName: 'New agent',
       newAgentDescription: 'Describe when this agent should be used.',
+      /** The hub sends the same two sentences in English; see `agentDescription`. */
+      builtInDescriptions: {
+        default: 'Default task-focused agent profile.',
+        explore: 'Built-in subagent for bounded research and codebase exploration.',
+      },
       builtIn: 'Built-in',
       user: 'User',
       name: 'Name',
@@ -139,10 +161,15 @@ export const messages: Pick<Messages, 'settings'> = {
       },
       systemPrompt: 'System prompt',
       systemPromptEmptyHint:
-        'No instructions: the model gets only the working folder, skills and to-dos. Text here goes before them.',
+        'No instructions: the model gets only your rule files, the working folder, skills and to-dos. Text here goes before them.',
+      systemPromptDefaultAgentHint:
+        'While this is empty, the agent uses the "Default text system prompt" from the Prompts settings.',
       model: 'Model override',
       modelDefaultOption: 'Use the agent default model',
-      thinking: 'Enable thinking',
+      thinking: 'Thinking',
+      thinkingDefaultOption: 'Use the provider setting',
+      thinkingOn: 'On',
+      thinkingOff: 'Off',
       reasoningEffort: 'Reasoning effort',
       reasoningEffortDefaultOption: 'Use the provider default',
       reasoningEfforts: {
@@ -155,6 +182,7 @@ export const messages: Pick<Messages, 'settings'> = {
       maxToolIterations: 'Max tool iterations',
       toolsEnabled: 'Tools enabled',
       toolAllowlist: 'Allowed tools',
+      allTools: 'All tools, including ones added later',
       noTools: 'No tools available.',
       subagents: 'Allowed subagents',
       noSubagents: 'No eligible subagents exist yet.',
@@ -177,7 +205,8 @@ export const messages: Pick<Messages, 'settings'> = {
       deleteError: 'Failed to delete agent',
       previewError: 'Failed to preview agent',
       deleteTitle: 'Delete this agent?',
-      deleteDescription: 'This Markdown-backed agent will be removed from disk.',
+      deleteDescription:
+        'This Markdown-backed agent will be removed from disk. Chats that use it continue with Default.',
       deleteConfirm: 'Delete agent',
       sectionIdentity: 'Identity',
       sectionBehavior: 'Behavior',
@@ -192,10 +221,85 @@ export const messages: Pick<Messages, 'settings'> = {
       builtInAgents: 'Built-in agents',
       userAgents: 'Custom agents',
     },
+    account: {
+      title: 'Account',
+      description: 'Your password and the browsers signed in to this account.',
+      nameLabel: 'Name',
+      emailLabel: 'Email',
+      passwordLabel: 'Password',
+      passwordHint: 'API keys keep working when it changes.',
+      cancel: 'Cancel',
+      changePassword: {
+        open: 'Change',
+        title: 'Change password',
+        currentLabel: 'Current password',
+        newLabel: 'New password',
+        repeatLabel: 'Repeat the new password',
+        lengthHint: '{min} to {max} characters',
+        endOthersLabel: 'End the other sessions',
+        endOthersHint:
+          'Every other browser has to sign in with the new password. This one stays signed in.',
+        submit: 'Change password',
+        submitting: 'Changing…',
+        currentRequired: 'Enter your current password',
+        wrongCurrent: 'This is not your current password',
+        mismatch: 'The two passwords differ',
+        changed: 'Password changed',
+        changedEverywhere: 'Password changed. The other sessions ended.',
+        failed: 'Could not change the password. Try again.',
+      },
+      sessions: {
+        title: 'Sessions',
+        description: 'Every browser that is signed in to this account.',
+        deviceName: '{browser} on {system}',
+        unknownDevice: 'Unknown browser',
+        age: 'Signed in {signedIn} · last used {lastUsed}',
+        current: 'This browser',
+        end: 'End',
+        endLabel: 'End the session of {device}',
+        endTitle: 'End this session?',
+        endConfirm: 'That browser disconnects at once and has to sign in again.',
+        endOthers: 'End all others',
+        endOthersTitle: 'End all other sessions?',
+        endOthersConfirm:
+          'Every other browser disconnects at once and has to sign in again. This one stays signed in.',
+        ended: 'Session ended',
+        othersEnded: 'The other sessions ended',
+        endFailed: 'Could not end the session',
+        loadError: 'Failed to load the sessions',
+      },
+      deletion: {
+        label: 'Delete account',
+        hint: 'Removes your chats, files, keys and machines from this hub.',
+        open: 'Delete',
+        title: 'Delete this account?',
+        description:
+          'This stops everything you have running and removes your chats, images, attachments, checkpoints, settings, API keys, provider keys and paired machines. It cannot be undone. Your repositories, worktrees and library files stay.',
+        machines:
+          'The MangoStudio runtime stays installed on {machines}. To remove it too, delete those environments first with the option to remove the runtime.',
+        copiesDeleted:
+          'The copies of the database that the hub saved before updates hold this account too, so they are deleted with it. After that you cannot go back to an older version.',
+        copiesKept:
+          'The copies of the database that the hub saved before updates still hold this account. They stay for the other accounts, and the hub deletes them after later updates.',
+        signUpOpen:
+          'This is the only account. Afterwards, whoever opens this hub can create the first one.',
+        signUpClosed:
+          'This is the only account, and other machines can reach this hub. Sign-up stays closed until you start the hub with ALLOW_SIGN_UP=true.',
+        passwordLabel: 'Your password',
+        passwordRequired: 'Enter your password',
+        wrongPassword: 'This is not your password',
+        submit: 'Delete account',
+        submitting: 'Deleting…',
+        deleted: 'Account deleted',
+        keyNotRemoved:
+          'A stored key could not be removed, so the account still exists. Check that the keychain is unlocked and that config.toml and .env can be written, then delete it again. Your API keys and other sessions have already ended, and some of your connectors and their keys may be gone.',
+        busy: 'Something of this account is still finishing, so it was not deleted. Try again in a moment. Your API keys and other sessions have already ended.',
+        failed: 'Could not delete the account. Try again.',
+      },
+    },
     general: {
       languageLabel: 'Language',
       languageDescription: 'User interface language',
-      imageQualityLabel: 'Default image quality',
       chatTitlesLabel: 'Chat titles',
       chatTitlesDescription: 'Name each new chat from its first prompt.',
       chatTitlesToggleLabel: 'Auto rename new chats',
@@ -214,10 +318,9 @@ export const messages: Pick<Messages, 'settings'> = {
       multiAgentDescription:
         'Allow agents to delegate bounded work to configured subagents during a turn.',
       multiAgentEnabledLabel: 'Enable delegation',
-      traceVisibilityLabel: 'Trace visibility',
-      traceVisibilityCompact: 'Compact',
-      traceVisibilityFull: 'Full',
-      traceVisibilityOff: 'Off',
+      traceVisibilityLabel: 'Show sub-agent cards',
+      traceVisibilityDescription:
+        'Show a card in the chat for each sub-agent run. Turning this off only hides the cards.',
       maxDepthLabel: 'Max delegation depth',
       maxSubagentCallsLabel: 'Max subagent calls',
       timeoutLabel: 'Subagent timeout',
@@ -230,6 +333,7 @@ export const messages: Pick<Messages, 'settings'> = {
       addButton: 'Add connector',
       emptyTitle: 'No connectors found',
       emptyDescription: 'Add your first API key to start generating.',
+      loadError: 'Failed to load connectors',
       deleteTitle: 'Delete this connector?',
       deleteConfirm: 'This removes the connector and its stored credentials.',
       addModalTitle: 'Add connector',
@@ -260,7 +364,7 @@ export const messages: Pick<Messages, 'settings'> = {
         configFile: 'config.toml',
         configFileDesc: '~/.mango/config.toml',
         envFile: '.env file',
-        envFileDesc: 'App root .env',
+        envFileDesc: '~/.mango/.env',
         none: 'No stored key',
       },
       cancelButton: 'Cancel',
@@ -307,7 +411,8 @@ export const messages: Pick<Messages, 'settings'> = {
       chatgptUsageUsed: '{percent}% used',
       chatgptUsageResets: 'resets in {time}',
       chatgptUsageLimitReached: 'Limit reached',
-      chatgptUsageResetCredits: '{count} reset credits',
+      chatgptUsageResetCreditsOne: '{count} reset credit',
+      chatgptUsageResetCreditsOther: '{count} reset credits',
       chatgptUsageResetCreditsNextExpiry: 'next expires in {time}',
       chatgptUsageCreditsBalance: 'Credits: {balance}',
       chatgptUsageCreditsUnlimited: 'Unlimited credits',
@@ -322,7 +427,9 @@ export const messages: Pick<Messages, 'settings'> = {
       chatgptRedeemButton: 'Use a rate-limit reset',
       chatgptRedeeming: 'Redeeming…',
       chatgptRedeemConfirmTitle: 'Use a rate-limit reset?',
-      chatgptRedeemConfirmBody:
+      chatgptRedeemConfirmBodyOne:
+        'This spends your only reset credit to restore exhausted rate-limit windows. It cannot be undone.',
+      chatgptRedeemConfirmBodyOther:
         'This spends one of your {count} reset credits to restore exhausted rate-limit windows. It cannot be undone.',
       chatgptRedeemConfirmRestoresOne: 'Your last reset restored {count} window.',
       chatgptRedeemConfirmRestoresOther: 'Your last reset restored {count} windows.',
@@ -344,7 +451,8 @@ export const messages: Pick<Messages, 'settings'> = {
       chatgptStatsLongestTurn: 'Longest turn',
       chatgptStatsCurrentStreak: 'Current streak',
       chatgptStatsLongestStreak: 'Longest streak',
-      chatgptStatsStreakValue: '{days} days',
+      chatgptStatsStreakValueOne: '{count} day',
+      chatgptStatsStreakValueOther: '{count} days',
       chatgptStatsChartTitle: 'Tokens per day — last 30 days',
       chatgptStatsDayTokens: '{date}: {tokens} tokens',
       chatgptPaceOnPace: 'on pace',
@@ -382,12 +490,29 @@ export const messages: Pick<Messages, 'settings'> = {
       sharedDeleteBlocked: 'This shared connector must be removed from the configuration file.',
       searchModelsPlaceholder: 'Search models by name or ID…',
       noModelsDiscovered: 'No models have been discovered for this connector yet.',
-      addSuccess: 'Connector added successfully!',
+      modelNotListed: "Not in this connector's model list",
+      noModelsEnabled: 'No models enabled',
+      addSuccess: 'Connector added. Choose the models you want to use.',
       deleteSuccess: 'Connector deleted successfully!',
+      secretsLeft: {
+        keychain:
+          'Connector deleted, but the keychain on the hub\'s machine did not remove its saved key, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
+        file: 'Connector deleted, but the hub could not remove its saved key from its secrets.json file. To finish, delete these entries in that file: {entries}',
+      },
       errorRequired: 'Name and API key are required.',
+      keyCheckErrors: {
+        'key-rejected':
+          'The provider rejected the API key (HTTP {status}). Check that the key is valid and has access to the account, organization or project.',
+        'request-refused':
+          'The provider refused the request used to check the key (HTTP {status}). Check the base URL and the connector settings.',
+        'provider-unavailable':
+          'The key could not be checked because the provider did not answer or is failing. Try again.',
+      },
       failedToLoad: 'Failed to load connectors',
       failedToAdd: 'Failed to add connector',
       failedToDelete: 'Failed to delete connector',
+      keyNotRemoved:
+        'The key could not be removed from {file}, so the connector was not deleted. Check that the file is valid and writable, then try again.',
       failedToUpdateModels: 'Failed to update models',
     },
     providers: {
@@ -396,21 +521,25 @@ export const messages: Pick<Messages, 'settings'> = {
       sectionReasoning: 'Reasoning and thinking',
       sectionTools: 'Tool configuration',
       sectionCache: 'Caching and compaction',
+      sectionCacheOnly: 'Caching',
       sectionCompaction: 'Compaction',
       saving: 'Saving…',
       saveError: 'Failed to save provider settings',
       loadError: 'Failed to load providers',
-      perProviderSettings: 'Per-provider runtime settings override global defaults.',
+      perProviderSettings:
+        'Runtime settings for each provider. A value saved on an agent takes precedence.',
       noProviders: 'No AI providers available.',
       detailDescription:
-        'Runtime settings for {provider}. They override the global defaults for its turns.',
+        'Runtime settings for {provider}. A value saved on an agent takes precedence.',
       thinkingEnabled: 'Enable thinking',
       thinkingEnabledHint: 'Let the model reason before it answers. Slower, and uses more tokens.',
+      thinkingAlwaysOnHint:
+        'Some models always think. With this off, they use the lowest reasoning effort.',
       reasoningEffort: 'Reasoning effort',
       reasoningEffortHint: 'How long the model reasons before it answers.',
       maxOutputTokens: 'Max output tokens',
       maxToolIterations: 'Max tool iterations',
-      maxToolIterationsHint: 'Overrides the global value on the Tools page.',
+      maxToolIterationsHint: 'The most tool-calling rounds the model may take in a single turn.',
       parallelToolCalls: 'Parallel tool calls',
       parallelToolCallsHint:
         'Let the model ask for several tools in one step instead of one at a time.',
@@ -420,8 +549,9 @@ export const messages: Pick<Messages, 'settings'> = {
       cachePreference: 'Prompt cache preference',
       cachePreferenceHint:
         'Caching the repeated start of each prompt makes follow-up turns faster and cheaper.',
+      cacheAlwaysOnHint: 'Some models always cache. "Off" does not change them.',
       cacheAuto: 'Auto',
-      cacheStablePrefix: 'Stable prefix',
+      cacheStablePrefix: 'System prompt and tools only',
       cacheOff: 'Off',
       capabilityThinking: 'Thinking',
       capabilityTools: 'Tools',
@@ -442,66 +572,207 @@ export const messages: Pick<Messages, 'settings'> = {
         mcp: 'MCP',
       },
       cannotDisable: 'This tool cannot be disabled.',
-      save: 'Save',
       saving: 'Saving…',
-      saved: 'Settings saved',
       loadError: 'Failed to load tools',
+      saveError: 'Failed to save tool settings',
       noTools: 'No tools available.',
-      maxToolIterationsLabel: 'Max tool iterations',
-      maxToolIterationsDescription:
-        'Upper bound on how many tool-calling rounds the model may take in a single turn.',
-      executionTitle: 'Execution',
       autoModelOption: 'Auto (first available)',
-      letAiDecideQualityLabel: 'Let AI decide quality',
-      letAiDecideQualityDescription:
-        'When enabled, the AI can choose different image sizes per request.',
-      toolNames: {
-        readFile: 'Read file',
-        writeFile: 'Write file',
-        editFile: 'Edit file',
-        replaceRange: 'Replace range',
-        applyPatch: 'Apply patch',
-        createFile: 'Create file',
-        deleteFile: 'Delete file',
-        moveFile: 'Move file',
-        listDirectory: 'List directory',
-        glob: 'Glob',
-        grep: 'Grep',
+      /** By the tool's own name. A tool that is not here shows the English the hub sends. */
+      builtin: {
+        get_current_datetime: {
+          title: 'Current date and time',
+          description: 'Lets the model read the current date and time.',
+        },
+        generate_image: {
+          title: 'Image generation',
+          description: 'Lets text models generate images while they answer in a chat.',
+        },
+        read_file: {
+          title: 'Read file',
+          description: 'Lets the model read files from disk, as text or as raw bytes.',
+        },
+        write_file: {
+          title: 'Write file',
+          description: 'Lets the model write text content to files on disk.',
+        },
+        edit_file: {
+          title: 'Edit file',
+          description: 'Lets the model replace exact text in files read in this chat.',
+        },
+        replace_range: {
+          title: 'Replace range',
+          description: 'Lets the model replace line ranges in files read in this chat.',
+        },
+        apply_patch: {
+          title: 'Apply patch',
+          description:
+            'Lets the model apply context-anchored changes across multiple text files at once. Target files must remain exclusively writable by MangoStudio while it runs.',
+        },
+        create_file: {
+          title: 'Create file',
+          description: 'Lets the model create new text files without overwriting existing paths.',
+        },
+        delete_file: {
+          title: 'Delete file',
+          description: 'Lets the model delete regular files it has read in this chat.',
+        },
+        move_file: {
+          title: 'Move file',
+          description:
+            'Lets the model move or rename regular files without overwriting existing paths.',
+        },
+        list_directory: {
+          title: 'List directory',
+          description: 'Lets the model list files and directories on disk.',
+        },
+        glob: {
+          title: 'Glob',
+          description: 'Lets the model find files and directories by glob pattern.',
+        },
+        grep: {
+          title: 'Grep',
+          description: 'Lets the model search file contents with regular expressions.',
+        },
+        delegate_to_agent: {
+          title: 'Delegate to agent',
+          description: 'Lets primary agents delegate bounded work to configured subagents.',
+        },
+        skill: {
+          title: 'Skills',
+          description: 'Lets the model load installed Agent Skills and their bundled files.',
+        },
+        ask_user_question: {
+          title: 'Ask user questions',
+          description:
+            'Lets the model ask you multiple-choice questions in the middle of a task, on a card in the chat.',
+        },
+        todo_write: {
+          title: 'Write todo list',
+          description:
+            'Lets the model keep a task list for work with several steps, shown as a checklist in the chat.',
+        },
+        todo_read: {
+          title: 'Read todo list',
+          description: "Lets the model read back the chat's task list.",
+        },
+        bash: {
+          title: 'Bash shell',
+          description: 'Lets the model run commands with the Bash shell.',
+        },
+        zsh: { title: 'Zsh shell', description: 'Lets the model run commands with the Zsh shell.' },
+        powershell: {
+          title: 'PowerShell',
+          description: 'Lets the model run commands with PowerShell.',
+        },
       },
-      toolDescriptions: {
-        readFile: 'Lets the model read files from disk, as text or as raw bytes.',
-        writeFile: 'Lets the model write text content to files on disk.',
-        editFile: 'Lets the model replace exact text in files read in this chat.',
-        replaceRange: 'Lets the model replace line ranges in files read in this chat.',
-        applyPatch:
-          'Lets the model apply context-anchored changes across multiple text files at once. Target files must remain exclusively writable by MangoStudio while it runs.',
-        createFile: 'Lets the model create new text files without overwriting existing paths.',
-        deleteFile: 'Lets the model delete regular files it has read in this chat.',
-        moveFile: 'Lets the model move or rename regular files without overwriting existing paths.',
-        listDirectory: 'Lets the model list files and directories on disk.',
-        glob: 'Lets the model find files and directories by glob pattern.',
-        grep: 'Lets the model search file contents with regular expressions.',
-      },
+      /** By parameter name, the same for every tool that has it. */
       parameters: {
-        allowedPathsLabel: 'Allowed paths',
-        allowedPathsDescription: 'Paths the tool is allowed to access. Leave empty to allow all.',
-        deniedPathsLabel: 'Denied paths',
-        deniedPathsDescription:
-          'Paths the tool is denied from accessing. Leave empty to deny none.',
+        allowedPaths: {
+          label: 'Allowed paths',
+          description: 'Paths the tool is allowed to access. Leave empty to allow all.',
+        },
+        deniedPaths: {
+          label: 'Denied paths',
+          description: 'Paths the tool is denied from accessing. Leave empty to deny none.',
+        },
+        timezone: {
+          label: 'Default timezone',
+          description:
+            'IANA timezone used when the model does not name one, such as America/Sao_Paulo.',
+        },
+        locale: {
+          label: 'Default locale',
+          description: 'BCP 47 locale used when the model does not name one, such as en-US.',
+        },
+        letAiDecideQuality: {
+          label: 'Let AI decide quality',
+          description: 'When enabled, the AI can choose different image sizes per request.',
+        },
+        defaultQuality: {
+          label: 'Default image quality',
+          description: 'Quality used when the model does not request one.',
+        },
+        maxImagesPerCall: {
+          label: 'Maximum images per call',
+          description: 'Upper limit for a single tool call, even if the model asks for more.',
+        },
+        defaultModel: {
+          label: 'Default image model',
+          description: 'Auto uses the first available image model.',
+        },
+        maxResults: {
+          label: 'Maximum matches',
+          description: 'The most matches a single call returns.',
+        },
+        maxMatchesPerFile: {
+          label: 'Maximum matches per file',
+          description: 'Prevents a single file from filling the result list.',
+        },
+        maxFileSizeBytes: {
+          label: 'Maximum file size (bytes)',
+          description:
+            'A folder search skips and counts files larger than this to avoid slow scans. A file named directly is searched up to 10 MB.',
+        },
+        includeDotfiles: {
+          label: 'Include dotfiles',
+          description:
+            'When enabled, files and directories whose names start with "." are included.',
+        },
+        absolute: {
+          label: 'Return absolute paths',
+          description:
+            "When enabled, results are absolute paths instead of paths relative to the chat's folder.",
+        },
+        timeoutSeconds: {
+          label: 'Timeout (seconds)',
+          description: 'Maximum time this tool may run before execution is cancelled.',
+        },
+        maxOutputBytes: {
+          label: 'Maximum output (bytes)',
+          description: 'Upper bound on captured stdout and stderr, for each stream.',
+        },
+        allowedEnvVars: {
+          label: 'Forwarded secret variables',
+          description:
+            'Exact names of environment variables to pass to commands even when they look like secrets (e.g. GITHUB_TOKEN). One per line. Leave empty to withhold every auto-detected secret.',
+        },
+        deniedEnvVars: {
+          label: 'Blocked variables',
+          description:
+            'Exact names of environment variables to always withhold from commands, on top of the auto-detected secrets. One per line.',
+        },
+        checkpointWorkspaceWrites: {
+          label: 'Checkpoint workspace writes',
+          description:
+            'Before each command, snapshot the files git tracks or would track under the chat working directory (up to 500 files and 16 MiB), then record what the command changed so a revert can restore it. Adds a snapshot cost to every command. Files git ignores, paths outside the working directory, and git state itself are not covered. Changes are found by comparing files before and after the command, so a file another program edits while the command runs is recorded as the command’s and a revert undoes it too. When the workspace is not a git repository or is over the limits, the revert dialog keeps its shell warning.',
+        },
+      },
+      /** Why the text typed for a parameter is not saved, by what it must name. */
+      invalidText: {
+        timezone: 'There is no timezone “{value}”. Use a name such as America/Sao_Paulo.',
+        locale: '“{value}” is not a locale. Use a tag such as en-US.',
+      },
+      /** A parameter that means something else on one tool. */
+      parametersOf: {
+        generate_image: {
+          timeoutSeconds: {
+            label: 'Timeout (seconds)',
+            description:
+              'Maximum time for one call. Its images are made one after another and share this time.',
+          },
+        },
       },
       pathList: {
         add: 'Add',
-        edit: 'Edit',
-        delete: 'Delete',
-        save: 'Save',
-        cancel: 'Cancel',
+        edit: 'Edit {path}',
+        delete: 'Delete {path}',
         pathPlaceholder: 'e.g. /home/user/projects',
       },
     },
     mcp: {
       title: 'MCP servers',
       description:
-        'Manage Model Context Protocol servers and expose their tools to your chats. Status shows the last known connection — use Test to refresh it.',
+        'Manage Model Context Protocol servers and expose their tools to your chats. A server connects when you save it; use Test to check it again.',
       addServer: 'Add server',
       editServer: 'Edit server',
       empty: 'No MCP servers yet. Add one to make its tools available in chats.',
@@ -509,8 +780,17 @@ export const messages: Pick<Messages, 'settings'> = {
       addSuccess: 'Server added',
       updateSuccess: 'Server updated',
       deleteSuccess: 'Server deleted',
+      secretsLeft: {
+        keychain:
+          'Server deleted, but the keychain on the hub\'s machine did not remove its saved credentials, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
+        file: 'Server deleted, but the hub could not remove its saved credentials from its secrets.json file. To finish, delete these entries in that file: {entries}',
+        unconfirmed:
+          "Server deleted. The hub could not check whether it had saved credentials. If it did, delete these entries from the hub's keychain or secrets.json: {entries}",
+      },
       failedToAdd: 'Failed to add server',
       failedToUpdate: 'Failed to update server',
+      secretNotStored:
+        "Nothing was saved, because the hub could not store the secret values. Check the keychain or credential manager on the hub's machine, then save again.",
       failedToDelete: 'Failed to delete server',
       transportLabel: 'Transport',
       transports: {
@@ -537,9 +817,10 @@ export const messages: Pick<Messages, 'settings'> = {
       slugPlaceholder: 'e.g. github',
       slugHint: 'Lowercase letters, numbers, and dashes. Prefixes this server’s tool names.',
       commandLabel: 'Command',
-      commandPlaceholder: 'e.g. bunx @modelcontextprotocol/server-everything',
+      commandPlaceholder: 'e.g. bunx',
+      commandHint: 'The program alone. Add each of its arguments below, one per field.',
       argsLabel: 'Arguments',
-      argPlaceholder: 'e.g. --verbose',
+      argPlaceholder: 'e.g. @modelcontextprotocol/server-everything',
       envLabel: 'Environment variables',
       envHint: 'Values are stored as plain text. Do not put secrets here.',
       secretEnvLabel: 'Secret environment variables',
@@ -581,10 +862,13 @@ export const messages: Pick<Messages, 'settings'> = {
       editButton: 'Edit',
       testButton: 'Test',
       testingButton: 'Testing…',
-      testSuccess: 'Connected — {count} tools available',
+      testSuccessOne: 'Connected — {count} tool available',
+      testSuccessOther: 'Connected — {count} tools available',
       testFailed: 'Connection failed',
       testFailedTitle: 'Could not connect to “{name}”',
       testFailedHint: 'Check its address and credentials, then test again.',
+      testFailedCommandHint:
+        'Check its command, arguments and variables, then test again. The command is the program alone: each argument has its own field.',
       moreActions: 'More actions for {name}',
       showTools: 'Show tools',
       hideTools: 'Hide tools',
@@ -606,8 +890,6 @@ export const messages: Pick<Messages, 'settings'> = {
       import: {
         button: 'Import',
         title: 'Import MCP servers',
-        description:
-          'Copy servers from an mcp.json file (the mcpServers format used by Claude Code, Cursor, and VS Code). This is a one-shot copy — later changes to the file are not synced.',
         sourcePath: 'File path',
         sourceJson: 'Paste JSON',
         pathLabel: 'Path',
@@ -652,6 +934,8 @@ export const messages: Pick<Messages, 'settings'> = {
         previewFailed: 'Could not preview this configuration',
         applyFailed: 'Could not apply this configuration',
         reviewTitle: 'Review changes',
+        stdioTrustWarning:
+          'The commands below run as local processes with your user permissions. Only add servers you trust.',
         conflictsTitle: 'Conflicts',
         replacementTargetLabel: 'Server to replace',
         replacementTargetNone: 'No eligible server',
@@ -673,6 +957,13 @@ export const messages: Pick<Messages, 'settings'> = {
           'command-args': 'command and arguments',
         },
         copyIdentity: 'Copy will be saved as {name} ({slug}).',
+        replacementStaysOn: 'The replacement stays on {environment} and will be switched on.',
+        replacementStaysOff: 'The replacement stays on {environment} and will be switched off.',
+        addedOff: 'This server will be added switched off.',
+        removedSecretsTitle: 'Replacing removes stored secrets',
+        removedSecretsHint: 'The import does not carry them, and they cannot be read back.',
+        removedSecretEnvNames: 'Environment variables: {names}',
+        removedHeaderNames: 'Headers: {names}',
         literalSecretWarning:
           '{name} contains a credential-shaped literal. It will be converted to write-only secret storage.',
         referenceSecretWarning: 'Enter a destination value for unresolved secret {name}.',
@@ -680,6 +971,13 @@ export const messages: Pick<Messages, 'settings'> = {
         redactedValue: 'redacted',
         applyButton: 'Apply changes',
         applying: 'Applying…',
+        secretsLeft: {
+          keychain:
+            'The keychain on the hub\'s machine did not remove the credentials of the replaced servers, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
+          file: 'The hub could not remove the credentials of the replaced servers from its secrets.json file. To finish, delete these entries in that file: {entries}',
+          unconfirmed:
+            "The hub could not check whether the replaced servers had saved credentials. If they did, delete these entries from the hub's keychain or secrets.json: {entries}",
+        },
         summaryTitle: 'Import complete',
         summaryAdded: 'Added: {count}',
         summaryReplaced: 'Replaced: {count}',
@@ -747,6 +1045,7 @@ export const messages: Pick<Messages, 'settings'> = {
       reveal: {
         title: 'Copy your API key',
         notice: 'This is the only time the plaintext key is shown. Store it somewhere safe.',
+        usage: 'Send the key in this header with every request:',
         copy: 'Copy key',
         copied: 'Copied',
         copyFailed: 'Could not copy to the clipboard.',
@@ -784,12 +1083,13 @@ export const messages: Pick<Messages, 'settings'> = {
       shadowedNotice:
         'Skills marked “Shadowed” share a name with a skill from a higher-priority source, so those copies are inactive.',
       loadError: 'Failed to load skills',
+      saveError: 'Failed to save the skill setting',
       noSkills: 'No skills installed.',
     },
     metrics: {
       title: 'Metrics',
       description:
-        'Live in-memory counters for provider usage, cache hit rates, and probe timeout totals.',
+        'Your usage of each provider, with the cache hit rates and probe timeouts of the whole hub.',
       refresh: 'Refresh',
       chatgptUsageEmpty: 'No usage data available for this account yet.',
       failedToLoad: 'Failed to load metrics',
@@ -812,7 +1112,6 @@ export const messages: Pick<Messages, 'settings'> = {
       caches: {
         sdkClient: 'SDK client',
         preparedRuntime: 'Prepared runtime',
-        providerRoute: 'Provider route',
       },
       operations: {
         healthcheck: 'Healthcheck',
@@ -834,6 +1133,7 @@ export const messages: Pick<Messages, 'settings'> = {
         description:
           'How each agent in the selected environment was last described \u2014 probed now, or remembered from an earlier probe.',
         empty: 'No external agents were described for this environment.',
+        loadFailed: 'This environment could not be checked for external agents.',
         live: 'Probed',
         cached: 'From cache',
         notReported: 'No data',

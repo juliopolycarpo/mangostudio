@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 
 import { captureCommand } from '../lib/exec';
 import { error, success } from '../lib/log';
+import { isGitHubRepository } from '../lib/script-guards';
 
 const GIT_BOT_NAME = 'github-actions[bot]';
 const GIT_BOT_EMAIL = 'github-actions[bot]@users.noreply.github.com';
@@ -73,7 +74,7 @@ export function parsePushDistRepoArgs(argv: readonly string[]): PushDistRepoArgs
   if (!repo || !tokenEnv || !message) {
     throw new Error('--repo, --token-env, and --message are required');
   }
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+  if (!isGitHubRepository(repo)) {
     throw new Error(`Invalid --repo "${repo}". Expected <owner>/<name>.`);
   }
 

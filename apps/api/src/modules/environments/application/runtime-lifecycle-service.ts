@@ -2,7 +2,7 @@ import { access, readFile } from 'node:fs/promises';
 /**
  * Runtime install/upgrade/reinstall runs with an SSE log stream.
  *
- * Mirrors {@link install-service}'s EventBuffer / recentStreams shape so the
+ * Uses the same {@link RunEventStream} as {@link install-service} so the
  * frontend can reuse the install console parser. One active run per
  * environment; progress bytes from {@link pushRuntimeBinary} land as log lines.
  */
@@ -72,6 +72,7 @@ import {
 } from '../domain/runtime-lifecycle-view';
 import { streamRuntimeUpdate } from '../domain/runtime-live-update';
 import {
+  describeResult,
   pushRuntimeBinary,
   remoteOutputOf,
   type RuntimeCommandResult,
@@ -88,6 +89,7 @@ import {
   RuntimeAssetLoadError,
   runtimeDigestSidecarPath,
 } from '../domain/runtime-release-fetch';
+import { runtimeRemovalFor } from '../domain/runtime-removal';
 import { classifySshFailure, describeSshFailure } from '../domain/ssh-failure';
 import { localRuntimeBuildCommand, localRuntimeBuildPath } from '../domain/wsl-runtime-release';
 import {
@@ -101,9 +103,14 @@ import {
   wslProvisioner,
   WslProvisioningError,
 } from '../infrastructure/wsl-provisioner';
+import {
+  createRecentRunStreams,
+  createRunEventStream,
+  type RunEventStream,
+  type RunLog,
+} from './run-event-stream';
 import { type RuntimePairingService, runtimePairingService } from './runtime-pairing-service';
-
-const MAX_RECENT_STREAMS = 20;
+import { describeRuntimeWork, readRuntimeWork, type RuntimeWork } from './runtime-work';
 
 const logger = createDiagnosticLogger('runtime-lifecycle');
 
@@ -141,12 +148,7 @@ export type RunFailureReason =
  * // 'The runtime could not be copied to the machine. Check the machine, then try again. Details are in the hub log.'
  */
 export function failureLineFor(error: unknown, runId: string, environmentId: string): string {
-  if (
-    error instanceof RuntimeLifecycleUnavailableError ||
-    error instanceof RuntimeLifecycleConflictError
-  ) {
-    return error.message;
-  }
+  if (error instanceof RuntimeLifecycleUnavailableError) return error.message;
   const { reason, line } = describeRunFailure(error);
   logger.warn('run_failed', {
     runId,
@@ -230,14 +232,6 @@ function describeRunFailure(error: unknown): { reason: RunFailureReason; line: s
   return { reason: 'run-failed', line: 'The runtime action failed. Details are in the hub log.' };
 }
 
-interface EventBuffer {
-  readonly events: InstallStreamEvent[];
-  readonly closed: boolean;
-  publish(event: InstallStreamEvent): void;
-  close(): void;
-  subscribe(): AsyncIterableIterator<InstallStreamEvent>;
-}
-
 /**
  * What a streamed run is doing, which is not the same question as whether one
  * is running.
@@ -257,15 +251,8 @@ interface ActiveRun {
   readonly userId: string;
   readonly environmentId: string;
   readonly startedAt: number;
-  readonly stream: EventBuffer;
+  readonly stream: RunEventStream;
   readonly abort: AbortController;
-}
-
-export class RuntimeLifecycleConflictError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'RuntimeLifecycleConflictError';
-  }
 }
 
 export class RuntimeLifecycleUnavailableError extends Error {
@@ -329,103 +316,24 @@ export interface RuntimeLifecycleService {
   cancelForEnvironment(userId: string, environmentId: string): boolean;
 }
 
+type RuntimeAssetLoader = (
+  platformId: string,
+  options?: { readonly signal?: AbortSignal }
+) => Promise<LoadedRuntimeAsset>;
+
 export interface RuntimeLifecycleServiceDeps {
   readonly manager?: RuntimeConnectionManager;
   readonly provisioner?: WslProvisioner;
   readonly now?: () => number;
-  readonly loadRuntimeAsset?: (
-    platformId: string,
-    options?: { readonly signal?: AbortSignal }
-  ) => Promise<LoadedRuntimeAsset>;
+  readonly loadRuntimeAsset?: RuntimeAssetLoader;
   /** Mints the credential the bootstrapped machine dials back with. */
   readonly pairing?: RuntimePairingService;
   /** Read per call, not per construction: config reloads without a restart. */
   readonly publicUrl?: () => string;
-  /** Builds the ssh channel for a bootstrap; injected so tests never spawn ssh. */
+  /** Builds the channel for every command sent over ssh; injected so tests never spawn ssh. */
   readonly commandRunner?: (config: SshEnvironmentConfig) => RuntimeCommandRunner;
-}
-
-function createEventBuffer(): EventBuffer {
-  const events: InstallStreamEvent[] = [];
-  const waiters = new Set<() => void>();
-  let closed = false;
-
-  const wake = () => {
-    const pending = [...waiters];
-    waiters.clear();
-    for (const waiter of pending) waiter();
-  };
-
-  return {
-    events,
-    get closed() {
-      return closed;
-    },
-    publish(event) {
-      if (closed) return;
-      events.push(event);
-      wake();
-    },
-    close() {
-      if (closed) return;
-      closed = true;
-      wake();
-    },
-    subscribe() {
-      let cursor = 0;
-      let ended = false;
-      const pending = new Map<() => void, (result: IteratorResult<InstallStreamEvent>) => void>();
-      const done = (): IteratorReturnResult<undefined> => ({ done: true, value: undefined });
-      const read = (): IteratorResult<InstallStreamEvent> | null => {
-        if (ended) return done();
-        if (cursor < events.length) {
-          const event = events[cursor] as InstallStreamEvent;
-          cursor += 1;
-          return { done: false, value: event };
-        }
-        if (!closed) return null;
-        ended = true;
-        return done();
-      };
-
-      const iterator: AsyncIterableIterator<InstallStreamEvent> = {
-        [Symbol.asyncIterator]() {
-          return iterator;
-        },
-        next() {
-          const result = read();
-          if (result) return Promise.resolve(result);
-
-          return new Promise((resolve) => {
-            const waiter = () => {
-              const pendingResolve = pending.get(waiter);
-              if (!pendingResolve) return;
-              const next = read();
-              if (!next) {
-                waiters.add(waiter);
-                return;
-              }
-              pending.delete(waiter);
-              pendingResolve(next);
-            };
-            pending.set(waiter, resolve);
-            waiters.add(waiter);
-          });
-        },
-        return() {
-          ended = true;
-          const result = done();
-          for (const [waiter, resolve] of pending) {
-            waiters.delete(waiter);
-            resolve(result);
-          }
-          pending.clear();
-          return Promise.resolve(result);
-        },
-      };
-      return iterator;
-    },
-  };
+  /** What still runs on an environment before its connection is replaced. */
+  readonly readWork?: (userId: string, environmentId: string) => Promise<RuntimeWork>;
 }
 
 export function createRuntimeLifecycleService(
@@ -438,10 +346,11 @@ export function createRuntimeLifecycleService(
   const pairing = overrides.pairing ?? runtimePairingService;
   const publicUrl = overrides.publicUrl ?? (() => getConfig().server.publicUrl);
   const commandRunner = overrides.commandRunner ?? createSshCommandRunner;
+  const readWork = overrides.readWork ?? readRuntimeWork;
 
   const activeByEnvironment = new Map<string, ActiveRun>();
   const activeByRun = new Map<string, ActiveRun>();
-  const recentStreams = new Map<string, { userId: string; stream: EventBuffer }>();
+  const recentStreams = createRecentRunStreams();
 
   /**
    * The connected build's detailed surface for the panel, or undefined. A
@@ -472,21 +381,12 @@ export function createRuntimeLifecycleService(
   const refuseSecondRun = (userId: string, environmentId: string): void => {
     const active = activeByEnvironment.get(installKey(userId, environmentId));
     if (!active) return;
-    throw new RuntimeLifecycleConflictError(
+    throw new RuntimeLifecycleUnavailableError(
       active.kind === 'download'
         ? `A runtime download is already running for environment "${environmentId}".`
-        : `A runtime install is already running for environment "${environmentId}".`
+        : `A runtime install is already running for environment "${environmentId}".`,
+      409
     );
-  };
-
-  const rememberStream = (runId: string, userId: string, stream: EventBuffer): void => {
-    recentStreams.set(runId, { userId, stream });
-    if (recentStreams.size <= MAX_RECENT_STREAMS) return;
-    for (const [candidateId, candidate] of recentStreams) {
-      if (!candidate.stream.closed || activeByRun.has(candidateId)) continue;
-      recentStreams.delete(candidateId);
-      if (recentStreams.size <= MAX_RECENT_STREAMS) break;
-    }
   };
 
   /** Registers a new streamed run as the one active run for its environment. */
@@ -497,12 +397,12 @@ export function createRuntimeLifecycleService(
       userId,
       environmentId,
       startedAt: now(),
-      stream: createEventBuffer(),
+      stream: createRunEventStream(),
       abort: new AbortController(),
     };
     activeByEnvironment.set(installKey(userId, environmentId), run);
     activeByRun.set(run.runId, run);
-    rememberStream(run.runId, userId, run.stream);
+    recentStreams.remember(run.runId, userId, run.stream);
     return run;
   };
 
@@ -523,7 +423,28 @@ export function createRuntimeLifecycleService(
     run.stream.close();
     activeByEnvironment.delete(installKey(run.userId, run.environmentId));
     activeByRun.delete(run.runId);
-    rememberStream(run.runId, run.userId, run.stream);
+  };
+
+  /**
+   * Runs `body` past the request that started it and finishes the run with its
+   * outcome. A body that throws after a cancel ends `cancelled`, so it calls
+   * `signal.throwIfAborted()` at each point where a cancel still counts; past the
+   * last one, what already landed is reported as it is.
+   */
+  const runDetached = (run: ActiveRun, body: () => Promise<'succeeded' | 'failed'>): void => {
+    void (async () => {
+      try {
+        const outcome = await body();
+        finish(run, outcome, outcome === 'succeeded' ? 0 : 1);
+      } catch (error) {
+        if (run.abort.signal.aborted) {
+          finish(run, 'cancelled', null);
+          return;
+        }
+        run.stream.log(failureLineFor(error, run.runId, run.environmentId), 'stderr');
+        finish(run, 'failed', 1);
+      }
+    })();
   };
 
   /**
@@ -566,76 +487,54 @@ export function createRuntimeLifecycleService(
     refuseSecondRun(userId, environmentId);
 
     const run = beginRun(userId, environmentId, 'download');
-    const { runId, stream, abort } = run;
+    const { runId, stream } = run;
+    const { signal } = run.abort;
 
-    stream.publish({
-      type: 'log',
-      stream: 'system',
-      line: `Downloading ${staged.assetName} into the hub cache. Nothing is written to the target machine.`,
-      done: false,
-    });
+    stream.log(
+      `Downloading ${staged.assetName} into the hub cache. Nothing is written to the target machine.`
+    );
 
-    void (async () => {
-      try {
-        const asset = await loadRuntimeAsset(staged.platformId, { signal: abort.signal });
-        if (abort.signal.aborted) {
-          finish(run, 'cancelled', null);
-          return;
-        }
+    runDetached(run, async () => {
+      const asset = await loadRuntimeAsset(staged.platformId, { signal });
+      signal.throwIfAborted();
 
-        if (!asset.cached) {
-          // A path is the product of a successful download, so those lines keep
-          // it; a failed write stages nothing, and the hub's directory layout
-          // is only worth the log.
-          logger.warn('runtime_cache_write_failed', {
-            runId,
-            environmentId,
-            reason: 'cache-write-failed',
-            cacheDir: runtimeCacheDir(staged.version),
-            stagedPath: staged.path,
-          });
-          stream.publish({
-            type: 'log',
-            stream: 'stderr',
-            line: `Verified ${staged.assetName} but the hub could not write it to its runtime cache, so nothing is staged. Check that the hub's cache directory is writable and retry. Details are in the hub log.`,
-            done: false,
-          });
-          finish(run, 'failed', 1);
-          return;
-        }
-
-        // Describes what the cache actually holds. A release that published no
-        // raw runtime for this platform is served from its archive instead, so
-        // the path and the checksum line have to name the archive — the raw
-        // ones would point at a file that is not there. Pinned to the digest
-        // this run just verified rather than reusing `staged.verify`, which
-        // was built before the download and describes whatever was cached
-        // then, not the bytes that just landed.
-        const landed =
-          stagedRuntimeAssetFor(input.transportKind, input.health, {
-            fromArchive: asset.fromArchive,
-            pinnedDigest: asset.digest.replace(/^sha256:/, ''),
-          }) ?? staged;
-        const line = asset.fromArchive
-          ? `This release publishes no standalone runtime for ${staged.platformId}; its platform archive is cached at ${landed.path} instead.`
-          : `Verified and cached at ${landed.path}`;
-        stream.publish({ type: 'log', stream: 'system', line, done: false });
-        stream.publish({ type: 'log', stream: 'system', line: landed.verify, done: false });
-        finish(run, 'succeeded', 0);
-      } catch (error) {
-        if (abort.signal.aborted) {
-          finish(run, 'cancelled', null);
-          return;
-        }
-        stream.publish({
-          type: 'log',
-          stream: 'stderr',
-          line: failureLineFor(error, runId, environmentId),
-          done: false,
+      if (!asset.cached) {
+        // A path is the product of a successful download, so those lines keep
+        // it; a failed write stages nothing, and the hub's directory layout
+        // is only worth the log.
+        logger.warn('runtime_cache_write_failed', {
+          runId,
+          environmentId,
+          reason: 'cache-write-failed',
+          cacheDir: runtimeCacheDir(staged.version),
+          stagedPath: staged.path,
         });
-        finish(run, 'failed', 1);
+        stream.log(
+          `Verified ${staged.assetName} but the hub could not write it to its runtime cache, so nothing is staged. Check that the hub's cache directory is writable and retry. Details are in the hub log.`,
+          'stderr'
+        );
+        return 'failed';
       }
-    })();
+
+      // Describes what the cache actually holds. A release that published no
+      // raw runtime for this platform is served from its archive instead, so
+      // the path and the checksum line have to name the archive — the raw
+      // ones would point at a file that is not there. Pinned to the digest
+      // this run just verified rather than reusing `staged.verify`, which
+      // was built before the download and describes whatever was cached
+      // then, not the bytes that just landed.
+      const landed =
+        stagedRuntimeAssetFor(input.transportKind, input.health, {
+          fromArchive: asset.fromArchive,
+          pinnedDigest: asset.digest.replace(/^sha256:/, ''),
+        }) ?? staged;
+      const line = asset.fromArchive
+        ? `This release publishes no standalone runtime for ${staged.platformId}; its platform archive is cached at ${landed.path} instead.`
+        : `Verified and cached at ${landed.path}`;
+      stream.log(line);
+      stream.log(landed.verify);
+      return 'succeeded';
+    });
 
     return { runId };
   };
@@ -663,14 +562,16 @@ export function createRuntimeLifecycleService(
       const transportKind =
         environmentId === LOCAL_ENVIRONMENT_ID ? 'in-process' : (record?.transportKind ?? 'stdio');
 
+      // `platformId` first: it alone tells musl from glibc.
       const platformHint =
-        cached?.health.platform && cached.health.arch
+        cached?.health.platformId ??
+        (cached?.health.platform && cached.health.arch
           ? `${cached.health.platform}-${cached.health.arch}`
-          : undefined;
+          : undefined);
 
       const slotBytes =
         options?.includeSlotBytes && record
-          ? await readSlotBytes(record, provisioner).catch(() => null)
+          ? await readSlotBytes(record, provisioner, commandRunner).catch(() => null)
           : null;
 
       const managedPush =
@@ -686,6 +587,9 @@ export function createRuntimeLifecycleService(
         nowMs: now(),
         platformHint,
         slotBytes,
+        runtimeRemoval: record
+          ? runtimeRemovalFor(record, await environmentRepository.listOfKind(record.transportKind))
+          : undefined,
         managedPush,
         stagedRuntime: await resolveStagedRuntime(transportKind, cached?.health ?? null),
         ...(status.state === 'connected'
@@ -773,7 +677,8 @@ export function createRuntimeLifecycleService(
       refuseSecondRun(userId, environmentId);
 
       const run = beginRun(userId, environmentId, 'install');
-      const { runId, stream, abort } = run;
+      const { stream } = run;
+      const { signal } = run.abort;
 
       const forceReplace = action === 'reinstall';
       const targetLabel =
@@ -783,76 +688,61 @@ export function createRuntimeLifecycleService(
             ? environmentConfigFor('ssh', record.config).host
             : record.name;
 
-      stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: `Starting runtime ${action} for "${targetLabel}" (hub ${getVersion()}).`,
-        done: false,
-      });
+      stream.log(`Starting runtime ${action} for "${targetLabel}" (hub ${getVersion()}).`);
 
-      void (async () => {
-        try {
-          if (abort.signal.aborted) {
-            finish(run, 'cancelled', null);
-            return;
-          }
-          if (canUpdateLive) {
-            await updateOverLiveConnection({
-              userId,
-              environmentId,
-              transportKind: record.transportKind,
-              health: cached.health,
-              publishesWindowsSlot: status.manifest?.publishesWindowsSlot === true,
-              manager,
-              loadRuntimeAsset,
-              stream,
-              signal: abort.signal,
-            });
-          } else if (record.transportKind === 'wsl') {
-            await provisioner.ensure(environmentConfigFor('wsl', record.config).distro, {
-              signal: abort.signal,
-              force: forceReplace,
-              onTransferProgress: transferProgressPublisher(stream),
-            });
-          } else if (record.transportKind === 'ssh') {
-            await pushOverSsh(record.config, stream, abort.signal, { force: forceReplace });
-          } else {
-            throw new RuntimeLifecycleUnavailableError(
-              `Runtime ${action} is not available for ${record.transportKind} environments.`,
-              409
-            );
-          }
-          if (abort.signal.aborted) {
-            finish(run, 'cancelled', null);
-            return;
-          }
-          stream.publish({
-            type: 'log',
-            stream: 'system',
-            line: `Runtime ${action} finished for "${targetLabel}".`,
-            done: false,
+      runDetached(run, async () => {
+        if (canUpdateLive) {
+          await updateOverLiveConnection({
+            userId,
+            environmentId,
+            transportKind: record.transportKind,
+            health: cached.health,
+            publishesWindowsSlot: status.manifest?.publishesWindowsSlot === true,
+            manager,
+            loadRuntimeAsset,
+            stream,
+            signal,
           });
+        } else if (record.transportKind === 'wsl') {
+          await provisioner.ensure(environmentConfigFor('wsl', record.config).distro, {
+            signal,
+            force: forceReplace,
+            onTransferProgress: transferProgressPublisher(stream),
+          });
+        } else if (record.transportKind === 'ssh') {
+          const config = environmentConfigFor('ssh', record.config);
+          await pushRuntimeOverSsh(commandRunner(config), config.host, stream, signal, {
+            force: forceReplace,
+            loadRuntimeAsset,
+          });
+        } else {
+          throw new RuntimeLifecycleUnavailableError(
+            `Runtime ${action} is not available for ${record.transportKind} environments.`,
+            409
+          );
+        }
+        signal.throwIfAborted();
+        stream.log(`Runtime ${action} finished for "${targetLabel}".`);
+        if (canUpdateLive) {
           await manager
             .connect(userId, environmentId, { force: true })
             .then(() => manager.refreshManifest(userId, environmentId))
             .catch(() => undefined);
-          finish(run, 'succeeded', 0);
-        } catch (error) {
-          if (abort.signal.aborted) {
-            finish(run, 'cancelled', null);
-            return;
-          }
-          stream.publish({
-            type: 'log',
-            stream: 'stderr',
-            line: failureLineFor(error, runId, environmentId),
-            done: false,
+        } else {
+          await moveToInstalledRuntime({
+            userId,
+            environmentId,
+            label: targetLabel,
+            manager,
+            readWork,
+            stream,
           });
-          finish(run, 'failed', 1);
         }
-      })();
+        // A cancel from here on is too late: the runtime is installed.
+        return 'succeeded';
+      });
 
-      return { runId };
+      return { runId: run.runId };
     },
 
     async startSetup(userId, environmentId, body) {
@@ -927,62 +817,33 @@ export function createRuntimeLifecycleService(
       refuseSecondRun(userId, environmentId);
 
       const run = beginRun(userId, environmentId, 'install');
-      run.stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: `Setting up "${body.ssh.host}" to dial ${endpoint} (hub ${getVersion()}).`,
-        done: false,
-      });
+      run.stream.log(`Setting up "${body.ssh.host}" to dial ${endpoint} (hub ${getVersion()}).`);
 
-      void (async () => {
-        try {
-          const outcome = await runPairedBootstrap({
-            userId,
-            environmentId,
-            body,
-            endpoint,
-            runner: commandRunner(body.ssh),
-            pairing,
-            manager,
-            stream: run.stream,
-            signal: run.abort.signal,
-          });
-          if (run.abort.signal.aborted) {
-            finish(run, 'cancelled', null);
-            return;
-          }
-          // `unsupervised` is a success: everything this hub can do over ssh
-          // landed, and the console already named the one step left. Only a
-          // machine that was supposed to dial in and did not is a failure.
-          const failed = outcome === 'no-dial-in';
-          finish(run, failed ? 'failed' : 'succeeded', failed ? 1 : 0);
-        } catch (error) {
-          if (run.abort.signal.aborted) {
-            finish(run, 'cancelled', null);
-            return;
-          }
-          run.stream.publish({
-            type: 'log',
-            stream: 'stderr',
-            line: failureLineFor(error, run.runId, environmentId),
-            done: false,
-          });
-          finish(run, 'failed', 1);
-        }
-      })();
+      runDetached(run, async () => {
+        const outcome = await runPairedBootstrap({
+          userId,
+          environmentId,
+          body,
+          endpoint,
+          runner: commandRunner(body.ssh),
+          loadRuntimeAsset,
+          pairing,
+          manager,
+          stream: run.stream,
+          signal: run.abort.signal,
+        });
+        run.abort.signal.throwIfAborted();
+        // `unsupervised` is a success: everything this hub can do over ssh
+        // landed, and the console already named the one step left. Only a
+        // machine that was supposed to dial in and did not is a failure.
+        return outcome === 'no-dial-in' ? 'failed' : 'succeeded';
+      });
 
       return { runId: run.runId };
     },
 
     getRunStream(runId, userId) {
-      const active = activeByRun.get(runId);
-      if (active) {
-        if (active.userId !== userId) return Promise.resolve(null);
-        return Promise.resolve(active.stream.subscribe());
-      }
-      const recent = recentStreams.get(runId);
-      if (recent?.userId !== userId) return Promise.resolve(null);
-      return Promise.resolve(recent.stream.subscribe());
+      return Promise.resolve(recentStreams.find(runId, userId)?.subscribe() ?? null);
     },
 
     cancel(runId, userId) {
@@ -1015,6 +876,61 @@ export function createRuntimeLifecycleService(
 
 export const runtimeLifecycleService = createRuntimeLifecycleService();
 
+interface MoveToInstalledRuntimeInput {
+  readonly userId: string;
+  readonly environmentId: string;
+  readonly label: string;
+  readonly manager: RuntimeConnectionManager;
+  readonly readWork: (userId: string, environmentId: string) => Promise<RuntimeWork>;
+  readonly stream: RunLog;
+}
+
+/**
+ * Connects to the runtime an out-of-band push just wrote. The push does not touch
+ * the process a live connection talks to, so that connection is closed first:
+ * `connect` would otherwise return it, and the environment would stay on the old
+ * runtime.
+ *
+ * Closing it ends whatever runs over it. When something does, the connection stays
+ * and the log says what is in the way and what to do, since the new runtime is
+ * installed either way and the user can pick the moment. Nothing here fails the run.
+ */
+async function moveToInstalledRuntime(input: MoveToInstalledRuntimeInput): Promise<void> {
+  const { userId, environmentId, label, manager, stream } = input;
+  if (manager.getStatus(userId, environmentId).state === 'connected') {
+    const work = describeRuntimeWork(await input.readWork(userId, environmentId));
+    if (work) {
+      stream.log(
+        `"${label}" still uses the previous runtime because of work running on it: ${work}. The new runtime is installed. When the work is done, disconnect and connect the environment to use it.`,
+        'stderr'
+      );
+      return;
+    }
+    manager.disconnect(userId, environmentId);
+  }
+  try {
+    await manager.connect(userId, environmentId, { force: true });
+    await manager.refreshManifest(userId, environmentId);
+  } catch (error) {
+    // A first install always ends here: the runtime refuses to serve before setup.
+    if (error instanceof RemoteError && error.details?.sshFailureReason === 'setup-pending') {
+      stream.log('Installed. Next, choose its permissions.');
+      return;
+    }
+    logger.warn('reconnect_after_install_failed', {
+      environmentId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    stream.log(
+      `The runtime is installed, but the hub could not connect to "${label}". Connect the environment to see why.`,
+      'stderr'
+    );
+    return;
+  }
+  const { runtimeVersion } = manager.getStatus(userId, environmentId);
+  stream.log(`"${label}" is connected on runtime ${runtimeVersion ?? 'of an unknown version'}.`);
+}
+
 interface LiveUpdateInput {
   readonly userId: string;
   readonly environmentId: string;
@@ -1023,11 +939,8 @@ interface LiveUpdateInput {
   /** Whether the connected peer declared Windows slot publication. */
   readonly publishesWindowsSlot: boolean;
   readonly manager: RuntimeConnectionManager;
-  readonly loadRuntimeAsset: (
-    platformId: string,
-    options?: { readonly signal?: AbortSignal }
-  ) => Promise<LoadedRuntimeAsset>;
-  readonly stream: EventBuffer;
+  readonly loadRuntimeAsset: RuntimeAssetLoader;
+  readonly stream: RunLog;
   readonly signal: AbortSignal;
 }
 
@@ -1046,12 +959,7 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
       409
     );
   }
-  input.stream.publish({
-    type: 'log',
-    stream: 'system',
-    line: `Loading the checksummed ${platformId} runtime for ${version}…`,
-    done: false,
-  });
+  input.stream.log(`Loading the checksummed ${platformId} runtime for ${version}…`);
   const asset = await input.loadRuntimeAsset(platformId, { signal: input.signal });
   if (asset.fromArchive) {
     throw new RuntimeAssetLoadError(
@@ -1068,10 +976,6 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
       client: client.update,
       version,
       digest: asset.digest,
-      // No `sourceSha`: every release is immutable and its version names one
-      // build, so the version is the identity. `streamRuntimeUpdate` sends an
-      // explicit null for it, which clears a commit a rolling install left
-      // beside an older binary rather than letting it claim these bytes.
       bytes: asset.bytes,
       signal: input.signal,
       onProgress: progress,
@@ -1086,25 +990,18 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
 
     if (result.restart === 'manual') {
       input.manager.clearExpectedUpdateDisconnect(input.userId, input.environmentId);
-      input.stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: `Runtime ${version} is installed. Restart this manually launched runtime to use it.`,
-        done: false,
-      });
+      input.stream.log(
+        `Runtime ${version} is installed. Restart this manually launched runtime to use it.`
+      );
       return;
     }
 
     const budgetMs = restartBudgetMs(input.health.platform);
-    input.stream.publish({
-      type: 'log',
-      stream: 'system',
-      line:
-        input.health.platform === 'win32'
-          ? `Runtime ${version} is installed; waiting for the supervised restart, which Task Scheduler holds for about a minute…`
-          : `Runtime ${version} is installed; waiting for the supervised restart…`,
-      done: false,
-    });
+    input.stream.log(
+      input.health.platform === 'win32'
+        ? `Runtime ${version} is installed; waiting for the supervised restart, which Task Scheduler holds for about a minute…`
+        : `Runtime ${version} is installed; waiting for the supervised restart…`
+    );
     await waitForRuntimeDisconnect(input.manager, input.userId, input.environmentId, input.signal);
     if (input.transportKind === 'websocket') {
       await waitForRuntimeVersion(
@@ -1131,12 +1028,7 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
         `Runtime restart did not report version ${version}; it reported ${status.runtimeVersion ?? status.state}.`
       );
     }
-    input.stream.publish({
-      type: 'log',
-      stream: 'system',
-      line: `Runtime reconnected on ${version}; version drift cleared.`,
-      done: false,
-    });
+    input.stream.log(`Runtime reconnected on ${version}; version drift cleared.`);
   } catch (error) {
     // Two answers prove the commit did not land. `RUNTIME_UPDATE_REFUSED` also
     // proves the peer kept no session: every path of it either never staged or
@@ -1148,9 +1040,13 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
     // back typed, and none of them says what the far side did with the transfer.
     const discardedByPeer = error instanceof RemoteError && error.code === RUNTIME_UPDATE_REFUSED;
     const commitMayHaveLanded = expectedDisconnect && !discardedByPeer && !isDeniedRefusal(error);
-    if (expectedDisconnect && !commitMayHaveLanded) {
-      // The commit demonstrably did not land, so no handoff is coming and a
-      // stale expectation would swallow the next real crash's backoff.
+    const stillServing =
+      input.manager.getStatus(input.userId, input.environmentId).state === 'connected';
+    if (expectedDisconnect && !(commitMayHaveLanded && stillServing)) {
+      // Either the commit did not land, so no handoff is coming and a stale
+      // expectation would swallow the next real crash's backoff. Or the runtime
+      // left for its restart and this run stopped waiting for it: the hub cannot
+      // dial a paired machine, so nothing else would take back "updating".
       input.manager.clearExpectedUpdateDisconnect(input.userId, input.environmentId);
     }
     if (transferStarted && !discardedByPeer && !commitMayHaveLanded) {
@@ -1264,28 +1160,16 @@ async function waitForRuntimeVersion(
   throw new Error(`Runtime did not reconnect on version ${version} after its update.`);
 }
 
-async function pushOverSsh(
-  configUnknown: unknown,
-  stream: EventBuffer,
-  signal: AbortSignal,
-  options: { readonly force?: boolean } = {}
-): Promise<void> {
-  const config = environmentConfigFor('ssh', configUnknown);
-  const runner = createSshCommandRunner(config);
-  await pushRuntimeOverSsh(runner, config.host, stream, signal, options);
-}
-
 /**
- * The push logic on its own, taking a {@link RuntimeCommandRunner} rather than
- * building one — lets tests exercise the version short-circuit and the
- * probe/load/push sequence with a fake runner instead of a real ssh spawn.
+ * Installs the matching runtime in the managed slot of the machine behind
+ * `runner`, unless it already reports this hub's version.
  */
 export async function pushRuntimeOverSsh(
   runner: RuntimeCommandRunner,
   host: string,
-  stream: EventBuffer,
+  stream: RunLog,
   signal: AbortSignal,
-  options: { readonly force?: boolean } = {}
+  options: { readonly force?: boolean; readonly loadRuntimeAsset?: RuntimeAssetLoader } = {}
 ): Promise<void> {
   const version = getVersion();
 
@@ -1300,12 +1184,7 @@ export async function pushRuntimeOverSsh(
       signal,
     }).catch(() => null);
     if (current?.exitCode === 0 && current.stdout.trim() === version) {
-      stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: `Runtime on "${host}" already reports version ${version}; nothing to push.`,
-        done: false,
-      });
+      stream.log(`Runtime on "${host}" already reports version ${version}; nothing to push.`);
       return;
     }
   }
@@ -1313,12 +1192,13 @@ export async function pushRuntimeOverSsh(
   if (signal.aborted) return;
 
   const probe = await runner(PLATFORM_PROBE_SCRIPT, { timeoutMs: 30_000, signal });
-  if (signal.aborted || probe.signal) return;
+  // Only a cancel ends the run quietly. `probe.signal` is also set when the
+  // runner's own timeout killed a probe that hung, and that is a failure.
+  if (signal.aborted) return;
   if (probe.exitCode !== 0) {
-    throw new RuntimePushError(
-      `Could not probe "${host}": ${probe.stderr.trim() || probe.stdout.trim() || `exit ${probe.exitCode}`}`,
-      { remote: remoteOutputOf(probe) }
-    );
+    throw new RuntimePushError(`Could not probe "${host}": ${describeResult(probe)}`, {
+      remote: remoteOutputOf(probe),
+    });
   }
   const platformProbe = parsePlatformProbe(probe.stdout);
   if (!platformProbe.ok) {
@@ -1333,26 +1213,18 @@ export async function pushRuntimeOverSsh(
     );
   }
 
-  stream.publish({
-    type: 'log',
-    stream: 'system',
-    line: `Resolved platform ${platformId}; loading release asset…`,
-    done: false,
-  });
+  stream.log(`Resolved platform ${platformId}; loading release asset…`);
   if (signal.aborted) return;
 
-  const asset = await loadRuntimeReleaseBytes(platformId, { signal });
+  const asset = await (options.loadRuntimeAsset ?? loadRuntimeReleaseBytes)(platformId, { signal });
   if (signal.aborted) return;
   if (asset.offlineCache) {
     // The release could not be reached and the hub's own cache answered for it.
     // Said in the install log rather than only in a diagnostic one: this stream
     // is what somebody is watching while the push happens.
-    stream.publish({
-      type: 'log',
-      stream: 'system',
-      line: `Could not reach the ${version} release; using the runtime already verified in this hub's cache.`,
-      done: false,
-    });
+    stream.log(
+      `Could not reach the ${version} release; using the runtime already verified in this hub's cache.`
+    );
   }
   const onProgress = transferProgressPublisher(stream);
   await pushRuntimeBinary({
@@ -1383,9 +1255,11 @@ interface PairedBootstrapInput {
   /** `wss://…/api/runtime`, already resolved from the hub's public URL. */
   readonly endpoint: string;
   readonly runner: RuntimeCommandRunner;
+  /** Defaults to the release loader, like {@link pushRuntimeOverSsh}. */
+  readonly loadRuntimeAsset?: RuntimeAssetLoader;
   readonly pairing: RuntimePairingService;
   readonly manager: RuntimeConnectionManager;
-  readonly stream: EventBuffer;
+  readonly stream: RunLog;
   readonly signal: AbortSignal;
   /**
    * How long to wait for the supervised runtime to appear on the hub's socket.
@@ -1425,14 +1299,13 @@ export async function runPairedBootstrap(
   input: PairedBootstrapInput
 ): Promise<PairedBootstrapOutcome> {
   const { body, runner, stream, signal } = input;
-  const say = (line: string, channel: 'system' | 'stderr' = 'system'): void => {
-    stream.publish({ type: 'log', stream: channel, line, done: false });
-  };
 
-  await pushRuntimeOverSsh(runner, body.ssh.host, stream, signal);
+  await pushRuntimeOverSsh(runner, body.ssh.host, stream, signal, {
+    loadRuntimeAsset: input.loadRuntimeAsset,
+  });
   signal.throwIfAborted();
 
-  say(`Recording consent on "${body.ssh.host}" (${body.consent.profile}).`);
+  stream.log(`Recording consent on "${body.ssh.host}" (${body.consent.profile}).`);
   const setup = buildSetupCommand(
     body.consent,
     resolveSetupAllow(body.consent),
@@ -1452,7 +1325,7 @@ export async function runPairedBootstrap(
   // that had not yet agreed to anything.
   const issued = await input.pairing.issue(input.userId, input.environmentId);
   try {
-    say('Storing the pairing credential on that machine.');
+    stream.log('Storing the pairing credential on that machine.');
     const bootstrap = buildConnectBootstrapCommand(DEFAULT_SSH_RUNTIME_PATH, input.endpoint);
     const bootstrapResult = await runner(bootstrap.script, {
       args: bootstrap.args,
@@ -1465,7 +1338,7 @@ export async function runPairedBootstrap(
       throw sshStepFailure('Pairing', body.ssh, bootstrapResult);
     }
 
-    say('Installing the service that keeps it connected.');
+    stream.log('Installing the service that keeps it connected.');
     const service = buildServiceInstallCommand(DEFAULT_SSH_RUNTIME_PATH);
     const serviceResult = await runner(service.script, {
       args: service.args,
@@ -1476,8 +1349,8 @@ export async function runPairedBootstrap(
     if (serviceResult.exitCode !== 0) {
       // The runtime's refusals are typed and carry their own fix; pass them
       // through verbatim rather than restating them less accurately.
-      say(serviceResult.stderr.trim() || serviceResult.stdout.trim(), 'stderr');
-      say(
+      stream.log(serviceResult.stderr.trim() || serviceResult.stdout.trim(), 'stderr');
+      stream.log(
         `"${body.ssh.host}" is provisioned, consented and paired, but nothing keeps it running yet. Fix the above and run "${DEFAULT_SSH_RUNTIME_PATH} service install --mode connect" there, or start it once with "${DEFAULT_SSH_RUNTIME_PATH} connect" — the hub URL and credential are already stored.`
       );
       return 'unsupervised';
@@ -1490,7 +1363,7 @@ export async function runPairedBootstrap(
     // above; the paired end state's persistence promise depends on it.
     const serviceWarnings = serviceResult.stderr.trim();
     if (serviceWarnings) {
-      say(serviceWarnings, 'stderr');
+      stream.log(serviceWarnings, 'stderr');
     }
   } catch (error) {
     // The token minted above never made it into a working, supervised setup —
@@ -1502,7 +1375,7 @@ export async function runPairedBootstrap(
     throw error;
   }
 
-  say('Waiting for the runtime to dial in…');
+  stream.log('Waiting for the runtime to dial in…');
   const connected = await waitForRuntimeDialIn(
     input.manager,
     input.userId,
@@ -1511,7 +1384,7 @@ export async function runPairedBootstrap(
     input.dialInTimeoutMs ?? DIAL_IN_TIMEOUT_MS
   );
   if (!connected) {
-    say(
+    stream.log(
       // `service status` is the runtime's own command and answers on both
       // supported targets; `journalctl` does not exist on macOS, and this is
       // the only diagnostic a `no-dial-in` run prints, so naming a Linux-only
@@ -1521,7 +1394,7 @@ export async function runPairedBootstrap(
     );
     return 'no-dial-in';
   }
-  say(`"${body.ssh.host}" is connected.`);
+  stream.log(`"${body.ssh.host}" is connected.`);
   return 'connected';
 }
 
@@ -1567,21 +1440,14 @@ async function waitForRuntimeDialIn(
  * 9P share into a cold distribution — is the slower of the two, not the one
  * that can afford to be a spinner.
  */
-function transferProgressPublisher(stream: {
-  publish(event: InstallStreamEvent): void;
-}): (written: number, total: number) => void {
+function transferProgressPublisher(stream: RunLog): (written: number, total: number) => void {
   let lastPct = -1;
   return (written, total) => {
     if (total <= 0) return;
     const pct = Math.min(100, Math.floor((written / total) * 100));
     if (pct === lastPct || pct % 5 !== 0) return;
     lastPct = pct;
-    stream.publish({
-      type: 'log',
-      stream: 'stdout',
-      line: `Transferred ${pct}% (${written}/${total} bytes)`,
-      done: false,
-    });
+    stream.log(`Transferred ${pct}% (${written}/${total} bytes)`, 'stdout');
   };
 }
 
@@ -1740,11 +1606,12 @@ function pathExists(path: string): Promise<boolean> {
 
 async function readSlotBytes(
   record: EnvironmentRecord,
-  provisioner: WslProvisioner
+  provisioner: WslProvisioner,
+  commandRunner: (config: SshEnvironmentConfig) => RuntimeCommandRunner
 ): Promise<number | null> {
   if (record.transportKind === 'ssh') {
     const config = environmentConfigFor('ssh', record.config);
-    const runner = createSshCommandRunner(config);
+    const runner = commandRunner(config);
     const result = await runner(runtimeSlotBytesScript('remote'), { timeoutMs: 15_000 });
     if (result.exitCode !== 0) return null;
     const parsed = Number.parseInt(result.stdout.trim(), 10);

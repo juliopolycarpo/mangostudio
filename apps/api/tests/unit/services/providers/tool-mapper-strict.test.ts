@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { TODO_CONTENT_MAX_LENGTH } from '@mangostudio/shared/todos';
 
@@ -13,14 +13,9 @@ import {
 } from '../../../../src/services/providers/core/tool-mapper';
 import type { ToolDefinition } from '../../../../src/services/providers/types';
 import { registerTools } from '../../../../src/services/tools/register-tools';
-import {
-  clearRegistry,
-  getAllTools,
-  getTool,
-  registerTool,
-} from '../../../../src/services/tools/registry';
-import type { RegisteredTool } from '../../../../src/services/tools/types';
+import { getAllTools, getTool } from '../../../../src/services/tools/registry';
 import { expectedToolNames } from '../../../support/registration-expectations';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 function parametersOf(name: string): Record<string, unknown> {
   const tool = getTool(name);
@@ -28,33 +23,7 @@ function parametersOf(name: string): Record<string, unknown> {
   return tool.definition.parameters as Record<string, unknown>;
 }
 
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => ({
-    definition: { ...tool.definition },
-    settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-    execute: tool.execute,
-    buildDefinition: tool.buildDefinition,
-  }));
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
-
-let snapshot: RegisteredTool[];
-
-beforeEach(() => {
-  snapshot = snapshotRegistry();
-  clearRegistry();
-  registerTools();
-});
-
-afterEach(() => {
-  restoreRegistry(snapshot);
-});
+useIsolatedToolRegistry(registerTools);
 
 describe('built-in tools enter OpenAI strict function-tool mode', () => {
   // Asserted per tool id rather than as a count: a count stays green when one
@@ -432,6 +401,7 @@ function plainMappedSchemas(def: ToolDefinition): {
     systemPrompt: 'mapper-test',
     toolDefinitions: [def],
     messages: [{ role: 'user', content: 'hi' }],
+    outputParams: { max_tokens: 1000 },
   }).tools?.[0];
   return {
     chat: asSchema(chatTool.function.parameters, `${def.name} chat`),
@@ -624,7 +594,11 @@ describe('non-Responses providers keep genuine optionals and length bounds', () 
     const glob = getTool('glob')?.definition;
     const grep = getTool('grep')?.definition;
     const bash = getTool('bash')?.definition;
-    const image = getTool('generate_image')?.definition;
+    // It offers `quality`, its enum, only while the model may choose it.
+    const image = getTool('generate_image')?.buildDefinition?.({
+      enabled: true,
+      parameters: { letAiDecideQuality: true },
+    });
     const todo = getTool('todo_write')?.definition;
     if (!glob || !grep || !bash || !image || !todo) {
       throw new Error('Expected bound-bearing tools to be registered.');

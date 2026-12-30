@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 
 import userEvent from '@testing-library/user-event';
 
@@ -6,8 +6,8 @@ import { ConnectorsSettings } from '../../../src/features/settings/connectors';
 import { EMPTY_MODEL_CATALOG } from '../../../src/utils/model-utils';
 import { render, screen, waitFor, within } from '../../support/harness/render';
 import {
-  createFetchScenario,
   type FetchScenarioMock,
+  installFetchScenario,
 } from '../../support/mocks/create-fetch-scenario';
 
 function createDefaultProps() {
@@ -23,7 +23,7 @@ async function pickProvider(user: ReturnType<typeof userEvent.setup>, name: RegE
   await user.click(screen.getByRole('option', { name }));
 }
 
-function withProviderSettings(fetchScenario: ReturnType<typeof createFetchScenario>) {
+function withProviderSettings(fetchScenario: ReturnType<typeof installFetchScenario>) {
   fetchScenario.respondWithJson('GET', '/api/settings/providers', {
     body: { providers: [] },
   });
@@ -64,14 +64,9 @@ async function readJsonBody(call: FetchCall) {
 }
 
 describe('ConnectorsSettings', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
+  const fetchScenario = installFetchScenario();
 
   afterEach(() => {
-    fetchScenario.restore();
     jest.restoreAllMocks();
   });
 
@@ -195,7 +190,7 @@ describe('ConnectorsSettings', () => {
     const props = createDefaultProps();
     const user = userEvent.setup();
 
-    // Note: createFetchScenario uses a Map, so the same key can only have one response.
+    // Note: the fetch scenario uses a Map, so the same key can only have one response.
     // Register GET to return empty connectors; it will also be used for the reload after POST.
     withProviderSettings(fetchScenario)
       .respondWithJson('GET', '/api/settings/connectors', {

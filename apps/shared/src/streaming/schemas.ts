@@ -1,5 +1,6 @@
 import Type, { type Static } from 'typebox';
 
+import { ContextInfoSchema } from '../chat/schemas';
 import { SSEErrorEventSchema } from '../errors';
 import {
   EXTERNAL_COMMAND_CATALOG_MAX_ITEMS,
@@ -289,23 +290,7 @@ export type SSETodoUpdateEvent = Static<typeof SSETodoUpdateEventSchema>;
 
 export const SSEContextEventSchema = Type.Object({
   type: Type.Literal('context_info'),
-  estimatedInputTokens: Type.Number(),
-  contextLimit: Type.Number(),
-  estimatedUsageRatio: Type.Number(),
-  mode: Type.Union([
-    Type.Literal('stateful'),
-    Type.Literal('stateless-loop'),
-    Type.Literal('replay'),
-    Type.Literal('compacted'),
-    Type.Literal('degraded'),
-  ]),
-  severity: Type.Union([
-    Type.Literal('normal'),
-    Type.Literal('info'),
-    Type.Literal('warning'),
-    Type.Literal('danger'),
-    Type.Literal('critical'),
-  ]),
+  ...ContextInfoSchema.properties,
   done: Type.Literal(false),
 });
 

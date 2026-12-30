@@ -18,6 +18,7 @@ import {
   useInstallStream,
 } from '../../../../src/features/environments/hooks/use-install-stream';
 import { renderHook, waitFor } from '../../../support/harness/render';
+import { advanceTimersByTimeAsync, useFakeTimers } from '../../../support/harness/timers';
 
 function sse(events: readonly InstallStreamEvent[]): string {
   return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
@@ -255,6 +256,51 @@ describe('useInstallStream', () => {
     // Not the "connection dropped" text, which would be false here.
     expect(result.current.streamError).toBe(en.environments.install.streamFrameTooLong);
     expect(result.current.lines.map((line) => line.text)).toEqual(['before']);
+  });
+
+  /** Runs `run-first` to its exit, then hands the hook a second run answered by `second`. */
+  async function followWithSecondRun(second: () => Promise<Response>) {
+    fetchMock.mockImplementation((url: string) =>
+      url.includes('run-first') ? Promise.resolve(streamingResponse([sse([EXIT_EVENT])])) : second()
+    );
+    const view = renderHook(({ runId }: { runId: string }) => useInstallStream({ runId }), {
+      initialProps: { runId: 'run-first' },
+    });
+    await waitFor(() => expect(view.result.current.phase).toBe('finished'));
+    return view;
+  }
+
+  it('does not carry the exit of one run into the next', async () => {
+    const { result, rerender } = await followWithSecondRun(() =>
+      Promise.resolve(
+        streamingResponse(
+          [sse([{ type: 'log', stream: 'stdout', line: 'second run', done: false }])],
+          { keepOpen: true }
+        )
+      )
+    );
+
+    rerender({ runId: 'run-second' });
+
+    await waitFor(() =>
+      expect(result.current.lines.map((line) => line.text)).toEqual(['second run'])
+    );
+    expect(result.current.phase).toBe('streaming');
+    expect(result.current.exit).toBeNull();
+  });
+
+  it('fails the second run when its log cannot be opened', async () => {
+    const { result, rerender } = await followWithSecondRun(() =>
+      Promise.resolve(new Response(null, { status: 404 }))
+    );
+
+    useFakeTimers();
+    rerender({ runId: 'run-second' });
+    // Longer than every reconnect delay together.
+    await advanceTimersByTimeAsync(10_000);
+
+    expect(result.current.phase).toBe('failed');
+    expect(result.current.exit).toBeNull();
   });
 
   it('resets to idle when no run is active', () => {

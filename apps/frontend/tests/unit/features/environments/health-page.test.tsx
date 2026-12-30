@@ -4,32 +4,22 @@
  * the tab that can do something about it.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
-import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 
 import { HealthPage } from '../../../../src/features/environments/components/HealthPage';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { chooseOption } from '../../../support/harness/select';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { agentCliStatus, runtimeStatus, versionManagerStatus } from './fixtures';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments;
 
-const LOCAL: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL = localEnvironment();
 
 /** Git missing blocks the setup; fnm and Codex are tools nobody requires. */
 function installHealthScenario() {
@@ -69,17 +59,8 @@ function installHealthScenario() {
           ],
         }),
       ],
-    })
-    .install();
+    });
 }
-
-beforeEach(() => {
-  scenario.install();
-});
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('HealthPage', () => {
   it('puts what blocks something apart from what is only worth knowing', async () => {
@@ -121,6 +102,46 @@ describe('HealthPage', () => {
     expect(informational.querySelectorAll('.lucide-circle-dashed')).toHaveLength(2);
   });
 
+  it('reads the unmarked absences of an older runtime the same way', async () => {
+    scenario
+      .respondWithJson('GET', '/api/tool-identities', { body: { identities: {} } })
+      .respondWithJson('GET', '/api/environments', { body: [LOCAL] })
+      .respondWithJson('GET', '/api/environments/runtimes', {
+        body: [
+          runtimeStatus({
+            id: 'git',
+            health: 'missing',
+            findings: [{ code: 'not-found', params: { runtime: 'git' } }],
+          }),
+        ],
+      })
+      .respondWithJson('GET', '/api/environments/version-managers', {
+        body: [
+          versionManagerStatus({
+            id: 'nvm',
+            installed: false,
+            findings: [{ code: 'not-found', params: { manager: 'nvm' } }],
+          }),
+        ],
+      })
+      .respondWithJson('GET', '/api/environments/agents', {
+        body: [
+          agentCliStatus({
+            targetId: 'codex',
+            health: 'missing',
+            findings: [{ code: 'cli-not-installed', params: { targetId: 'codex' } }],
+          }),
+        ],
+      });
+
+    await renderWithRouter(<HealthPage />);
+
+    await waitFor(() => expect(screen.getAllByTestId('health-list')).toHaveLength(2));
+    const [needsAction, informational] = screen.getAllByTestId('health-list') as HTMLElement[];
+    expect(within(needsAction).getAllByTestId('health-entry')).toHaveLength(1);
+    expect(within(informational).getAllByTestId('health-entry')).toHaveLength(2);
+  });
+
   it('keeps warnings between what needs action and what is informational', async () => {
     scenario
       .respondWithJson('GET', '/api/tool-identities', { body: { identities: {} } })
@@ -145,8 +166,7 @@ describe('HealthPage', () => {
             ],
           }),
         ],
-      })
-      .install();
+      });
 
     await renderWithRouter(<HealthPage />);
 
@@ -174,8 +194,7 @@ describe('HealthPage', () => {
           }),
         ],
       })
-      .respondWithJson('GET', '/api/environments/agents', { body: [] })
-      .install();
+      .respondWithJson('GET', '/api/environments/agents', { body: [] });
 
     await renderWithRouter(<HealthPage />);
 
@@ -226,12 +245,53 @@ describe('HealthPage', () => {
       .respondWithJson('GET', '/api/environments', { body: [LOCAL] })
       .respondWithJson('GET', '/api/environments/runtimes', { body: [runtimeStatus()] })
       .respondWithJson('GET', '/api/environments/version-managers', { body: [] })
-      .respondWithJson('GET', '/api/environments/agents', { body: [] })
-      .install();
+      .respondWithJson('GET', '/api/environments/agents', { body: [] });
 
     await renderWithRouter(<HealthPage />);
 
     expect(await screen.findByText(labels.health.empty)).toBeInTheDocument();
     expect(screen.queryByTestId('health-list')).toBeNull();
+  });
+
+  it('offers to connect a machine that is away, without probing it', async () => {
+    installHealthScenario();
+    const away = localEnvironment({
+      id: 'ubuntu',
+      name: 'Ubuntu',
+      transportKind: 'ssh',
+      virtual: false,
+      status: { state: 'disconnected' },
+    });
+    scenario.respondWithJson('GET', '/api/environments', { body: [LOCAL, away] });
+
+    await renderWithRouter(<HealthPage />);
+    await screen.findAllByTestId('health-entry');
+    await chooseOption(labels.scope.label, 'Ubuntu');
+
+    const notice = await screen.findByTestId('environment-scope-notice');
+    expect(notice).toHaveAttribute('data-reason', 'disconnected');
+    expect(within(notice).getByRole('button', { name: labels.scope.connect })).toBeEnabled();
+    expect(screen.queryByTestId('environments-loading')).toBeNull();
+    const probes = scenario.fetchMock.mock.calls
+      .map(([input]) => (input instanceof Request ? input.url : input.toString()))
+      .filter((url) => url.includes('environmentId=ubuntu'));
+    expect(probes).toEqual([]);
+  });
+
+  it('says findings may be missing when one of its sources fails', async () => {
+    installHealthScenario();
+    scenario.respondWithJson('GET', '/api/environments/runtimes', {
+      status: 500,
+      body: { error: 'injected failure', code: 'INTERNAL' },
+    });
+
+    await renderWithRouter(<HealthPage />);
+
+    expect(await screen.findByTestId('health-incomplete')).toHaveTextContent(
+      labels.health.incomplete
+    );
+    // The source that failed is the one that would have named the missing Git.
+    expect(screen.queryByTestId('health-nothing-needs-action')).toBeNull();
+    expect(screen.getByTestId('health-list')).toBeInTheDocument();
   });
 });

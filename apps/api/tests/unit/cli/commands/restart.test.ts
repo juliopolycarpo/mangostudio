@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { type RestartDeps, runRestart } from '../../../../src/cli/commands/restart';
+import { CliError } from '../../../../src/cli/errors';
 import { confirmsHealthy } from '../../../../src/cli/health';
 import type { ServerState } from '../../../../src/lib/server-state';
 import { FakeHubShutdown } from '../../../support/mocks/fake-hub-shutdown';
@@ -53,6 +54,23 @@ function baseDeps(overrides: Partial<RestartDeps> = {}) {
 }
 
 describe('runRestart', () => {
+  it('leaves the running hub alone when the configuration cannot be loaded', async () => {
+    const controller = new FakeProcessController([42]);
+    const { deps, manager } = baseDeps({
+      controller,
+      readState: () => Promise.resolve(DETACHED),
+      assertConfig: () => {
+        throw new CliError('Cannot parse config file /home/test/.mango/config.toml');
+      },
+    });
+
+    await expect(runRestart(deps)).rejects.toThrow(/Cannot parse config file/);
+
+    expect(controller.terminated).toEqual([]);
+    expect(manager.calls).not.toContain('restart');
+    expect(manager.calls).not.toContain('start');
+  });
+
   it('stops a detached instance and respawns it waiting on the old pid', async () => {
     const controller = new FakeProcessController([42]);
     const spawned: unknown[] = [];
@@ -353,7 +371,7 @@ describe('runRestart', () => {
       controller: new FakeProcessController([42]),
       readState: () => Promise.resolve(SERVICE),
     });
-    await expect(runRestart(deps)).rejects.toThrow(/did not come back within 20s/);
+    await expect(runRestart(deps)).rejects.toThrow(/did not come back within 35\.5s/);
   });
 
   it('accepts a LAN-bound successor the health probe cannot reach', async () => {

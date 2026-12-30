@@ -9,9 +9,8 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { mkdir, open, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { RemoteError } from '@mangostudio/protocol';
@@ -30,7 +29,8 @@ import { getRuntimeConnectionManager } from '../../../../src/services/runtime-cl
 import { executeMoveFile } from '../../../../src/services/tools/builtin/move-file';
 import { snapshotCaptureParams } from '../../../../src/services/tools/file-mutation-snapshot';
 import type { ToolContext } from '../../../../src/services/tools/types';
-import { type ChatFixture, insertTestChat, type UserFixture } from '../../../support/factories';
+import { insertCheckpointTurn } from '../../../support/checkpoint-turn';
+import { type ChatFixture, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { LocalRuntimeLossWatch } from '../../../support/local-runtime-loss-watch';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
@@ -41,6 +41,7 @@ const MIB = 1024 * 1024;
 let tempDir: string;
 let chat: ChatFixture;
 let messageId: string;
+let turnContext: () => ToolContext;
 let user: UserFixture;
 let sparseBlobPaths: string[];
 
@@ -57,46 +58,17 @@ afterAll(() => {
 });
 
 beforeEach(async () => {
-  tempDir = mkdtempSync(join(tmpdir(), 'message-checkpoint-budget-test-'));
   sparseBlobPaths = [];
-  chat = await insertTestChat(user.id);
-  messageId = fixtures.uuid();
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: messageId,
-      chatId: chat.id,
-      role: 'ai',
-      text: '',
-      imageUrl: null,
-      referenceImage: null,
-      timestamp: Date.now(),
-      isGenerating: 0,
-      generationTime: null,
-      modelName: null,
-      styleParams: null,
-      interactionMode: 'chat',
-      parts: null,
-      providerState: null,
-    })
-    .execute();
+  ({ tempDir, chat, messageId, turnContext } = await insertCheckpointTurn(
+    user.id,
+    'message-checkpoint-budget-test-'
+  ));
 });
 
 afterEach(async () => {
   removeFixtureDirSync({ role: 'message-checkpoint-budget', path: tempDir });
   await Promise.all(sparseBlobPaths.map((path) => rm(path, { force: true })));
 });
-
-function turnContext(): ToolContext {
-  return {
-    userId: chat.userId,
-    chatId: chat.id,
-    assistantMessageId: messageId,
-    db: getDb(),
-    workdir: tempDir,
-    parameters: {},
-  };
-}
 
 /** Why the Local runtime does or does not stage snapshots, for an assertion message. */
 function stagingExplanation(): Promise<string> {

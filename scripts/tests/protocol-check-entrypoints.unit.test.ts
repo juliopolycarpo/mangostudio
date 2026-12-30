@@ -1,27 +1,25 @@
-import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
+import { afterEach, beforeAll, expect, test } from 'bun:test';
 import {
   cpSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 import { createProtocolCheckCommand } from '../lib/check';
 import { ROOT_DIR } from '../lib/config';
 import { FixtureCommands } from './support/fixture-command';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const commands = new FixtureCommands();
-const directories: string[] = [];
 let tools = '';
 
 beforeAll(async () => {
-  tools = mkdtempSync(join(tmpdir(), 'protocol-check-tools-'));
+  tools = makeSuiteDir('protocol-check-tools-');
   const extension = process.platform === 'win32' ? '.exe' : '';
   const turbo = join(tools, `turbo${extension}`);
   const build = await Bun.build({
@@ -47,17 +45,14 @@ beforeAll(async () => {
 
 afterEach(async () => {
   await commands.settle();
-  for (const directory of directories.splice(0))
-    rmSync(directory, { recursive: true, force: true });
 });
 
-afterAll(() => {
-  if (tools) rmSync(tools, { recursive: true, force: true });
-});
+// After the hook that settles the commands: hooks of one scope run in registration order.
+const makeScratchDir = useScratchDirs();
+const makeSuiteDir = useScratchDirs('all');
 
 async function runProtocolCli(entrypoint: string, args: string[] = []) {
-  const root = mkdtempSync(join(tmpdir(), 'protocol-check-cli-'));
-  directories.push(root);
+  const root = makeScratchDir('protocol-check-cli-');
   mkdirSync(join(root, 'scripts'));
   cpSync(join(ROOT_DIR, 'scripts/lib'), join(root, 'scripts/lib'), { recursive: true });
   cpSync(join(ROOT_DIR, 'scripts/protocol'), join(root, 'scripts/protocol'), { recursive: true });
@@ -83,8 +78,8 @@ async function runProtocolCli(entrypoint: string, args: string[] = []) {
   return { ...result, calls };
 }
 
-test('the public protocol CLI cannot skip typechecking through an undocumented argument', async () => {
-  const result = await runProtocolCli('check.ts', ['--ts-only', '--skip-typecheck']);
+test('the public protocol CLI typechecks and scans cycles', async () => {
+  const result = await runProtocolCli('check.ts', ['--ts-only']);
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
   const workspace = result.calls.filter((call) => call.tool === 'turbo');
   expect(workspace).toHaveLength(1);
@@ -101,6 +96,13 @@ test('the public protocol CLI cannot skip typechecking through an undocumented a
       .map((call) => call.args.slice(1)),
     'expected one direct protocol cycle scan over packages/protocol'
   ).toEqual([['packages/protocol']]);
+});
+
+test('the public protocol CLI cannot skip typechecking through an undocumented argument', async () => {
+  const result = await runProtocolCli('check.ts', ['--ts-only', '--skip-typecheck']);
+  expect(result.stderr).toContain('Unknown or incomplete argument(s): --skip-typecheck');
+  expect(result.exitCode).not.toBe(0);
+  expect(result.calls).toEqual([]);
 });
 
 test('root Check selects the ordinary or canonical-report supervised companion', () => {

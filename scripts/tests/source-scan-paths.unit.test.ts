@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { scanImportCycles } from '../lib/import-cycles';
@@ -16,23 +15,19 @@ import {
   readSymlinkTarget,
 } from '../lib/source-scan-paths';
 import { canonicalPath } from './support/canonical-path';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const roots: string[] = [];
+const makeScratchDir = useScratchDirs();
 
 /** A temporary repository root holding `files` (path to content), removed after the test. */
 function createTree(files: Readonly<Record<string, string>>): string {
-  const root = canonicalPath(mkdtempSync(join(tmpdir(), 'mango-source-scan-paths-')));
-  roots.push(root);
+  const root = canonicalPath(makeScratchDir('mango-source-scan-paths-'));
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
   return root;
 }
-
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
 
 describe('isCycleScanExcluded', () => {
   test.each([

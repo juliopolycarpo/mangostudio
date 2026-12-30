@@ -230,6 +230,7 @@ mod memory_fs {
                 _ => 0,
             };
             Ok(FileMeta {
+                executable: None,
                 size,
                 mtime_ms: 0.0,
                 is_file: matches!(node, Node::File(_) | Node::Sized(_)),
@@ -497,13 +498,22 @@ mod location_scan {
         path: &str,
         warnings: &Mutex<Vec<String>>,
     ) -> ScanResult {
+        scan_with_cache(fs, location_id, path, warnings, &LibraryCache::default())
+    }
+
+    fn scan_with_cache(
+        fs: &MemFs,
+        location_id: &str,
+        path: &str,
+        warnings: &Mutex<Vec<String>>,
+        cache: &LibraryCache,
+    ) -> ScanResult {
         let location = location_by_id(location_id).expect("the location is registered");
-        let cache = LibraryCache::default();
         let cancel = CancellationToken::new();
         let warn = |message: &str| warnings.lock().unwrap().push(message.to_string());
         let context = ScanContext {
-            cache: &cache,
-            force: true,
+            cache,
+            force: false,
             fs,
             platform: "linux",
             cancel: &cancel,
@@ -692,6 +702,96 @@ mod location_scan {
             "expected each alias name recorded once per read of the shared file"
         );
         assert!(entry.instance.valid, "received {:?}", entry.instance);
+    }
+
+    /// Slug, title and validity of each instance, by slug.
+    fn described(scanned: &ScanResult) -> Vec<(&str, Option<&str>, bool)> {
+        let mut described: Vec<_> = scanned
+            .entries
+            .iter()
+            .map(|entry| {
+                let title = entry.instance.title.as_deref();
+                (entry.resource.slug.as_str(), title, entry.instance.valid)
+            })
+            .collect();
+        described.sort_unstable();
+        described
+    }
+
+    #[test]
+    fn a_skill_stays_valid_when_a_link_to_it_was_scanned_first() {
+        let fs = MemFs::default()
+            .dir("/lib/skills", &["beta", "alpha"])
+            .dir("/lib/skills/alpha", &["SKILL.md"])
+            .file(
+                "/lib/skills/alpha/SKILL.md",
+                b"---\nname: alpha\ndescription: An alpha skill\n---\n",
+            )
+            .link("/lib/skills/beta", "/lib/skills/alpha");
+        let scanned = scan(&fs, &Mutex::new(Vec::new()));
+        assert_eq!(
+            described(&scanned),
+            [
+                ("alpha", Some("alpha"), true),
+                ("beta", Some("alpha"), false)
+            ],
+            "expected each name judged by its own slug as (slug, title, valid)"
+        );
+    }
+
+    #[test]
+    fn a_dotted_skill_folder_is_not_the_skill_before_the_dot() {
+        let skill = b"---\nname: gh\ndescription: d\n---\n";
+        let mut fs = MemFs::default().dir("/lib/skills", &["gh", "gh.bak", "gh."]);
+        for name in ["gh", "gh.bak", "gh."] {
+            let folder = format!("/lib/skills/{name}");
+            fs = fs
+                .dir(&folder, &["SKILL.md"])
+                .file(&format!("{folder}/SKILL.md"), skill);
+        }
+        let scanned = scan(&fs, &Mutex::new(Vec::new()));
+        assert_eq!(
+            described(&scanned),
+            [("gh", Some("gh"), true), ("gh.bak", Some("gh.bak"), false)],
+            "expected each folder under its whole name as (slug, title, valid)"
+        );
+        let unreadable: Vec<_> = scanned
+            .unreadable_entries
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.reason))
+            .collect();
+        assert_eq!(unreadable, [("gh.", "invalid-name")]);
+    }
+
+    #[test]
+    fn a_command_is_titled_by_its_own_name_when_a_link_to_it_was_scanned_first() {
+        let fs = MemFs::default()
+            .dir("/lib/commands", &["rv.md", "review.md"])
+            .file("/lib/commands/review.md", b"Review the diff.\n")
+            .link("/lib/commands/rv.md", "/lib/commands/review.md");
+        let warnings = Mutex::new(Vec::new());
+        let scanned = scan_at(&fs, "claude-commands", "/lib/commands", &warnings);
+        assert_eq!(
+            described(&scanned),
+            [("review", Some("review"), true), ("rv", Some("rv"), true)],
+            "expected each name titled by its own slug as (slug, title, valid)"
+        );
+    }
+
+    #[test]
+    fn two_locations_that_read_one_file_each_keep_their_own_title() {
+        let fs = MemFs::default().file("/lib/settings.json", b"{}");
+        let warnings = Mutex::new(Vec::new());
+        let cache = LibraryCache::default();
+        for (location_id, slug) in [("claude-settings", "settings"), ("claude-hooks", "hooks")] {
+            let scanned =
+                scan_with_cache(&fs, location_id, "/lib/settings.json", &warnings, &cache);
+            assert_eq!(
+                described(&scanned),
+                [(slug, Some(slug), true)],
+                "expected {location_id} titled by its own slug as (slug, title, valid)"
+            );
+        }
     }
 }
 

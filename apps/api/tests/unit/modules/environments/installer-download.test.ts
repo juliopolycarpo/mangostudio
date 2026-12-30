@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
 
 import { getInstallRecipe } from '../../../../src/modules/environments/domain/install-recipes';
 import {
   createInstallerDownloader,
   InstallerDownloadError,
 } from '../../../../src/modules/environments/infrastructure/installer-download';
-
-/** The scratch directory the fake `createTempDir` hands out; files land beside it by host join. */
-const TEMP_DIR = '/tmp/mangostudio-installer-test';
 
 const SCRIPT = `#!/usr/bin/env bash
 set -eu
@@ -43,29 +39,7 @@ function resolveHostname(hostname: string) {
 }
 
 function createDownloaderWithFetch(fetchImpl: typeof fetch) {
-  let written: Uint8Array | null = null;
-  let writtenPath: string | null = null;
-  let removed = false;
-  const downloader = createInstallerDownloader({
-    fetch: fetchImpl,
-    resolveHostname,
-    createTempDir: () => Promise.resolve(TEMP_DIR),
-    writeFile: (path, data) => {
-      written = data;
-      writtenPath = path;
-      return Promise.resolve();
-    },
-    removeDir: () => {
-      removed = true;
-      return Promise.resolve();
-    },
-  });
-  return {
-    downloader,
-    getWritten: () => written,
-    getWrittenPath: () => writtenPath,
-    wasRemoved: () => removed,
-  };
+  return { downloader: createInstallerDownloader({ fetch: fetchImpl, resolveHostname }) };
 }
 
 function createDownloader(response: Response) {
@@ -83,14 +57,13 @@ describe('installer download', () => {
       maxBytes: 1024,
     });
 
-    expect(artifact.path).toBe(join(TEMP_DIR, 'installer.sh'));
+    expect(artifact.script).toEqual({
+      contentBase64: Buffer.from(SCRIPT).toString('base64'),
+      extension: 'sh',
+    });
     expect(artifact.url).toBe('https://example.test/install.sh');
     expect(artifact.sizeBytes).toBe(new TextEncoder().encode(SCRIPT).byteLength);
     expect(artifact.sha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(fixture.getWritten()).not.toBeNull();
-
-    await artifact.cleanup();
-    expect(fixture.wasRemoved()).toBe(true);
   });
 
   it('refuses HTML, undersized, and oversized responses', async () => {
@@ -125,7 +98,6 @@ describe('installer download', () => {
           maxBytes: testCase.maxBytes,
         })
       ).rejects.toThrow(testCase.message);
-      expect(fixture.getWritten()).toBeNull();
     }
   });
 
@@ -232,7 +204,6 @@ describe('installer download', () => {
       ).rejects.toThrow('refused');
       // The redirect target is never fetched, so nothing internal is contacted.
       expect(calls).toEqual(['https://example.test/install.sh']);
-      expect(fixture.getWritten()).toBeNull();
     }
   });
 
@@ -265,10 +236,9 @@ describe('installer download', () => {
     ).rejects.toThrow(
       `installer digest mismatch: expected ${wrongDigest} | received ${sha256Hex(SCRIPT)}`
     );
-    expect(fixture.getWritten()).toBeNull();
   });
 
-  it("refuses a body that differs from fnm.install.official's pinned digest, before writing it", async () => {
+  it("refuses a body that differs from fnm.install.official's pinned digest", async () => {
     const download = getInstallRecipe('fnm.install.official').download?.linux;
     if (!download) throw new Error('fnm.install.official declares no linux download');
     const fixture = createDownloader(new Response(SCRIPT, { status: 200 }));
@@ -276,7 +246,6 @@ describe('installer download', () => {
     await expect(fixture.downloader.download(download)).rejects.toThrow(
       `installer digest mismatch: expected ${download.sha256} | received ${sha256Hex(SCRIPT)}`
     );
-    expect(fixture.getWritten()).toBeNull();
   });
 
   it('refuses an HTML response declared as a PowerShell installer', async () => {
@@ -305,7 +274,7 @@ describe('installer download', () => {
     ).rejects.toThrow('does not look like a PowerShell script');
   });
 
-  it('accepts a PowerShell installer and writes it as installer.ps1', async () => {
+  it('accepts a PowerShell installer and names its extension', async () => {
     const fixture = createDownloader(new Response(PS1_SCRIPT, { status: 200 }));
 
     const artifact = await fixture.downloader.download({
@@ -315,8 +284,10 @@ describe('installer download', () => {
       maxBytes: 1024,
     });
 
-    expect(artifact.path).toBe(join(TEMP_DIR, 'installer.ps1'));
-    expect(fixture.getWrittenPath()).toBe(join(TEMP_DIR, 'installer.ps1'));
+    expect(artifact.script).toEqual({
+      contentBase64: Buffer.from(PS1_SCRIPT).toString('base64'),
+      extension: 'ps1',
+    });
   });
 
   // Regression: the fetch layer's own text (resolved address, socket error) went

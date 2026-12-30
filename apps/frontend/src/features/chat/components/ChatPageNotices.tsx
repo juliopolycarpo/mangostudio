@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { Callout } from '@/components/ui/Callout';
 import type { FallbackNotice } from '@/features/generation/types';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_X_CLASS } from '../lib/chat-column';
 import { ContextWarningCallout } from './ContextWarningCallout';
@@ -46,7 +47,7 @@ export function ChatFallbackNotice({ notice }: ChatFallbackNoticeProps) {
       >
         {notice.to === 'replay'
           ? t.chat.fallback.toReplay
-          : t.chat.fallback.generic.replace('{from}', notice.from).replace('{to}', notice.to)}
+          : formatMessage(t.chat.fallback.generic, { from: notice.from, to: notice.to })}
       </Callout>
     </ChatDockNotice>
   );
@@ -55,8 +56,8 @@ export function ChatFallbackNotice({ notice }: ChatFallbackNoticeProps) {
 interface ChatContextDecisionNoticeProps {
   readonly warningMessage: string;
   readonly isPending: boolean;
-  /** The model has not resolved: Compact and New chat wait, Continue does not. */
-  readonly isModelResolving?: boolean;
+  /** Compact and New chat wait, for the model or for the reply; Continue does not. */
+  readonly summaryActionsDisabled?: boolean;
   readonly onCompact: () => void;
   readonly onStartSummarizedChat: () => void;
   readonly onContinue: () => void;
@@ -65,7 +66,7 @@ interface ChatContextDecisionNoticeProps {
 export function ChatContextDecisionNotice({
   warningMessage,
   isPending,
-  isModelResolving = false,
+  summaryActionsDisabled = false,
   onCompact,
   onStartSummarizedChat,
   onContinue,
@@ -83,7 +84,7 @@ export function ChatContextDecisionNotice({
         continueLabel={t.chat.context.continueAction}
         pendingLabel={t.chat.context.compactPending}
         isPending={isPending}
-        modelActionsDisabled={isModelResolving}
+        summaryActionsDisabled={summaryActionsDisabled}
         onCompact={onCompact}
         onStartSummarizedChat={onStartSummarizedChat}
         onContinue={onContinue}

@@ -2,14 +2,12 @@
 //! reads of the agent homes on this machine, and — in [`mutation`] — the
 //! writes, backups and recovery that change them.
 //!
-//! Ported from `apps/shared/src/library/machine/` (`discovery.ts`,
-//! `instance-reader.ts`, `read.ts`, `settings-sources.ts`, `cache.ts`, and
-//! the write engines listed in [`mutation`]), `apps/shared/src/library/hash.ts`,
-//! and `apps/runtime/src/services/library/service.ts`. Those TypeScript
-//! modules are the parity baseline: `ts_compat_tests` and
-//! `mutation::ts_backup_compat_tests` replay a corpus the real TypeScript
-//! code produced (`apps/runtime/scripts/generate-library-fixtures.ts`, since
-//! deleted; the corpus is frozen).
+//! The hub names and hashes resources with `apps/shared/src/library/keys.ts`
+//! and `hash.ts`, so names and hashes here must match them. `ts_compat_tests`
+//! and `mutation::ts_backup_compat_tests` replay a corpus the real TypeScript
+//! code produced
+//! (`apps/runtime/scripts/generate-library-fixtures.ts`, since deleted; the
+//! corpus is frozen).
 //!
 //! # Method inventory
 //!
@@ -59,6 +57,7 @@ mod discovery;
 mod frontmatter;
 mod fs;
 mod hash;
+mod in_time;
 mod js;
 mod mutation;
 mod names;
@@ -68,6 +67,7 @@ mod service;
 #[cfg(test)]
 mod service_tests;
 mod settings_sources;
+mod shared_copies;
 mod toml_document;
 mod tree;
 #[cfg(test)]

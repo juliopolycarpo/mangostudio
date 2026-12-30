@@ -8,6 +8,7 @@ import { ERROR_CODES } from '@mangostudio/shared/errors';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
+import { closeAccount } from '../../../src/lib/account-gate';
 import { getConfig } from '../../../src/lib/config';
 import {
   getChatGptOAuthStatus,
@@ -22,6 +23,7 @@ import {
 import { settingsRoutes } from '../../../src/routes/settings';
 import { makeTokenEndpointResponse } from '../../support/chatgpt';
 import type { ConnectorListPayload, ErrorPayload } from '../../support/connectors';
+import { ensureTestUsers } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { createMockSecretStore } from '../../support/mocks/mock-secret-store';
 
@@ -48,6 +50,8 @@ function callbackUrl(started: { authorizeUrl: string }, query: string): string {
 
 /** Behavior toggle for the fake auth server's token endpoint. */
 let tokenEndpointBehavior: 'ok' | 'server-error' = 'ok';
+/** Runs while the token endpoint holds the code exchange open. */
+let duringTokenExchange: () => Promise<void> | void = () => {};
 
 let fakeAuthServer: ReturnType<typeof Bun.serve>;
 let fakeAuthBaseUrl: string;
@@ -59,9 +63,10 @@ beforeAll(async () => {
   fakeAuthServer = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch(request) {
+    async fetch(request) {
       const url = new URL(request.url);
       if (request.method === 'POST' && url.pathname === '/oauth/token') {
+        await duringTokenExchange();
         if (tokenEndpointBehavior === 'server-error') {
           return new Response('boom', { status: 500 });
         }
@@ -79,20 +84,7 @@ beforeAll(async () => {
     createChatGptTokenService({ secretStore, authBaseUrl: fakeAuthBaseUrl })
   );
 
-  const db = getDb();
-  const now = new Date().toISOString();
-  await db
-    .insertInto('user')
-    .values({
-      id: TEST_USER.id,
-      name: TEST_USER.name,
-      email: TEST_USER.email,
-      emailVerified: 0,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
+  await ensureTestUsers(TEST_USER);
 });
 
 afterAll(async () => {
@@ -116,10 +108,15 @@ afterEach(() => {
   restoreAuth = null;
   resetChatGptOAuthSessions();
   tokenEndpointBehavior = 'ok';
+  duringTokenExchange = () => {};
 });
 
+interface TestApp {
+  handle(request: Request): Promise<Response>;
+}
+
 async function startOAuthSession(
-  app: { handle(request: Request): Promise<Response> },
+  app: TestApp,
   body: { name: string; connectorId?: string } = { name: 'my-chatgpt' }
 ) {
   const response = await app.handle(
@@ -134,7 +131,6 @@ async function startOAuthSession(
   const payload = (await response.json()) as {
     sessionId: string;
     authorizeUrl: string;
-    expiresAt: number;
   };
   expect(Value.Check(StartChatGptOAuthResponseSchema, payload)).toBe(true);
   return payload;
@@ -157,14 +153,70 @@ async function fetchStatus(
   return payload;
 }
 
+/** Ways a sign-in ends for the user while the hub still exchanges its code. */
+const ENDED_DURING_EXCHANGE = [
+  {
+    ending: 'cancelled',
+    end: async (app: TestApp, sessionId: string) => {
+      const response = await app.handle(
+        new Request(`http://localhost/settings/connectors/chatgpt/oauth/${sessionId}/cancel`, {
+          method: 'POST',
+        })
+      );
+      expect(response.status).toBe(200);
+    },
+  },
+  {
+    ending: 'replaced by a new sign-in',
+    end: async (app: TestApp) => {
+      await startOAuthSession(app, { name: 'second-try' });
+    },
+  },
+  {
+    ending: 'reported as expired',
+    end: (_app: TestApp, sessionId: string) => {
+      const later = () => Date.now() + 600_000;
+      expect(getChatGptOAuthStatus(TEST_USER.id, sessionId, { now: later }).status).toBe('expired');
+    },
+  },
+];
+
 describe('chatgpt oauth routes', () => {
+  it.each(ENDED_DURING_EXCHANGE)(
+    'adds no connector for a sign-in $ending during the code exchange',
+    async ({ end }) => {
+      const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
+      restoreAuth = restore;
+      const savedSecrets = secretStore.store.size;
+      const started = await startOAuthSession(app, { name: 'unwanted' });
+      const state = new URL(started.authorizeUrl).searchParams.get('state');
+      let exchanges = 0;
+      duringTokenExchange = async () => {
+        exchanges += 1;
+        await end(app, started.sessionId);
+      };
+
+      const page = await fetch(callbackUrl(started, `code=fake-auth-code&state=${state}`));
+
+      expect(exchanges).toBe(1);
+      const listResponse = await app.handle(new Request('http://localhost/settings/connectors'));
+      const { connectors } = (await listResponse.json()) as ConnectorListPayload;
+      const names = connectors.map((connector) => connector.name);
+      expect(
+        names,
+        `expected connectors: none | received: ${names.join(', ') || 'none'}`
+      ).not.toContain('unwanted');
+      expect(secretStore.store.size, 'expected no stored token | received: one').toBe(savedSecrets);
+      expect(await page.text()).toContain('Sign-in failed');
+    }
+  );
+
   it('completes the full flow: start → callback → connector listed → delete', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
 
     const started = await startOAuthSession(app);
     expect(started.authorizeUrl.startsWith(`${fakeAuthBaseUrl}/oauth/authorize`)).toBe(true);
-    expect(started.expiresAt).toBeGreaterThan(Date.now());
 
     const authorizeUrl = new URL(started.authorizeUrl);
     expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256');
@@ -230,9 +282,9 @@ describe('chatgpt oauth routes', () => {
 
     const modelsResponse = await app.handle(
       new Request(`http://localhost/settings/connectors/${connectorId}/models`, {
-        method: 'PUT',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabledModels: ['chatgpt-5'] }),
+        body: JSON.stringify({ modelId: 'chatgpt-5', enabled: true }),
       })
     );
     expect(modelsResponse.status).toBe(200);
@@ -399,10 +451,31 @@ describe('chatgpt oauth routes', () => {
 
     expect(getChatGptOAuthStatus(TEST_USER.id, started.sessionId).status).toBe('pending');
 
-    currentTime = started.expiresAt + 1;
+    currentTime += 300_001;
     const status = getChatGptOAuthStatus(TEST_USER.id, started.sessionId, {
       now: () => currentTime,
     });
     expect(status.status).toBe('expired');
+  });
+
+  it('stores nothing when the sign-in comes back while the account is being deleted', async () => {
+    const started = await startChatGptOAuth(TEST_USER.id, { name: 'too-late' });
+    const state = new URL(started.authorizeUrl).searchParams.get('state');
+    const reopen = closeAccount(TEST_USER.id);
+
+    try {
+      await fetch(callbackUrl(started, `code=fake-auth-code&state=${state}`));
+
+      const status = getChatGptOAuthStatus(TEST_USER.id, started.sessionId);
+      expect(status).toMatchObject({ status: 'failed', error: 'This account is being deleted.' });
+      const rows = await getDb()
+        .selectFrom('secret_metadata')
+        .select('id')
+        .where('name', '=', 'too-late')
+        .execute();
+      expect(rows).toEqual([]);
+    } finally {
+      reopen?.();
+    }
   });
 });

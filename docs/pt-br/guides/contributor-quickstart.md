@@ -21,9 +21,25 @@ Configuração local opcional:
 
 ```bash
 mkdir -p ~/.mango
-cp .mango/config.toml.example ~/.mango/config.toml
-cp .mango/.env.example ~/.mango/.env
+# -n preserva uma configuração que você já tenha
+cp -n .mango/config.toml.example ~/.mango/config.toml
+cp -n .mango/.env.example ~/.mango/.env
 ```
+
+No PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.mango" | Out-Null
+if (-not (Test-Path "$HOME\.mango\config.toml")) {
+  Copy-Item .mango\config.toml.example "$HOME\.mango\config.toml"
+}
+if (-not (Test-Path "$HOME\.mango\.env")) {
+  Copy-Item .mango\.env.example "$HOME\.mango\.env"
+}
+```
+
+O exemplo não traz um auth secret. `bun run dev` gera um na primeira vez que você o executa em um
+terminal e pergunta onde guardá-lo.
 
 ## 2. Rodar A Aplicação
 
@@ -34,6 +50,10 @@ bun run dev
 Ele executa `cargo build -p mangostudio-runtime --locked` antes, para que o Local tenha um binário para
 iniciar; defina `MANGOSTUDIO_RUNTIME_BINARY` para usar um que você já compilou. Os testes da API
 que alcançam o Local precisam do mesmo binário.
+
+Ele usa o seu próprio `~/.mango`, com seus chats e configurações. Depois que uma branch com uma
+migração nova rodou ali, um código mais antigo recusa o banco; o [guia de backup](../operations/backup.md#cópias-do-banco-feitas-antes-de-uma-atualização) explica
+como restaurar a cópia feita antes da migração, que não tem o que você escreveu desde então.
 
 URLs locais padrão:
 
@@ -77,6 +97,9 @@ bun run test
 bun run verify   # sequência local: check → test --coverage → build --all
 bun run build
 ```
+
+O primeiro `bun run check` de cada checkout ou worktree precisa de rede: ele baixa do GitHub as
+ferramentas fixadas de lint de workflows para `.mango/artifacts/tools/`.
 
 `verify` omite a suíte de testes TypeScript do protocolo na fase de cobertura; adicione
 `bun run protocol:test --ts-only`. Rust, checks completos do protocolo e smoke hospedado têm

@@ -258,13 +258,8 @@ const checkEveryFileOwned = (
   specs: readonly ComponentSpec[],
   problems: string[]
 ): void => {
-  const unowned = new Map<string, string[]>();
-  for (const path of trackedFiles) {
-    if (ownerOf(specs, path) || isNonComponentPath(path)) continue;
-    const top = path.split('/')[0];
-    unowned.set(top, [...(unowned.get(top) ?? []), path]);
-  }
-  for (const [top, paths] of unowned) {
+  const unowned = trackedFiles.filter((path) => !ownerOf(specs, path) && !isNonComponentPath(path));
+  for (const [top, paths] of Map.groupBy(unowned, (path) => path.split('/')[0])) {
     problems.push(
       `${paths.length} tracked file(s) under ${top}/ (e.g. ${paths[0]}) are owned by no component; expected a workspace/crate/mapping root containing them, or ${top} listed in NON_COMPONENT_DIRECTORIES`
     );

@@ -6,16 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import {
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { linkSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
@@ -33,7 +24,9 @@ import {
 } from '../../../src/server/embedded-frontend';
 import { clearFrontendFallback, frontendNotFound } from '../../../src/server/frontend-fallback';
 import { registerFrontend } from '../../../src/server/frontend-static';
-import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
+import { insertTestUser } from '../../support/factories';
+import { mockSignedInUser } from '../../support/harness/create-api-test-app';
+import { removeFixtureDirSync, useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const INDEX_HTML = '<html><body>embedded index</body></html>';
 const ASSET_JS = 'console.log("embedded")';
@@ -43,8 +36,7 @@ const SHELL_PATHS = ['/', '/settings', '/index.html', '/index%2ehtml'];
 const RUNTIME_CONFIG_JS = 'window.__MANGO_CONFIG__ = { apiUrl: "" };\n';
 
 let assetDir: string;
-/** Extra fixture directories a test created; removed together in afterEach. */
-const temporaryDirs: string[] = [];
+let signOut: () => void;
 
 function buildApp(frontendDir = '/nonexistent-frontend-dir'): (path: string) => Promise<Response> {
   const app = new Elysia()
@@ -70,20 +62,20 @@ function fakeMountedAuthHandler({ path }: { path: string }): string {
   return `wildcard:${path}`;
 }
 
-beforeEach(() => {
-  assetDir = mkdtempSync(join(tmpdir(), 'embedded-frontend-'));
+beforeEach(async () => {
+  signOut = mockSignedInUser(await insertTestUser());
+  assetDir = makeFixtureDir('embedded-frontend-');
   writeFileSync(join(assetDir, 'index.html'), INDEX_HTML);
   writeFileSync(join(assetDir, 'index-AbCd1234.js'), ASSET_JS);
 });
 
 afterEach(() => {
+  signOut();
   resetEmbeddedFrontend();
   clearFrontendFallback();
-  removeFixtureDirSync({ role: 'frontend-static', path: assetDir });
-  while (temporaryDirs.length > 0) {
-    removeFixtureDirSync({ role: 'frontend-static', path: temporaryDirs.pop() as string });
-  }
 });
+
+const makeFixtureDir = useFixtureDirs('frontend-static');
 
 describe('registerFrontend with embedded assets', () => {
   function registerEmbedded(): (path: string) => Promise<Response> {
@@ -243,14 +235,10 @@ describe('registerFrontend with embedded assets', () => {
   test('ignores the filesystem frontend directory entirely', async () => {
     registerEmbeddedFrontend({ '/index.html': join(assetDir, 'index.html') });
     // A stale sidecar directory with a different index must never be served.
-    const staleDir = mkdtempSync(join(tmpdir(), 'stale-public-'));
+    const staleDir = makeFixtureDir('stale-public-');
     writeFileSync(join(staleDir, 'index.html'), '<html>STALE</html>');
-    try {
-      const get = buildApp(staleDir);
-      expect(await (await get('/')).text()).toBe(INDEX_HTML);
-    } finally {
-      removeFixtureDirSync({ role: 'frontend-static', path: staleDir });
-    }
+    const get = buildApp(staleDir);
+    expect(await (await get('/')).text()).toBe(INDEX_HTML);
   });
 });
 
@@ -265,7 +253,7 @@ describe('registerFrontend from the filesystem', () => {
    * bug that is invisible here.
    */
   async function buildFilesystemApp(): Promise<(path: string) => Promise<Response>> {
-    const frontendDir = mkdtempSync(join(tmpdir(), 'fs-frontend-'));
+    const frontendDir = makeFixtureDir('fs-frontend-');
     mkdirSync(join(frontendDir, 'assets'), { recursive: true });
     writeFileSync(join(frontendDir, 'index.html'), INDEX_HTML);
     writeFileSync(join(frontendDir, 'assets', 'index-AbCd1234.js'), ASSET_JS);
@@ -274,7 +262,7 @@ describe('registerFrontend from the filesystem', () => {
       JSON.stringify({ apiUrl: 'https://secret.example.test', mode: 'dev' })
     );
 
-    const uploadsDir = mkdtempSync(join(tmpdir(), 'fs-uploads-'));
+    const uploadsDir = makeFixtureDir('fs-uploads-');
     writeFileSync(join(uploadsDir, 'photo.png'), UPLOAD_BYTES);
 
     const app = new Elysia()
@@ -286,7 +274,6 @@ describe('registerFrontend from the filesystem', () => {
     // Finish mounted plugins before issuing in-process requests.
     await app.modules;
 
-    temporaryDirs.push(frontendDir, uploadsDir);
     return (path: string) => app.handle(new Request(`http://localhost${path}`));
   }
 
@@ -324,8 +311,7 @@ describe('registerFrontend from the filesystem', () => {
   });
 
   test('404s an unhashed file that disappeared after boot', async () => {
-    const frontendDir = mkdtempSync(join(tmpdir(), 'fs-frontend-'));
-    temporaryDirs.push(frontendDir);
+    const frontendDir = makeFixtureDir('fs-frontend-');
     writeFileSync(join(frontendDir, 'index.html'), INDEX_HTML);
     writeFileSync(join(frontendDir, 'favicon.ico'), UPLOAD_BYTES);
 
@@ -345,8 +331,7 @@ describe('registerFrontend from the filesystem', () => {
   });
 
   test('boots past a dist entry that cannot be stat-ed', () => {
-    const frontendDir = mkdtempSync(join(tmpdir(), 'fs-frontend-'));
-    temporaryDirs.push(frontendDir);
+    const frontendDir = makeFixtureDir('fs-frontend-');
     writeFileSync(join(frontendDir, 'index.html'), INDEX_HTML);
     symlinkSync(join(frontendDir, 'never-written.txt'), join(frontendDir, 'dangling.txt'));
 
@@ -425,9 +410,16 @@ describe('registerFrontend from the filesystem, over a listening server', () => 
   const SHADOWED_SHAPE = '/api/auth';
   const SURVIVING_SHAPE = '/images';
 
+  /** Nested in its fixture directory, so a file a test writes beside it is removed with it. */
+  function makeListenFrontendDir(): string {
+    const frontendDir = join(makeFixtureDir('listen-frontend-'), 'public');
+    mkdirSync(frontendDir);
+    return frontendDir;
+  }
+
   async function startFilesystemServer(
     assetsAtBoot = true,
-    frontendDir = mkdtempSync(join(tmpdir(), 'listen-frontend-'))
+    frontendDir = makeListenFrontendDir()
   ): Promise<{
     get: (path: string, headers?: Record<string, string>) => Promise<Response>;
     origin: string;
@@ -442,7 +434,6 @@ describe('registerFrontend from the filesystem, over a listening server', () => 
       mkdirSync(join(frontendDir, 'assets'), { recursive: true });
       writeFileSync(join(frontendDir, 'assets', 'index-AbCd1234.js'), ASSET_JS);
     }
-    temporaryDirs.push(frontendDir);
 
     // Stand-ins for the real routes, so the assertion is about routing
     // precedence rather than about Better Auth or the image store. The method
@@ -457,8 +448,7 @@ describe('registerFrontend from the filesystem, over a listening server', () => 
     app.get(`${SURVIVING_SHAPE}/*`, ({ path }) => `wildcard:${path}`);
     // The real uploads route, so its wildcard shares the native table with the
     // shapes above exactly as it does in `app.ts`.
-    const uploadsDir = mkdtempSync(join(tmpdir(), 'listen-uploads-'));
-    temporaryDirs.push(uploadsDir);
+    const uploadsDir = makeFixtureDir('listen-uploads-');
     app.use(createUploadedFileRoutes(uploadsDir));
     registerFrontend(app as unknown as App, frontendDir);
     await app.modules;
@@ -877,9 +867,6 @@ describe('registerFrontend from the filesystem, over a listening server', () => 
       // because the `..` is not visible until then.
       const outside = join(server.frontendDir, '..', 'escaped-secret.txt');
       writeFileSync(outside, 'secret');
-      // `removeFixtureDirSync({ role: 'frontend-static', path: ... })` in afterEach removes a
-      // plain file just as happily as a directory.
-      temporaryDirs.push(outside);
 
       const response = await server.get('/..%2fescaped-secret.txt');
       expect(response.status).toBe(404);
@@ -896,7 +883,6 @@ describe('registerFrontend from the filesystem, over a listening server', () => 
       const outside = join(server.frontendDir, '..', outsideName);
       const secret = 'outside frontend fixture bytes';
       writeFileSync(outside, secret);
-      temporaryDirs.push(outside);
       for (const path of [
         `/assets/../${outsideName}`,
         `/assets/..%2f..%2f${outsideName}`,
@@ -921,7 +907,6 @@ describe('registerFrontend from the filesystem, over a listening server', () => 
       const outside = join(server.frontendDir, '..', outsideName);
       const secret = 'outside symlink fixture bytes';
       writeFileSync(outside, secret);
-      temporaryDirs.push(outside);
       symlinkSync(outside, join(server.frontendDir, 'assets', 'linked-AbCd1234.js'));
       const response = await server.get('/assets/linked-AbCd1234.js');
       const body = await response.text();
@@ -1020,8 +1005,7 @@ describe('registerFrontend from the filesystem, over a listening server', () => 
   });
 
   test('serves a release switched through the frontend directory link after startup', async () => {
-    const releases = mkdtempSync(join(tmpdir(), 'frontend-releases-'));
-    temporaryDirs.push(releases);
+    const releases = makeFixtureDir('frontend-releases-');
     const releaseA = join(releases, 'release-a');
     const releaseB = join(releases, 'release-b');
     const current = join(releases, 'current');
@@ -1094,8 +1078,7 @@ describe('registerFrontend from the filesystem, over a listening server', () => 
 
   test('404s a shell link outside the frontend directory without exposing the fixture', async () => {
     const server = await startFilesystemServer();
-    const outside = mkdtempSync(join(tmpdir(), 'outside-shell-fixture-'));
-    temporaryDirs.push(outside);
+    const outside = makeFixtureDir('outside-shell-fixture-');
     try {
       const outsideShell = join(outside, 'outside.html');
       const outsideBody = '<html>synthetic outside build fixture</html>';

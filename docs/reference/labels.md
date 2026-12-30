@@ -34,17 +34,17 @@ zero or multiple `type:` labels. Closed issues are left alone so label cleanup d
 
 ## `area:` (where)
 
-- `area: build` — `scripts/**`, `.mango/**`, `apps/api/src/lib/{config,runtime-paths}.ts`, `tsconfig*.json`, `turbo.jsonc`, `cliff.toml`, root `Cargo.{toml,lock}`, `Dockerfile*`, `.dockerignore`
-- `area: cli` — `apps/api/src/cli/**`, `apps/api/src/index.ts`, `apps/api/src/server/**`, `apps/api/src/lib/{server-state,mango-paths}.ts`, `crates/mangostudio-launcher/**`
-- `area: tooling` — `bunfig.toml`, `lefthook.yml`, `.editorconfig`, `.gitattributes`, `.gitmessage`, `.gitignore`, `.claude/**`, `.cursor/rules/**`, `.agents/skills/**`
+- `area: build` — `scripts/**`, `.mango/**`, `apps/api/src/lib/{config,runtime-paths}.ts`, `tsconfig*.json`, `turbo.jsonc`, `cliff.toml`, root `Cargo.{toml,lock}`, `.cargo/**`, `rust-toolchain.toml`, `.bun-version`, `Dockerfile*`, `.dockerignore`
+- `area: cli` — `apps/api/src/cli/**`, `apps/api/src/index.ts`, `apps/api/src/server/**`, `apps/api/src/lib/{server-state,mango-paths}.ts`, `crates/mangostudio-launcher/**`, `packages/cli/**`
+- `area: tooling` — `bunfig.toml`, `lefthook.yml`, `.editorconfig`, `.gitattributes`, `.gitmessage`, `.gitignore`, `.vscode/**`, `.zed/**`, `knip.json`, `rustfmt.toml`, `.claude/**`, `.cursor/rules/**`, `.agents/skills/**`
 - `area: db` — `apps/api/src/db/**`
-- `area: docs` — `docs/**`, `*.md` under any app, package, or crate, `LICENSE`, `.github/**/*.md`, issue/PR templates
+- `area: docs` — `docs/**`, `*.md` at the root and under any app, package, crate or `scripts/`, `LICENSE`, `.github/**/*.md`, issue/PR templates
 - `area: frontend` — `apps/frontend/**`
 - `area: api` — `apps/api/**`
 - `area: shared` — `apps/shared/**`
 - `area: runtime` — hub/runtime contracts and implementations, including the protocol specification, SDKs and scripts; [the `area: runtime` block](../../.github/labeler.yml) owns the exact globs
 - `area: git` — `apps/api/src/modules/{git,github}/**`, `apps/frontend/src/features/workspace/**`, `apps/shared/src/{git,github}/**`
-- `area: auth` — auth entry points + `apps/shared/src/auth/**` + `tests/browser-smoke/auth-flow.spec.ts`
+- `area: auth` — auth entry points + `tests/browser-smoke/auth-flow.spec.ts`
 - `area: chat` — `apps/api/src/modules/{chats,messages}/**`, `apps/frontend/src/features/chat/**`, `apps/shared/src/chat/**`
 - `area: generation` — `apps/api/src/modules/generation/**`, `apps/frontend/src/features/generation/**`, `apps/frontend/src/services/generation-service.ts`, `apps/shared/src/generation/**`
 - `area: gallery` — generated-image API + storage + frontend gallery
@@ -59,9 +59,9 @@ zero or multiple `type:` labels. Closed issues are left alone so label cleanup d
 
 ## `type:` (what)
 
-- `type: ci` — `.github/{workflows,actions,labeler.yml,dependabot.yml}`
-- `type: dependencies` — `package.json`, `bun.lock` (also auto-applied by Dependabot for the `bun`, `github-actions`, `cargo`, and `docker` ecosystems)
-- `type: test` — `**/*.{test,spec}.{ts,tsx}`, `scripts/tests/**`, `tests/**`, `playwright.config.ts`
+- `type: ci` — `.github/{workflows,actions,codeql,labeler.yml,dependabot.yml,CODEOWNERS,release-allowed-signers}`
+- `type: dependencies` — `package.json`, `bun.lock`, `deny.toml`, `patches/**` (also auto-applied by Dependabot for the `bun`, `github-actions`, `cargo`, and `docker` ecosystems)
+- `type: test` — `**/*.{test,spec}.{ts,tsx}`, `scripts/tests/**`, `tests/**`, `playwright*.config.ts`, `.config/nextest.toml`
 - `type: refactor` — manual, mirrors the `refactor` Conventional Commit type
 - `type: perf` — manual, mirrors the `perf` Conventional Commit type
 - `type: docs` — manual, mirrors the `docs` Conventional Commit type

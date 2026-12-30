@@ -78,13 +78,13 @@ export function SettingsComparison() {
   }
 
   if (query.isPending) return <LibraryPageState variant="loading" />;
-  if (query.error) {
-    return <LibraryPageState variant="error" onRetry={() => void query.refetch()} />;
-  }
+  const loadError = query.error ? (
+    <LibraryPageState variant="error" onRetry={() => void query.refetch()} />
+  ) : null;
 
   const comparisons = query.data ?? [];
   if (comparisons.length === 0) {
-    return <LibraryPageState variant="empty" title={l.settings.empty} />;
+    return loadError ?? <LibraryPageState variant="empty" title={l.settings.empty} />;
   }
 
   return (
@@ -93,6 +93,7 @@ export function SettingsComparison() {
         <p className="text-fg-muted text-sm">{l.settings.description}</p>
         <Badge>{l.settings.comparability}</Badge>
       </div>
+      {loadError}
 
       {comparisons.map((comparison) => (
         <ConceptSection key={comparison.concept} comparison={comparison} />

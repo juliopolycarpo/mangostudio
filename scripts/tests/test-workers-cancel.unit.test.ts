@@ -6,8 +6,7 @@
  * survive it.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -16,26 +15,19 @@ import { fixtureChildEnvironment } from './support/child-supervision';
 import { FAKE_LANE_MAIN } from './support/fake-lane-main';
 import { FAKE_ROOT_RUNNER } from './support/fake-root-runner';
 import { isAlive } from './support/process-liveness';
-import { forceKill } from './support/process-tree';
+import { forceKill, waitFor } from './support/process-tree';
+import { useScratchDirs } from './support/scratch-dirs';
 import { readPidFile } from './support/signal-pid';
 
 const API_DIR = join(ROOT_DIR, 'apps', 'api');
-const dirs: string[] = [];
 const pidsToReap: number[] = [];
 
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   for (const pid of pidsToReap.splice(0)) forceKill(pid);
 });
 
-async function until(ready: () => boolean, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (ready()) return true;
-    await Bun.sleep(25);
-  }
-  return ready();
-}
+// After the hook that kills the leftover processes: hooks of one scope run in registration order.
+const makeScratchDir = useScratchDirs();
 
 /**
  * Safety net, NOT the fix: a future teardown regression should fail fast and
@@ -65,8 +57,7 @@ function startLane(
   mode: 'hang-tree' | 'hang-session-pipes' = 'hang-tree',
   ambient: NodeJS.ProcessEnv = process.env
 ) {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-cancel-'));
-  dirs.push(dir);
+  const dir = makeScratchDir('mangostudio-cancel-');
   mkdirSync(join(dir, 'pids'));
   // The lane's scratch directory lives in this one: a lane killed with SIGKILL
   // cannot remove its own, and `dir` is removed after the test.
@@ -111,7 +102,7 @@ describe.skipIf(process.platform === 'win32')('cancelling the integration lane m
         process.execPath,
         FAKE_LANE_MAIN,
       ]);
-      const up = await until(() => lane.pidFiles().length === 6, 30_000);
+      const up = await waitFor(() => lane.pidFiles().length === 6, 30_000);
       const pids = lane.pids();
       pidsToReap.push(...pids);
       expect(
@@ -140,7 +131,7 @@ describe.skipIf(process.platform === 'win32')('cancelling the integration lane m
 
   it('leaves nothing running when the worker runner itself gets SIGTERM', async () => {
     const lane = startLane([process.execPath, FAKE_LANE_MAIN]);
-    const up = await until(() => lane.pidFiles().length === 6, 30_000);
+    const up = await waitFor(() => lane.pidFiles().length === 6, 30_000);
     const pids = lane.pids();
     pidsToReap.push(...pids);
     expect(
@@ -177,7 +168,7 @@ describe.skipIf(process.platform === 'win32')('killing the worker runner with SI
         'hang-tree',
         fixtureChildEnvironment()
       );
-      const up = await until(() => lane.pidFiles().length === 6, 30_000);
+      const up = await waitFor(() => lane.pidFiles().length === 6, 30_000);
       const pids = lane.pids();
       pidsToReap.push(...pids);
       expect(
@@ -189,7 +180,7 @@ describe.skipIf(process.platform === 'win32')('killing the worker runner with SI
       await lane.child.exited;
 
       // SIGTERM, the guardian's grace, then SIGKILL for whatever ignored it.
-      await until(() => pids.every((pid) => !isAlive(pid)), CANCEL_GRACE_MS + 3_000);
+      await waitFor(() => pids.every((pid) => !isAlive(pid)), CANCEL_GRACE_MS + 3_000);
       const survivors = pids.filter((pid) => isAlive(pid));
       expect(
         survivors,
@@ -208,7 +199,7 @@ describe.skipIf(process.platform !== 'linux')(
         [process.execPath, FAKE_ROOT_RUNNER, process.execPath, FAKE_LANE_MAIN],
         'hang-session-pipes'
       );
-      const up = await until(() => lane.pidFiles().length === 6, 30_000);
+      const up = await waitFor(() => lane.pidFiles().length === 6, 30_000);
       const pids = lane.pids();
       pidsToReap.push(...pids);
       expect(up, 'expected 3 resistant workers and 3 detached children ready').toBe(true);

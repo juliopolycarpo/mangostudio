@@ -6,10 +6,8 @@
 
 import type { HubHealth, HubLaunchMode, HubProcessStatus } from '@mangostudio/shared/machine';
 
-import { formatHostForUrl } from '../../../lib/ip-address';
+import { browserHost } from '../../../lib/ip-address';
 import type { ServerState } from '../../../lib/server-state';
-
-const BIND_ALL_HOSTS = new Set(['0.0.0.0', '::']);
 
 /** How the process was started, which decides how it can be restarted. */
 export function hubLaunchMode(state: Pick<ServerState, 'logFile' | 'service'>): HubLaunchMode {
@@ -19,8 +17,7 @@ export function hubLaunchMode(state: Pick<ServerState, 'logFile' | 'service'>): 
 
 /** The address a browser on this machine opens. // Usage: hubUrl('0.0.0.0', 3001) */
 export function hubUrl(host: string, port: number): string {
-  const shown = BIND_ALL_HOSTS.has(host) ? 'localhost' : formatHostForUrl(host);
-  return `http://${shown}:${port}`;
+  return `http://${browserHost(host)}:${port}`;
 }
 
 export interface DescribeHubProcessInput {

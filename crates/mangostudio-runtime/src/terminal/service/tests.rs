@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use mango_protocol::error::codes;
@@ -11,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     AckParams, Entry, OpenParams, ResizeParams, Service, SessionParams, Slot, WriteParams, count,
-    default_shell, prepare, resolve_cwd, size,
+    default_shell, missing_utf8_ctype, prepare, resolve_cwd, size,
 };
 use crate::consent::source::ConsentSource;
 use crate::probing::detection::path_env::PathEnv;
@@ -36,6 +37,8 @@ impl PtyHandle for FakePtyHandle {
     fn resize(&self, _cols: u16, _rows: u16) -> PtyFuture<'_, std::io::Result<()>> {
         Box::pin(async { Ok(()) })
     }
+
+    fn abandon_blocked_write(&self) {}
 
     fn close_is_settled(&self) -> bool {
         false
@@ -69,6 +72,8 @@ impl PtyHandle for StalledClosePtyHandle {
     fn resize(&self, _cols: u16, _rows: u16) -> PtyFuture<'_, std::io::Result<()>> {
         unreachable!("expired login must not receive resizes")
     }
+
+    fn abandon_blocked_write(&self) {}
 
     fn close_is_settled(&self) -> bool {
         self.settled.load(std::sync::atomic::Ordering::Acquire)
@@ -111,6 +116,7 @@ struct RecordingPtyState {
     settles_on_close_failure: bool,
     launches: Vec<(PathBuf, Vec<std::ffi::OsString>)>,
     writes: Vec<Vec<u8>>,
+    abandoned_writes: usize,
     sizes: Vec<(u16, u16)>,
     on_data: Option<PtyOutput>,
     on_exit: Option<Arc<dyn Fn(crate::terminal::pty::PtyExit) + Send + Sync>>,
@@ -131,6 +137,10 @@ impl PtyHandle for RecordingPtyHandle {
     fn resize(&self, cols: u16, rows: u16) -> PtyFuture<'_, std::io::Result<()>> {
         self.0.lock().unwrap().sizes.push((cols, rows));
         Box::pin(async { Ok(()) })
+    }
+
+    fn abandon_blocked_write(&self) {
+        self.0.lock().unwrap().abandoned_writes += 1;
     }
 
     fn close_is_settled(&self) -> bool {
@@ -180,6 +190,10 @@ impl PtySpawner for RecordingPtySpawner {
     }
 }
 
+/// A session that stays open and never carries a frame.
+///
+/// Dropping the driver would close it, and the consent watcher answers that by
+/// closing the terminals. So the driver is leaked, for the length of one test.
 fn fake_session() -> Session {
     let (port, _peer) = port_pair();
     let options = SessionOptions::new(PeerInfo {
@@ -187,7 +201,9 @@ fn fake_session() -> Session {
         version: "0.1.0".into(),
         role: "runtime".into(),
     });
-    Session::open(port, options).0
+    let (session, driver) = Session::open(port, options);
+    std::mem::forget(driver);
+    session
 }
 
 fn prepared_service() -> (ScratchDir, Arc<Service>, Arc<Mutex<RecordingPtyState>>) {
@@ -502,12 +518,14 @@ async fn a_recently_confirmed_grant_carries_a_write_through_a_slow_consent_read(
     let closes = Arc::new(Mutex::new(0));
     let mut service = service_with_live_entry(Arc::clone(&closes));
     service.shell_read = grant_then_stall();
-    service.consent_read_timeout = SHORT_READ_TIMEOUT;
 
     service
         .write(write_one())
         .await
         .expect("expected the first write to pass on a fresh grant");
+    // Only the stalled read runs against the short deadline: a loaded runner can
+    // take longer than it to schedule even the read that answers at once.
+    service.consent_read_timeout = SHORT_READ_TIMEOUT;
     let second = service.write(write_one()).await;
 
     assert!(
@@ -522,10 +540,10 @@ async fn a_lapsed_grant_no_longer_covers_a_slow_consent_read() {
     let closes = Arc::new(Mutex::new(0));
     let mut service = service_with_live_entry(Arc::clone(&closes));
     service.shell_read = grant_then_stall();
-    service.consent_read_timeout = SHORT_READ_TIMEOUT;
     service.consent_grant_grace = std::time::Duration::ZERO;
 
     service.write(write_one()).await.unwrap();
+    service.consent_read_timeout = SHORT_READ_TIMEOUT;
     std::thread::sleep(std::time::Duration::from_millis(2));
     let refused = service
         .write(write_one())
@@ -680,6 +698,38 @@ async fn close_does_not_wait_for_a_blocked_terminal_write() {
     .expect("terminal.close must not wait for a blocked terminal write")
     .unwrap();
     assert_eq!(*closes.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn only_ctrl_c_gives_up_a_write_the_program_does_not_read() {
+    let (_dir, service, state) = prepared_service();
+    service
+        .open(open_params(), fake_session(), CancellationToken::new())
+        .await
+        .expect("terminal opens");
+    let id = open_params().session_id;
+    let entry = service.require(&id).unwrap();
+    for (input, expected) in [("a", 0), ("\u{3}", 1)] {
+        let busy = entry.operation.lock().await;
+        let write = service.write(WriteParams {
+            session_id: id.clone(),
+            data: base64::Engine::encode(&super::STANDARD, input),
+        });
+        tokio::pin!(write);
+        let waited = tokio::time::timeout(std::time::Duration::from_millis(100), &mut write).await;
+        assert!(
+            waited.is_err(),
+            "{input:?} must wait for the write before it"
+        );
+        assert_eq!(
+            state.lock().unwrap().abandoned_writes,
+            expected,
+            "expected {expected} abandoned write(s) after {input:?}"
+        );
+        drop(busy);
+        write.await.expect("the write is delivered afterwards");
+    }
+    assert_eq!(state.lock().unwrap().writes, [b"a".to_vec(), vec![3]]);
 }
 
 #[tokio::test]
@@ -943,6 +993,92 @@ fn the_session_env_layers_terminal_markers_and_caller_env_and_drops_secrets() {
         None,
         "expected the provider secret dropped from the terminal env"
     );
+}
+
+/// Windows names a variable regardless of case, and the launcher refuses two spellings of one.
+#[test]
+fn a_windows_terminal_env_replaces_the_hosts_spelling_with_the_callers() {
+    let (_scratch, host) = host_with_shells("terminal-env-case", "win32", &["bash"]);
+    let mut params = open_params();
+    params.env = Some(std::collections::BTreeMap::from([(
+        "Path".into(),
+        "C:\\caller".into(),
+    )]));
+    let env = prepare(params, host)
+        .unwrap()
+        .request
+        .env
+        .expect("a terminal replaces the environment");
+    let paths: Vec<_> = env
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .map(|(key, value)| (key.to_str(), value.to_str()))
+        .collect();
+    assert_eq!(
+        paths,
+        [(Some("Path"), Some("C:\\caller"))],
+        "expected the caller's PATH alone"
+    );
+}
+
+/// Without a locale, bash comments out and submits the line at the first `ã`.
+#[test]
+fn a_terminal_without_a_locale_reads_utf8_when_the_machine_has_such_a_locale() {
+    const GLIBC: &str = "/usr/lib/locale/C.utf8";
+    const DEBIAN_11: &str = "/usr/lib/locale/C.UTF-8";
+    const MACOS: &str = "/usr/share/locale/en_US.UTF-8";
+    for (platform, installed, set, expected) in [
+        ("linux", GLIBC, None, Some("C.UTF-8")),
+        ("linux", DEBIAN_11, None, Some("C.UTF-8")),
+        ("linux", GLIBC, Some(("LANG", "")), Some("C.UTF-8")),
+        ("linux", GLIBC, Some(("LANG", "pt_BR.UTF-8")), None),
+        ("linux", GLIBC, Some(("LC_CTYPE", "pt_BR.UTF-8")), None),
+        ("linux", GLIBC, Some(("LC_ALL", "C")), None),
+        ("linux", "/nothing", None, None),
+        ("darwin", MACOS, None, Some("en_US.UTF-8")),
+        ("darwin", GLIBC, None, None),
+        ("win32", GLIBC, None, None),
+    ] {
+        let env = set
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        let received = missing_utf8_ctype(&env, platform, |path| path == Path::new(installed));
+        assert_eq!(
+            received, expected,
+            "expected LC_CTYPE={expected:?} on {platform} with {installed} and {set:?} set | \
+             received {received:?}"
+        );
+    }
+}
+
+/// The caller's environment counts: a locale it sets is the one the terminal gets.
+#[test]
+fn the_terminal_env_gets_a_utf8_ctype_only_when_no_layer_set_a_locale() {
+    let ctype = |caller: Option<&str>| {
+        let (_scratch, host) = host_with_shells("terminal-locale", "linux", &["bash"]);
+        let mut params = open_params();
+        params.env = caller
+            .map(|lang| std::collections::BTreeMap::from([("LANG".to_owned(), lang.to_owned())]));
+        prepare(params, host)
+            .unwrap()
+            .request
+            .env
+            .expect("a terminal replaces the environment")
+            .get(OsStr::new("LC_CTYPE"))
+            .map(|value| value.to_string_lossy().into_owned())
+    };
+    let installed = ["/usr/lib/locale/C.utf8", "/usr/lib/locale/C.UTF-8"]
+        .iter()
+        .any(|directory| Path::new(directory).exists());
+    let expected = installed.then(|| "C.UTF-8".to_owned());
+    for (caller, expected) in [(None, expected), (Some("pt_BR.UTF-8"), None)] {
+        let received = ctype(caller);
+        assert_eq!(
+            received, expected,
+            "expected LC_CTYPE={expected:?} with caller LANG={caller:?} | received {received:?}"
+        );
+    }
 }
 
 #[test]
@@ -1492,6 +1628,80 @@ async fn disconnected_watcher_keeps_retrying_after_transport_drops_the_service()
     .expect("cleanup releases the disconnected service after settlement");
 }
 
+/// The watcher outlives every terminal it was started for, so an idle one must
+/// not keep reading `runtime.json` until the connection ends.
+#[tokio::test]
+async fn the_watcher_reads_consent_only_while_a_terminal_exists() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mut service = service_with_live_entry(Arc::new(Mutex::new(0)));
+    service.shell_read = {
+        let reads = Arc::clone(&reads);
+        Arc::new(move || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            true
+        })
+    };
+    let service = Arc::new(service);
+    let options = |role: &str| {
+        SessionOptions::new(PeerInfo {
+            name: "terminal-idle-test".into(),
+            version: "0.1.0".into(),
+            role: role.into(),
+        })
+    };
+    let (runtime_port, hub_port) = port_pair();
+    let (runtime, _runtime_driver) = Session::spawn(runtime_port, options("runtime"));
+    let (_hub, _hub_driver) = Session::spawn(hub_port, options("hub"));
+    runtime
+        .ready()
+        .await
+        .expect("terminal watcher test handshake");
+    let reads_past = |count| {
+        let reads = &reads;
+        async move {
+            while reads.load(Ordering::SeqCst) <= count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    };
+
+    service.start_watcher(runtime);
+    tokio::time::timeout(Duration::from_secs(5), reads_past(0))
+        .await
+        .expect("expected the watcher to read consent for a live terminal");
+
+    service
+        .close(SessionParams {
+            session_id: "one".into(),
+        })
+        .await
+        .expect("the live terminal closes");
+    // Joins a read the watcher already started, so none is left uncounted.
+    service.fresh_shell_consent().await;
+    let settled = reads.load(Ordering::SeqCst);
+    tokio::time::sleep(super::CONSENT_POLL * 5).await;
+    let idle = reads.load(Ordering::SeqCst) - settled;
+    assert_eq!(
+        idle, 0,
+        "expected consent reads over five polls with no terminal: 0 | received: {idle}"
+    );
+
+    let handle = Arc::new(FakePtyHandle {
+        closes: Arc::new(Mutex::new(0)),
+    });
+    service
+        .sessions
+        .lock()
+        .unwrap()
+        .insert("two".into(), Slot::Live(fake_entry("two", handle)));
+    tokio::time::timeout(Duration::from_secs(5), reads_past(settled))
+        .await
+        .expect("expected the watcher to read consent again for a new terminal");
+}
+
 struct GatedHandoffPtySpawner {
     state: Arc<Mutex<RecordingPtyState>>,
     released_child: bool,
@@ -1916,5 +2126,75 @@ fn without_a_toolchain_selection_the_shell_launch_is_unchanged() {
         prepared.request.args.is_empty() && prepared.shell_init.is_none(),
         "expected plain bash args and no shim without a toolchain | received {:?}",
         prepared.request.args
+    );
+}
+
+/// Opens `terminal-{number}` and, when `exits`, ends its shell the way the PTY reports it.
+async fn open_numbered(
+    service: &Arc<Service>,
+    state: &Mutex<RecordingPtyState>,
+    number: usize,
+    exits: bool,
+) -> Result<(), String> {
+    let params = OpenParams {
+        session_id: format!("terminal-{number}"),
+        ..open_params()
+    };
+    service
+        .open(params, fake_session(), CancellationToken::new())
+        .await
+        .map_err(|error| format!("{}: {}", error.code, error.message))?;
+    let on_exit = state.lock().unwrap().on_exit.take();
+    if exits {
+        on_exit.expect("the fake spawner records the exit callback")(
+            crate::terminal::pty::PtyExit {
+                code: Some(0),
+                signal: None,
+            },
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn exited_sessions_do_not_take_the_seat_of_a_running_one() {
+    let (_scratch, service, state) = prepared_service_with(|service| {
+        service.shell_read = Arc::new(|| true);
+    });
+    for number in 0..super::MAX_TERMINAL_SESSIONS {
+        open_numbered(&service, &state, number, true).await.unwrap();
+    }
+
+    for number in 0..super::MAX_TERMINAL_SESSIONS {
+        let opened = open_numbered(&service, &state, 100 + number, false).await;
+        assert_eq!(
+            opened,
+            Ok(()),
+            "expected running session {number} to open beside 16 exited ones | received {opened:?}"
+        );
+    }
+    let refused = open_numbered(&service, &state, 200, false).await;
+    assert_eq!(
+        refused,
+        Err("UNAVAILABLE: Terminal capacity 16 is full; expected a free session slot.".into())
+    );
+}
+
+#[tokio::test]
+async fn exited_sessions_are_kept_only_up_to_a_bound() {
+    let (_scratch, service, state) = prepared_service_with(|service| {
+        service.shell_read = Arc::new(|| true);
+    });
+    for number in 0..super::MAX_RETAINED_SESSIONS {
+        open_numbered(&service, &state, number, true).await.unwrap();
+    }
+    let refused = open_numbered(&service, &state, 100, false).await;
+    assert_eq!(
+        refused,
+        Err(
+            "UNAVAILABLE: Terminal sessions kept: 64, 0 running; expected fewer than 64. \
+             Close a finished terminal."
+                .into()
+        )
     );
 }

@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs';
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 
 import { locateLocalRuntimeBinary } from '../lib/runtime-paths';
-import { readVersionProcess, type VersionProbeProcess } from './version-probe-process';
+import { probeVersion, type VersionProbeProcess } from './version-probe-process';
 
 export interface RuntimeVersionProcess extends VersionProbeProcess {
   readonly stdout: ReadableStream<Uint8Array>;
@@ -49,35 +49,11 @@ export async function probeRuntimeBinary(
   if (!path) return { path: null, present: false, version: null, error: null };
   if (!existsSync(path)) return { path, present: false, version: null, error: null };
 
-  // The path existing does not make it runnable — it can be a directory, have
-  // lost its executable bit, or not be an executable format at all. Bun.spawn
-  // reports those by throwing here, before any of the work below, and doctor
-  // exists to report that as a finding rather than die on it.
-  let child: RuntimeVersionProcess;
-  try {
-    child = spawn(path);
-  } catch (error) {
-    return { path, present: true, version: null, error: describeError(error) };
-  }
-
-  try {
-    const { text: stdout, exitCode } = await readVersionProcess(
-      child,
-      child.stdout,
-      'runtime --version'
-    );
-    if (exitCode !== 0) {
-      return { path, present: true, version: null, error: `exited with code ${exitCode}` };
-    }
-    const version = stdout.trim();
-    return version
-      ? { path, present: true, version, error: null }
-      : { path, present: true, version: null, error: 'printed no version' };
-  } catch (error) {
-    return { path, present: true, version: null, error: describeError(error) };
-  }
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  // Present but not runnable is a finding for doctor to report, not an error.
+  const probe = await probeVersion(
+    () => spawn(path),
+    (child) => child.stdout,
+    'runtime --version'
+  );
+  return { path, present: true, version: null, error: null, ...probe };
 }

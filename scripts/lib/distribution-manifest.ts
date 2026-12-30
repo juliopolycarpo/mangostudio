@@ -1,16 +1,16 @@
-import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 import type { BinaryCompilerMode } from './build';
 import { NPM_PLATFORMS, platformPackageName } from './npm-pack';
+import { isInside } from './path-containment';
 import {
   ALL_BINARY_TARGETS,
   platformArchiveLayout,
   releaseArchiveFileName,
   type ReleasePlatformId,
 } from './release-targets';
-import { isJsonRecord, toPosixPath } from './script-guards';
+import { isJsonRecord, sha256OfBytes, toPosixPath } from './script-guards';
 
 /**
  * Version 2 added bunRevision and bunCompileRevision; version 3 replaced the
@@ -165,7 +165,7 @@ export interface ValidateDistributionManifestOptions {
 }
 
 /** Manifest validation slice for a downloaded distribution bundle. */
-export type DistributionManifestScope = 'all' | 'checksums' | 'assets' | 'npm' | 'packaged';
+export type DistributionManifestScope = 'all' | 'checksums' | 'assets' | 'npm';
 export type DistributionManifestExpectation = 'built' | 'downloaded';
 
 const MANIFEST_ROOTS = ['.mango/out', 'release-assets', 'dist-npm'] as const;
@@ -375,7 +375,7 @@ function collectFiles(rootDir: string, relativeRoot: string): DistributionFile[]
         files.push({
           path: toPosixPath(relative(rootDir, path)),
           size: contents.byteLength,
-          sha256: createHash('sha256').update(contents).digest('hex'),
+          sha256: sha256OfBytes(contents),
         });
       } else {
         throw new Error(`Distribution contains unsupported filesystem entry: ${path}`);
@@ -403,9 +403,7 @@ function selectFiles(
   switch (scope) {
     case 'checksums':
       return manifest.files.filter((file) => file.path === 'release-assets/SHA256SUMS');
-    // Transitional alias of assets; remove after one transition cycle.
     case 'assets':
-    case 'packaged':
       return manifest.files.filter((file) => file.path.startsWith('release-assets/'));
     case 'npm':
       return manifest.files.filter((file) => file.path.startsWith('dist-npm/'));
@@ -420,8 +418,7 @@ function selectFiles(
 
 function validateFile(rootDir: string, file: DistributionFile): void {
   const path = resolve(rootDir, file.path);
-  const relativePath = relative(resolve(rootDir), path);
-  if (relativePath.startsWith(`..${sep}`) || relativePath === '..') {
+  if (!isInside(rootDir, path)) {
     throw new Error(`Distribution manifest path escapes the workspace: ${file.path}`);
   }
   let contents: Buffer;
@@ -435,7 +432,7 @@ function validateFile(rootDir: string, file: DistributionFile): void {
       `Distribution size mismatch for ${file.path}: expected ${file.size}, got ${contents.byteLength}`
     );
   }
-  const actual = createHash('sha256').update(contents).digest('hex');
+  const actual = sha256OfBytes(contents);
   if (actual !== file.sha256) {
     throw new Error(
       `Distribution SHA-256 mismatch for ${file.path}: expected ${file.sha256}, got ${actual}`

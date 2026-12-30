@@ -223,7 +223,9 @@ jobs:
             fi
           fi
           bun --no-install ./scripts/release/stage-docker-ctx.ts --arch "$DOCKER_ARCH" --variant "$VARIANT"
-          docker build \
+          # Docker Hub answers with a 5xx now and then.
+          source scripts/release/retry.sh
+          retry_command 3 20 docker build \
             --platform "linux/${DOCKER_ARCH}" \
             --build-arg VERSION=smoke \
             -f "$DOCKERFILE" \
@@ -326,7 +328,9 @@ jobs:
               "oven/bun:${BUN_CHANNEL}-alpine" bun --no-install .mango/smoke/test-build.mjs
           fi
           bun --no-install ./scripts/release/stage-docker-ctx.ts --arch "$DOCKER_ARCH" --variant "$VARIANT"
-          docker build \
+          # Docker Hub answers with a 5xx now and then.
+          source scripts/release/retry.sh
+          retry_command 3 20 docker build \
             --platform "linux/${DOCKER_ARCH}" \
             --build-arg VERSION=smoke \
             -f "$DOCKERFILE" \

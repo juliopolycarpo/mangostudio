@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { getConfig } from '../../../../src/lib/config';
+import { getDb } from '../../../../src/db/database';
+import { getConfig, loadConfigForTest } from '../../../../src/lib/config';
 import {
   buildAttachmentStoragePath,
-  removeAttachmentFile,
+  releaseAttachmentFiles,
   sanitizePathSegment,
 } from '../../../../src/modules/attachments/application/attachment-storage';
+import { storeChatAttachment } from '../../../../src/modules/attachments/application/store-chat-attachment';
+import { insertTestChat, insertTestUser } from '../../../support/factories';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 describe('attachment storage paths', () => {
@@ -37,37 +40,69 @@ describe('attachment storage paths', () => {
   });
 });
 
-describe('removeAttachmentFile', () => {
-  let root: string;
+describe('attachment files on disk', () => {
+  let uploadsDir: string;
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'attachment-remove-'));
+    uploadsDir = mkdtempSync(join(tmpdir(), 'attachment-storage-'));
+    loadConfigForTest({ uploads: { dir: uploadsDir } });
   });
 
   afterEach(() => {
-    removeFixtureDirSync({ role: 'attachment-storage', path: root });
+    removeFixtureDirSync({ role: 'attachment-storage', path: uploadsDir });
   });
 
-  it('removes an existing file', async () => {
-    const path = join(root, 'file.png');
-    writeFileSync(path, 'bytes');
+  it('removes the emptied folder of a file that is already gone', async () => {
+    mkdirSync(join(uploadsDir, 'chat', '1'), { recursive: true });
 
-    await removeAttachmentFile(path);
+    await releaseAttachmentFiles(['chat/1/gone.txt']);
 
-    expect(`file exists: ${existsSync(path)}`).toBe('file exists: false');
+    expect(readdirSync(uploadsDir)).toEqual([]);
   });
 
-  it('treats an already missing file as removed', async () => {
-    const path = join(root, 'missing.png');
+  it('carries on past a path that is not a file', async () => {
+    mkdirSync(join(uploadsDir, 'chat', 'folder'), { recursive: true });
+    writeFileSync(join(uploadsDir, 'chat', 'notes.txt'), 'notes');
 
-    await expect(removeAttachmentFile(path)).resolves.toBeUndefined();
+    await releaseAttachmentFiles(['chat/folder', 'chat/notes.txt']);
+
+    expect(readdirSync(join(uploadsDir, 'chat'))).toEqual(['folder']);
   });
 
-  it('rejects when the path cannot be removed as a file', async () => {
-    const directory = join(root, 'dir');
-    mkdirSync(directory);
+  it('stores exactly the bytes of a view into a larger buffer', async () => {
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+    const data = new TextEncoder().encode('before|notes|after').subarray(7, 12);
 
-    await expect(removeAttachmentFile(directory)).rejects.toThrow();
-    expect(`directory exists: ${existsSync(directory)}`).toBe('directory exists: true');
+    const attachment = await storeChatAttachment(
+      { data, mimeType: 'text/plain', originalName: 'notes.txt', extension: 'txt', kind: 'text' },
+      { db: getDb(), userId: user.id, chatId: chat.id, chatTitle: 'Notes' }
+    );
+
+    expect(attachment).toMatchObject({ originalName: 'notes.txt', sizeBytes: 5, kind: 'text' });
+    const stored = join(uploadsDir, attachment.url.replace('/uploads/', ''));
+    expect(await Bun.file(stored).text()).toBe('notes');
+  });
+
+  it('leaves nothing behind when the row cannot be written', async () => {
+    const user = await insertTestUser();
+    const file = {
+      data: new TextEncoder().encode('notes'),
+      mimeType: 'text/plain',
+      originalName: 'notes.txt',
+      extension: 'txt',
+      kind: 'text' as const,
+    };
+
+    await expect(
+      storeChatAttachment(file, {
+        db: getDb(),
+        userId: user.id,
+        chatId: 'deleted-chat',
+        chatTitle: 'Notes',
+      })
+    ).rejects.toThrow('FOREIGN KEY constraint failed');
+
+    expect(readdirSync(uploadsDir)).toEqual([]);
   });
 });

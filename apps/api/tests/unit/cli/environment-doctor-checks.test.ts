@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 
-import type { RuntimeStatus, VersionManagerStatus } from '@mangostudio/shared/environments';
+import type {
+  AgentCliStatus,
+  RuntimeStatus,
+  VersionManagerStatus,
+} from '@mangostudio/shared/environments';
 
+import { countDoctorWarnings } from '../../../src/cli/doctor-checks';
 import { collectEnvironmentDoctorSection } from '../../../src/cli/environment-doctor-checks';
 
 function manager(
@@ -56,6 +61,74 @@ describe('collectEnvironmentDoctorSection', () => {
 
     const row = rows.find((candidate) => candidate.label === 'fnm');
     expect(row?.detail).toBe('fnm was not found on PATH or in any well-known location.');
+  });
+
+  it('warns about missing and broken tools and never fails, since the hub needs none', async () => {
+    const missingRuntime = {
+      id: 'git',
+      health: 'missing',
+      effective: null,
+      installs: [],
+      findings: [{ code: 'not-found', params: { runtime: 'git' } }],
+    } as unknown as RuntimeStatus;
+    const brokenRuntime = {
+      ...missingRuntime,
+      id: 'node',
+      health: 'error',
+      findings: [],
+    } as unknown as RuntimeStatus;
+    const missingAgent = {
+      targetId: 'codex',
+      effective: null,
+      installs: [],
+      findings: [{ code: 'cli-not-installed', params: { targetId: 'codex' } }],
+    } as unknown as AgentCliStatus;
+
+    const rows = await collectEnvironmentDoctorSection({
+      platform: 'linux',
+      listRuntimes: () => Promise.resolve([missingRuntime, brokenRuntime]),
+      listVersionManagers: () =>
+        Promise.resolve([
+          manager('nvm', {
+            installed: false,
+            findings: [{ code: 'not-found', params: { manager: 'nvm' } }],
+          }),
+        ]),
+      listAgents: () => Promise.resolve([missingAgent]),
+    });
+
+    expect(
+      rows.map((row) => row.status),
+      `(doctor rows): expected only warnings | received: ${rows.map((row) => `${row.label}=${row.status}`).join(', ')}`
+    ).toEqual(['warn', 'warn', 'warn', 'warn']);
+    // git and node are needed, so they count; nvm and Codex are detail, as on the Health page.
+    const counted = countDoctorWarnings(rows);
+    expect(
+      counted,
+      `(doctor warning count): expected 2, for git and node | received: ${counted}`
+    ).toBe(2);
+  });
+
+  it('lists fnm once, with what the version manager probe knows', async () => {
+    const rows = await collectEnvironmentDoctorSection({
+      platform: 'linux',
+      listRuntimes: () =>
+        Promise.resolve([
+          {
+            id: 'fnm',
+            health: 'missing',
+            effective: null,
+            installs: [],
+            findings: [{ code: 'not-found', params: { runtime: 'fnm' } }],
+          } as unknown as RuntimeStatus,
+        ]),
+      listVersionManagers: () => Promise.resolve([manager('fnm')]),
+      listAgents: () => Promise.resolve([]),
+    });
+
+    expect(rows.map((row) => [row.label, row.detailKey])).toEqual([
+      ['fnm', 'env.detail.managerVersion'],
+    ]);
   });
 
   it('keys an install with no version by its own detail key, with no version param', async () => {

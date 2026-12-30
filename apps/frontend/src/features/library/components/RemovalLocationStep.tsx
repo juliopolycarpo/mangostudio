@@ -22,16 +22,18 @@ import { Server } from 'lucide-react';
 import { Callout } from '@/components/ui/Callout';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage, formatRelativeTime } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
-import { hashPrefix } from '../format';
+import { hashPrefix, resourceKeyLabel } from '../format';
 import {
-  eliminatesSelectedContentGroup,
+  eliminatedGroups,
   isRemovable,
   type RemovalDraft,
   removalKey,
+  versionOf,
 } from '../removal';
 import { BlockedReason } from './BlockedReason';
 import { ChoiceRow } from './ChoiceRow';
@@ -67,6 +69,7 @@ export function RemovalLocationStep({
 }: RemovalLocationStepProps) {
   const { t } = useI18n(libraryMessages);
   const l = t.library;
+  const eliminated = eliminatedGroups(preview, draft);
 
   return (
     <div className="space-y-4" data-testid="removal-location-step">
@@ -110,6 +113,11 @@ export function RemovalLocationStep({
                     entry={entry}
                     location={location}
                     draft={draft}
+                    // Set only on a marked copy whose version goes altogether.
+                    lostCopies={
+                      eliminated.find((group) => group.locations.includes(location))?.locations
+                        .length
+                    }
                     onToggle={onToggle}
                   />
                 ))}
@@ -126,11 +134,13 @@ function RemovalRow({
   entry,
   location,
   draft,
+  lostCopies,
   onToggle,
 }: {
   readonly entry: RemovalPreviewEntry;
   readonly location: RemovalLocation;
   readonly draft: RemovalDraft;
+  readonly lostCopies: number | undefined;
   readonly onToggle: (
     resourceKey: string,
     environmentId: string,
@@ -139,15 +149,14 @@ function RemovalRow({
 }) {
   const { t, locale } = useI18n(libraryMessages);
   const l = t.library;
+  const plural = usePlural();
   const removable = isRemovable(location);
   const checked = draft.removing.has(
     removalKey(entry.resourceKey, location.environmentId, location.locationId)
   );
-  const eliminatesGroup = eliminatesSelectedContentGroup(entry, location, draft);
+  const version = versionOf(location);
   const facts = [
-    ...(location.contentHash
-      ? [formatMessage(l.removal.version, { hash: `${hashPrefix(location.contentHash)}…` })]
-      : []),
+    ...(version ? [formatMessage(l.removal.version, { hash: `${hashPrefix(version)}…` })] : []),
     ...(location.modifiedAtMs !== undefined
       ? [
           formatMessage(l.detail.modified, {
@@ -192,17 +201,34 @@ function RemovalRow({
           Divergent copies are not interchangeable, and the minority version is
           often the newest work. Saying so is the whole point of the row.
         */}
-        {eliminatesGroup && checked && removable && (
+        {lostCopies !== undefined && (
           <InlineNote tone="info" data-testid="eliminates-group">
-            {formatMessage(l.removal.eliminatesGroup, {
-              hash: `${hashPrefix(location.contentHash ?? '')}…`,
+            {plural(
+              { one: l.removal.eliminatesGroupOne, other: l.removal.eliminatesGroupOther },
+              lostCopies,
+              { hash: `${hashPrefix(version ?? '')}…` }
+            )}
+          </InlineNote>
+        )}
+
+        {location.removesWith && (
+          <InlineNote tone="info" data-testid="removes-with">
+            {formatMessage(l.removal.removesWith, {
+              paths: location.removesWith
+                // A location says enough for another copy of this resource only.
+                .map(({ path, resourceKey }) =>
+                  resourceKey === entry.resourceKey
+                    ? path
+                    : `${path} (${resourceKeyLabel(resourceKey, l.kinds)})`
+                )
+                .join(', '),
             })}
           </InlineNote>
         )}
 
         {location.blockedReason && (
           <span className="block">
-            <BlockedReason reason={location.blockedReason} />
+            <BlockedReason reason={location.blockedReason} paths={location.reasonPaths} />
           </span>
         )}
       </span>

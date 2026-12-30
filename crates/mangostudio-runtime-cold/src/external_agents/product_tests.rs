@@ -13,7 +13,6 @@ fn product_answers_keep_questions_separate_from_authority() {
     let permission = PendingInteraction::Approval {
         request_id: "approval".into(),
         option_ids: vec!["allow".into()],
-        expires_at_ms: 0,
     };
     assert_eq!(
         interactions::answer(&permission, "allow").unwrap(),
@@ -26,7 +25,6 @@ fn product_answers_keep_questions_separate_from_authority() {
         request_id: "question".into(),
         question_id: "branch".into(),
         choices: vec![("develop".into(), "choice-develop".into())],
-        expires_at_ms: 0,
     };
     assert_eq!(
         interactions::answer(&question, "develop").unwrap(),
@@ -102,6 +100,9 @@ impl AgentBackend for OwnedBackend {
         _request: &wire::OpenParams,
     ) -> AgentResult<Box<dyn AgentSession>> {
         unreachable!("discovery never opens a session")
+    }
+    fn lists_one_workspace(&self, _target: wire::TargetId) -> bool {
+        false
     }
     async fn list_sessions(
         &self,
@@ -347,7 +348,6 @@ impl AgentSession for OwnedSession {
             fallback_reason: None,
             effective_configuration: requested.clone(),
             capabilities: self.capabilities(),
-            account_limits: None,
         }
     }
     fn native_session_id(&self) -> String {
@@ -440,6 +440,9 @@ impl AgentBackend for OwnedSessions {
     ) -> AgentResult<Box<dyn AgentSession>> {
         Ok(Box::new(OwnedSession(Arc::clone(&self.0))))
     }
+    fn lists_one_workspace(&self, _target: wire::TargetId) -> bool {
+        false
+    }
     async fn list_sessions(
         &self,
         _target: wire::TargetId,
@@ -481,7 +484,7 @@ struct OwnedRig {
     hub: mango_protocol::session::Session,
     _runtime: mango_protocol::session::Session,
     _workspace: crate::test_support::ScratchDir,
-    scratch: crate::test_support::ScratchDir,
+    _private: crate::test_support::ScratchDir,
 }
 
 /// Opens one owned fake against the actual product admission and protocol event boundary.
@@ -502,14 +505,14 @@ async fn owned_rig(log: Arc<OwnedSessionLog>) -> OwnedRig {
     let workspace = crate::test_support::ScratchDir::created("owned-agent-workspace");
     let canonical =
         mangostudio_runtime_core::canonical::canonical_directory(workspace.path()).unwrap();
-    let scratch = crate::test_support::ScratchDir::created("owned-agent-session");
+    let private = crate::test_support::ScratchDir::created("owned-agent-session");
     let supervisor = Supervisor::new(Ports {
         harnesses: Arc::new(OwnedSessions(Arc::clone(&log))),
         workspaces: Arc::new(OwnedWorkspace(canonical.clone())),
         executables: Arc::new(OwnedExecutable),
         environment: Arc::new(crate::probing::detection::path_env::PathEnv::default),
         consent: Arc::new(|| true),
-        private_root: scratch.path().to_path_buf(),
+        private_root: private.path().to_path_buf(),
         runtime_version: "owned-test".into(),
         account_key: Arc::new(|| None),
         session_cap: 1,
@@ -545,7 +548,7 @@ async fn owned_rig(log: Arc<OwnedSessionLog>) -> OwnedRig {
         hub,
         _runtime: runtime,
         _workspace: workspace,
-        scratch,
+        _private: private,
     }
 }
 
@@ -610,9 +613,27 @@ async fn owned_session_fake_qualifies_product_admission_receipts_and_cleanup() {
         .unwrap();
     assert_eq!(*log.closes.lock().unwrap(), [CloseCause::Requested]);
     assert_eq!(supervisor.live_sessions().0, 0);
-    let scratch_root = rig.scratch.path().join("scratch");
-    assert_eq!(std::fs::read_dir(scratch_root).unwrap().count(), 0);
     supervisor.close_all(CloseCause::Shutdown).await;
+}
+
+/// Probes run vendor CLIs in this directory, so one left with a loose mode is tightened again.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_probe_directory_is_private_even_when_its_mode_was_loosened() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rig = owned_rig(Arc::new(OwnedSessionLog::default())).await;
+    let mut modes = Vec::new();
+    for _ in 0..2 {
+        let probe = rig.supervisor.probe_dir().await.unwrap();
+        modes.push(std::fs::metadata(&probe).unwrap().permissions().mode() & 0o777);
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(
+        modes,
+        [0o700, 0o700],
+        "expected mode 0o700 when created and when reused | received (decimal): {modes:?}"
+    );
+    rig.supervisor.close_all(CloseCause::Shutdown).await;
 }
 
 /// Supplies recovery facts through the product's owned port, with no SDK error dependency.

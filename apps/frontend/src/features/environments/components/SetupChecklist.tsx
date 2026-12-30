@@ -23,25 +23,37 @@ import { ICON_SM } from '@/lib/icon-sizes';
 import { buildSetupRows, type SetupRow, type SetupRowStatus } from '../setup-checklist';
 import { CopyLine } from './CopyLine';
 import { InstallAction } from './InstallAction';
+import { InstallPanel } from './InstallPanel';
+import { InstallScope } from './InstallScope';
 import { TOOL_CARD_SURFACE } from './ToolCard';
 
 interface SetupChecklistProps {
-  readonly runtimes: readonly RuntimeStatus[];
-  readonly agents: readonly AgentCliStatus[];
+  /** `undefined` while the check is running, or after it failed. */
+  readonly runtimes: readonly RuntimeStatus[] | undefined;
+  readonly agents: readonly AgentCliStatus[] | undefined;
   readonly recipes: readonly InstallRecipePreview[];
   readonly machine: MachineStatus | undefined;
+  /** Whether MangoStudio has a text model of its own to answer with. */
+  readonly hasModel: boolean | undefined;
 }
 
 const STATUS_VARIANT: Record<SetupRowStatus, 'success' | 'warning' | 'neutral'> = {
   done: 'success',
   todo: 'warning',
   optional: 'neutral',
+  unknown: 'neutral',
 };
 
-export function SetupChecklist({ runtimes, agents, recipes, machine }: SetupChecklistProps) {
+export function SetupChecklist({
+  runtimes,
+  agents,
+  recipes,
+  machine,
+  hasModel,
+}: SetupChecklistProps) {
   const { t } = useI18n(environmentsMessages);
   const s = t.environments.overview.setup;
-  const rows = buildSetupRows(t, runtimes, agents, recipes, machine);
+  const rows = buildSetupRows(t, runtimes, agents, recipes, machine, hasModel);
 
   return (
     <section className="space-y-3" data-testid="setup-checklist">
@@ -81,7 +93,11 @@ export function SetupChecklist({ runtimes, agents, recipes, machine }: SetupChec
                 <Badge variant={STATUS_VARIANT[row.status]}>{s.status[row.status]}</Badge>
               </div>
             </div>
-            <SetupRowRemedy row={row} recipes={recipes} />
+            {/* Above the remedy: a row that turns done drops it mid-install. */}
+            <InstallScope>
+              <SetupRowRemedy row={row} recipes={recipes} />
+              <InstallPanel />
+            </InstallScope>
           </li>
         ))}
       </ul>

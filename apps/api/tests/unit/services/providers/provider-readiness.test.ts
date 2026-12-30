@@ -14,6 +14,7 @@ import type {
   AIProvider,
   ProviderHealthcheckRequest,
 } from '../../../../src/services/providers/types';
+import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 
 const moduleSnapshot: AIProvider[] = listRegisteredProviderTypes().map((type) => getProvider(type));
 
@@ -29,11 +30,9 @@ function makeStubProvider(
     listModels() {
       return Promise.resolve([]);
     },
-    validateApiKey() {
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck() {
       return Promise.resolve();
-    },
-    resolveApiKey() {
-      return Promise.resolve('stub-key');
     },
     ...overrides,
   };
@@ -61,13 +60,11 @@ describe('provider readiness', () => {
     await warmProviderForRequest('gemini', {
       userId: 'user-1',
       modelName: 'gemini-2.5-flash',
-      purpose: 'stream-text',
     });
 
     expect(warmup).toHaveBeenCalledWith({
       userId: 'user-1',
       modelName: 'gemini-2.5-flash',
-      purpose: 'stream-text',
     });
   });
 
@@ -81,19 +78,17 @@ describe('provider readiness', () => {
     const result = await warmProviderForRequest('gemini', {
       userId: 'user-1',
       modelName: 'gemini-2.5-flash',
-      purpose: 'agent-turn',
     });
 
     expect(result).toBeUndefined();
   });
 
-  it('prefers provider healthcheck over validateApiKey', async () => {
+  it('passes the trimmed key and the auth context to the provider healthcheck', async () => {
     const healthcheck = mock((_request: ProviderHealthcheckRequest) => Promise.resolve());
-    const validateApiKey = mock(() => Promise.resolve());
-    registerProvider(makeStubProvider('openai', { healthcheck, validateApiKey }));
+    registerProvider(makeStubProvider('openai', { healthcheck }));
 
     await healthcheckProviderConnection('openai', {
-      apiKey: 'sk-test',
+      apiKey: '  sk-test\n',
       organizationId: 'org-1',
       projectId: 'proj-1',
     });
@@ -103,15 +98,15 @@ describe('provider readiness', () => {
       organizationId: 'org-1',
       projectId: 'proj-1',
     });
-    expect(validateApiKey).not.toHaveBeenCalled();
   });
 
-  it('falls back to validateApiKey when a provider has no healthcheck strategy', async () => {
-    const validateApiKey = mock(() => Promise.resolve());
-    registerProvider(makeStubProvider('anthropic', { validateApiKey }));
+  it('refuses a blank key before it reaches the provider', async () => {
+    const healthcheck = mock((_request: ProviderHealthcheckRequest) => Promise.resolve());
+    registerProvider(makeStubProvider('anthropic', { healthcheck }));
 
-    await healthcheckProviderConnection('anthropic', { apiKey: 'sk-test' });
-
-    expect(validateApiKey).toHaveBeenCalledWith('sk-test');
+    await expect(healthcheckProviderConnection('anthropic', { apiKey: '  ' })).rejects.toThrow(
+      'anthropic healthcheck requires an API key.'
+    );
+    expect(healthcheck).not.toHaveBeenCalled();
   });
 });

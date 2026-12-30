@@ -108,6 +108,17 @@ describePosix('runtimeRemoveSlotBytesScript against a real shell', () => {
     expect(run.exitCode).toBe(0);
     expect(readdirSync(slotDir).sort()).toEqual(['credentials.json', 'runtime.json']);
   });
+
+  it.each(['remote', 'wsl'] as const)('keeps the audit log of a %s slot', (slot) => {
+    const { home, slotDir } = slotHome(['1.0.0'], slot);
+    const logs = ['audit.log', 'audit.log.1', 'audit.log.2'];
+    for (const name of logs) writeFileSync(join(slotDir, name), `${name}\n`);
+
+    const run = runScript(runtimeRemoveSlotBytesScript(slot), home);
+
+    expect(run.exitCode).toBe(0);
+    expect(readdirSync(slotDir).sort()).toEqual(logs);
+  });
 });
 
 describePosix('runtimeSlotBytesScript against a real shell', () => {
@@ -119,6 +130,14 @@ describePosix('runtimeSlotBytesScript against a real shell', () => {
 
     expect(run.exitCode).toBe(0);
     expect(Number.parseInt(run.stdout.trim(), 10)).toBeGreaterThanOrEqual(5000);
+  });
+
+  it('counts only what a removal deletes', () => {
+    const { home, slotDir } = slotHome([], 'remote');
+    writeFileSync(join(slotDir, 'audit.log'), 'x'.repeat(50_000));
+    writeFileSync(join(slotDir, 'runtime.json'), '{}');
+
+    expect(runScript(runtimeSlotBytesScript('remote'), home).stdout.trim()).toBe('0');
   });
 
   it('reports 0 rather than failing when the slot does not exist', () => {

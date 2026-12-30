@@ -1,6 +1,6 @@
 import { access, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import { arch, release, tmpdir, type } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -19,6 +19,7 @@ import {
 } from './native-bun-qualification-process';
 import {
   collectNativeTestEvidence,
+  NATIVE_TEST_COMMANDS,
   type NativeTestEvidence,
   nativeTestInventory,
   type NativeTestLane,
@@ -38,6 +39,8 @@ import {
   type NativeWindowsJobContext,
   runNativeWindowsJob,
 } from './native-bun-qualification-windows';
+import { isInside } from './path-containment';
+import { isCommitSha } from './script-guards';
 
 export interface NativeQualificationOptions {
   readonly root: string;
@@ -128,7 +131,7 @@ export function parseNativeQualificationArgs(args: readonly string[]): NativeQua
   if (!values['--root'] || !values['--out'])
     throw new Error('Missing --root or --out; expected a source path and a separate receipt path');
   const sha = values['--sha'];
-  if (sha && !/^[a-f0-9]{40}$/.test(sha))
+  if (sha && !isCommitSha(sha))
     throw new Error(
       `Invalid --sha ${JSON.stringify(sha)}; expected a full 40-character lowercase commit SHA`
     );
@@ -178,11 +181,6 @@ export function nativeQualificationEnvironment(
   };
 }
 
-function contained(parent: string, child: string): boolean {
-  const path = relative(parent, child);
-  return path === '' || (!path.startsWith(`..${sep}`) && path !== '..' && !isAbsolute(path));
-}
-
 async function requireFreshSource(root: string): Promise<void> {
   for (const path of [
     'node_modules',
@@ -208,7 +206,13 @@ async function requireFreshSource(root: string): Promise<void> {
 function commandFailures(receipt: NativeCommandReceipt): string[] {
   const errors = [...receipt.errors];
   if (
-    ['install', 'build-runtime', 'build-fake-agent', 'check', 'test'].includes(receipt.label) &&
+    [
+      'install',
+      'build-runtime',
+      'build-fake-agent',
+      'check',
+      ...NATIVE_TEST_COMMANDS.map((test) => test.label),
+    ].includes(receipt.label) &&
     !receipt.settlement.rootObserved
   )
     errors.push('command root was never observed; expected positive ownership during execution');
@@ -225,23 +229,18 @@ async function writeReceipt(receipt: NativeQualificationReceipt): Promise<void> 
   await Bun.write(join(receipt.out, 'receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`);
 }
 
-/** Read the source checkout's Bun selector, with a fallback for older sources. */
-async function sourceBunSelector(root: string): Promise<unknown> {
+/** Read the source checkout's own Bun selector; the package.json pin does not replace it. */
+async function sourceBunSelector(root: string): Promise<string> {
   try {
     return (await readFile(join(root, '.bun-version'), 'utf8')).trim();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    throw new Error('Missing .bun-version; expected the source checkout to select its Bun there');
   }
-  const packageManager: unknown = (await Bun.file(join(root, 'package.json')).json())
-    .packageManager;
-  return typeof packageManager === 'string' && packageManager.startsWith('bun@')
-    ? packageManager.slice(4)
-    : { invalidPackageManager: packageManager ?? null };
 }
 
 /** Match a channel or pinned source version against the complete native revision. */
-function matchesSourceBunRevision(selector: unknown, revision: string): boolean {
-  if (typeof selector !== 'string') return false;
+function matchesSourceBunRevision(selector: string, revision: string): boolean {
   if (selector === 'canary') {
     return /^\d+\.\d+\.\d+-canary\.\d+\+[a-f0-9]{9}$/.test(revision);
   }
@@ -330,7 +329,8 @@ async function runSetup(
 
 /**
  * Qualify an immutable fresh source checkout with full default check/test commands.
- * A failing check still runs test; setup/identity failures remain distinct and retain receipts.
+ * A failing check or unit phase still runs what follows; setup/identity failures remain distinct
+ * and retain receipts.
  * @example await runNativeQualification({ root: '/source', out: '/receipts', sha });
  */
 export async function runNativeQualification(
@@ -340,13 +340,13 @@ export async function runNativeQualification(
   const started = Date.now();
   const root = await realpath(options.root).catch(() => resolve(options.root));
   let out = resolve(options.out);
-  if (contained(root, out) || contained(out, root))
+  if (isInside(root, out) || isInside(out, root))
     throw new Error(
       `Overlapping paths ${root} and ${out}; expected separate source and receipt directories`
     );
   await mkdir(out, { recursive: true });
   out = await realpath(out);
-  if (contained(root, out) || contained(out, root))
+  if (isInside(root, out) || isInside(out, root))
     throw new Error(
       `Overlapping physical paths ${root} and ${out}; expected separate checkout and receipts`
     );
@@ -369,7 +369,10 @@ export async function runNativeQualification(
     },
     commandPolicy: {
       attempts: 1,
-      fullCommands: ['bun run check', 'bun run test'],
+      fullCommands: [
+        'bun run check',
+        ...NATIVE_TEST_COMMANDS.map((test) => test.command.join(' ')),
+      ],
       totalTimeoutSeconds: NATIVE_QUALIFICATION_TIMEOUT_SECONDS,
       inheritedSelectorsCleared: true,
     },
@@ -525,12 +528,14 @@ export async function runNativeQualification(
     } catch (error) {
       receipt.validationErrors.push(`check: ${String(error)}`);
     }
-    try {
-      receipt.validationErrors.push(
-        ...commandFailures(await run('test', ['bun', 'run', 'test'], 900))
-      );
-    } catch (error) {
-      receipt.validationErrors.push(`test: ${String(error)}`);
+    for (const { label, command, timeoutSeconds } of NATIVE_TEST_COMMANDS) {
+      try {
+        receipt.validationErrors.push(
+          ...commandFailures(await run(label, command, timeoutSeconds))
+        );
+      } catch (error) {
+        receipt.validationErrors.push(`${label}: ${String(error)}`);
+      }
     }
     try {
       receipt.tests = await collectNativeTestEvidence(root, out, inventory);

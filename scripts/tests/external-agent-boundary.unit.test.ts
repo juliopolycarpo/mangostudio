@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, it } from 'bun:test';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -10,6 +9,9 @@ import {
   summarizeBoundaryComparison,
   summarizeBoundarySamples,
 } from '../bench/external-agent-boundary';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const sample = {
@@ -108,11 +110,7 @@ describe.skipIf(process.platform === 'win32')('base and head comparison', () => 
   let directory: string;
 
   beforeEach(() => {
-    directory = mkdtempSync(join(tmpdir(), 'boundary-compare-'));
-  });
-
-  afterEach(() => {
-    rmSync(directory, { recursive: true, force: true });
+    directory = makeDir('boundary-compare-');
   });
 
   it('keeps two builds of one commit apart instead of pooling them', async () => {

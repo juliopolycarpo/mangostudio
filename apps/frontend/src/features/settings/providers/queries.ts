@@ -2,14 +2,10 @@
  * Provider settings query keys and options.
  */
 
-import type {
-  ProviderSettingsDescriptor,
-  ProviderSettingsListResponse,
-} from '@mangostudio/shared/provider-settings';
 import { queryOptions } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 export const providerSettingsKeys = {
   all: ['provider-settings'] as const,
@@ -21,11 +17,7 @@ export function providerSettingsListQueryOptions() {
   return queryOptions({
     queryKey: providerSettingsKeys.list(),
     staleTime: 30_000,
-    queryFn: async () => {
-      const { data, error } = await client.api.settings.providers.get();
-      if (error) throw new ApiError(error.value);
-      return data as ProviderSettingsListResponse;
-    },
+    queryFn: () => unwrapApi(client.api.settings.providers.get()),
   });
 }
 
@@ -33,10 +25,6 @@ export function providerSettingsDetailQueryOptions(provider: string) {
   return queryOptions({
     queryKey: providerSettingsKeys.detail(provider),
     staleTime: 30_000,
-    queryFn: async () => {
-      const { data, error } = await client.api.settings.providers({ provider }).get();
-      if (error) throw new ApiError(error.value);
-      return data as ProviderSettingsDescriptor;
-    },
+    queryFn: () => unwrapApi(client.api.settings.providers({ provider }).get()),
   });
 }

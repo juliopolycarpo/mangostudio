@@ -5,41 +5,9 @@ import Value from 'typebox/value';
 
 import type { AgentId, AgentProfile } from '../../src/agents';
 import { AgentProfileSchema } from '../../src/agents';
-import type { AppSettings as ModuleAppSettings } from '../../src/app-settings';
-import type { ModelOption as ModuleModelOption } from '../../src/catalog';
-import type {
-  AgentCliStatus as BarrelAgentCliStatus,
-  AppSettings as BarrelAppSettings,
-  ConceptComparison as BarrelConceptComparison,
-  InstallProfileSetup as BarrelInstallProfileSetup,
-  InstallRun as BarrelInstallRun,
-  LibraryLocationStatus as BarrelLibraryLocationStatus,
-  LibraryResource as BarrelLibraryResource,
-  LibraryTargetDescriptor as BarrelLibraryTargetDescriptor,
-  ModelOption as BarrelModelOption,
-  ProviderObservabilityMetrics as BarrelObsMetrics,
-  RuntimeStatus as BarrelRuntimeStatus,
-  SettingsSnapshot as BarrelSettingsSnapshot,
-  VersionManagerStatus as BarrelVersionManagerStatus,
-} from '../../src/contracts';
-import type {
-  AgentCliStatus as ModuleAgentCliStatus,
-  InstallProfileSetup as ModuleInstallProfileSetup,
-  InstallRun as ModuleInstallRun,
-  RuntimeStatus as ModuleRuntimeStatus,
-  VersionManagerStatus as ModuleVersionManagerStatus,
-} from '../../src/environments';
 import type { SSEErrorEvent as ErrorsSSEErrorEvent } from '../../src/errors';
-import type {
-  ConceptComparison as ModuleConceptComparison,
-  LibraryLocationStatus as ModuleLibraryLocationStatus,
-  LibraryResource as ModuleLibraryResource,
-  LibraryTargetDescriptor as ModuleLibraryTargetDescriptor,
-  SettingsSnapshot as ModuleSettingsSnapshot,
-} from '../../src/library';
 import {
   ProviderObservabilityLogsResponseSchema,
-  type ProviderObservabilityMetrics as ModuleObsMetrics,
   ProviderObservabilityMetricsResponseSchema,
 } from '../../src/observability';
 import type { ProviderTypeSchema, ReasoningEffortSchema } from '../../src/provider-settings';
@@ -67,21 +35,6 @@ assertType<Equals<StreamingSSEErrorEvent, ErrorsSSEErrorEvent>>();
 
 // 3b. `StreamChunk` is derived from `StreamChunkSchema` (schema-first).
 assertType<Equals<StreamChunk, Static<typeof StreamChunkSchema>>>();
-
-// 4. The compatibility barrel must stay identical to the canonical modules.
-assertType<Equals<BarrelAppSettings, ModuleAppSettings>>();
-assertType<Equals<BarrelModelOption, ModuleModelOption>>();
-assertType<Equals<BarrelObsMetrics, ModuleObsMetrics>>();
-assertType<Equals<BarrelLibraryResource, ModuleLibraryResource>>();
-assertType<Equals<BarrelLibraryLocationStatus, ModuleLibraryLocationStatus>>();
-assertType<Equals<BarrelLibraryTargetDescriptor, ModuleLibraryTargetDescriptor>>();
-assertType<Equals<BarrelSettingsSnapshot, ModuleSettingsSnapshot>>();
-assertType<Equals<BarrelConceptComparison, ModuleConceptComparison>>();
-assertType<Equals<BarrelAgentCliStatus, ModuleAgentCliStatus>>();
-assertType<Equals<BarrelRuntimeStatus, ModuleRuntimeStatus>>();
-assertType<Equals<BarrelVersionManagerStatus, ModuleVersionManagerStatus>>();
-assertType<Equals<BarrelInstallProfileSetup, ModuleInstallProfileSetup>>();
-assertType<Equals<BarrelInstallRun, ModuleInstallRun>>();
 
 const SAMPLE_PROFILE: AgentProfile = {
   id: 'user:reviewer',

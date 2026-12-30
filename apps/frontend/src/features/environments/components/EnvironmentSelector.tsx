@@ -6,7 +6,7 @@ import { LockedChip } from '@/components/ui/LockedChip';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { useEnvironmentEntitiesQuery } from '../queries';
 import { ENVIRONMENT_STATE_TONE } from './environment-status-tone';
@@ -21,6 +21,11 @@ interface EnvironmentSelectorProps {
   locked?: boolean;
   /** The control is merely off. It fades, as any disabled control does. */
   disabled?: boolean;
+  /**
+   * The host gives the chip a line of its own on a phone. It takes that line only
+   * once the listing offers a choice, so the page below does not move for nothing.
+   */
+  ownPhoneRow?: boolean;
   onEnvironmentChange: (environmentId: string) => void | Promise<void>;
 }
 
@@ -40,6 +45,7 @@ export function EnvironmentSelector({
   environmentId,
   locked = false,
   disabled = false,
+  ownPhoneRow = false,
   onEnvironmentChange,
 }: EnvironmentSelectorProps) {
   const { t } = useI18n();
@@ -73,7 +79,12 @@ export function EnvironmentSelector({
   );
 
   return (
-    <div className="flex items-center">
+    <div
+      className={cn(
+        'flex min-w-0 items-center',
+        ownPhoneRow && (unavailable || onlyChoice ? 'max-sm:hidden' : 'max-sm:pb-2')
+      )}
+    >
       <span id={statusId} className="sr-only">
         {statusLabel}
       </span>

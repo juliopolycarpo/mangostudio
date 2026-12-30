@@ -59,6 +59,7 @@ describe('CreatePrForm', () => {
         <CreatePrForm
           chatId={CHAT_ID}
           needsPush={false}
+          draftKey="pr:chat-1"
           defaultTitle="Fix the rail"
           onDone={onDone}
         />
@@ -107,6 +108,7 @@ describe('CreatePrForm', () => {
         <CreatePrForm
           chatId={CHAT_ID}
           needsPush={false}
+          draftKey="pr:chat-1"
           defaultTitle="Fix the rail"
           onDone={onDone}
         />
@@ -147,6 +149,7 @@ describe('CreatePrForm', () => {
         <CreatePrForm
           chatId={CHAT_ID}
           needsPush={false}
+          draftKey="pr:chat-1"
           defaultTitle="Fix the rail"
           onDone={jest.fn()}
         />
@@ -160,5 +163,41 @@ describe('CreatePrForm', () => {
     } finally {
       scenario.restore();
     }
+  });
+
+  it('keeps the typed pull request while unmounted, per key, until it is cancelled', async () => {
+    const user = userEvent.setup();
+    const form = (draftKey: string, defaultTitle = 'feat/rail') => (
+      <CreatePrForm
+        chatId={CHAT_ID}
+        draftKey={draftKey}
+        needsPush={false}
+        defaultTitle={defaultTitle}
+        onDone={() => undefined}
+      />
+    );
+    const title = () => screen.getByRole('textbox', { name: 'Title' });
+    const body = () => screen.getByRole('textbox', { name: 'Description' });
+
+    const first = render(form('pr:chat-1'));
+    await user.type(title(), ' v2');
+    await user.type(body(), 'Why');
+    await user.click(screen.getByRole('checkbox'));
+    first.unmount();
+
+    const other = render(form('pr:chat-2'));
+    expect(title()).toHaveValue('feat/rail');
+    expect(body()).toHaveValue('');
+    other.unmount();
+
+    const again = render(form('pr:chat-1'));
+    expect(title()).toHaveValue('feat/rail v2');
+    expect(body()).toHaveValue('Why');
+    expect(screen.getByRole('checkbox')).toBeChecked();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    again.unmount();
+    render(form('pr:chat-1'));
+    expect(body()).toHaveValue('');
   });
 });

@@ -17,7 +17,8 @@ import {
 import { createFakeBackoffClock } from '../../../support/external-agents/fake-backoff-clock';
 import { closedSessionRefusal } from '../../../support/external-agents/fake-external-runtime';
 import { createScriptedSessionHandle } from '../../../support/external-agents/scripted-session-handle';
-import { insertTestUser } from '../../../support/factories';
+import { insertTestExternalChat, insertTestUser } from '../../../support/factories';
+import { waitUntil } from '../../../support/wait-until';
 
 let userId = '';
 let chatId = '';
@@ -27,21 +28,13 @@ beforeEach(async () => {
   userId = (await insertTestUser()).id;
   chatId = `chat-${crypto.randomUUID()}`;
   messageId = `message-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: 'chat',
-      createdAt: 1,
-      updatedAt: 1,
-      model: null,
-      userId,
-      runnerKind: 'external',
-      runnerTargetId: 'codex',
-      workdir: '/w',
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(userId, {
+    id: chatId,
+    title: 'chat',
+    createdAt: 1,
+    updatedAt: 1,
+    workdir: '/w',
+  });
 });
 
 function submit(
@@ -181,6 +174,19 @@ describe('a runtime that says the session is closed', () => {
       retirements: 0,
       reopens: 0,
     });
+  });
+});
+
+describe('fingerprintTurnParams', () => {
+  it('keeps the digest stored with existing attempts', () => {
+    expect(
+      fingerprintTurnParams({
+        sessionId: 'session-1',
+        clientMessageId: 'client-1',
+        input: 'olá',
+        configuration: { level: 'default', routing: 'user', workspaceRoots: ['/w'] },
+      })
+    ).toBe('sha256:5f2245935e876718522603c2456319be7bd81afe9869a3341a60d91e1e81d2d1');
   });
 });
 
@@ -407,10 +413,7 @@ describe('reporting a long wait', () => {
 
     const { outcome, reports } = submitReportingWaits({ handle, signal: stop.signal });
     // Abort once the loop has announced its wait, so the clear belongs to the stop.
-    for (let tick = 0; reports.length === 0; tick += 1) {
-      if (tick > 1_000) throw new Error('expected a wait report within 1s | received: none');
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
+    await waitUntil(() => reports.length > 0, 'a wait report');
     stop.abort();
 
     expect((await outcome).kind).toBe('stopped');

@@ -57,6 +57,16 @@ erro `UNAUTHORIZED`, seguida do código de fechamento `4401`. Esse código é o
 sinal estável para o cliente parar de reconectar e voltar ao fluxo normal de
 autenticação.
 
+A sessão é verificada no handshake e acompanhada enquanto o socket estiver
+aberto. Quando ela é revogada ou expira, o hub fecha o socket do mesmo modo, com
+a mensagem `UNAUTHORIZED` e `4401`. O socket do terminal e os event streams das
+rotas autenticadas por cookie também terminam com a sessão; um stream acaba com
+um evento de erro `UNAUTHORIZED`. `SessionConnections`, em
+`apps/api/src/plugins/session-connections.ts`, guarda as conexões abertas, e um
+hook do Better Auth em `apps/api/src/auth.ts` informa cada sessão apagada. Os
+sockets das outras sessões do usuário e os requests com chave de API não são
+afetados.
+
 Quando `Origin` está presente, ele deve corresponder a uma origin configurada
 no CORS ou à origin pública do Better Auth. Uma origin de navegador não
 permitida fecha com `4403`. A ausência de `Origin` é aceita para diagnósticos
@@ -86,14 +96,15 @@ HTTP como fonte da verdade e atualizar as queries relevantes depois de
 
 ### Tópicos
 
-| Tópico         | Autorização                            | Escopos opcionais                                                       |
-| -------------- | -------------------------------------- | ----------------------------------------------------------------------- |
-| `settings`     | Qualquer sessão autenticada por cookie | `app`, `provider`, `tool`, `tool-identity`                              |
-| `environments` | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
-| `activity`     | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
-| `chats`        | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
-| `git:<chatId>` | O usuário deve ser dono de `<chatId>`  | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
-| `repo:<key>`   | Qualquer sessão autenticada por cookie | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
+| Tópico          | Autorização                            | Escopos opcionais                                                       |
+| --------------- | -------------------------------------- | ----------------------------------------------------------------------- |
+| `settings`      | Qualquer sessão autenticada por cookie | `app`, `provider`, `tool`, `agent`, `mcp`, `tool-identity`              |
+| `environments`  | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
+| `activity`      | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
+| `chats`         | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
+| `chat-activity` | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
+| `git:<chatId>`  | O usuário deve ser dono de `<chatId>`  | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
+| `repo:<key>`    | Qualquer sessão autenticada por cookie | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
 
 `activity` é um único tópico para todos os tipos de evento, em vez de um por
 produtor. O feed é uma única consulta, portanto um tópico por tipo apenas
@@ -103,9 +114,16 @@ não pelos sete pontos de emissão, para que um novo tipo não consiga gravar um
 linha sobre a qual ninguém é avisado.
 
 `chats` significa que um chat visível para a conta mudou: foi criado, editado,
-excluído ou reposicionado na lista porque `chats.updatedAt` avançou. A lista de chats é o
-único leitor de dados (a espera de reconciliação da transcrição também escuta,
-para saber que um turno foi finalizado). É um tópico separado porque a lista e o
+excluído, reposicionado na lista porque `chats.updatedAt` avançou ou começou a
+responder. São três leitores. Um é a lista de chats. O outro é a transcrição
+aberta: uma página que não iniciou o turno (recarregada, em outra aba ou em outro
+dispositivo) lê a pergunta e a resposta inacabada no frame do início, e a
+resposta pronta no frame do fim. Enquanto uma resposta que ela não transmite
+estiver inacabada, essa página também lê a transcrição a cada 15 segundos: um
+socket morto atrasa a resposta, mas não a perde. Nenhum frame é enviado por
+trecho transmitido. A galeria é o terceiro: as imagens de um turno são listadas quando
+ele termina e saem junto com o chat delas; por isso um frame relê a galeria que está
+na tela e descarta a que não está, lida de novo na próxima visita. É um tópico separado porque a lista e o
 feed refazem a busca a cada frame recebido; em um tópico compartilhado, um commit
 git refazia a busca da lista de chats e um turno cancelado refazia a do feed,
 cada uma respondida com o que a aba já tinha. A API o publica por
@@ -113,9 +131,24 @@ cada uma respondida com o que a aba já tinha. A API o publica por
 (`apps/api/src/services/realtime/chat-list-invalidation.ts`). Quem move
 `chats.updatedAt` o anuncia no mesmo lugar, `updateChatAfterTurn` e
 `persistImageTurn` em
-`apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`;
-apenas a criação, a edição e a exclusão de chat, que não mexem nessa coluna, publicam por
-conta própria. `chat-list-signal-boundary.test.ts` garante as duas regras.
+`apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`.
+`persistTextTurnStart` e a retomada de um turno anunciam um início; a criação, a
+edição e a exclusão de chat, que não mexem nessa coluna, publicam por conta própria.
+A reversão dos arquivos de um turno também, porque uma página relê os todos e os
+botões de reverter nos mesmos frames, e um direcionamento depois de gravado, porque uma página
+que não transmite o turno não tem outro meio de saber do texto. `chat-list-signal-boundary.test.ts` garante as
+duas regras.
+
+`chat-activity` significa que a resposta de `GET /api/chats/activity` mudou: um turno ativo
+começou ou terminou, ou passou a esperar pela pessoa ou deixou de esperar. Uma espera não muda
+chat nenhum, por isso tem um tópico próprio e nunca refaz a leitura da lista de chats. O registro
+de turnos ativos
+(`apps/api/src/modules/generation/application/active-turn-registry.ts`) publica por
+`publishChatActivityInvalidation`, então um turno que termina de qualquer forma o anuncia e leva
+suas esperas junto. A barra lateral lê a lista de novo a cada quadro e depois de cada `subscribed`,
+o que cobre um reinício do hub. Quando o chat aberto começa ou deixa de esperar ali, uma página
+que não transmite a resposta dele lê essa transcrição de novo, e a aprovação ou a pergunta aparece
+na hora.
 
 `repo:<key>` é o equivalente, no escopo do repositório, de `git:<chatId>`. Uma
 escrita de git ou GitHub publica os mesmos escopos nos dois: o frame por chat
@@ -126,7 +159,8 @@ publicados lado a lado, e um não substitui o outro, para que uma aba antiga, qu
 nunca aprende uma chave, continue funcionando com `git:<chatId>`; uma aba nova
 que mantém ambos junta o par em uma única nova busca. Todo caminho de escrita o
 publica: o serviço de escrita git, a administração de worktrees, as escritas do
-GitHub, as mutações de arquivo das ferramentas de um turno e a conclusão do turno
+GitHub, as mutações de arquivo das ferramentas de um turno, a reversão dos
+arquivos de um turno e a conclusão do turno, inclusive de agentes externos
 (`apps/api/src/modules/git/application/repo-invalidation.ts`).
 
 A chave é um digest opaco (URL-safe, no máximo 64 caracteres) do id do ambiente e
@@ -228,7 +262,14 @@ Eventos publicados enquanto um socket está desconectado são perdidos por
 design. Ao conectar ou reconectar, o cliente deve considerar o cache
 potencialmente desatualizado e atualizar as queries HTTP relevantes depois de
 receber `ready`. Depois de assinar tópicos adicionais, atualize de novo após
-`subscribed`. Reconexões devem usar backoff limitado e parar em `4401`.
+`subscribed`. Reconexões devem usar backoff limitado e parar em `4401`, a menos que o
+navegador tenha uma sessão nova.
+
+Quando um cliente que estava conectado falha na primeira nova tentativa, a página avisa que o hub
+não responde (`HubNotice`), até o socket ficar pronto de novo. Um cliente que nunca conectou não avisa
+nada: atrás de um proxy sem WebSockets a página continua funcionando. Uma mensagem de chat sem
+resposta volta para o composer, e uma resposta interrompida diz isso; a leitura depois de
+`subscribed` traz a versão guardada, ou tira a mensagem do composer quando o hub já a tinha.
 
 Uma limitação conhecida: depois de o notebook acordar, um socket parado em um
 backoff de 30 s não é encurtado por `online` nem por `visibilitychange`. O
@@ -315,11 +356,11 @@ continua escalando em vez de entrar em laço quente.
 
 Política de códigos de fechamento:
 
-| Código                     | Comportamento do cliente                                                                                                    |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `4401`                     | Para em definitivo e volta ao fluxo de autenticação; o singleton da aba é descartado para a nova sessão abrir outro socket. |
-| `4403`, `4400`             | Para em definitivo; reconectar repetiria a mesma rejeição.                                                                  |
-| `4429`, `1011`, transporte | Reconecta com backoff; `4429` já começa no teto.                                                                            |
+| Código                     | Comportamento do cliente                                                                                               |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `4401`                     | Para e descarta o singleton da aba. Lê a sessão de novo: com uma nova, assina em outro socket; sem, vai para `/login`. |
+| `4403`, `4400`             | Para em definitivo; reconectar repetiria a mesma rejeição.                                                             |
+| `4429`, `1011`, transporte | Reconecta com backoff; `4429` já começa no teto.                                                                       |
 
 ## Como Adicionar Um Tópico
 

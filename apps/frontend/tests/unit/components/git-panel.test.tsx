@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
-import { act, screen, waitFor, within } from '@testing-library/react';
+import type { GitFileChange } from '@mangostudio/shared/git';
+import { en } from '@mangostudio/shared/i18n';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { ApiError } from '../../../src/lib/utils';
@@ -14,6 +16,10 @@ async function openCommitMenu(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(resetGitPanelHooks);
+
+const STASH_HASH = 'a'.repeat(40);
+const UNMERGED_TIP = 'c'.repeat(40);
+const REMOTE_TIP = 'd'.repeat(40);
 
 describe('GitPanel', () => {
   it('shows branch divergence and merges unstaged work into one changes group', () => {
@@ -33,7 +39,7 @@ describe('GitPanel', () => {
 
     expect(screen.getByText('feat/git-panel')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Push 2 commits' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Pull 1 commits' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pull 1 commit' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Conflicts/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Staged/ })).toBeInTheDocument();
 
@@ -97,8 +103,148 @@ describe('GitPanel', () => {
       message: 'Before switching to feat/history',
       includeUntracked: true,
     });
-    expect(hooks.branchSwitch).toHaveBeenLastCalledWith('feat/history');
+    expect(hooks.branchSwitch).toHaveBeenLastCalledWith({ name: 'feat/history' });
   });
+
+  describe('when a switch would lose commits that no branch has', () => {
+    const TIP = 'e'.repeat(40);
+    const losesCommits = () =>
+      new ApiError({ error: 'No branch.', code: 'DETACHED_COMMITS', details: { tip: TIP } });
+    const blocked = () => new ApiError({ error: 'Blocked.', code: 'CHECKOUT_BLOCKED' });
+    const dialog = () => screen.findByRole('dialog', { name: 'These commits are on no branch' });
+
+    beforeEach(() => {
+      hooks.data = repoState();
+      hooks.branches = {
+        branches: [{ name: 'main', current: false, ahead: 0, behind: 0 }],
+        remotes: [{ name: 'next', remote: 'origin', ref: 'origin/next' }],
+      };
+    });
+
+    it('names the commit, and switches once a branch holds it', async () => {
+      const user = userEvent.setup();
+      hooks.branchSwitch.mockRejectedValueOnce(losesCommits()).mockResolvedValueOnce(undefined);
+      hooks.data = repoState({
+        status: {
+          branch: { name: null, detachedAt: TIP, ahead: 0, behind: 0 },
+          staged: [],
+          unstaged: [],
+          untracked: [],
+          conflicted: [],
+          clean: true,
+        },
+      });
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByRole('button', { name: 'Switch to main' }));
+      expect(await dialog()).toHaveTextContent('eeeeeee');
+      expect(screen.getByLabelText('Name of the branch that keeps them')).toHaveFocus();
+      await user.keyboard('rescue{Enter}');
+
+      expect(await screen.findByText('Switched to main.')).toBeInTheDocument();
+      expect(hooks.branchCreate).toHaveBeenCalledWith({ name: 'rescue', at: TIP });
+      expect(hooks.branchSwitch).toHaveBeenLastCalledWith({ name: 'main' });
+    });
+
+    it('stays when the branch cannot be created', async () => {
+      const user = userEvent.setup();
+      hooks.branchSwitch.mockRejectedValueOnce(losesCommits());
+      hooks.branchCreate.mockRejectedValueOnce(new ApiError({ error: 'It exists.' }));
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByRole('button', { name: 'Switch to main' }));
+      await dialog();
+      await user.type(screen.getByLabelText('Name of the branch that keeps them'), 'taken{Enter}');
+
+      expect(await screen.findByText('It exists.')).toBeInTheDocument();
+      expect(await dialog()).toBeInTheDocument();
+      expect(hooks.branchSwitch).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the consent through "Stash and switch" of a remote branch', async () => {
+      const user = userEvent.setup();
+      hooks.checkoutRemote
+        .mockRejectedValueOnce(losesCommits())
+        .mockRejectedValueOnce(blocked())
+        .mockResolvedValueOnce(undefined);
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByRole('button', { name: 'Check out origin/next' }));
+      await dialog();
+      await user.click(screen.getByRole('button', { name: 'Go on without a branch' }));
+      await user.click(await screen.findByRole('button', { name: 'Stash and switch' }));
+
+      expect(await screen.findByText('Switched to next.')).toBeInTheDocument();
+      expect(hooks.checkoutRemote).toHaveBeenLastCalledWith({
+        remoteRef: 'origin/next',
+        abandonCommit: TIP,
+      });
+    });
+  });
+
+  // Git allows `$` in a branch name, and `String.replace` reads `$$` and `$&` in
+  // its replacement as patterns: the name came out as `fix$x` or with `{branch}` in it.
+  it.each(['fix$$x', 'a$&b', "c$'d"])(
+    'names the branch %s as written in the toast after a switch',
+    async (name) => {
+      const user = userEvent.setup();
+      hooks.data = repoState();
+      hooks.branches = {
+        branches: [
+          { name: 'main', current: true, ahead: 0, behind: 0 },
+          { name, current: false, ahead: 0, behind: 0 },
+        ],
+        remotes: [],
+      };
+      hooks.branchSwitch.mockResolvedValueOnce(undefined);
+
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByTitle(name));
+
+      const toast = await screen.findByText(/^Switched to /);
+      expect(toast.textContent).toBe(`Switched to ${name}.`);
+    }
+  );
+
+  it.each(['fix$$x', 'a$&b', "c$'d"])(
+    'names the branch %s as written in the stash message',
+    async (name) => {
+      const user = userEvent.setup();
+      hooks.data = repoState();
+      hooks.branches = {
+        branches: [
+          { name: 'main', current: true, ahead: 0, behind: 0 },
+          { name, current: false, ahead: 0, behind: 0 },
+        ],
+        remotes: [],
+      };
+      hooks.branchSwitch
+        .mockRejectedValueOnce(
+          new ApiError({
+            error: 'Local changes would be overwritten.',
+            code: 'CHECKOUT_BLOCKED',
+            details: { paths: 'src/panel.tsx' },
+          })
+        )
+        .mockResolvedValueOnce(undefined);
+
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByTitle(name));
+      await user.click(screen.getByRole('button', { name: 'Stash and switch' }));
+
+      expect(hooks.stashSave).toHaveBeenCalledWith({
+        message: `Before switching to ${name}`,
+        includeUntracked: true,
+      });
+    }
+  );
 
   it('creates and switches to a named branch from the branch menu', async () => {
     const user = userEvent.setup();
@@ -114,7 +260,7 @@ describe('GitPanel', () => {
     await user.type(screen.getByPlaceholderText('feat/branch-name'), 'feat/navigation');
     await user.click(screen.getByRole('button', { name: 'Create branch' }));
 
-    expect(hooks.branchCreate).toHaveBeenCalledWith('feat/navigation');
+    expect(hooks.branchCreate).toHaveBeenCalledWith({ name: 'feat/navigation' });
   });
 
   it('renames a branch from its row menu', async () => {
@@ -157,7 +303,13 @@ describe('GitPanel', () => {
       remotes: [],
     };
     hooks.branchDelete
-      .mockRejectedValueOnce(new ApiError({ error: 'not fully merged', code: 'BRANCH_NOT_MERGED' }))
+      .mockRejectedValueOnce(
+        new ApiError({
+          error: 'not fully merged',
+          code: 'BRANCH_NOT_MERGED',
+          details: { tip: UNMERGED_TIP },
+        })
+      )
       .mockResolvedValueOnce({ branches: [], remotes: [] });
 
     render(<Panel />);
@@ -174,11 +326,46 @@ describe('GitPanel', () => {
     expect(
       await screen.findByRole('dialog', { name: 'The branch has unmerged work' })
     ).toBeVisible();
+    expect(screen.getByText('ccccccc')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Delete anyway' }));
     expect(hooks.branchDelete).toHaveBeenNthCalledWith(2, {
       name: 'feat/history',
-      force: true,
+      force: UNMERGED_TIP,
     });
+  });
+
+  it('closes the forced delete and explains when the branch has moved', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState();
+    hooks.branches = {
+      branches: [
+        { name: 'main', current: true, ahead: 0, behind: 0 },
+        { name: 'feat/history', current: false, ahead: 0, behind: 0 },
+      ],
+      remotes: [],
+    };
+    hooks.branchDelete
+      .mockRejectedValueOnce(
+        new ApiError({
+          error: 'not fully merged',
+          code: 'BRANCH_NOT_MERGED',
+          details: { tip: UNMERGED_TIP },
+        })
+      )
+      .mockRejectedValueOnce(new ApiError({ error: 'It moved.', code: 'BRANCH_CHANGED' }));
+
+    render(<Panel />);
+
+    await user.click(screen.getByLabelText('Change branch'));
+    await user.click(screen.getByRole('button', { name: 'More actions for feat/history' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Delete branch' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete anyway' }));
+
+    expect(
+      await screen.findByText(en.git.branch.deleteChanged.replace('{branch}', 'feat/history'))
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete anyway' })).not.toBeInTheDocument();
   });
 
   it('disables deleting the branch that is checked out', async () => {
@@ -441,14 +628,61 @@ describe('GitPanel', () => {
     expect(hooks.discard).toHaveBeenCalledWith({ paths: ['notes.txt'], mode: 'untracked' });
   });
 
-  // One refresh, in the rail header beside the collapse chevron, and it reads
-  // everything the panel shows: the repository, GitHub and the worktrees.
-  it('refreshes the repository, GitHub and the worktrees from the one header button', async () => {
+  describe('with submodules that changed', () => {
+    const OWN = { path: 'vendor/own', status: 'modified', submodule: 'own-changes' } as const;
+    const MOVED = { path: 'vendor/moved', status: 'modified', submodule: 'new-commits' } as const;
+    const show = (unstaged: GitFileChange[]) => {
+      hooks.data = repoState({
+        status: {
+          branch: { name: 'main', ahead: 0, behind: 0 },
+          staged: [],
+          unstaged,
+          untracked: [],
+          conflicted: [],
+          clean: false,
+        },
+      });
+      render(<Panel />);
+    };
+
+    it('offers neither action for changes inside one, and says why', () => {
+      show([OWN]);
+
+      expect(screen.getByRole('button', { name: 'View diff for vendor/own' })).toBeVisible();
+      // A coarse pointer makes the button 44px high: the name stays level with its icon.
+      expect(screen.getByRole('button', { name: 'View diff for vendor/own' })).toHaveClass(
+        'items-center'
+      );
+      expect(screen.getByText(en.git.submodule.ownChanges)).toBeVisible();
+      for (const name of [/^Stage /, /^Discard /, 'More actions in Changes']) {
+        expect(screen.queryByRole('button', { name })).toBeNull();
+      }
+    });
+
+    it('stages one that moved to another commit, and discards only the files', async () => {
+      const user = userEvent.setup();
+      hooks.discard.mockResolvedValue(undefined);
+      show([OWN, MOVED, { path: 'src/panel.tsx', status: 'modified' }]);
+
+      expect(screen.getByText(en.git.submodule.newCommits)).toBeVisible();
+      expect(
+        screen.queryByRole('button', { name: 'Discard worktree changes in vendor/moved' })
+      ).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Stage all Changes' }));
+      expect(hooks.stage).toHaveBeenCalledWith({ paths: ['vendor/moved', 'src/panel.tsx'] });
+
+      await user.click(screen.getByRole('button', { name: 'More actions in Changes' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Discard tracked changes' }));
+      await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+      expect(hooks.discard).toHaveBeenCalledWith({ paths: ['src/panel.tsx'], mode: 'tracked' });
+    });
+  });
+
+  // One refresh, in the rail header beside the collapse chevron. What it reads
+  // again is covered with the real hooks in git-panel-reads-again.test.tsx.
+  it('refreshes the chat’s Git reads from the one header button', async () => {
     const user = userEvent.setup();
     hooks.data = repoState();
-    hooks.refetch.mockResolvedValue(undefined);
-    hooks.githubRefetch.mockResolvedValue(undefined);
-    hooks.worktreesRefetch.mockResolvedValue(undefined);
 
     render(<Panel />);
 
@@ -456,9 +690,7 @@ describe('GitPanel', () => {
     const header = screen.getByRole('banner');
     await user.click(within(header).getByRole('button', { name: 'Refresh repository state' }));
 
-    expect(hooks.refetch).toHaveBeenCalledTimes(1);
-    expect(hooks.githubRefetch).toHaveBeenCalledTimes(1);
-    expect(hooks.worktreesRefetch).toHaveBeenCalledTimes(1);
+    expect(hooks.refreshAll).toHaveBeenCalledWith('chat-1');
     // The overflow menu holds the panel's settings, not a second Refresh.
     await user.click(within(header).getByRole('button', { name: 'More repository actions' }));
     expect(screen.queryByRole('menuitem', { name: 'Refresh' })).toBeNull();
@@ -566,6 +798,74 @@ describe('GitPanel', () => {
     expect(additionNumber?.previousElementSibling).toHaveClass('@max-sm:hidden');
   });
 
+  it('asks for the diff of a renamed file with the path it came from', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [{ path: 'src/new.ts', oldPath: 'src/old.ts', status: 'renamed' }],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: false,
+      },
+    });
+    hooks.historyPages = [
+      {
+        commits: [
+          {
+            hash: '1234567890abcdef',
+            shortHash: '1234567',
+            subject: 'Move a file',
+            author: 'Mango Maintainer',
+            authoredAt: '2026-07-21T12:00:00.000Z',
+            refs: [],
+            changedFiles: 1,
+            additions: 0,
+            deletions: 0,
+          },
+        ],
+      },
+    ];
+    hooks.commitDetails = {
+      commit: hooks.historyPages[0]?.commits[0] as never,
+      files: [
+        {
+          path: 'src/moved.ts',
+          oldPath: 'src/before.ts',
+          status: 'renamed',
+          additions: 0,
+          deletions: 0,
+        },
+      ],
+    };
+
+    render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'View diff for src/new.ts' }));
+    await waitFor(() =>
+      expect(hooks.diffInput).toMatchObject({
+        path: 'src/new.ts',
+        oldPath: 'src/old.ts',
+        staged: true,
+      })
+    );
+    expect(screen.getByRole('region', { name: 'View diff for src/new.ts' })).toHaveTextContent(
+      'old.ts'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Close diff' }));
+    await user.click(screen.getByRole('tab', { name: 'History' }));
+    await user.click(screen.getByRole('button', { name: /Move a file/ }));
+    await user.click(screen.getByRole('button', { name: /src\/moved\.ts/ }));
+    await waitFor(() =>
+      expect(hooks.diffInput).toMatchObject({
+        path: 'src/moved.ts',
+        oldPath: 'src/before.ts',
+        commit: '1234567890abcdef',
+      })
+    );
+  });
+
   it('navigates commit history and opens a commit file diff', async () => {
     const user = userEvent.setup();
     const commit = {
@@ -608,6 +908,38 @@ describe('GitPanel', () => {
     expect(diff).toBeVisible();
     // The diff names the commit with the same seven characters the list did.
     expect(await within(diff).findByText('1234567')).toHaveAttribute('title', '1234567890abcdef');
+  });
+
+  it('goes back to the commit list from a commit that failed to load', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState();
+    hooks.historyPages = [
+      {
+        commits: [
+          {
+            hash: '1234567890abcdef',
+            shortHash: '1234567',
+            subject: 'Ship repository navigation',
+            author: 'Mango Maintainer',
+            authoredAt: '2026-07-21T12:00:00.000Z',
+            refs: [],
+            changedFiles: 1,
+            additions: 4,
+            deletions: 2,
+          },
+        ],
+      },
+    ];
+    // What a failed request leaves behind: no details, and no longer loading.
+    hooks.commitDetails = undefined;
+
+    render(<Panel />);
+    await user.click(screen.getByRole('tab', { name: 'History' }));
+    await user.click(screen.getByRole('button', { name: /Ship repository navigation/ }));
+    expect(screen.getByText('Commit history could not be loaded.')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Back to history' }));
+    expect(screen.getByRole('button', { name: /Ship repository navigation/ })).toBeVisible();
   });
 
   it('sizes a commit on one grouped, signed line instead of three spelled-out clauses', async () => {
@@ -738,7 +1070,6 @@ describe('GitPanel', () => {
     expect(hooks.commit).toHaveBeenCalledWith({
       title: 'Ship Git writes',
       body: 'Includes UI actions.',
-      amend: false,
     });
     expect(await screen.findByText('Committed abcdef1')).toBeInTheDocument();
     expect(hooks.gitPush).not.toHaveBeenCalled();
@@ -788,12 +1119,13 @@ describe('GitPanel', () => {
 
     const titleInput = screen.getByRole('textbox', { name: 'Summary' });
     await user.type(titleInput, 'Ship Git writes');
+    fireEvent.keyDown(titleInput, { key: 'Enter', ctrlKey: true, isComposing: true });
+    expect(hooks.commit, 'Ctrl+Enter while an IME is composing').not.toHaveBeenCalled();
     await user.keyboard('{Control>}{Enter}{/Control}');
 
     expect(hooks.commit).toHaveBeenCalledWith({
       title: 'Ship Git writes',
       body: '',
-      amend: false,
     });
   });
 
@@ -818,7 +1150,28 @@ describe('GitPanel', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Stage all and commit' }));
 
     expect(hooks.stage).toHaveBeenCalledWith({ all: true });
-    await waitFor(() => expect(hooks.commit).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Committed abcdef1')).toBeInTheDocument();
+    expect(hooks.gitPush, 'expected no push after "Stage all and commit"').not.toHaveBeenCalled();
+  });
+
+  it('does not offer to stage everything while a file is conflicted', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [],
+        unstaged: [{ path: 'src/other.ts', status: 'modified' }],
+        untracked: [],
+        conflicted: [{ path: 'src/panel.tsx', status: 'conflicted' }],
+        clean: false,
+      },
+    });
+
+    render(<Panel />);
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Ship');
+    expect(screen.queryByText(/^Nothing is staged/)).not.toBeInTheDocument();
+    await openCommitMenu(user);
+    expect(screen.getByRole('menuitem', { name: 'Stage all and commit' })).toBeDisabled();
   });
 
   it('says why Commit changes is unavailable when only unstaged work exists', async () => {
@@ -928,7 +1281,6 @@ describe('GitPanel', () => {
   it('pushes after a successful commit and stops when the commit fails', async () => {
     const user = userEvent.setup();
     hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'Ship' });
-    hooks.gitPush.mockResolvedValue(undefined);
     hooks.data = repoState({
       status: {
         branch: { name: 'main', upstream: 'origin/main', ahead: 0, behind: 0 },
@@ -1040,6 +1392,123 @@ describe('GitPanel', () => {
     expect(screen.queryByRole('button', { name: 'Generate message' })).not.toBeInTheDocument();
   });
 
+  it('offers the commit that finishes a merge which left no file to list', async () => {
+    const user = userEvent.setup();
+    hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'Merge topic' });
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: true,
+        operation: { kind: 'merge' },
+      },
+    });
+
+    render(<Panel />);
+
+    expect(screen.queryByText('Working tree clean')).not.toBeInTheDocument();
+    expect(screen.getByText('Merge not finished')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Merge topic');
+    await user.click(screen.getByRole('button', { name: 'Commit changes' }));
+
+    await waitFor(() =>
+      expect(hooks.commit).toHaveBeenCalledWith({ title: 'Merge topic', body: '' })
+    );
+  });
+
+  it('offers the merge commit beside changes that are not part of it', async () => {
+    const user = userEvent.setup();
+    hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'Merge topic' });
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [],
+        unstaged: [],
+        untracked: [{ path: 'notes.txt', status: 'untracked' }],
+        conflicted: [],
+        clean: false,
+        operation: { kind: 'merge' },
+      },
+    });
+
+    render(<Panel />);
+
+    expect(screen.getByText('Merge not finished')).toBeInTheDocument();
+    expect(screen.getByTitle('notes.txt')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Merge topic');
+    await user.click(screen.getByRole('button', { name: 'Commit changes' }));
+
+    await waitFor(() =>
+      expect(hooks.commit).toHaveBeenCalledWith({ title: 'Merge topic', body: '' })
+    );
+    expect(hooks.stage).not.toHaveBeenCalled();
+  });
+
+  it('asks before it stages conflicted files that still have markers', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [],
+        unstaged: [],
+        untracked: [],
+        conflicted: [
+          { path: 'fixed.ts', status: 'conflicted' },
+          { path: 'open.ts', status: 'conflicted' },
+        ],
+        clean: false,
+      },
+    });
+    hooks.stage
+      .mockRejectedValueOnce(
+        new ApiError({
+          error: 'Markers.',
+          code: 'CONFLICT_MARKERS',
+          details: { paths: 'open.ts' },
+        })
+      )
+      .mockResolvedValueOnce(undefined);
+
+    render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'Stage all Conflicts' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Conflict markers are still there' });
+    expect(dialog).toHaveTextContent('open.ts');
+    expect(dialog).not.toHaveTextContent('fixed.ts');
+    await user.click(within(dialog).getByRole('button', { name: 'Stage anyway' }));
+
+    await waitFor(() =>
+      expect(hooks.stage).toHaveBeenLastCalledWith({
+        paths: ['fixed.ts', 'open.ts'],
+        withConflictMarkers: true,
+      })
+    );
+  });
+
+  it('says which unfinished operation a stash would have dropped', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState();
+    hooks.stashSave.mockRejectedValue(
+      new ApiError({
+        error: 'Nothing was stashed.',
+        code: 'GIT_OPERATION_UNFINISHED',
+        details: { operation: 'cherry-pick' },
+      })
+    );
+
+    render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Stashes…' }));
+    await user.click(screen.getByRole('button', { name: 'Save stash' }));
+
+    expect(
+      await screen.findByText(/"git cherry-pick" is not finished, .*"git cherry-pick --abort"/)
+    ).toBeInTheDocument();
+  });
+
   it('confirms amend once per session, then prefills the HEAD message', async () => {
     const user = userEvent.setup();
     hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'previous title' });
@@ -1072,8 +1541,38 @@ describe('GitPanel', () => {
     expect(hooks.commit).toHaveBeenCalledWith({
       title: 'previous title',
       body: 'previous body',
-      amend: true,
+      amend: 'abcdef1234567890',
     });
+  });
+
+  it('leaves amend mode, keeping the text, when the latest commit changed', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('mangostudio.git.amend-confirmed', 'true');
+    hooks.commit.mockRejectedValue(
+      new ApiError({ error: 'The latest commit is another one.', code: 'HEAD_CHANGED' })
+    );
+    hooks.headMessage = { hash: 'abcdef1234567890', title: 'previous title', body: '' };
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [{ path: 'a.txt', status: 'modified' }],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: false,
+      },
+    });
+
+    render(<Panel />);
+
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Amend latest commit…' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Summary' }), ' reworded');
+    await user.click(screen.getByRole('button', { name: 'Commit changes' }));
+
+    expect(await screen.findByText(en.git.commit.amendTargetChanged)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Leave amend mode' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Summary' })).toHaveValue('previous title reworded');
   });
 
   it('brings the amend form into view when amend is chosen from History', async () => {
@@ -1118,7 +1617,9 @@ describe('GitPanel', () => {
 
   it('opens the stash sheet from the panel overflow menu and applies an entry', async () => {
     const user = userEvent.setup();
-    hooks.stashes = [{ index: 2, message: 'Agent draft', branch: 'feat/git-panel' }];
+    hooks.stashes = [
+      { hash: STASH_HASH, index: 2, message: 'Agent draft', branch: 'feat/git-panel' },
+    ];
     hooks.data = repoState({
       status: {
         branch: { name: 'feat/git-panel', ahead: 0, behind: 0 },
@@ -1148,16 +1649,70 @@ describe('GitPanel', () => {
     await user.click(
       screen.getByRole('button', { name: 'Apply the stash Agent draft and keep it on the stack' })
     );
-    expect(hooks.stashApply).toHaveBeenCalledWith({ index: 2 });
+    expect(hooks.stashApply).toHaveBeenCalledWith({ hash: STASH_HASH });
 
     await user.click(screen.getByRole('button', { name: 'Pop the stash Agent draft' }));
-    expect(hooks.stashPop).toHaveBeenCalledWith({ index: 2 });
+    expect(hooks.stashPop).toHaveBeenCalledWith({ hash: STASH_HASH });
+  });
+
+  it('says that nothing was stashed, and names the option that would stash new files', async () => {
+    const user = userEvent.setup();
+    hooks.stashSave.mockRejectedValue(
+      new ApiError({ error: 'Nothing was stashed.', code: 'NOTHING_TO_STASH' })
+    );
+    hooks.data = repoState();
+
+    render(<Panel />);
+
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Stashes…' }));
+    await user.type(screen.getByRole('textbox', { name: 'Stash message' }), 'New files');
+    await user.click(screen.getByRole('button', { name: 'Save stash' }));
+
+    expect(
+      await screen.findByText(
+        'Nothing was stashed: tracked files have no changes. To stash new files, turn on "Include untracked files".'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Stash message' })).toHaveValue('New files');
+
+    await user.click(screen.getByRole('checkbox', { name: 'Include untracked files' }));
+    await user.click(screen.getByRole('button', { name: 'Save stash' }));
+    expect(await screen.findByText(en.git.stash.nothingSaved)).toBeInTheDocument();
+  });
+
+  it('switches anyway when the changes that blocked it are gone', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState();
+    hooks.branches = {
+      branches: [
+        { name: 'main', current: true, ahead: 0, behind: 0 },
+        { name: 'feat/history', current: false, ahead: 0, behind: 0 },
+      ],
+      remotes: [],
+    };
+    hooks.branchSwitch
+      .mockRejectedValueOnce(
+        new ApiError({ error: 'Local changes would be overwritten.', code: 'CHECKOUT_BLOCKED' })
+      )
+      .mockResolvedValueOnce(undefined);
+    hooks.stashSave.mockRejectedValue(
+      new ApiError({ error: 'Nothing was stashed.', code: 'NOTHING_TO_STASH' })
+    );
+
+    render(<Panel />);
+    await user.click(screen.getByLabelText('Change branch'));
+    await user.click(screen.getByRole('button', { name: 'Switch to feat/history' }));
+    await user.click(screen.getByRole('button', { name: 'Stash and switch' }));
+
+    expect(await screen.findByText('Switched to feat/history.')).toBeInTheDocument();
+    expect(hooks.branchSwitch).toHaveBeenCalledTimes(2);
   });
 
   it('drops a stash only after confirming', async () => {
     const user = userEvent.setup();
     hooks.stashDrop.mockResolvedValue({ stashes: [] });
-    hooks.stashes = [{ index: 0, message: 'Agent draft', branch: 'main' }];
+    hooks.stashes = [{ hash: STASH_HASH, index: 0, message: 'Agent draft', branch: 'main' }];
     hooks.data = repoState();
 
     render(<Panel />);
@@ -1170,7 +1725,27 @@ describe('GitPanel', () => {
     expect(hooks.stashDrop).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'Drop stash' }));
-    expect(hooks.stashDrop).toHaveBeenCalledWith({ index: 0 });
+    expect(hooks.stashDrop).toHaveBeenCalledWith({ hash: STASH_HASH });
+  });
+
+  it('closes the drop dialog and explains when the entry is gone', async () => {
+    const user = userEvent.setup();
+    hooks.stashDrop.mockRejectedValue(
+      new ApiError({ error: 'Stash is no longer in the stash list.', code: 'STASH_CHANGED' })
+    );
+    hooks.stashes = [{ hash: STASH_HASH, index: 0, message: 'Agent draft', branch: 'main' }];
+    hooks.data = repoState();
+
+    render(<Panel />);
+
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Stashes…' }));
+    await user.click(screen.getByRole('button', { name: 'Drop the stash Agent draft' }));
+    await user.click(screen.getByRole('button', { name: 'Drop stash' }));
+
+    expect(await screen.findByText(en.git.stash.changedError)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Drop this stash?' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Stashes' })).toBeVisible();
   });
 
   it('persists the prune preference from the overflow menu', async () => {
@@ -1196,7 +1771,11 @@ describe('GitPanel', () => {
     const user = userEvent.setup();
     hooks.gitPush
       .mockRejectedValueOnce(
-        new ApiError({ error: 'The remote history has diverged.', code: 'HISTORY_DIVERGED' })
+        new ApiError({
+          error: 'The remote history has diverged.',
+          code: 'HISTORY_DIVERGED',
+          details: { tip: REMOTE_TIP },
+        })
       )
       .mockResolvedValueOnce(undefined);
     hooks.data = repoState({
@@ -1215,14 +1794,57 @@ describe('GitPanel', () => {
       screen.queryByRole('button', { name: 'Force push (with lease)' })
     ).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Push 1 commits' }));
+    await user.click(screen.getByRole('button', { name: 'Push 1 commit' }));
 
     const force = await screen.findByRole('button', { name: 'Force push (with lease)' });
     await user.click(force);
     expect(screen.getByRole('dialog', { name: 'Force pushing rewrites the remote' })).toBeVisible();
+    expect(screen.getByText('ddddddd')).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Force push' }));
-    expect(hooks.gitPush).toHaveBeenLastCalledWith({ force: 'with-lease' });
+    expect(hooks.gitPush).toHaveBeenLastCalledWith({ force: REMOTE_TIP });
+  });
+
+  it('takes the force push away when the remote has moved', async () => {
+    const user = userEvent.setup();
+    hooks.gitPush
+      .mockRejectedValueOnce(
+        new ApiError({
+          error: 'The remote history has diverged.',
+          code: 'HISTORY_DIVERGED',
+          details: { tip: REMOTE_TIP },
+        })
+      )
+      .mockRejectedValueOnce(new ApiError({ error: 'It moved.', code: 'REMOTE_CHANGED' }));
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', upstream: 'origin/main', ahead: 1, behind: 0 },
+        staged: [],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: true,
+      },
+    });
+
+    render(<Panel />);
+    expect(
+      screen.queryByRole('button', { name: 'Force push (with lease)' })
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Push 1 commit' }));
+
+    const force = await screen.findByRole('button', { name: 'Force push (with lease)' });
+    await user.click(force);
+    expect(screen.getByRole('dialog', { name: 'Force pushing rewrites the remote' })).toBeVisible();
+    expect(screen.getByText('ddddddd')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Force push' }));
+    expect(hooks.gitPush).toHaveBeenLastCalledWith({ force: REMOTE_TIP });
+
+    expect(await screen.findByText(en.git.remote.remoteChanged)).toBeVisible();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Force push (with lease)' })).toBeNull();
   });
 
   it('checks out a remote-tracking branch from the branch menu', async () => {
@@ -1237,6 +1859,115 @@ describe('GitPanel', () => {
 
     await user.click(screen.getByLabelText('Change branch'));
     await user.click(screen.getByRole('button', { name: 'Check out origin/feat/remote' }));
-    expect(hooks.checkoutRemote).toHaveBeenCalledWith('origin/feat/remote');
+    expect(hooks.checkoutRemote).toHaveBeenCalledWith({ remoteRef: 'origin/feat/remote' });
+  });
+});
+
+/** The commit form unmounts with the History tab, the rail and the chat; its text must not. */
+describe('GitPanel: an unsent commit message', () => {
+  const dirty = () =>
+    repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [{ path: 'a.txt', status: 'modified' }],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: false,
+      },
+    });
+  const summary = () => screen.getByRole('textbox', { name: 'Summary' });
+  const description = () => screen.getByRole('textbox', { name: 'Description (optional)' });
+
+  async function typeMessage(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(summary(), 'fix: keep it');
+    await user.type(description(), 'why it matters');
+  }
+
+  it('survives the History tab and the panel unmounting', async () => {
+    const user = userEvent.setup();
+    hooks.data = dirty();
+    const first = render(<Panel />);
+    await typeMessage(user);
+
+    await user.click(screen.getByRole('tab', { name: 'History' }));
+    await user.click(screen.getByRole('tab', { name: 'Changes' }));
+    expect(summary()).toHaveValue('fix: keep it');
+
+    first.unmount();
+    render(<Panel />);
+    expect(summary()).toHaveValue('fix: keep it');
+    expect(description()).toHaveValue('why it matters');
+  });
+
+  it('stays with its chat and repository', async () => {
+    const user = userEvent.setup();
+    hooks.data = dirty();
+    const first = render(<Panel />);
+    await typeMessage(user);
+    first.unmount();
+
+    const otherChat = render(<Panel chatId="chat-2" />);
+    expect(summary()).toHaveValue('');
+    otherChat.unmount();
+
+    hooks.data = { ...dirty(), workdir: '/srv/other', root: '/srv/other' } as ReturnType<
+      typeof repoState
+    >;
+    const otherRepository = render(<Panel />);
+    expect(summary()).toHaveValue('');
+    otherRepository.unmount();
+
+    hooks.data = dirty();
+    render(<Panel />);
+    expect(summary()).toHaveValue('fix: keep it');
+  });
+
+  it('is gone once committed', async () => {
+    const user = userEvent.setup();
+    hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'fix: keep it' });
+    hooks.data = dirty();
+    const first = render(<Panel />);
+    await typeMessage(user);
+    await user.click(screen.getByRole('button', { name: 'Commit changes' }));
+    await waitFor(() => expect(summary()).toHaveValue(''));
+
+    first.unmount();
+    render(<Panel />);
+    expect(summary()).toHaveValue('');
+    expect(description()).toHaveValue('');
+  });
+
+  it('does not keep the untouched HEAD message once amend mode is gone', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('mangostudio.git.amend-confirmed', 'true');
+    hooks.headMessage = { hash: 'abcdef1234567890', title: 'previous title', body: '' };
+    hooks.data = dirty();
+    const first = render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Amend latest commit…' }));
+    await waitFor(() => expect(summary()).toHaveValue('previous title'));
+
+    // Unmounting loses amend mode, as collapsing the rail does.
+    first.unmount();
+    render(<Panel />);
+    expect(summary()).toHaveValue('');
+  });
+
+  it('keeps an edited amend message over a visit to History without asking again', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('mangostudio.git.amend-confirmed', 'true');
+    hooks.headMessage = { hash: 'abcdef1234567890', title: 'previous title', body: '' };
+    hooks.data = dirty();
+    render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Amend latest commit…' }));
+    await user.type(summary(), ' reworded');
+
+    await user.click(screen.getByRole('tab', { name: 'History' }));
+    await user.click(screen.getByRole('tab', { name: 'Changes' }));
+
+    expect(summary()).toHaveValue('previous title reworded');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

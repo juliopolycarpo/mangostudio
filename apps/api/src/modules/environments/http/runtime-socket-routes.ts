@@ -23,9 +23,9 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 import { Elysia } from 'elysia';
 
+import { countedAddress, resolveClientIp } from '../../../lib/client-ip';
 import { getConfig, getVersion } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
-import { extractClientIp } from '../../../plugins/rate-limit';
 import { RATE_LIMIT_BUCKETS } from '../../../plugins/rate-limit-policy';
 import { RateLimitStore } from '../../../plugins/rate-limit-store';
 import {
@@ -35,9 +35,9 @@ import {
 import { RuntimeClient } from '../../../services/runtime-client/runtime-client';
 import {
   getRuntimeConnectionManager,
-  type ManagedRuntimeConnection,
   type RuntimeConnectionManager,
 } from '../../../services/runtime-client/runtime-connection-manager';
+import type { ManagedRuntimeConnection } from '../../../services/runtime-client/runtime-connector';
 import {
   type RuntimePairingService,
   runtimePairingService,
@@ -134,17 +134,21 @@ export function createRuntimeSocketRoutes(dependencies: RuntimeSocketRouteDepend
 
   /** False once this address has opened more upgrades than its window allows. */
   function admitUpgrade(request: Request, server: RuntimeUpgradeServer | null): boolean {
-    const clientIp = extractClientIp(
+    const clientIp = resolveClientIp(
       request.headers,
       server?.requestIP(request)?.address,
-      getConfig().security.trustProxy
+      getConfig().security
     );
     // Same rule the limiter applies: a caller it cannot identify is a caller it
     // cannot fairly limit.
     if (clientIp === 'unknown') return true;
     const now = Date.now();
     upgrades.removeExpired(now);
-    const entry = upgrades.touch(`runtime-upgrade:${clientIp}`, upgradeLimit.windowMs, now);
+    const entry = upgrades.touch(
+      `runtime-upgrade:${countedAddress(clientIp)}`,
+      upgradeLimit.windowMs,
+      now
+    );
     upgrades.evictOverflow();
     return entry.count <= upgradeLimit.max;
   }

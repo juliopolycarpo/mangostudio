@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 
 import { useExternalTurnRequest } from '../../../src/hooks/use-external-turn-request';
-import { act, flushAsyncRender, renderHook } from '../../support/harness/render';
+import { ApiError } from '../../../src/lib/utils';
+import { act, flushAsyncRender, renderHook, screen } from '../../support/harness/render';
 
 describe('useExternalTurnRequest', () => {
   it('keeps a vendor choice for the chat it was made in', () => {
@@ -354,7 +355,7 @@ describe('a write that does not land', () => {
     const { result } = renderHook(() =>
       useExternalTurnRequest('chat-1', {
         stored: { model: 'opus' },
-        persist: () => Promise.reject(new Error('nope')),
+        persist: () => Promise.reject(new ApiError({ error: 'Codex does not offer sonnet.' })),
       })
     );
 
@@ -366,6 +367,7 @@ describe('a write that does not land', () => {
     expect(result.current.externalTurnRequest).toEqual({ model: 'opus' });
     // The send path reads through a ref, so it has to see the rollback too.
     expect(result.current.getExternalTurnRequest()).toBeUndefined();
+    expect(screen.getByText('Codex does not offer sonnet.')).toBeInTheDocument();
   });
 
   /** A pick made while the failing write was in flight is not undone by it. */

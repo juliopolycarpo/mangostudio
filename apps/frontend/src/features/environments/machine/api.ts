@@ -21,7 +21,7 @@ import type {
 import type { MachineUpdateStatus } from '@mangostudio/shared/updates';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { ApiError, unwrapApi } from '@/lib/utils';
 
 /**
  * A refused mutation, generic over the reason code: `MachineActionReason` for
@@ -79,26 +79,22 @@ export function refusalOrThrow<R extends string = MachineActionReason>(
   throw new ApiError(error.value);
 }
 
-export async function fetchMachineStatus(): Promise<MachineStatus> {
-  const { data, error } = await client.api.machine.status.get();
-  if (error) throw new ApiError(error.value);
-  return data as MachineStatus;
+export function fetchMachineStatus(): Promise<MachineStatus> {
+  return unwrapApi(client.api.machine.status.get());
 }
 
-export async function fetchMachineUpdate(): Promise<MachineUpdateStatus> {
-  const { data, error } = await client.api.machine.update.get();
-  if (error) throw new ApiError(error.value);
-  return data as MachineUpdateStatus;
+export function fetchMachineUpdate(): Promise<MachineUpdateStatus> {
+  return unwrapApi(client.api.machine.update.get());
 }
 
-export async function fetchMachineDoctor(
+export function fetchMachineDoctor(
   sections: readonly MachineDoctorSection[]
 ): Promise<MachineDoctorReport> {
-  const { data, error } = await client.api.machine.doctor.get({
-    query: sections.length > 0 ? { sections: sections.join(',') } : {},
-  });
-  if (error) throw new ApiError(error.value);
-  return data as MachineDoctorReport;
+  return unwrapApi(
+    client.api.machine.doctor.get({
+      query: sections.length > 0 ? { sections: sections.join(',') } : {},
+    })
+  );
 }
 
 export type MachineLogsResult =

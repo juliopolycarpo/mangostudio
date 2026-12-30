@@ -52,6 +52,24 @@ a user. Missing or disallowed authentication receives an `UNAUTHORIZED` error
 message followed by close code `4401`. That close code is the stable signal for
 clients to stop reconnecting and return to the normal authentication flow.
 
+The session is checked at the handshake and then followed for as long as the
+socket is open. When it is revoked or expires, the hub closes the socket the
+same way, with the `UNAUTHORIZED` message and `4401`. The terminal socket and
+the event streams of cookie-authenticated routes are tied to their session too;
+a stream ends with an `UNAUTHORIZED` error event. `SessionConnections` in
+`apps/api/src/plugins/session-connections.ts` holds the open connections, and a
+Better Auth hook in `apps/api/src/auth.ts` reports every deleted session to it.
+Sockets of the user's other sessions and requests made with an API key are not
+affected.
+
+A password change that ends the other sessions also replaces the caller's own, so
+the tab that asked gets `4401` too. The client therefore reads the session again
+before it leaves for `/login`. When the browser holds a new one that works,
+`onSessionReplaced` in `apps/frontend/src/lib/auth-navigate.ts` tells the mounted
+subscriptions and terminals to open again, and the user stays on the page. The
+answer with the new cookie can arrive after the close, so the change runs inside
+`replaceSession`, which makes that check wait for it.
+
 When `Origin` is present, it must match either a configured CORS origin or the
 public Better Auth origin. A disallowed browser origin closes with `4403`.
 Absent `Origin` is accepted for non-browser diagnostics, which must still
@@ -81,14 +99,15 @@ source of truth and refresh relevant queries after `subscribed` (and after
 
 ### Topics
 
-| Topic          | Authorization                    | Optional scopes                                                         |
-| -------------- | -------------------------------- | ----------------------------------------------------------------------- |
-| `settings`     | Any authenticated cookie session | `app`, `provider`, `tool`, `tool-identity`                              |
-| `environments` | Any authenticated cookie session | None                                                                    |
-| `activity`     | Any authenticated cookie session | None                                                                    |
-| `chats`        | Any authenticated cookie session | None                                                                    |
-| `git:<chatId>` | The user must own `<chatId>`     | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
-| `repo:<key>`   | Any authenticated cookie session | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
+| Topic           | Authorization                    | Optional scopes                                                         |
+| --------------- | -------------------------------- | ----------------------------------------------------------------------- |
+| `settings`      | Any authenticated cookie session | `app`, `provider`, `tool`, `agent`, `mcp`, `models`, `tool-identity`    |
+| `environments`  | Any authenticated cookie session | None                                                                    |
+| `activity`      | Any authenticated cookie session | None                                                                    |
+| `chats`         | Any authenticated cookie session | None                                                                    |
+| `chat-activity` | Any authenticated cookie session | None                                                                    |
+| `git:<chatId>`  | The user must own `<chatId>`     | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
+| `repo:<key>`    | Any authenticated cookie session | `state`, `stashes`, `branches`, `history`, `commits`, `diffs`, `github` |
 
 `activity` is one topic for every activity kind rather than one per producer.
 The feed is a single query, so a per-kind topic would only ever fan back into
@@ -97,18 +116,38 @@ the same invalidation. It is published from the activity recorder
 seven emission seams, so a new kind cannot ship a row nobody is told about.
 
 `chats` means a chat the account can see changed: it was created, edited,
-deleted, or moved in the list because `chats.updatedAt` advanced. The chat list is its only
-data reader (the transcript-reconcile wait also listens, to learn that a turn
-finalized). It is a separate topic because both the list and the feed refetch on
+deleted, moved in the list because `chats.updatedAt` advanced, or started to
+answer. It has three readers. The chat list is one. The open transcript is the
+other: a page that did not start a turn (a reload, a second tab, another device)
+reads the question and the unfinished reply on the frame of the start, and the
+finished reply on the frame of the end. While a reply it does not stream is
+unfinished, that page also reads the transcript every 15 seconds, so a dead
+socket delays the answer and cannot lose it. No frame is sent per streamed
+piece. The gallery is the third: a turn's images are listed when it ends and go
+with their chat, so a frame reads a gallery on screen again and drops one that is
+not, which its next visit reads anew. It is a separate topic because both the list and the feed refetch on
 every frame they receive; on one shared topic a git commit refetched the chat
 list and a cancelled turn refetched the feed, each answered with what the tab
 already had. The API publishes it through `publishChatListInvalidation`
 (`apps/api/src/services/realtime/chat-list-invalidation.ts`). Whoever moves
 `chats.updatedAt` announces it from the same place, `updateChatAfterTurn` and
 `persistImageTurn` in
-`apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`;
-only chat create, update and delete, which do not move that column, publish on
-their own. `chat-list-signal-boundary.test.ts` enforces both.
+`apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`.
+`persistTextTurnStart` and the turn resume announce a start; chat create, update
+and delete, which do not move that column, publish on their own. So does a revert
+of a turn's files, because a page reads its todos and its Revert buttons again on
+the same frames, and a steer once it is stored, because a page that does not
+stream the turn has no other way to hear of the text.
+`chat-list-signal-boundary.test.ts` enforces both.
+
+`chat-activity` means the answer of `GET /api/chats/activity` changed: a live turn started or
+ended, or it began or stopped waiting for the person. A wait changes no chat, so it has its own
+topic and never refetches the chat list. The active-turn registry
+(`apps/api/src/modules/generation/application/active-turn-registry.ts`) publishes it through
+`publishChatActivityInvalidation`, so a turn that ends in any way announces it and takes its waits
+with it. The sidebar reads the list again on each frame and after each `subscribed` ack, which
+covers a hub restart. When the open chat starts or stops waiting there, a page that does not
+stream its reply reads that transcript again, so the approval or question shows at once.
 
 `repo:<key>` is the repository-wide counterpart of `git:<chatId>`. A git or
 GitHub write publishes the same scopes on both: the per-chat frame reaches the
@@ -118,8 +157,8 @@ worktrees and subdirectories included. The two are published side by side rather
 than one replacing the other so an older tab, which never learns a key, keeps
 working off `git:<chatId>`; a newer tab that holds both coalesces the pair into
 one refetch. Every write path publishes it: the git write service, worktree
-administration, the GitHub writes, file mutations by a turn's tools and turn
-completion (`apps/api/src/modules/git/application/repo-invalidation.ts`).
+administration, the GitHub writes, file mutations by a turn's tools, reverting a
+turn's files and turn completion, external agents included (`apps/api/src/modules/git/application/repo-invalidation.ts`).
 
 The key is an opaque digest (URL-safe, at most 64 characters) of the environment
 id and the repository's resolved common directory, the same scope that
@@ -146,7 +185,19 @@ Foreign Git topics remain unsubscribed and return the same non-enumerating
 A scope is not owned by whoever mounts the topic. `tool-identity` rides the
 `settings` topic because it is one more per-user preference store, but tool
 avatars are drawn on environments, library, MCP, and chat surfaces, so its
-subscriber lives with the identity query rather than on the settings layout.
+subscriber lives with the identity query.
+
+The other sections have one subscriber, mounted with the signed-in app state
+(`useSettingsRealtimeInvalidation`), because a chat reads agents, models and
+settings as much as the settings pages do. A frame refetches only the query
+families of the sections it names, and only those on screen; the rest are marked
+stale.
+
+`models` means the models or connectors an account sees changed: a connector was
+added, removed or signed in again, its enabled models were switched, or a key in
+`config.toml` changed (noticed when the hub next reads that file for a request).
+A connector with no owner is shared, so the hub broadcasts its frame to every
+user (`publishModelCatalogInvalidation`).
 
 ### Writer identity
 
@@ -157,10 +208,11 @@ the same control, and refetching then replaces what they are typing.
 
 A `settings` invalidation therefore carries an optional `writerId`. Each browser
 tab picks one id per page load (`apps/frontend/src/lib/realtime/writer-id.ts`)
-and sends it in the `x-mangostudio-writer-id` header on its app-settings writes;
-the API copies it onto the event (`publishSettingsInvalidation`). A tab skips the
-`app` section of an event that names its own id and applies every other event at
-once. The id is generated by the tab rather than issued at subscribe so a write
+and sends it in the `x-mangostudio-writer-id` header on its app-settings, agent,
+MCP server and connector writes; the API copies it onto the event
+(`publishSettingsInvalidation`). A tab skips the `app`, `agent`, `mcp` and
+`models` sections of an event that names its own id, since its own mutation
+already refreshed them, and applies every other event at once. The id is generated by the tab rather than issued at subscribe so a write
 made before the socket is acknowledged, or across a reconnect, still compares
 equal.
 
@@ -222,7 +274,14 @@ Events published while a socket is disconnected are lost by design. On
 connection or reconnection, the client must treat its cache as potentially
 stale and refresh relevant HTTP queries after receiving `ready`. After
 subscribing to additional topics, refresh again after `subscribed`. Reconnects
-must use bounded backoff and must stop on `4401`.
+must use bounded backoff and must stop on `4401`, unless the browser turns out
+to hold a new session.
+
+When a client that was connected fails its first retry, the page says that the hub does not answer
+(`HubNotice`), until the socket is ready again. A client that never connected says nothing: behind a
+proxy without WebSockets the page still works. A chat message that got no answer goes back into the
+composer, and a reply that was cut off says so; the read after `subscribed` brings the stored one,
+or takes the message out of the composer when the hub had it after all.
 
 A known gap: after a laptop wake, a socket sitting in a 30 s backoff is not
 short-circuited by `online` or `visibilitychange`. TanStack Query's
@@ -255,7 +314,9 @@ asked for the topic was sent.
 `subscribed` is the assume-stale barrier. Because events published while a
 socket was down are lost, an ack — on first connect, on reconnect, and on an
 idempotent re-subscribe — means anything cached for that topic may predate the
-subscription and should be refreshed. There is no separate `ready` signal:
+subscription and should be refreshed. The client also sends it, without
+`requestedAt`, to a listener that returns to a lingering topic which had an event
+while nobody listened: no frame is sent then, so no ack comes. There is no separate `ready` signal:
 every topic that can receive an invalidation is acked, so one would only cause
 a second refresh.
 
@@ -306,11 +367,11 @@ connection and then drops it — eight tabs against the per-user connection limi
 
 Close-code policy:
 
-| Close code                | Client behavior                                                                                                                  |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `4401`                    | Stop permanently and return to the authentication flow; the tab singleton is discarded so a new session can open a fresh socket. |
-| `4403`, `4400`            | Stop permanently; reconnecting replays the same rejection.                                                                       |
-| `4429`, `1011`, transport | Reconnect with backoff; `4429` starts at the ceiling.                                                                            |
+| Close code                | Client behavior                                                                                                                   |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `4401`                    | Stop and discard the tab singleton. Read the session again: with a new one, subscribe on a fresh socket; without, go to `/login`. |
+| `4403`, `4400`            | Stop permanently; reconnecting replays the same rejection.                                                                        |
+| `4429`, `1011`, transport | Reconnect with backoff; `4429` starts at the ceiling.                                                                             |
 
 ## Adding A Topic
 

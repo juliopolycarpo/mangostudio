@@ -1,22 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
-import type {
-  AgentCliStatus,
-  RuntimeId,
-  RuntimeStatus,
-  ToolchainSelection,
-  VersionManagerId,
-  VersionManagerStatus,
-} from '@mangostudio/shared/environments';
+import type { RuntimeStatus, ToolchainSelection } from '@mangostudio/shared/environments';
 import { DEFAULT_TOOLCHAIN_SELECTION } from '@mangostudio/shared/environments';
-import type { LibraryLocationStatus, LibraryTargetId } from '@mangostudio/shared/library';
 import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-contract';
 
-import type {
-  EnvironmentProbingService,
-  ProbeOptions,
-  ProbeScope,
-} from '../../../../src/modules/environments/application/probing-service';
 import {
   createToolchainService,
   resolveToolchainParams,
@@ -24,6 +11,7 @@ import {
 } from '../../../../src/modules/environments/application/toolchain-service';
 import { EnvironmentServiceError } from '../../../../src/modules/environments/domain/environment-error';
 import type { EnvironmentToolchainRepository } from '../../../../src/modules/environments/infrastructure/environment-toolchain-repository';
+import { FakeRuntimeProbingService } from '../../../support/fake-runtime-probing-service';
 
 /**
  * In-memory (userId, environmentId) -> selection store; no DB, no network.
@@ -95,70 +83,6 @@ class FakeEnvironmentToolchainRepository implements EnvironmentToolchainReposito
     this.upserts.push({ userId, environmentId, patch });
     return Promise.resolve(merged);
   }
-
-  remove(userId: string, environmentId: string): Promise<void> {
-    this.#rows.delete(this.#key(userId, environmentId));
-    return Promise.resolve();
-  }
-}
-
-/** Answers `getRuntimeStatus` with a fixed installation list per runtime; every other member throws. */
-class FakeEnvironmentProbingService implements EnvironmentProbingService {
-  constructor(private readonly installedPaths: Partial<Record<RuntimeId, readonly string[]>>) {}
-
-  getRuntimeStatus(
-    _scope: ProbeScope,
-    id: RuntimeId,
-    _options?: ProbeOptions
-  ): Promise<RuntimeStatus | null> {
-    const paths = this.installedPaths[id];
-    if (!paths) return Promise.resolve(null);
-    return Promise.resolve({
-      id,
-      health: 'ok',
-      installations: paths.map((path) => ({
-        path,
-        rawPath: path,
-        version: null,
-        origin: 'path',
-        effective: true,
-      })),
-      findings: [],
-      installable: true,
-      probedAtMs: 1_700_000_000_000,
-    });
-  }
-
-  listRuntimeStatuses(): Promise<RuntimeStatus[]> {
-    throw new Error('not implemented');
-  }
-  listVersionManagerStatuses(): Promise<VersionManagerStatus[]> {
-    throw new Error('not implemented');
-  }
-  getVersionManagerStatus(
-    _scope: ProbeScope,
-    _id: VersionManagerId
-  ): Promise<VersionManagerStatus | null> {
-    throw new Error('not implemented');
-  }
-  listAgentCliStatuses(): Promise<AgentCliStatus[]> {
-    throw new Error('not implemented');
-  }
-  getAgentCliStatus(
-    _scope: ProbeScope,
-    _targetId: LibraryTargetId
-  ): Promise<AgentCliStatus | null> {
-    throw new Error('not implemented');
-  }
-  listLocationStatuses(): Promise<LibraryLocationStatus[]> {
-    throw new Error('not implemented');
-  }
-  resetCache(): void {
-    // No cache in this fake; nothing to drop.
-  }
-  resetLocationCache(): void {
-    // No cache in this fake; nothing to drop.
-  }
 }
 
 const USER_ID = 'toolchain-service-user';
@@ -168,7 +92,7 @@ describe('toolchain service', () => {
   it('resolves the default selection when nothing is stored', async () => {
     const service = createToolchainService(
       new FakeEnvironmentToolchainRepository(),
-      new FakeEnvironmentProbingService({})
+      new FakeRuntimeProbingService({})
     );
 
     expect(await service.resolve(USER_ID, ENVIRONMENT_ID)).toEqual(DEFAULT_TOOLCHAIN_SELECTION);
@@ -180,7 +104,7 @@ describe('toolchain service', () => {
       node: '/opt/node/bin/node',
       bun: 'auto',
     });
-    const service = createToolchainService(repository, new FakeEnvironmentProbingService({}));
+    const service = createToolchainService(repository, new FakeRuntimeProbingService({}));
 
     expect(await service.resolve(USER_ID, ENVIRONMENT_ID)).toEqual({
       node: '/opt/node/bin/node',
@@ -192,7 +116,7 @@ describe('toolchain service', () => {
     const repository = new FakeEnvironmentToolchainRepository();
     const service = createToolchainService(
       repository,
-      new FakeEnvironmentProbingService({ node: ['/opt/node/bin/node', '/usr/bin/node'] })
+      new FakeRuntimeProbingService({ node: ['/opt/node/bin/node', '/usr/bin/node'] })
     );
 
     const result = await service.update(USER_ID, ENVIRONMENT_ID, { node: '/opt/node/bin/node' });
@@ -204,7 +128,7 @@ describe('toolchain service', () => {
   it('accepts auto without probing', async () => {
     const service = createToolchainService(
       new FakeEnvironmentToolchainRepository(),
-      new FakeEnvironmentProbingService({})
+      new FakeRuntimeProbingService({})
     );
 
     await expect(service.update(USER_ID, ENVIRONMENT_ID, { node: 'auto' })).resolves.toEqual({
@@ -216,7 +140,7 @@ describe('toolchain service', () => {
   it('rejects a path the probe never reported, naming the received and expected values', async () => {
     const service = createToolchainService(
       new FakeEnvironmentToolchainRepository(),
-      new FakeEnvironmentProbingService({ node: ['/a/node', '/b/node'] })
+      new FakeRuntimeProbingService({ node: ['/a/node', '/b/node'] })
     );
 
     await expect(
@@ -231,7 +155,7 @@ describe('toolchain service', () => {
     const repository = new FakeEnvironmentToolchainRepository();
     const service = createToolchainService(
       repository,
-      new FakeEnvironmentProbingService({}) // getRuntimeStatus answers null for bun
+      new FakeRuntimeProbingService({}) // getRuntimeStatus answers null for bun
     );
 
     await expect(
@@ -248,7 +172,7 @@ describe('toolchain service', () => {
   it('rejection is an EnvironmentServiceError instance', async () => {
     const service = createToolchainService(
       new FakeEnvironmentToolchainRepository(),
-      new FakeEnvironmentProbingService({})
+      new FakeRuntimeProbingService({})
     );
 
     await expect(
@@ -264,7 +188,7 @@ describe('toolchain service', () => {
     });
     const service = createToolchainService(
       repository,
-      new FakeEnvironmentProbingService({ bun: ['/opt/other-bun/bin/bun'] })
+      new FakeRuntimeProbingService({ bun: ['/opt/other-bun/bin/bun'] })
     );
 
     const result = await service.update(USER_ID, ENVIRONMENT_ID, {
@@ -285,7 +209,7 @@ describe('toolchain service', () => {
     });
     const service = createToolchainService(
       repository,
-      new FakeEnvironmentProbingService({ bun: ['/opt/bun/bin/bun'] })
+      new FakeRuntimeProbingService({ bun: ['/opt/bun/bin/bun'] })
     );
 
     await expect(
@@ -306,7 +230,7 @@ describe('toolchain service', () => {
     const repository = new FakeEnvironmentToolchainRepository();
     const service = createToolchainService(
       repository,
-      new FakeEnvironmentProbingService({
+      new FakeRuntimeProbingService({
         node: ['/opt/node/bin/node'],
         bun: ['/opt/bun/bin/bun'],
       })
@@ -331,7 +255,7 @@ describe('toolchain service', () => {
     const repository = new FakeEnvironmentToolchainRepository();
     const service = createToolchainService(
       repository,
-      new FakeEnvironmentProbingService({ bun: ['/opt/bun/bin/bun'] })
+      new FakeRuntimeProbingService({ bun: ['/opt/bun/bin/bun'] })
     );
 
     await service.update(USER_ID, ENVIRONMENT_ID, { bun: '/opt/bun/bin/bun' });
@@ -343,7 +267,7 @@ describe('toolchain service', () => {
 
   it('reports an unreachable environment as 503, not as an invalid path', async () => {
     const repository = new FakeEnvironmentToolchainRepository();
-    class UnreachableProbingService extends FakeEnvironmentProbingService {
+    class UnreachableProbingService extends FakeRuntimeProbingService {
       override getRuntimeStatus(): Promise<RuntimeStatus | null> {
         return Promise.reject(new Error('runtime unavailable: ssh exited 255'));
       }
@@ -373,7 +297,7 @@ describe('toolchain service', () => {
     const published: string[] = [];
     const service = createToolchainService(
       new FakeEnvironmentToolchainRepository(),
-      new FakeEnvironmentProbingService({ node: ['/opt/node/bin/node'] }),
+      new FakeRuntimeProbingService({ node: ['/opt/node/bin/node'] }),
       () => 1_000,
       (userId) => published.push(userId)
     );
@@ -389,7 +313,7 @@ describe('toolchain service', () => {
     const published: string[] = [];
     const service = createToolchainService(
       new FakeEnvironmentToolchainRepository(),
-      new FakeEnvironmentProbingService({ node: ['/opt/node/bin/node'] }),
+      new FakeRuntimeProbingService({ node: ['/opt/node/bin/node'] }),
       () => 1_000,
       (userId) => published.push(userId)
     );

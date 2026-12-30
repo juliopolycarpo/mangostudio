@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use super::access::Ownership;
 use super::policy::PathPolicy;
 
 #[derive(Deserialize)]
@@ -139,7 +140,6 @@ pub(super) struct SnapshotRevertParams {
 pub(super) struct SnapshotExpectedPath {
     pub path: PathBuf,
     pub after_hash: String,
-    pub reverted_hash: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +157,10 @@ pub(super) enum SnapshotRevertOperation {
         content_base64: Option<String>,
         staged_id: Option<String>,
         hash: Option<String>,
+        /// Permission bits the file had; absent when the capture recorded none.
+        mode: Option<u32>,
+        /// Owner, group and access list; absent likewise.
+        owner: Option<Ownership>,
     },
     Move {
         path: PathBuf,
@@ -164,5 +168,9 @@ pub(super) enum SnapshotRevertOperation {
         content_base64: Option<String>,
         staged_id: Option<String>,
         hash: Option<String>,
+        /// Permission bits the file had; absent when the capture recorded none.
+        mode: Option<u32>,
+        /// Owner, group and access list; absent likewise.
+        owner: Option<Ownership>,
     },
 }

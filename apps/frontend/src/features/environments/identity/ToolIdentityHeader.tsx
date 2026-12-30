@@ -13,7 +13,7 @@ import { ToolAvatar, type ToolAvatarSize } from '@/components/ui/ToolAvatar';
 import { useI18n } from '@/hooks/use-i18n';
 import { cn } from '@/lib/utils';
 
-import { displayName } from '../format';
+import { displayName } from '../tool-display-name';
 import { ToolIdentityMenu } from './ToolIdentityMenu';
 import { useToolIdentities } from './use-tool-identities';
 
@@ -69,7 +69,7 @@ export function ToolIdentityHeader({
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         {actions}
         <ToolIdentityMenu identity={identity} defaultName={defaultName} />
       </div>

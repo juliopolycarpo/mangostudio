@@ -43,8 +43,6 @@ export function createCanaryGhApi(
     },
     list(path, key) {
       const site = { request: `paginated GET ${path}` };
-      // The transport failure is not named "paginated": canaryApprovalChildFailure
-      // files that word under incomplete metadata, not under a failed read.
       const text = read(`GET ${path} (all pages)`, ['api', '--paginate', '--slurp', path]);
       let pages: unknown;
       try {

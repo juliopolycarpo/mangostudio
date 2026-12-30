@@ -32,6 +32,7 @@ import { toolIdentityRoutes } from '../../../src/modules/tool-identity/http/tool
 import { getToolIdentityRow } from '../../../src/modules/tool-identity/infrastructure/tool-identity-repository';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 /** A real 1×1 PNG — `file-type` reads magic bytes, so the header must be true. */
@@ -65,14 +66,6 @@ function mountApp() {
   );
   restoreAuth = restore;
   return app;
-}
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
 }
 
 function uploadRequest(subjectKey: string, bytes: Uint8Array, name: string, type: string): Request {
@@ -206,6 +199,10 @@ describe('tool identity image upload', () => {
     );
 
     expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: 'The file is larger than the 512 KB limit.',
+      code: ERROR_CODES.VALIDATION,
+    });
     expect(storedFiles()).toEqual([]);
   });
 

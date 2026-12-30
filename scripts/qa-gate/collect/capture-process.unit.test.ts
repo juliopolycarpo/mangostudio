@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { fixtureChildEnvironment } from '../../tests/support/child-supervision';
@@ -15,6 +14,7 @@ import {
   SIGNALS_LOG,
   waitFor,
 } from '../../tests/support/process-tree';
+import { useScratchDirs } from '../../tests/support/scratch-dirs';
 import { signalPid } from '../../tests/support/signal-pid';
 import { captureFixtureCommand } from '../testing/capture-process';
 import { runCapture } from './support';
@@ -27,7 +27,7 @@ const runners: ReturnType<typeof Bun.spawn>[] = [];
 const childDirs: string[] = [];
 
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'qa-capture-')));
+  dir = realpathSync(makeDir('qa-capture-'));
 });
 
 afterEach(async () => {
@@ -46,8 +46,9 @@ afterEach(async () => {
     const grandchild = readGrandchildPid(path);
     if (grandchild) forceKill(grandchild);
   }
-  rmSync(dir, { recursive: true, force: true });
 });
+
+const makeDir = useScratchDirs();
 
 function start(mode: string, width = 1, childStop = 'linger:300', grandchildStop = 'linger:300') {
   const env = fixtureChildEnvironment();

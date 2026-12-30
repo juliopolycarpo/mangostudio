@@ -1,14 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { listDistFiles } from '@mangostudio/shared/utils/dist-files';
@@ -18,24 +9,22 @@ import {
   renderFrontendManifestModule,
   writeEmbedModules,
 } from '../lib/embed-frontend';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 let distDir: string;
 let embedDir: string;
 
 beforeEach(() => {
-  distDir = mkdtempSync(join(tmpdir(), 'embed-dist-'));
-  embedDir = mkdtempSync(join(tmpdir(), 'embed-out-'));
+  distDir = makeDir('embed-dist-');
+  embedDir = makeDir('embed-out-');
 
   writeFileSync(join(distDir, 'index.html'), '<html></html>');
   writeFileSync(join(distDir, 'build-info.json'), '{}');
   mkdirSync(join(distDir, 'assets', 'nested'), { recursive: true });
   writeFileSync(join(distDir, 'assets', 'index-AbCd1234.js'), 'js');
   writeFileSync(join(distDir, 'assets', 'nested', 'font.woff2'), 'font');
-});
-
-afterEach(() => {
-  rmSync(distDir, { recursive: true, force: true });
-  rmSync(embedDir, { recursive: true, force: true });
 });
 
 describe('renderFrontendManifestModule', () => {

@@ -47,7 +47,6 @@ const ATTACHMENT_CAPABILITIES = {
   text: true,
   image: false,
   streaming: true,
-  fileAttachments: true,
   imageInput: true,
   pdfInput: true,
   textFileInput: true,
@@ -220,14 +219,10 @@ describe('streamGeminiAgentTurn — request shape', () => {
     ]);
   });
 
-  it('maps structured output to a tagged top-level response_format', async () => {
+  it('maps the reasoning effort to generation_config', async () => {
     const req = baseRequest({
       modelName: 'gemini-3-flash-preview',
-      generationConfig: {
-        thinkingEnabled: true,
-        reasoningEffort: 'high',
-        structuredOutput: { name: 'answer', schema: { type: 'object' }, strict: true },
-      },
+      generationConfig: { thinkingEnabled: true, reasoningEffort: 'high' },
     });
     let captured: Record<string, unknown> | undefined;
 
@@ -238,12 +233,6 @@ describe('streamGeminiAgentTurn — request shape', () => {
 
     await collectAgentEvents(streamGeminiAgentTurn(req, fakeClient as never));
 
-    expect(captured?.response_mime_type).toBeUndefined();
-    expect(captured?.response_format).toEqual({
-      type: 'text',
-      mime_type: 'application/json',
-      schema: { type: 'object' },
-    });
     expect(captured?.generation_config).toEqual({
       thinking_level: 'high',
       thinking_summaries: 'auto',
@@ -320,6 +309,41 @@ describe('streamGeminiAgentTurn — continuation matrix', () => {
     await collectAgentEvents(streamGeminiAgentTurn(req, fakeClient as never));
 
     expect(captured?.previous_interaction_id).toBe('int_prev');
+  });
+
+  it('keeps the cursor through a tool loop when the prompt carries per-turn sections', async () => {
+    // A chat with todos sends a system prompt that differs from the one the
+    // envelope hashes. Losing the cursor here would send a bare function_result
+    // with neither the user prompt nor the call it answers.
+    const requests: Array<Record<string, unknown>> = [];
+    const fakeClient = createFakeGeminiInteractionsClient((params) => {
+      requests.push(params);
+      return Promise.resolve(completedInteractionEvent(`int_${requests.length}`));
+    });
+    const firstTurn = baseRequest({
+      continuationSystemPrompt: 'Be concise',
+      systemPrompt: 'Be concise\n\nTodos: write the report',
+    });
+
+    const events = await collectAgentEvents(streamGeminiAgentTurn(firstTurn, fakeClient as never));
+    const completed = events.find((event) => event.type === 'turn_completed');
+    await collectAgentEvents(
+      streamGeminiAgentTurn(
+        {
+          ...firstTurn,
+          prompt: undefined,
+          toolResults: [{ callId: 'call_1', name: 'search', result: 'found' }],
+          providerState: completed?.providerState,
+        },
+        fakeClient as never
+      )
+    );
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.previous_interaction_id).toBe('int_1');
+    expect(requests[1]?.input).toEqual([
+      expect.objectContaining({ type: 'function_result', call_id: 'call_1' }),
+    ]);
   });
 
   it('provider switch ignores foreign cursor and replays', async () => {
@@ -658,22 +682,26 @@ describe('processGeminiInteractionStream', () => {
     });
   });
 
-  it('still mints a cursor when the interaction completes with truncated output', async () => {
-    // `incomplete` is "completed, but contains incomplete results (e.g. hitting
-    // max_tokens)" — the output is real and the interaction is chainable.
+  it('reports a reply that was cut short, after its text', async () => {
     const events: AgentEvent[] = [];
 
     for await (const event of processGeminiInteractionStream(
-      completedInteractionEvent('int_truncated', 12, 'incomplete'),
+      chainEvents(
+        textDeltaEvent('Half an answer'),
+        completedInteractionEvent('int_truncated', 12, 'incomplete')
+      ),
       baseRequest()
     )) {
       events.push(event);
     }
 
-    expectTurnCompletedEnvelope(events, {
-      provider: 'gemini',
-      mode: 'interactions',
-      cursor: 'int_truncated',
-    });
+    expect(events).toEqual([
+      { type: 'assistant_text_delta', text: 'Half an answer' },
+      {
+        type: 'turn_error',
+        error:
+          'The reply was cut short before it was finished. The provider gave no reason; the output token limit is a common one.',
+      },
+    ]);
   });
 });

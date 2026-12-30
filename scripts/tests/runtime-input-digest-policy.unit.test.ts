@@ -165,6 +165,11 @@ const TEST_ONLY_READS: ReadonlyArray<{ source: string; target: string; reason: s
     target: 'crates/mangostudio-runtime/tests/fixtures/mcp_server.mjs',
     reason: 'inside `#[cfg(test)] mod tests`: a helper locates the MCP fixture server at run time',
   },
+  {
+    source: 'crates/mangostudio-runtime/src/library/frontmatter.rs',
+    target: 'crates/mangostudio-runtime/tests/fixtures/library-markdown/frontmatter-cases.json',
+    reason: 'inside `#[cfg(test)] mod tests`: a #[test] replays the shared frontmatter cases',
+  },
 ];
 
 /** Environment variables cargo supplies from manifests, covered by the manifests being hashed. */

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { DEFAULT_APP_SETTINGS, withLibraryLocations } from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type {
   LibraryResource,
@@ -14,6 +14,7 @@ import type {
 } from '@mangostudio/shared/library';
 import { listLibraryTargetDescriptors } from '@mangostudio/shared/library/host';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../src/db/database';
 import { EnvironmentUnavailableError } from '../../../src/lib/environment-unavailable';
@@ -26,6 +27,7 @@ import {
   STATE_REQUIRES_TARGET_MESSAGE,
 } from '../../../src/modules/library/http/library-routes';
 import { LibraryCache } from '../../../src/modules/library/infrastructure/library-cache';
+import { errorHandler } from '../../../src/plugins/error-handler';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
@@ -114,8 +116,7 @@ function createService(
       environmentIds.push(environmentId);
       return Promise.resolve({ resources, unreadableEntries });
     },
-    listLocations(_userId, workspaceRoot, environmentId) {
-      workspaceRoots.push(workspaceRoot);
+    listLocations(_userId, environmentId) {
       environmentIds.push(environmentId);
       return Promise.resolve([]);
     },
@@ -372,6 +373,27 @@ describe('library routes', () => {
     expect(MAX_LIBRARY_CONTENT_BYTES).toBe(512 * 1024);
   });
 
+  it.each([
+    ['setting:settings', 'mango-settings'],
+    ['hook:hooks', 'codex-hooks'],
+  ])('never hands out the content of %s, which can hold keys', async (key, location) => {
+    const { service, forced } = createService([
+      { ...skillResource, key, ref: { ...skillResource.ref, kind: key.split(':')[0] } } as never,
+    ]);
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, createLibraryRoutes(service));
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      new Request(
+        `http://localhost/library/resources/${encodeURIComponent(key)}/content?location=${location}`
+      )
+    );
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ code: 'VALIDATION' });
+    expect(forced).toEqual([]);
+  });
+
   it('rejects malformed keys before resource lookup', async () => {
     const { service, forced } = createService();
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, createLibraryRoutes(service));
@@ -569,7 +591,11 @@ describe('library routes', () => {
       Promise.reject(
         new EnvironmentUnavailableError('unavailable', 'Environment "remote-box" was not found.')
       );
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, createLibraryRoutes(service));
+    const { app, restore } = createAuthenticatedApiTestApp(
+      TEST_USER,
+      errorHandler,
+      createLibraryRoutes(service)
+    );
     restoreAuth = restore;
 
     const response = await app.handle(

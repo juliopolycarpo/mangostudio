@@ -8,8 +8,8 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 use tokio::sync::{mpsc, watch};
 
-use crate::codec::ndjson::{DEFAULT_MAX_FRAME_BYTES, encode_frame_bytes};
-use crate::error::{CodecErrorKind, RemoteError, codes};
+use crate::codec::ndjson::{DEFAULT_MAX_FRAME_BYTES, measure_frame_bytes};
+use crate::error::{RemoteError, codes};
 use crate::frame::{Event, Frame, PeerInfo};
 use crate::version::ProtocolVersion;
 
@@ -111,17 +111,14 @@ impl Shared {
     /// handshake `hello` included — goes through here first.
     pub(super) fn assert_fits(&self, frame: &Frame, what: &str) -> Result<(), RemoteError> {
         let limit = self.send_limit_bytes();
-        match encode_frame_bytes(frame, limit) {
-            Ok(_) => Ok(()),
-            Err(error) if error.kind == CodecErrorKind::TooLarge => {
-                let bytes = serde_json::to_vec(frame).map_or(limit + 1, |encoded| encoded.len());
-                Err(RemoteError::new(
-                    codes::FRAME_TOO_LARGE,
-                    format!("{what} encodes to {bytes} bytes; the session limit is {limit} bytes."),
-                )
-                .with_detail("bytes", u64::try_from(bytes).unwrap_or(u64::MAX))
-                .with_detail("limit", u64::try_from(limit).unwrap_or(u64::MAX)))
-            }
+        match measure_frame_bytes(frame) {
+            Ok(bytes) if bytes <= limit => Ok(()),
+            Ok(bytes) => Err(RemoteError::new(
+                codes::FRAME_TOO_LARGE,
+                format!("{what} encodes to {bytes} bytes; the session limit is {limit} bytes."),
+            )
+            .with_detail("bytes", u64::try_from(bytes).unwrap_or(u64::MAX))
+            .with_detail("limit", u64::try_from(limit).unwrap_or(u64::MAX))),
             Err(error) => Err(RemoteError::new(
                 codes::INTERNAL,
                 format!("{what} failed to encode: {error}"),
@@ -161,18 +158,42 @@ impl Shared {
         (method, generation)
     }
 
-    /// Registers a new event subscriber, returning its receiving half.
+    /// Registers a new event subscriber, returning its receiving half. Once
+    /// the session has closed nothing would ever end the subscription, so the
+    /// receiver comes back already ended.
     pub(super) fn subscribe_events(&self) -> mpsc::UnboundedReceiver<Event> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        lock(&self.event_subscribers).push(sender);
+        self.subscribe(&self.event_subscribers, sender);
         receiver
     }
 
     /// Registers a new pong subscriber, returning its receiving half.
     pub(super) fn subscribe_pongs(&self) -> mpsc::UnboundedReceiver<()> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        lock(&self.pong_subscribers).push(sender);
+        self.subscribe(&self.pong_subscribers, sender);
         receiver
+    }
+
+    /// Keeps `sender` in `subscribers` unless the session has closed. The state
+    /// is read under the subscriber lock: both ways a session ends set `Closed`
+    /// before they clear the list, so a sender is either refused here or
+    /// cleared there.
+    fn subscribe<T>(
+        &self,
+        subscribers: &Mutex<Vec<mpsc::UnboundedSender<T>>>,
+        sender: mpsc::UnboundedSender<T>,
+    ) {
+        let mut subscribers = lock(subscribers);
+        if lock(&self.inner).state != SessionState::Closed {
+            subscribers.push(sender);
+        }
+    }
+
+    /// Ends every live event and pong subscription, after whatever each has
+    /// already queued. The state must already be `Closed`.
+    pub(super) fn end_subscriptions(&self) {
+        lock(&self.event_subscribers).clear();
+        lock(&self.pong_subscribers).clear();
     }
 
     /// Delivers `event` to every live subscriber, but only once the session

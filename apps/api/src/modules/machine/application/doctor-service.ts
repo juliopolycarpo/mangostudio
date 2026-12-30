@@ -7,7 +7,6 @@
  * probe mutates anything.
  */
 
-import { Database as SQLiteDatabase } from 'bun:sqlite';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 
 import { normalizeLibraryLocationSettings } from '@mangostudio/shared/app-settings';
@@ -38,6 +37,7 @@ import {
   keyedCheck,
 } from '../../../cli/doctor-checks';
 import { collectEnvironmentDoctorSection } from '../../../cli/environment-doctor-checks';
+import { CliError } from '../../../cli/errors';
 import { collectLibraryDoctorSection } from '../../../cli/library-doctor-checks';
 import { collectMcpDoctorChecks } from '../../../cli/mcp-doctor-checks';
 import { createProcessController, type ProcessController } from '../../../cli/process-control';
@@ -46,6 +46,7 @@ import { probeRuntimeCache } from '../../../cli/runtime-cache-probe';
 import { probeRuntimeSlots, type RuntimeSlotProbe } from '../../../cli/runtime-slot-probe';
 import { collectSkillsDoctorChecks } from '../../../cli/skills-doctor-checks';
 import { probeSshClient, type SshClientProbe } from '../../../cli/ssh-client-probe';
+import { readDbRows } from '../../../db/read-db-rows';
 import type { McpServerSelect } from '../../../db/types';
 import {
   BUILD_INFO_FILENAME,
@@ -167,8 +168,47 @@ export async function collectDoctorChecks(
   deps: Partial<DoctorCollectDeps> = {}
 ): Promise<CheckResult[]> {
   const d = resolveDoctorCollectDeps(deps);
-  const config = d.loadConfig();
+  let config: MangoConfig;
+  try {
+    config = d.loadConfig();
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return await collectResultsWithoutConfig(error.message, d);
+  }
   return await collectResults(config, options, d);
+}
+
+/**
+ * The rows that hold without a configuration. Everything else would describe the defaults, and
+ * above all a database the hub was never told to use.
+ */
+async function collectResultsWithoutConfig(
+  message: string,
+  d: Required<DoctorCollectDeps>
+): Promise<CheckResult[]> {
+  const instance = await inspectInstance(d);
+  const embedded = d.getEmbeddedFrontend();
+  const [runtimeBinary, runtimeSlots, runtimeCache, sshClient] = await Promise.all([
+    d.probeRuntimeBinary(),
+    d.probeRuntimeSlots(),
+    probeRuntimeCache(),
+    d.probeSshClient(),
+  ]);
+
+  return [
+    checkDir('core.label.homeDirectory', getHomeMangoDir(), d.fs),
+    checkDir('core.label.logsDirectory', getLogsDir(), d.fs),
+    checkDir('core.label.runDirectory', getRunDir(), d.fs),
+    keyedCheck('fail', 'core.label.config', 'core.detail.configUnreadable', { message }),
+    keyedCheck('warn', 'core.label.database', 'core.detail.databaseNotChecked'),
+    ...(embedded ? [checkEmbeddedFrontend(Object.keys(embedded).length)] : []),
+    checkInstance(instance.state, instance.alive),
+    checkRuntime(getVersion(), isStandaloneExecutable()),
+    checkRuntimeBinary(runtimeBinary, getVersion()),
+    ...runtimeSlots.map(checkRuntimeSlot),
+    checkRuntimeCache(runtimeCache),
+    checkSshClient(sshClient),
+  ];
 }
 
 async function collectResults(
@@ -198,11 +238,7 @@ async function collectResults(
   // TTY run with a cold cache. Inside the array literal below they would run
   // one after another; the doctor is an HTTP endpoint now, not only a command
   // that exits afterwards.
-  const installStatus = resolveInstallStatus(
-    d.installOriginProbe(),
-    config.updates.channel,
-    getVersion()
-  );
+  const installStatus = resolveInstallStatus(d.installOriginProbe(), config.updates.channel);
   const [runtimeBinary, runtimeSlots, runtimeCache, sshClient, updateRow] = await Promise.all([
     d.probeRuntimeBinary(),
     d.probeRuntimeSlots(),
@@ -449,15 +485,11 @@ function listConnectorRows(
   provider: string,
   userId?: string
 ): SecretMetadataRow[] {
-  return userId === undefined
-    ? readDbRows<SecretMetadataRow>(config, 'SELECT * FROM secret_metadata WHERE provider = ?', [
-        provider,
-      ])
-    : readDbRows<SecretMetadataRow>(
-        config,
-        'SELECT * FROM secret_metadata WHERE provider = ? AND (userId = ? OR userId IS NULL)',
-        [provider, userId]
-      );
+  return readDbRows<SecretMetadataRow>(
+    config,
+    'SELECT * FROM secret_metadata WHERE provider = ?1 AND (?2 IS NULL OR userId = ?2 OR userId IS NULL)',
+    [provider, userId ?? null]
+  );
 }
 
 function mergeConnectorSecretEnv(config: MangoConfig): Record<string, string | undefined> {
@@ -504,7 +536,7 @@ function resolveSkillsConfigOrigin(config: MangoConfig): SkillsConfigOrigin {
       const skills = parsed.skills as Record<string, unknown> | undefined;
       if (skills && typeof skills.dir === 'string' && skills.dir.trim()) return 'toml';
     } catch {
-      // A malformed config.toml is reported by the Config row; treat as default here.
+      // The file changed after it was loaded; `config` already holds what it said then.
     }
   }
   return 'default';
@@ -516,17 +548,11 @@ function resolveSkillsConfigOrigin(config: MangoConfig): SkillsConfigOrigin {
  * what the local CLI wants; with one they are that account's answer.
  */
 function readDisabledSkillKeys(config: MangoConfig, userId?: string): Set<string> {
-  const rows =
-    userId === undefined
-      ? readDbRows<{ skillKey: string }>(
-          config,
-          'SELECT skillKey FROM user_skill_settings WHERE enabled = 0'
-        )
-      : readDbRows<{ skillKey: string }>(
-          config,
-          'SELECT skillKey FROM user_skill_settings WHERE enabled = 0 AND userId = ?',
-          [userId]
-        );
+  const rows = readDbRows<{ skillKey: string }>(
+    config,
+    'SELECT skillKey FROM user_skill_settings WHERE enabled = 0 AND (?1 IS NULL OR userId = ?1)',
+    [userId ?? null]
+  );
   return new Set(rows.map((row) => row.skillKey));
 }
 
@@ -535,14 +561,11 @@ function readSkillSourceToggles(
   config: MangoConfig,
   userId?: string
 ): { agents: boolean; claude: boolean } {
-  const rows =
-    userId === undefined
-      ? readDbRows<{ settingsJson: string }>(config, 'SELECT settingsJson FROM user_app_settings')
-      : readDbRows<{ settingsJson: string }>(
-          config,
-          'SELECT settingsJson FROM user_app_settings WHERE userId = ?',
-          [userId]
-        );
+  const rows = readDbRows<{ settingsJson: string }>(
+    config,
+    'SELECT settingsJson FROM user_app_settings WHERE ?1 IS NULL OR userId = ?1',
+    [userId ?? null]
+  );
   const toggles = { agents: false, claude: false };
   for (const row of rows) {
     const settings = parseSettingsJson(row.settingsJson);
@@ -598,35 +621,9 @@ function parseSettingsJson(raw: string): Record<string, unknown> {
  * — see {@link DoctorCollectOptions.userId}.
  */
 function listMcpServerRows(config: MangoConfig, userId?: string): McpServerSelect[] {
-  return userId === undefined
-    ? readDbRows<McpServerSelect>(config, 'SELECT * FROM mcp_servers ORDER BY createdAt ASC')
-    : readDbRows<McpServerSelect>(
-        config,
-        'SELECT * FROM mcp_servers WHERE userId = ? ORDER BY createdAt ASC',
-        [userId]
-      );
-}
-
-/**
- * Runs a read-only query against the SQLite file, returning [] on any failure
- * (missing file, absent table on a fresh install). Doctor never creates or
- * migrates the database.
- */
-function readDbRows<T>(
-  config: MangoConfig,
-  query: string,
-  parameters: readonly string[] = []
-): T[] {
-  const dbPath = config.database.path;
-  if (dbPath === ':memory:' || !existsSync(dbPath)) return [];
-
-  let db: SQLiteDatabase | null = null;
-  try {
-    db = new SQLiteDatabase(dbPath, { readonly: true });
-    return db.query(query).all(...parameters) as unknown as T[];
-  } catch {
-    return [];
-  } finally {
-    db?.close();
-  }
+  return readDbRows<McpServerSelect>(
+    config,
+    'SELECT * FROM mcp_servers WHERE ?1 IS NULL OR userId = ?1 ORDER BY createdAt ASC',
+    [userId ?? null]
+  );
 }

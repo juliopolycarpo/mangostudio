@@ -14,8 +14,10 @@ import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
+import { secretsLeftMessage, secretsLeftTone } from '@/lib/secrets-left-message';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import {
@@ -24,6 +26,7 @@ import {
   useMcpServers,
   useUpdateMcpServer,
 } from '../hooks/use-mcp-servers';
+import { mcpSaveErrorMessage } from '../lib/save-error';
 import { buildAddBody, buildUpdateBody, type McpServerFormState } from '../lib/server-form';
 import { ExportServersDialog } from './ExportServersDialog';
 import { ImportServersDialog } from './ImportServersDialog';
@@ -33,7 +36,7 @@ import { McpServerForm } from './McpServerForm';
 type FormMode = { kind: 'add' } | { kind: 'edit'; server: McpServer };
 
 export function McpSettingsPage() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp;
   const { toast } = useToast();
 
@@ -53,7 +56,7 @@ export function McpSettingsPage() {
     setSubmitError(null);
   };
 
-  const handleSubmit = (state: McpServerFormState) => {
+  const handleSubmit = (state: McpServerFormState, revision: string | undefined) => {
     if (!formMode) return;
     setSubmitError(null);
 
@@ -63,26 +66,29 @@ export function McpSettingsPage() {
           closeForm();
           toast(s.addSuccess, 'success');
         },
-        onError: (err) => setSubmitError(resolveApiErrorMessage(err, s.failedToAdd)),
+        onError: (err) => setSubmitError(mcpSaveErrorMessage(err, s, s.failedToAdd)),
       });
       return;
     }
 
     updateMutation.mutate(
-      { id: formMode.server.id, body: buildUpdateBody(state) },
+      { id: formMode.server.id, body: buildUpdateBody(state), revision },
       {
         onSuccess: () => {
           closeForm();
           toast(s.updateSuccess, 'success');
         },
-        onError: (err) => setSubmitError(resolveApiErrorMessage(err, s.failedToUpdate)),
+        onError: (err) => setSubmitError(mcpSaveErrorMessage(err, s, s.failedToUpdate)),
       }
     );
   };
 
   const handleDelete = (server: McpServer) => {
     deleteMutation.mutate(server.id, {
-      onSuccess: () => toast(s.deleteSuccess, 'success'),
+      onSuccess: ({ secretsLeft }) =>
+        secretsLeft
+          ? toast(secretsLeftMessage(secretsLeft, s.secretsLeft), secretsLeftTone(secretsLeft))
+          : toast(s.deleteSuccess, 'success'),
       onError: (err) => toast(resolveApiErrorMessage(err, s.failedToDelete), 'error'),
       onSettled: () => setServerToDelete(null),
     });
@@ -93,8 +99,8 @@ export function McpSettingsPage() {
       title={s.title}
       description={s.description}
       actions={
-        isLoading || error ? undefined : (
-          <div className="flex gap-2">
+        isLoading || (error && servers.length === 0) ? undefined : (
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="secondary"
               size="sm"
@@ -119,11 +125,10 @@ export function McpSettingsPage() {
         )
       }
     >
+      {error && <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />}
       {isLoading ? (
         <SettingsLoading shape="card" count={2} />
-      ) : error ? (
-        <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
-      ) : servers.length === 0 ? (
+      ) : error && servers.length === 0 ? null : servers.length === 0 ? (
         <Card padded={false}>
           <EmptyState
             icon={<Server size={ICON_LG} />}
@@ -154,9 +159,14 @@ export function McpSettingsPage() {
 
       {formMode && (
         <McpServerForm
-          server={formMode.kind === 'edit' ? formMode.server : undefined}
+          server={
+            formMode.kind === 'edit'
+              ? (servers.find(({ id }) => id === formMode.server.id) ?? formMode.server)
+              : undefined
+          }
           isSaving={addMutation.isPending || updateMutation.isPending}
           submitError={submitError}
+          onConflictSettled={() => setSubmitError(null)}
           onSubmit={handleSubmit}
           onClose={closeForm}
         />

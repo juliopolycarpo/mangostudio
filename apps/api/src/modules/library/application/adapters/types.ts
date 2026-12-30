@@ -45,7 +45,6 @@ export interface AdapterQuery {
   readonly sourceLocationId?: LibraryLocationId;
   readonly targetLocationId?: LibraryLocationId;
   readonly agentAvailable?: boolean;
-  readonly agentRequested?: boolean;
 }
 
 export interface FormatAdapter {

@@ -18,6 +18,7 @@ import {
   MCP_SERVER_SLUG_MAX_LENGTH,
   McpPortableDocumentSchema,
 } from '@mangostudio/shared/mcp';
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 import Value from 'typebox/value';
 
 import { isHttpUrl, isValidMcpServerSlug, McpServerError } from '../domain/mcp-server';
@@ -27,17 +28,21 @@ export interface ParsedImportEntry {
   preview: McpImportPreviewEntry;
   /** Present only when `preview.action` is `create`; may carry header secrets. */
   body?: AddMcpServerBody;
+  /** The source gives a display name; otherwise `preview.name` is the map key. */
+  statesName?: boolean;
   /** Secret-safe preview metadata plus write-only values kept server-side. */
   secrets: {
     references: McpPortabilitySecretReference[];
     secretEnv: Record<string, string>;
     headers: Record<string, string>;
-    unresolvedSecretEnvNames: string[];
-    unresolvedHeaderNames: string[];
   };
 }
 
-/** `${VAR}`, `${env:VAR}`, `${input:id}` — editor-specific expansions v1 rejects. */
+/**
+ * `${VAR}`, `${env:VAR}`, `${input:id}`: an editor expands these before it starts a server, and
+ * MangoStudio does not, so the server would receive the text itself. In a document MangoStudio
+ * exported the text is the stored value, which the server at the source already received.
+ */
 const PLACEHOLDER_PATTERN = /\$\{[^}]*\}/;
 
 /**
@@ -45,12 +50,12 @@ const PLACEHOLDER_PATTERN = /\$\{[^}]*\}/;
  * // Usage: parseMcpImportSource('{"mcpServers":{"github":{"command":"bunx"}}}')
  */
 export function parseMcpImportSource(source: string): ParsedImportEntry[] {
-  const { map, metadata } = extractServerDocument(source);
+  const { map, metadata, isMangoExport } = extractServerDocument(source);
   const entries: ParsedImportEntry[] = [];
   const seenSlugs = new Set<string>();
 
   for (const [key, value] of Object.entries(map)) {
-    const entry = mapServerEntry(key, value, readPortableMetadata(metadata[key]));
+    const entry = mapServerEntry(key, value, readPortableMetadata(metadata[key]), isMangoExport);
     if (entry.preview.action === 'create') {
       if (seenSlugs.has(entry.preview.slug)) {
         entries.push({
@@ -71,14 +76,17 @@ export function parseMcpImportSource(source: string): ParsedImportEntry[] {
 function extractServerDocument(source: string): {
   map: Record<string, unknown>;
   metadata: Record<string, unknown>;
+  /** The versioned document of `/portability/export`, already checked against its schema. */
+  isMangoExport: boolean;
 } {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(source);
+    // An import by path keeps the byte-order mark that Windows PowerShell 5.1 writes.
+    parsed = JSON.parse(source.replace(/^\uFEFF/, ''));
   } catch {
     throw new McpServerError('Import source is not valid JSON.', 422, ERROR_CODES.VALIDATION);
   }
-  if (!isPlainObject(parsed)) {
+  if (!isRecord(parsed)) {
     throw new McpServerError('Import source must be a JSON object.', 422, ERROR_CODES.VALIDATION);
   }
   if (parsed.version !== undefined) {
@@ -104,7 +112,7 @@ function extractServerDocument(source: string): {
   for (const wrapper of ['mcpServers', 'servers']) {
     const inner = parsed[wrapper];
     if (inner !== undefined) {
-      if (!isPlainObject(inner)) {
+      if (!isRecord(inner)) {
         throw new McpServerError(
           `"${wrapper}" must be an object mapping names to server configs.`,
           422,
@@ -114,10 +122,11 @@ function extractServerDocument(source: string): {
       return {
         map: inner,
         metadata: readPortableMetadataMap(parsed['x-mangostudio']),
+        isMangoExport: parsed.version !== undefined,
       };
     }
   }
-  return { map: parsed, metadata: {} };
+  return { map: parsed, metadata: {}, isMangoExport: false };
 }
 
 interface PortableMetadataInput {
@@ -131,7 +140,8 @@ interface PortableMetadataInput {
 function mapServerEntry(
   key: string,
   value: unknown,
-  metadata: PortableMetadataInput
+  metadata: PortableMetadataInput,
+  isMangoExport: boolean
 ): ParsedImportEntry {
   const slug = deriveSlug(key);
   const base: McpImportPreviewEntry = {
@@ -142,7 +152,7 @@ function mapServerEntry(
     action: 'create',
   };
 
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     return invalid(base, 'invalid-entry', 'entry is not an object');
   }
   if (!isValidMcpServerSlug(slug) || base.name.length === 0) {
@@ -154,9 +164,16 @@ function mapServerEntry(
     return invalid(base, 'unsupported-transport', transport.detail);
   }
 
-  return transport.kind === 'stdio'
-    ? mapStdioEntry(base, value, metadata)
-    : mapHttpEntry(base, value, metadata);
+  // `disabled` is how other clients switch an entry off; a MangoStudio export says `enabled`.
+  const stated =
+    metadata.enabled === undefined && typeof value.disabled === 'boolean'
+      ? { ...metadata, enabled: !value.disabled }
+      : metadata;
+  const mapped =
+    transport.kind === 'stdio'
+      ? mapStdioEntry(base, value, stated, isMangoExport)
+      : mapHttpEntry(base, value, stated);
+  return { ...mapped, statesName: metadata.name !== undefined };
 }
 
 type TransportClass =
@@ -166,7 +183,8 @@ function classifyTransport(value: Record<string, unknown>): TransportClass {
   const type = value.type;
   if (type !== undefined) {
     if (type === 'stdio') return { kind: 'stdio' };
-    if (type === 'http' || type === 'streamable-http') return { kind: 'http' };
+    // `sse` too: an HTTP server that refuses the streamable handshake is tried as SSE.
+    if (type === 'http' || type === 'streamable-http' || type === 'sse') return { kind: 'http' };
     return { kind: 'unsupported', detail: typeof type === 'string' ? type : undefined };
   }
   if (typeof value.command === 'string') return { kind: 'stdio' };
@@ -177,7 +195,8 @@ function classifyTransport(value: Record<string, unknown>): TransportClass {
 function mapStdioEntry(
   base: McpImportPreviewEntry,
   value: Record<string, unknown>,
-  metadata: PortableMetadataInput
+  metadata: PortableMetadataInput,
+  isMangoExport: boolean
 ): ParsedImportEntry {
   const command = value.command;
   if (typeof command !== 'string' || command.trim().length === 0) {
@@ -192,7 +211,9 @@ function mapStdioEntry(
     return invalid(base, 'invalid-entry', 'env must map names to strings');
   }
 
-  const placeholder = findPlaceholder([command, ...args, ...Object.values(env)]);
+  const placeholder = isMangoExport
+    ? undefined
+    : findPlaceholder([command, ...args, ...Object.values(env)]);
   if (placeholder) return invalid(base, 'placeholder-value', placeholder);
 
   const publicEnv: Record<string, string> = {};
@@ -238,8 +259,6 @@ function mapStdioEntry(
       references,
       secretEnv,
       headers: {},
-      unresolvedSecretEnvNames,
-      unresolvedHeaderNames: [],
     },
   };
 }
@@ -319,19 +338,17 @@ function mapHttpEntry(
       references,
       secretEnv: {},
       headers,
-      unresolvedSecretEnvNames: [],
-      unresolvedHeaderNames,
     },
   };
 }
 
 function readPortableMetadataMap(extension: unknown): Record<string, unknown> {
-  if (!isPlainObject(extension) || !isPlainObject(extension.servers)) return {};
+  if (!isRecord(extension) || !isRecord(extension.servers)) return {};
   return extension.servers;
 }
 
 function readPortableMetadata(value: unknown): PortableMetadataInput {
-  if (!isPlainObject(value)) return { secretEnvNames: [], headerNames: [] };
+  if (!isRecord(value)) return { secretEnvNames: [], headerNames: [] };
   return {
     ...(typeof value.name === 'string' && value.name.length > 0 && { name: value.name }),
     ...(typeof value.enabled === 'boolean' && { enabled: value.enabled }),
@@ -377,7 +394,7 @@ function readStringArray(value: unknown): string[] | null {
 
 function readStringRecord(value: unknown): Record<string, string> | null {
   if (value === undefined) return {};
-  if (!isPlainObject(value)) return null;
+  if (!isRecord(value)) return null;
   const record: Record<string, string> = {};
   for (const [name, item] of Object.entries(value)) {
     if (typeof item !== 'string') return null;
@@ -386,17 +403,11 @@ function readStringRecord(value: unknown): Record<string, string> | null {
   return record;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function emptySecrets(): ParsedImportEntry['secrets'] {
   return {
     references: [],
     secretEnv: {},
     headers: {},
-    unresolvedSecretEnvNames: [],
-    unresolvedHeaderNames: [],
   };
 }
 

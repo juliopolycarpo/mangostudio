@@ -14,6 +14,8 @@ import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG } from '@/lib/icon-sizes';
 
+import { libraryMessages } from '../library-i18n';
+
 interface LibraryPageStateProps {
   readonly variant: 'loading' | 'error' | 'empty';
   readonly title?: string;
@@ -22,7 +24,7 @@ interface LibraryPageStateProps {
 }
 
 export function LibraryPageState({ variant, title, hint, onRetry }: LibraryPageStateProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(libraryMessages);
   const l = t.library;
 
   if (variant === 'loading') {

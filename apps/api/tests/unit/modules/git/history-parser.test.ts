@@ -4,6 +4,7 @@ import {
   GIT_LOG_FORMAT,
   parseCommitFiles,
   parseHistoryLog,
+  parseShortStats,
 } from '../../../../src/modules/git/domain/history-parser';
 
 describe('history parser', () => {
@@ -45,5 +46,21 @@ describe('history parser', () => {
       },
       { path: 'src/added.ts', status: 'added', additions: 3, deletions: 0 },
     ]);
+  });
+});
+
+describe('parseShortStats', () => {
+  it('reads the totals of each commit, whatever language Git writes them in', () => {
+    const stats = parseShortStats(
+      '\x1eaaa\n\n 3 files changed, 10 insertions(+), 2 deletions(-)\n' +
+        '\x1ebbb\n\n 1 arquivo alterado, 4 exclusões(-)\n' +
+        '\x1eccc\n'
+    );
+
+    expect(Object.fromEntries(stats)).toEqual({
+      aaa: { changedFiles: 3, additions: 10, deletions: 2 },
+      bbb: { changedFiles: 1, additions: 0, deletions: 4 },
+      ccc: { changedFiles: 0, additions: 0, deletions: 0 },
+    });
   });
 });

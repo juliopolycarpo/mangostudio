@@ -54,6 +54,23 @@ export function formatClockTime(timestampMs: number, locale: string): string {
   return formatter.format(timestampMs);
 }
 
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * "Nov 14, 2023, 10:13 PM" in English, the locale's medium date and short time,
+ * in the viewer's time zone. An invalid timestamp throws `Intl`'s RangeError,
+ * so a caller that can hold one checks it first.
+ *
+ * // Usage: formatDateTime(entry.timestamp, locale)
+ */
+export function formatDateTime(timestamp: number | Date, locale: string): string {
+  const cached = dateTimeFormatters.get(locale);
+  const formatter =
+    cached ?? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  if (!cached) dateTimeFormatters.set(locale, formatter);
+  return formatter.format(timestamp);
+}
+
 const RELATIVE_UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, number]> = [
   ['year', 365 * 24 * 60 * 60 * 1000],
   ['month', 30 * 24 * 60 * 60 * 1000],
@@ -84,6 +101,7 @@ function relativeFormatter(locale: string): Intl.RelativeTimeFormat {
 /**
  * "2 days ago" in the active locale. `Intl` rather than a date library because
  * the whole need is one relative phrase, and the platform already localizes it.
+ * Whole units only: rounding up would say "60 minutes ago".
  */
 export function formatRelativeTime(
   timestampMs: number,
@@ -93,7 +111,7 @@ export function formatRelativeTime(
   const elapsed = timestampMs - nowMs;
   const formatter = relativeFormatter(locale);
   for (const [unit, span] of RELATIVE_UNITS) {
-    if (Math.abs(elapsed) >= span) return formatter.format(Math.round(elapsed / span), unit);
+    if (Math.abs(elapsed) >= span) return formatter.format(Math.trunc(elapsed / span), unit);
   }
-  return formatter.format(Math.round(elapsed / 1000), 'second');
+  return formatter.format(Math.trunc(elapsed / 1000), 'second');
 }

@@ -5,19 +5,25 @@
  */
 
 import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 
-import { RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
+import { getConfig, RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
+import { HUB_LOG_FILE_ENV, RESTART_WAIT_PID_ENV } from '../lib/hub-launch-env';
+import { listenTarget } from '../lib/ip-address';
 import { ensureRuntimeDirs, getServerLogPath } from '../lib/mango-paths';
 import { isStandaloneExecutable } from '../lib/runtime-paths';
+import { PRIVATE_DIR_MODE, SECRET_FILE_MODE } from '../lib/safe-file';
 import { readState, type ServerState } from '../lib/server-state';
+import { storageRefusal } from '../lib/unwritable-storage';
 import type { HubExecutable } from '../modules/machine/domain/hub-executable';
+import { isUpdatingDatabase, refusalInLog } from '../server/start-log-markers';
 import { CliError } from './errors';
 import { confirmsHealthy } from './health';
 import { createProcessController, type ProcessController } from './process-control';
-import { RESTART_WAIT_PID_ENV, RESTART_WAIT_TIMEOUT_MS } from './restart-handshake';
+import { RESTART_WAIT_TIMEOUT_MS } from './restart-handshake';
 import { sleep } from './sleep';
 
 export interface DetachResult {
@@ -73,9 +79,13 @@ export interface DetachDeps {
   spawn: (port: number, host: string, logFile: string, options: DetachOptions) => number;
   readState: typeof readState;
   confirmsHealthy: typeof confirmsHealthy;
+  /** The child's log so far, or an empty string when it wrote none. */
+  readLog: (logFile: string) => Promise<string>;
 }
 
 const START_TIMEOUT_MS = 5000;
+/** The longest a start may spend copying and migrating a large database. */
+const DATABASE_UPDATE_TIMEOUT_MS = 30 * 60_000;
 const POLL_INTERVAL_MS = 100;
 
 /**
@@ -90,11 +100,15 @@ export async function spawnDetached(
   options: DetachOptions = {}
 ): Promise<DetachResult> {
   const d = resolveDeps(deps);
-  await ensureRuntimeDirs();
-
   const logFile = getServerLogPath(d.now());
   const spawnedAt = d.now();
-  const childPid = d.spawn(port, host, logFile, options);
+  let childPid: number;
+  try {
+    await ensureRuntimeDirs();
+    childPid = d.spawn(port, host, logFile, options);
+  } catch (error) {
+    throw storageRefusal(error, getConfig().database.path);
+  }
 
   const budget = START_TIMEOUT_MS + (options.waitForPid ? RESTART_WAIT_TIMEOUT_MS : 0);
   const hubPid = await confirmStarted(
@@ -138,17 +152,30 @@ function namesSpawnedHub(state: ServerState, child: PendingChild, d: DetachDeps)
  * spawned process dies or the budget runs out; resolves to the hub's pid. A
  * bind to one explicit LAN address cannot be probed over loopback, so there
  * the state file is the readiness signal — see `confirmsHealthy`.
+ *
+ * The child's log says why it refused to start, and whether it is still
+ * updating its database. The budget starts again when that update ends, since
+ * copying and migrating a large one takes longer than a whole start.
  */
 async function confirmStarted(
   child: PendingChild,
   d: DetachDeps,
   timeoutMs: number
 ): Promise<number> {
-  const deadline = d.now() + timeoutMs;
+  const updateDeadline = d.now() + DATABASE_UPDATE_TIMEOUT_MS;
+  let deadline = d.now() + timeoutMs;
 
   while (d.now() < deadline) {
     if (!d.controller.isAlive(child.pid)) {
-      throw new CliError(`Server failed to start. See logs: ${child.logFile}`);
+      const refusal = refusalInLog(await d.readLog(child.logFile));
+      throw new CliError(
+        refusal === undefined
+          ? `Server failed to start. See logs: ${child.logFile}`
+          : `Server failed to start: ${refusal}\nLogs: ${child.logFile}`
+      );
+    }
+    if (d.now() < updateDeadline && isUpdatingDatabase(await d.readLog(child.logFile))) {
+      deadline = Math.min(d.now() + timeoutMs, updateDeadline);
     }
     const state = await d.readState();
     if (
@@ -202,11 +229,84 @@ export const WINDOWS_SYSTEM_ENV_KEYS: readonly string[] = [
   'LOCALAPPDATA',
   'ProgramData',
   'ProgramFiles',
+  'ProgramFiles(x86)',
   'ProgramW6432',
+  // Without it Windows PowerShell can hang while it loads a module.
+  'PSModulePath',
+  // Vendor install scripts ask it whether this is Windows.
+  'OS',
   'NUMBER_OF_PROCESSORS',
   'PROCESSOR_ARCHITECTURE',
   'PROCESSOR_ARCHITEW6432',
 ];
+
+/**
+ * Where the user's tools keep their configuration, sign-ins and certificates. The Local runtime
+ * finds agents, version managers and Git's credentials with them, so a hub that loses them works
+ * from a terminal and not in the background. All are paths or names of a location, none a secret
+ * or a command. `DBUS_SESSION_BUS_ADDRESS` is left out: such an address can name a program to run.
+ */
+const USER_TOOL_ENV_KEYS: readonly string[] = [
+  'SHELL',
+  'ZDOTDIR',
+  'XDG_CONFIG_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'CLAUDE_CONFIG_DIR',
+  'CODEX_HOME',
+  'CURSOR_CONFIG_DIR',
+  'NVM_DIR',
+  'NVM_HOME',
+  'NVM_SYMLINK',
+  'FNM_DIR',
+  'VOLTA_HOME',
+  'BUN_INSTALL',
+  'GH_CONFIG_DIR',
+  'GH_HOST',
+  'GNUPGHOME',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_NOSYSTEM',
+  'GIT_SSL_CAINFO',
+  'GIT_SSL_CAPATH',
+  'GIT_PROXY_SSL_CAINFO',
+];
+
+/**
+ * What a hub in the background needs from the environment it was started from, whether `serve -d`
+ * or a service unit starts it. Beside {@link RUNTIME_CONFIG_ENV_KEYS}, which `config.ts` owns.
+ */
+export const BACKGROUND_HUB_ENV_KEYS: readonly string[] = [
+  // Runtime vars read directly from process.env (not part of ENV_KEY_MAP). A hub that dropped
+  // VERSION would report `dev` next to a checkout that reports otherwise.
+  'VERSION',
+  'MANGOSTUDIO_DIAGNOSTIC_LOGS',
+  // getRuntimeBinaryOverride (config.ts) reads this on every stdio launch: the background hub has
+  // to honor what the operator exported, not only the process that happened to read it first.
+  'MANGOSTUDIO_RUNTIME_BINARY',
+  // Where the Local runtime reads its slot, the user's consent to limits included.
+  'MANGO_HOME',
+  // Executable lookup (the shell-exec tool) and outbound TLS/proxy reachability to provider APIs.
+  'PATH',
+  'TZ',
+  'LANG',
+  'LC_ALL',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'ALL_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'all_proxy',
+  ...USER_TOOL_ENV_KEYS,
+];
+
+/** Sockets of the current login. A detached hub can use them; a service unit outlives them. */
+const LOGIN_SESSION_ENV_KEYS: readonly string[] = ['SSH_AUTH_SOCK', 'XDG_RUNTIME_DIR'];
 
 /**
  * Runtime env keys forwarded to detached child processes.
@@ -218,15 +318,8 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   // Runtime configuration, including image defaults, comes from config.ts so
   // new keys reach detached children without editing two lists.
   ...RUNTIME_CONFIG_ENV_KEYS,
-  // Runtime vars read directly from process.env (not part of ENV_KEY_MAP).
-  'MANGO_LOG_FILE',
-  'VERSION',
-  'MANGOSTUDIO_DIAGNOSTIC_LOGS',
-  // getRuntimeBinaryOverride (config.ts) reads this directly from
-  // process.env too, on every stdio launch — an operator who exports it
-  // before `serve -d` means the detached child to honor it, not just the
-  // foreground process that happened to read this env first.
-  'MANGOSTUDIO_RUNTIME_BINARY',
+  ...BACKGROUND_HUB_ENV_KEYS,
+  HUB_LOG_FILE_ENV,
   // Who launched this hub, so a `serve -d` child still knows how it was
   // installed — detectInstallOrigin reads these, and an upgrade started from
   // the detached child needs the same answer the foreground process had.
@@ -240,33 +333,19 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   'NO_UPDATE_NOTIFIER',
   'DO_NOT_TRACK',
   'CI',
-  // System and networking essentials. Bun.spawn replaces (not merges) the
-  // child's environment, so omitting these would leave the detached server
-  // without executable lookup (breaking the shell-exec tool), home-dir
-  // resolution, or outbound TLS/proxy reachability to provider APIs.
-  'PATH',
+  // Bun.spawn replaces (not merges) the child's environment, so omitting
+  // these would leave the detached server without a home or a temporary
+  // directory. A service manager sets them itself.
   'HOME',
   'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
   'TMPDIR',
   'TMP',
   'TEMP',
-  'TZ',
-  'LANG',
-  'LC_ALL',
   // allow-node-env: passes the variable through to detached children; it is
   // not a production branch.
   'NODE_ENV',
-  'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'ALL_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
-  'all_proxy',
   // Windows runtime essentials. Bun.spawn replaces the env, and without these a
   // detached Windows server loses networking/crypto (SystemRoot/windir),
   // executable resolution for the shell tools (COMSPEC/PATHEXT), the standard
@@ -275,6 +354,7 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   // System32 launcher stub and reintroduces the console-window flash this hub
   // spawns wsl.exe directly to avoid (see wsl-executable.ts).
   ...WINDOWS_SYSTEM_ENV_KEYS,
+  ...LOGIN_SESSION_ENV_KEYS,
 ]);
 
 /**
@@ -321,7 +401,7 @@ export function buildDetachedEnv(
   // Always apply the explicit spawn parameters as overrides.
   env.API_HOST = host;
   env.API_PORT = String(port);
-  env.MANGO_LOG_FILE = logFile;
+  env[HUB_LOG_FILE_ENV] = logFile;
   if (options.waitForPid !== undefined) {
     env[RESTART_WAIT_PID_ENV] = String(options.waitForPid);
   }
@@ -342,7 +422,7 @@ export function spawnServeChild(
   logFile: string,
   options: DetachOptions
 ): number {
-  const logFd = openSync(logFile, 'a');
+  const logFd = openSync(logFile, 'a', SECRET_FILE_MODE);
   try {
     const proc = Bun.spawn({
       cmd: buildServeCommand(host, port, options.executable),
@@ -475,7 +555,7 @@ export function buildWaiterCommand(
  * // Usage: ensureLogDir('/home/j/.mango/run/upgrade-1.log')
  */
 export function ensureLogDir(logFile: string): void {
-  mkdirSync(dirname(logFile), { recursive: true });
+  mkdirSync(dirname(logFile), { recursive: true, mode: PRIVATE_DIR_MODE });
 }
 
 /**
@@ -523,7 +603,7 @@ export function spawnDetachedWaiter(input: SpawnDetachedWaiterInput): number {
  * either default.
  */
 function buildServeCommand(host: string, port: number, executable?: readonly string[]): string[] {
-  const target = `${host}:${port}`;
+  const target = listenTarget(host, port);
   if (executable && executable.length > 0) {
     return [...executable, '__serve', target];
   }
@@ -541,5 +621,7 @@ function resolveDeps(deps: Partial<DetachDeps>): DetachDeps {
     spawn: deps.spawn ?? spawnServeChild,
     readState: deps.readState ?? readState,
     confirmsHealthy: deps.confirmsHealthy ?? confirmsHealthy,
+    // A log that cannot be read says nothing about the child; its pid still does.
+    readLog: deps.readLog ?? ((logFile) => readFile(logFile, 'utf8').catch(() => '')),
   };
 }

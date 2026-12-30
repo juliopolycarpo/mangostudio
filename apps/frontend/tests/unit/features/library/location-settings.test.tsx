@@ -10,22 +10,22 @@
  * that clobbered a sibling's enablement would still "succeed".
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { en } from '@mangostudio/shared/i18n';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import userEvent from '@testing-library/user-event';
 
 import { LocationSettings } from '../../../../src/features/library/components/LocationSettings';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { location } from './fixtures';
 
 const l = en.library.locationSettings;
@@ -68,18 +68,13 @@ function settingsWithHome(home: Record<string, boolean>): AppSettings {
 }
 
 describe('LocationSettings', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
-    fetchScenario.install();
     // useEnvironmentScope() reads the environment list even though this page
     // never scopes to a remote machine in these tests; an empty roster keeps
     // it on the local default without a picker.
     fetchScenario.respondWithJson('GET', '/api/environments', { body: [] });
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
   });
 
   it("groups rows by kind and shows each row's resolved path", async () => {
@@ -270,5 +265,18 @@ describe('LocationSettings', () => {
       );
       expect(locationsCalls.length).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it('says so when the server refuses the switch', async () => {
+    fetchScenario.respondWithJson('GET', '/api/library/locations', {
+      body: [location({ id: 'claude-skills', path: '/home/dev/.claude/skills' })],
+    });
+    fetchScenario.respondWithJson('GET', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
+    fetchScenario.respondWithJson('PUT', '/api/settings/app', { status: 500, body: {} });
+
+    await renderWithRouter(<LocationSettings />);
+    await userEvent.click(await screen.findByRole('switch'));
+
+    expect(await screen.findByText(l.saveError)).toBeInTheDocument();
   });
 });

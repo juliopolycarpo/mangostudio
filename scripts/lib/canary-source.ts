@@ -1,4 +1,9 @@
-import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+} from './script-guards';
 
 /** Metadata frozen before any canary build or publication starts. */
 export interface CanarySource {
@@ -10,6 +15,26 @@ export interface CanarySource {
   readonly workflowId: number;
   readonly workflowPath: string;
   readonly runUrl: string;
+}
+
+const CANARY_SOURCE_FIELDS = Object.keys({
+  runId: true,
+  runAttempt: true,
+  runNumber: true,
+  sourceSha: true,
+  repository: true,
+  workflowId: true,
+  workflowPath: true,
+  runUrl: true,
+} satisfies Record<keyof CanarySource, true>) as (keyof CanarySource)[];
+
+/**
+ * Whether both values name the same frozen run. The field list above covers
+ * `keyof CanarySource`, so a new field that is not compared fails the typecheck.
+ * Example: sameCanarySource(snapshot.source, source)
+ */
+export function sameCanarySource(left: CanarySource, right: CanarySource): boolean {
+  return CANARY_SOURCE_FIELDS.every((key) => left[key] === right[key]);
 }
 
 /**
@@ -67,7 +92,7 @@ export function selectCanarySource(
   window: { readonly since?: string } = {}
 ): CanarySource {
   const { since } = window;
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+  if (!isGitHubRepository(repository)) {
     throw new Error(`Invalid repository: ${repository}; expected owner/repository`);
   }
   requirePositiveSafeInteger(workflowId, 'workflow_id');
@@ -131,7 +156,7 @@ export function selectCanarySource(
       `Inconsistent CI run ${runId}: expected ${repository} ${workflowPath} (${workflowId}) push main at ${runUrl}; mismatched fields ${JSON.stringify(mismatches)}`
     );
   }
-  if (typeof run.head_sha !== 'string' || !/^[0-9a-f]{40}$/.test(run.head_sha)) {
+  if (!isCommitSha(run.head_sha)) {
     throw new Error(
       `Invalid head_sha: ${JSON.stringify(run.head_sha)}; expected full lowercase 40-character SHA`
     );

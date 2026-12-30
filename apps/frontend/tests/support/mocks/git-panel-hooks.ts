@@ -6,6 +6,7 @@ import type {
   GitDiffResponse,
   GitHeadMessageResponse,
   GitHistoryResponse,
+  GitPushResponse,
   GitRepoState,
   GitWorktreeListResponse,
 } from '@mangostudio/shared/git';
@@ -24,7 +25,11 @@ export const gitPanelHooks = {
   error: null as Error | null,
   loading: false,
   fetching: false,
+  /** When `data` was read. */
+  readAt: 0,
   refetch: jest.fn(),
+  /** The header's Refresh: every Git read of the chat. */
+  refreshAll: jest.fn(),
   mutate: jest.fn(),
   initPending: false,
   initError: null as Error | null,
@@ -37,7 +42,7 @@ export const gitPanelHooks = {
   stashPop: jest.fn(),
   stashApply: jest.fn(),
   stashDrop: jest.fn(),
-  stashes: [] as Array<{ index: number; message: string; branch?: string }>,
+  stashes: [] as Array<{ hash: string; index: number; message: string; branch?: string }>,
   branches: { branches: [], remotes: [] } as GitBranchesResponse,
   branchSwitch: jest.fn(),
   branchCreate: jest.fn(),
@@ -53,6 +58,8 @@ export const gitPanelHooks = {
   historyLoading: false,
   commitDetails: undefined as GitCommitDetailsResponse | undefined,
   diff: undefined as GitDiffResponse | undefined,
+  /** What the diff viewer last asked for. */
+  diffInput: undefined as unknown,
   githubData: { state: 'no-remote' } as GithubContext,
   githubError: null as Error | null,
   githubLoading: false,
@@ -60,9 +67,23 @@ export const gitPanelHooks = {
   githubRefetch: jest.fn(),
   worktrees: { worktrees: [] } as GitWorktreeListResponse,
   worktreesError: null as Error | null,
-  worktreesRefetch: jest.fn(),
   worktreeAdd: jest.fn(),
   worktreeRemove: jest.fn(),
+};
+
+/** What an ordinary push answers; add `pushedTo` for one that names its remote. */
+export const PUSHED: GitPushResponse = {
+  state: 'repo',
+  workdir: '/srv/projects/mangostudio',
+  root: '/srv/projects/mangostudio',
+  status: {
+    branch: { name: 'main', upstream: 'origin/main', ahead: 0, behind: 0 },
+    staged: [],
+    unstaged: [],
+    untracked: [],
+    conflicted: [],
+    clean: true,
+  },
 };
 
 const hooks = gitPanelHooks;
@@ -79,11 +100,14 @@ void mock.module('../../../src/features/workspace/hooks/use-github-context', () 
 
 void mock.module('../../../src/features/workspace/hooks/use-git-state', () => ({
   useGitRealtimeInvalidation: () => undefined,
+  useReadGitAgainOnOpen: () => undefined,
+  invalidateAllGitScopes: (_queryClient: unknown, chatId: string) => hooks.refreshAll(chatId),
   useGitState: () => ({
     data: hooks.data,
     error: hooks.error,
     isLoading: hooks.loading,
     isFetching: hooks.fetching,
+    dataUpdatedAt: hooks.readAt,
     refetch: hooks.refetch,
   }),
   useInitRepo: () => ({
@@ -101,7 +125,12 @@ void mock.module('../../../src/features/workspace/hooks/use-git-state', () => ({
   useStashPop: () => ({ mutateAsync: hooks.stashPop, isPending: false }),
   useStashApply: () => ({ mutateAsync: hooks.stashApply, isPending: false }),
   useStashDrop: () => ({ mutateAsync: hooks.stashDrop, isPending: false }),
-  useGitBranches: () => ({ data: hooks.branches, isLoading: false, error: null }),
+  useGitBranches: () => ({
+    data: hooks.branches,
+    isLoading: false,
+    error: null,
+    refetch: () => Promise.resolve(),
+  }),
   useSwitchBranch: () => ({ mutateAsync: hooks.branchSwitch, isPending: false }),
   useCreateBranch: () => ({ mutateAsync: hooks.branchCreate, isPending: false }),
   useRenameBranch: () => ({ mutateAsync: hooks.branchRename, isPending: false }),
@@ -124,13 +153,14 @@ void mock.module('../../../src/features/workspace/hooks/use-git-state', () => ({
     fetchNextPage: jest.fn(),
   }),
   useGitCommit: () => ({ data: hooks.commitDetails, isLoading: false, error: null }),
-  useGitDiff: () => ({ data: hooks.diff, isLoading: false, error: null }),
+  useGitDiff: (_chatId: string, input: unknown) => {
+    hooks.diffInput = input;
+    return { data: hooks.diff, isLoading: false, error: null };
+  },
   useGitWorktrees: () => ({
     data: hooks.worktrees,
     error: hooks.worktreesError,
     isLoading: false,
-    isFetching: false,
-    refetch: hooks.worktreesRefetch,
   }),
   useAddWorktree: () => ({ mutateAsync: hooks.worktreeAdd, isPending: false }),
   useRemoveWorktree: () => ({ mutateAsync: hooks.worktreeRemove, isPending: false }),
@@ -142,9 +172,11 @@ export function resetGitPanelHooks(): void {
   hooks.error = null;
   hooks.loading = false;
   hooks.fetching = false;
+  hooks.readAt = 0;
   hooks.initPending = false;
   hooks.initError = null;
   hooks.refetch.mockReset();
+  hooks.refreshAll.mockReset().mockResolvedValue(undefined);
   hooks.mutate.mockReset();
   hooks.stage.mockReset();
   hooks.unstage.mockReset();
@@ -164,13 +196,14 @@ export function resetGitPanelHooks(): void {
   hooks.checkoutRemote.mockReset();
   hooks.gitFetch.mockReset();
   hooks.gitPull.mockReset();
-  hooks.gitPush.mockReset();
+  hooks.gitPush.mockReset().mockResolvedValue(PUSHED);
   hooks.headMessage = undefined;
   hooks.headMessageError = null;
   hooks.historyPages = [];
   hooks.historyLoading = false;
   hooks.commitDetails = undefined;
   hooks.diff = undefined;
+  hooks.diffInput = undefined;
   hooks.githubData = { state: 'no-remote' };
   hooks.githubError = null;
   hooks.githubLoading = false;
@@ -178,7 +211,6 @@ export function resetGitPanelHooks(): void {
   hooks.githubRefetch.mockReset();
   hooks.worktrees = { worktrees: [] };
   hooks.worktreesError = null;
-  hooks.worktreesRefetch.mockReset();
   hooks.worktreeAdd.mockReset();
   hooks.worktreeRemove.mockReset();
   sessionStorage.clear();

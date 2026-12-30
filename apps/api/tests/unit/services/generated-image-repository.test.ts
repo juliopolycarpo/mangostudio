@@ -4,41 +4,7 @@ import { getDb } from '../../../src/db/database';
 import { listGeneratedImagesForGallery } from '../../../src/modules/generated-images/infrastructure/generated-image-repository';
 import { persistImageTurn } from '../../../src/modules/generation/infrastructure/conversation-persistence';
 import { listByChatId } from '../../../src/modules/messages/infrastructure/message-repository';
-
-async function seedUser(user: { id: string; name: string; email: string }) {
-  const db = getDb();
-
-  await db
-    .insertInto('user')
-    .values({
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      emailVerified: 0,
-      image: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
-}
-
-async function seedChat(chatId: string, userId: string) {
-  const db = getDb();
-
-  await db
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: `Chat ${chatId}`,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
-}
+import { insertTestChat, insertTestUser } from '../../support/factories';
 
 describe('generated image persistence', () => {
   it('persists multiple artifacts for one assistant message and hydrates chat reads', async () => {
@@ -56,8 +22,8 @@ describe('generated image persistence', () => {
     const secondArtifactId = `generated-artifact-b-${suffix}`;
     const startedAt = Date.now();
 
-    await seedUser(owner);
-    await seedChat(chatId, owner.id);
+    await insertTestUser(owner);
+    await insertTestChat(owner.id, { id: chatId });
 
     await persistImageTurn(
       {
@@ -142,10 +108,10 @@ describe('generated image persistence', () => {
     const ownerChatId = `generated-gallery-owner-${suffix}`;
     const otherChatId = `generated-gallery-other-${suffix}`;
 
-    await seedUser(owner);
-    await seedUser(otherUser);
-    await seedChat(ownerChatId, owner.id);
-    await seedChat(otherChatId, otherUser.id);
+    await insertTestUser(owner);
+    await insertTestUser(otherUser);
+    await insertTestChat(owner.id, { id: ownerChatId });
+    await insertTestChat(otherUser.id, { id: otherChatId });
 
     await persistImageTurn(
       {

@@ -12,9 +12,12 @@ import { SettingsSection } from '@/components/settings/SettingsSection';
 import { StatusNote } from '@/components/settings/StatusNote';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
+import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 import {
   type SkillSourceKey,
@@ -29,7 +32,8 @@ interface SkillSourceTogglesProps {
 const SOURCE_KEYS: SkillSourceKey[] = ['agents', 'claude'];
 
 export function SkillSourceToggles({ sources }: SkillSourceTogglesProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
+  const { toast } = useToast();
   const s = t.settings.skills;
   const { mutate, isPending } = useToggleSkillSource();
   const rescan = useRescanLibrary();
@@ -83,7 +87,14 @@ export function SkillSourceToggles({ sources }: SkillSourceTogglesProps) {
             <ToggleSwitch
               checked={state.enabled}
               disabled={isPending}
-              onChange={() => mutate({ source, enabled: !state.enabled })}
+              onChange={() =>
+                mutate(
+                  { source, enabled: !state.enabled },
+                  {
+                    onError: (error) => toast(resolveApiErrorMessage(error, s.saveError), 'error'),
+                  }
+                )
+              }
               aria-label={s.sourceLabels[source]}
             />
           </SettingsRow>

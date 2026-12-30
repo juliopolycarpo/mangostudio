@@ -61,6 +61,13 @@ mod unix_guardian;
 #[cfg(windows)]
 mod windows_job;
 
+/// The one owner of a child's whole tree on this platform. The Unix guardian and the Windows Job
+/// share their method names, so [`PtyChild`], [`PipeChild`] and the supervisor call it directly.
+#[cfg(unix)]
+use unix_guardian::{self as platform, GuardianChild as PlatformChild};
+#[cfg(windows)]
+use windows_job::{self as platform, WindowsJobChild as PlatformChild};
+
 /// How long the Unix guardian may sweep a terminal session's job groups before it reports failure.
 /// A PTY `close` resolves only after that sweep, so tests bound `close` by this plus slack.
 #[cfg(all(unix, any(test, feature = "test-support")))]
@@ -69,146 +76,102 @@ pub const TERMINAL_SESSION_CLEANUP_BOUND: std::time::Duration = std::time::Durat
     unix_guardian::TERMINAL_SESSION_CLEANUP_SECONDS.unsigned_abs() as u64,
 );
 
+/// Discards a terminal's unread input when Ctrl+C is an interrupt there; answers whether it did.
+#[doc(hidden)]
+pub type InputDiscarder = std::sync::Arc<dyn Fn() -> io::Result<bool> + Send + Sync>;
+
 /// PTY child with the same guardian or Job ownership as a bounded process.
 #[doc(hidden)]
-pub enum PtyChild {
-    #[cfg(unix)]
-    Unix(unix_guardian::GuardianChild),
-    #[cfg(windows)]
-    Windows(windows_job::WindowsJobChild),
-}
+pub struct PtyChild(PlatformChild);
 
 #[doc(hidden)]
 impl PtyChild {
     pub fn spawn(request: &ProcessRequest, cols: u16, rows: u16) -> io::Result<Self> {
-        #[cfg(unix)]
-        {
-            unix_guardian::spawn_pty(request, cols, rows).map(Self::Unix)
-        }
-        #[cfg(windows)]
-        {
-            windows_job::spawn_pty(request, cols, rows).map(Self::Windows)
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (request, cols, rows);
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "PTY requires Unix or Windows",
-            ))
-        }
+        platform::spawn_pty(request, cols, rows).map(Self)
     }
 
     pub fn id(&self) -> Option<u32> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.id(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.id(),
-        }
+        self.0.id()
     }
 
     pub async fn wait_ready(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.wait_ready().await,
-            #[cfg(windows)]
-            Self::Windows(child) => child.wait_ready().await,
-        }
+        self.0.wait_ready().await
     }
 
     pub fn release_start(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.release_start(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.release_start(),
-        }
+        self.0.release_start()
     }
 
     pub async fn wait_exec(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.wait_exec().await,
-            #[cfg(windows)]
-            Self::Windows(child) => child.wait_exec().await,
-        }
+        self.0.wait_exec().await
     }
 
     pub fn take_output(&mut self) -> Option<Box<dyn tokio::io::AsyncRead + Send + Unpin>> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.take_stdout(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.take_stdout(),
-        }
+        self.0.take_stdout()
     }
 
     pub fn take_input(&mut self) -> Option<Box<dyn tokio::io::AsyncWrite + Send + Unpin>> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.take_stdin(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.take_stdin(),
-        }
+        self.0.take_stdin()
+    }
+
+    /// Makes room for a Ctrl+C that a full input queue would keep out. `None` where input cannot
+    /// back up. The call blocks briefly, so run it off the executor.
+    pub fn input_discarder(&self) -> Option<InputDiscarder> {
+        self.0.input_discarder()
     }
 
     pub async fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.resize(cols, rows)?.await,
-            #[cfg(windows)]
-            Self::Windows(child) => child.resize(cols, rows)?.await,
-        }
+        self.0.resize(cols, rows)?.await
     }
 
     pub fn abort_start(&mut self) {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.abort_start(),
-            #[cfg(windows)]
-            Self::Windows(_) => {}
-        }
+        self.0.abort_start();
     }
 
     pub fn force(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.force(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.force(),
-        }
+        self.0.force()
     }
 
     pub async fn wait_target(&mut self) -> io::Result<ExitStatus> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.wait_target().await,
-            #[cfg(windows)]
-            Self::Windows(child) => child.wait_target().await,
-        }
+        self.0.wait_target().await
     }
 
     pub fn finalize(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.finalize(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.finalize(),
-        }
+        self.0.finalize()
     }
 
     pub async fn wait_tree(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.wait_guardian().await,
-            #[cfg(windows)]
-            Self::Windows(child) => child.wait_guardian().await,
-        }
+        self.0.wait_guardian().await
     }
 }
 
-pub use pipe_child::PipeChild;
+pub use pipe_child::{GateError, PipeChild, Reaped};
+
+/// Bound on joining an output drain once the child's tree is gone.
+#[doc(hidden)]
+pub const DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Joins an output drain: it ends by itself once every writer has closed. A descendant that
+/// escaped the tree with the pipe or terminal open is cut off after [`DRAIN_TIMEOUT`], and the
+/// aborted task is still awaited.
+///
+/// # Example
+/// ```ignore
+/// let drain = tokio::spawn(read_output(output, on_data));
+/// child.wait_tree().await?;
+/// join_drain(drain).await;
+/// ```
+#[doc(hidden)]
+pub async fn join_drain(mut drain: tokio::task::JoinHandle<()>) {
+    if tokio::time::timeout(DRAIN_TIMEOUT, &mut drain)
+        .await
+        .is_ok()
+    {
+        return;
+    }
+    drain.abort();
+    let _ = drain.await;
+}
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
@@ -217,12 +180,12 @@ pub use supervisor::PendingSettler;
 pub use supervisor::{
     AlwaysAllow, DefaultProcessSpawner, LaunchCheck, LaunchCheckError,
     MAX_SUPERVISED_PROCESS_REQUESTS, ProcessBudget, ProcessCapture, ProcessControl, ProcessExit,
-    ProcessFuture, ProcessOutputChunk, ProcessOutputTap, ProcessRequest, ProcessSignal,
-    ProcessSpawner, ProcessStartError, ProcessStdin, ProcessStop, ProcessStream, ProcessTerminal,
-    ProcessTerminalCause,
+    ProcessFuture, ProcessOutputChunk, ProcessOutputTap, ProcessPool, ProcessRequest,
+    ProcessSignal, ProcessSpawner, ProcessStartError, ProcessStdin, ProcessStop, ProcessStream,
+    ProcessTerminal, ProcessTerminalCause,
 };
 
-/// How many children this process runs at once, across every caller.
+/// How many [`ProcessPool::Short`] children this process runs at once, across every caller.
 ///
 /// A `--version` probe (this module's first user, in `health`) is
 /// cheap and short-lived, but nothing stops a future caller from asking for
@@ -233,6 +196,12 @@ pub use supervisor::{
 /// (unlike a bound of 1, which would serialise unrelated calls through a
 /// single child slot for no shared resource this module actually owns).
 pub const MAX_CONCURRENT_CHILD_PROCESSES: usize = 4;
+
+/// How many [`ProcessPool::Shell`] children this process runs at once.
+///
+/// A shell command may run for ten minutes and mostly waits on something else, so its pool is
+/// larger than the short one and separate from it: long commands never hold a slot Git needs.
+pub const MAX_CONCURRENT_SHELL_COMMANDS: usize = 16;
 
 /// The bounds one [`run_bounded_child`] call enforces.
 #[derive(Debug, Clone, Copy)]

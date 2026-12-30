@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { useChatTodos } from '@/features/chat/hooks/use-chat-todos';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 
 import { ChatDockNotice } from './ChatPageNotices';
@@ -45,13 +46,14 @@ export function PinnedTodoPanel({ chatId }: PinnedTodoPanelProps) {
           <ListTodo size={ICON_MD} className="shrink-0 text-fg-muted" />
           <span className="font-semibold">{labels.title}</span>
           <Badge>
-            {labels.summary
-              .replace('{completed}', String(summary.completed))
-              .replace('{total}', String(summary.total))}
+            {formatMessage(labels.summary, {
+              completed: String(summary.completed),
+              total: String(summary.total),
+            })}
           </Badge>
           {active && (
             <span className="min-w-0 flex-1 truncate text-xs text-fg-muted">
-              {labels.panelCurrent.replace('{task}', active.content)}
+              {formatMessage(labels.panelCurrent, { task: active.content })}
             </span>
           )}
           <DisclosureChevron expanded={expanded} className="ml-auto" />

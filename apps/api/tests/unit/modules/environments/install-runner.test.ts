@@ -40,6 +40,8 @@ const SUCCESS: RuntimeInstallRunResult = {
 interface FakeClientOptions {
   /** Whether the peer's manifest advertises `features.toolchain`; older peers do not. */
   readonly toolchainSupported?: boolean;
+  /** Whether the peer's manifest advertises `installScript`; older peers do not. */
+  readonly installScript?: boolean;
   readonly result?: RuntimeInstallRunResult | (() => Promise<RuntimeInstallRunResult>);
   /** Frames the runtime publishes once `install.run` has been called. */
   readonly frames?: readonly Partial<EventFrame>[];
@@ -63,7 +65,10 @@ function fakeClient(options: FakeClientOptions = {}) {
   };
 
   const client = {
-    manifest: { features: { toolchain: options.toolchainSupported ?? true } },
+    manifest: {
+      features: { toolchain: options.toolchainSupported ?? true },
+      ...(options.installScript !== undefined && { installScript: options.installScript }),
+    },
     effectiveMinor: options.effectiveMinor ?? ORDERED_ANSWER_MINOR,
     onEvent: (listener: (event: EventFrame) => void) => {
       listeners.add(listener);
@@ -358,5 +363,37 @@ describe('install relay', () => {
     });
 
     expect(runParams[0]).not.toHaveProperty('toolchain');
+  });
+
+  const DOWNLOAD = {
+    script: { contentBase64: 'ZWNobyBoaQ==', extension: 'sh' },
+    copyCommand: 'curl -fsSL https://example.test/install.sh | bash',
+  } as const;
+
+  it('sends a downloaded script to a runtime that announces installScript', async () => {
+    const { client, runParams } = fakeClient({ installScript: true });
+
+    await runnerFor(client).run({ ...COMMAND, argv: ['bash'], download: DOWNLOAD });
+
+    expect(runParams).toEqual([
+      expect.objectContaining({ argv: ['bash'], script: DOWNLOAD.script }),
+    ]);
+  });
+
+  it('starts nothing on an older runtime and names the command to run instead', async () => {
+    const { client, runParams } = fakeClient();
+    const events: InstallLogLine[] = [];
+
+    const result = await runnerFor(client).run(
+      { ...COMMAND, argv: ['bash'], download: DOWNLOAD },
+      { onLog: (event) => events.push(event) }
+    );
+
+    // Sent anyway, the old runtime would run a bare `bash` and report success.
+    expect(runParams).toEqual([]);
+    expect(result.status).toBe('spawn-failed');
+    expect(events).toHaveLength(1);
+    expect(events[0]?.line).toContain('older release');
+    expect(events[0]?.line).toContain(DOWNLOAD.copyCommand);
   });
 });

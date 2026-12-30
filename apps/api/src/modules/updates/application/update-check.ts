@@ -12,7 +12,7 @@
  */
 
 import { mkdirSync, readFileSync } from 'node:fs';
-import { rename, writeFile } from 'node:fs/promises';
+import { rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import {
@@ -35,23 +35,25 @@ import {
 } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { getUpdateCheckPath } from '../../../lib/mango-paths';
-import { safeFetchBytes, type SafeFetchDeps } from '../../../lib/safe-fetch';
-import {
-  CANARY_MANIFEST_ASSET,
-  parseCanaryManifest,
-} from '../../environments/domain/canary-manifest';
+import type { SafeFetchDeps } from '../../../lib/safe-fetch';
+import { PRIVATE_DIR_MODE } from '../../../lib/safe-file';
 import { fitToLimit } from '../../machine/domain/machine-limits';
 import { versionChannel } from '../domain/install-origin';
-import { RELEASES_BASE_URL } from '../domain/upgrade-plan';
 import { compareStableVersions, sharesShaPrefix, stripLeadingV } from '../domain/version-compare';
-import { fetchGithubApiBytes, resolveLatestCanaryVersion } from '../infrastructure/release-index';
+import {
+  fetchCanaryManifestForTag,
+  fetchGithubApiBytes,
+  resolveLatestCanaryVersion,
+} from '../infrastructure/release-index';
 
 const logger = createDiagnosticLogger('update-check');
 
 const CHECK_TTL_MS = 24 * 60 * 60 * 1000;
 const ERROR_TTL_MS = 60 * 60 * 1000;
 const SCHEDULE_INITIAL_DELAY_MS = 5_000;
-const SCHEDULE_INTERVAL_MS = CHECK_TTL_MS;
+// Shorter than both lifetimes above: a tick that finds a fresh answer does nothing, and one
+// a day apart would find yesterday's answer seconds short of stale and wait another day.
+const SCHEDULE_INTERVAL_MS = 15 * 60 * 1000;
 
 const FETCH_TIMEOUT_MS = 10_000;
 const FETCH_MAX_REDIRECTS = 5;
@@ -265,18 +267,11 @@ async function checkCanary(d: ResolvedDeps, currentVersion: string): Promise<Upd
   // The tag is looked up, never derived from the running version: canary cuts
   // one immutable release per green commit, so `v<currentVersion>` is this
   // build's own release and would report itself as the latest forever.
-  const tag = `v${await resolveLatestCanaryVersion(
-    { fetch: d.fetch, resolveHostname: d.resolveHostname },
-    getGithubApiToken(d.env)
-  )}`;
-  const url = `${RELEASES_BASE_URL}/download/${tag}/${CANARY_MANIFEST_ASSET}`;
-  const result = await safeFetchBytes(
-    url,
-    { maxBytes: FETCH_MAX_BYTES, maxRedirects: FETCH_MAX_REDIRECTS, timeoutMs: FETCH_TIMEOUT_MS },
-    { fetch: d.fetch, resolveHostname: d.resolveHostname }
-  );
-  const manifest = parseCanaryManifest(new TextDecoder().decode(result.bytes));
-  if (!manifest) throw new Error(`Canary manifest at ${tag} could not be parsed.`);
+  const tagVersion = await resolveLatestCanaryVersion(d, getGithubApiToken(d.env));
+  const manifest = await fetchCanaryManifestForTag(d, tagVersion);
+  if (!manifest) {
+    throw new Error(`Canary manifest at v${tagVersion} is missing or could not be parsed.`);
+  }
 
   const buildInfo = d.getBuildInfo();
   // A canary build with no BUILD_GIT_SHA stamped in (buildInfo.gitSha ===
@@ -348,10 +343,16 @@ function readCacheFileReal(path: string): UpdateCheck | null {
 }
 
 async function writeCacheFileReal(path: string, check: UpdateCheck): Promise<void> {
-  mkdirSync(dirname(path), { recursive: true });
+  // Can be the first write below ~/.mango.
+  mkdirSync(dirname(path), { recursive: true, mode: PRIVATE_DIR_MODE });
   const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(check, null, 2)}\n`, 'utf8');
-  await rename(tmp, path);
+  try {
+    await writeFile(tmp, `${JSON.stringify(check, null, 2)}\n`, 'utf8');
+    await rename(tmp, path);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** Shared across the CLI, the API and the server hook. */

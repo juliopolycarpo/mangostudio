@@ -14,13 +14,15 @@
 
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { CliError } from '../../../../src/cli/errors';
 import type { McpServerSelect } from '../../../../src/db/types';
 import type { MangoConfig } from '../../../../src/lib/config';
 import { collectDoctorChecks } from '../../../../src/modules/machine/application/doctor-service';
+import { makeMangoConfig } from '../../../support/mango-config-fixture';
 import { FakeProcessController } from '../../../support/mocks/fake-process-controller';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
@@ -46,38 +48,29 @@ function seedDatabase(path: string): void {
     // A connector with no owner came from the environment or config.toml, so it
     // belongs to the install and every account should still see it.
     db.run("INSERT INTO secret_metadata VALUES ('s3', 'Shared', 'chatgpt', NULL)");
+    // Bob switched the skill off and turned the third-party agents source on.
+    db.run('CREATE TABLE user_skill_settings (userId TEXT, skillKey TEXT, enabled INTEGER)');
+    db.run("INSERT INTO user_skill_settings VALUES ('alice', 'mango:notes', 1)");
+    db.run("INSERT INTO user_skill_settings VALUES ('bob', 'mango:notes', 0)");
+    db.run('CREATE TABLE user_app_settings (userId TEXT, settingsJson TEXT)');
+    db.run("INSERT INTO user_app_settings VALUES ('alice', '{}')");
+    db.run(`INSERT INTO user_app_settings VALUES ('bob', '{"skillSources":{"agents":true}}')`);
   } finally {
     db.close();
   }
 }
 
 function makeConfig(): MangoConfig {
-  return {
-    server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-    frontend: { host: 'localhost', port: 5173 },
+  return makeMangoConfig({
     database: { path: dbPath },
-    uploads: { dir: join(dir, 'uploads') },
-    images: { dir: join(dir, 'images') },
-    toolImages: { dir: join(dir, 'tool-images') },
-    agents: { dir: join(dir, 'agents') },
     skills: { dir: join(dir, 'skills') },
-    checkpoints: { dir: join(dir, 'checkpoints'), maxFileBytes: 1024 },
-    auth: { secret: 'x'.repeat(32), url: 'http://localhost:3001' },
-    security: { trustProxy: false, allowDirectLoopback: true },
-    updates: { check: true, channel: null },
-    library: { backupDir: '', backupRetentionCount: 5, backupRetentionBytes: 0 },
-    environments: {
-      ltsRefresh: false,
-      installsEnabled: false,
-      container: false,
-      wslExecutable: '',
-    },
-    terminal: { enabled: true, idleTimeoutMinutes: 30, maxSessionsPerUser: 8, scrollbackKib: 256 },
-    chatgpt: { authBaseUrl: 'https://auth.openai.com', apiBaseUrl: 'https://api.openai.com' },
-    secretStore: { unsafeFileFallbackDir: '' },
-    corsOrigins: [],
     configFilePath: join(dir, 'config.toml'),
-  } as MangoConfig;
+  });
+}
+
+/** A real `MangoConfig` is never built when the load fails. */
+function fakeUnloadableConfig(): never {
+  throw new CliError('Cannot parse config file /x/config.toml, line 2');
 }
 
 /** Records the rows each collector was handed, which is what reaches a reader. */
@@ -168,5 +161,52 @@ describe('collectDoctorChecks scoping', () => {
 
     expect(mcpRows[0]?.map((row) => row.slug)).toEqual(['alice-notes', 'bob-secrets']);
     expect(connectorNames[0]).toEqual(['Alice work', 'Bob personal', 'Shared']);
+  });
+
+  it.each([
+    ['alice', { disabledSkills: [], agentsSourceEnabled: false }],
+    ['bob', { disabledSkills: ['mango:notes'], agentsSourceEnabled: true }],
+    // The local run reports a setting that any account has.
+    [undefined, { disabledSkills: ['mango:notes'], agentsSourceEnabled: true }],
+  ])('reads the skill settings of user %s', async (userId, expected) => {
+    mkdirSync(join(dir, 'skills', 'notes'), { recursive: true });
+    writeFileSync(
+      join(dir, 'skills', 'notes', 'SKILL.md'),
+      '---\nname: notes\ndescription: Takes notes.\n---\nTake notes.\n'
+    );
+    const { deps } = recordingDeps();
+
+    const results = await collectDoctorChecks(
+      { all: true, ...(userId && { userId }) } as never,
+      { ...deps, collectSkillsChecks: undefined } as never
+    );
+
+    const disabledSkills = results
+      .filter((row) => row.detailKey === 'skills.detail.disabled')
+      .map((row) => row.params?.key);
+    const agentsSource = results.find((row) => row.labelKey === 'skills.label.agents');
+    expect({
+      disabledSkills,
+      agentsSourceEnabled: !agentsSource?.detailKey?.includes('Disabled'),
+    }).toEqual(expected);
+  });
+});
+
+describe('collectDoctorChecks without a configuration', () => {
+  it('fails the Config row and reads no database it would have to guess', async () => {
+    const { deps, mcpRows, connectorNames } = recordingDeps();
+
+    const rows = await collectDoctorChecks(undefined, {
+      ...deps,
+      loadConfig: fakeUnloadableConfig,
+    } as never);
+
+    const config = rows.find((row) => row.labelKey === 'core.label.config');
+    expect(config?.status).toBe('fail');
+    expect(config?.detail).toBe('Cannot parse config file /x/config.toml, line 2');
+    const database = rows.find((row) => row.labelKey === 'core.label.database');
+    expect(database?.detailKey).toBe('core.detail.databaseNotChecked');
+    expect(mcpRows).toEqual([]);
+    expect(connectorNames).toEqual([]);
   });
 });

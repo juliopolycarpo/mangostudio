@@ -22,14 +22,20 @@ Execute o MangoStudio sem clonar o repositório. Cada canal distribui o mesmo
 binário pré-compilado e verifica
 downloads contra `SHA256SUMS` quando aplicável.
 
-| Canal                  | Comando                                                                                                                |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| npm / bun              | `npm i -g mangostudio` / `bun add -g mangostudio`                                                                      |
-| Homebrew (macOS/Linux) | `brew install juliopolycarpo/tap/mangostudio`                                                                          |
-| Scoop (Windows)        | `scoop bucket add juliopolycarpo https://github.com/juliopolycarpo/scoop-bucket` e depois `scoop install mangostudio`  |
-| Cargo                  | `cargo install mangostudio` (app completo; veja [detalhes do launcher](../../crates/mangostudio-launcher/README.md))   |
-| Docker                 | `docker run -p 3001:3001 -v mango-data:/data ghcr.io/juliopolycarpo/mangostudio`                                       |
-| Manual                 | Baixe em [GitHub Releases](https://github.com/juliopolycarpo/mangostudio/releases/latest) e verifique com `SHA256SUMS` |
+| Canal                  | Comando                                                                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| npm / bun              | `npm i -g mangostudio` / `bun add -g mangostudio`                                                                                        |
+| Homebrew (macOS/Linux) | `brew install juliopolycarpo/tap/mangostudio`                                                                                            |
+| Scoop (Windows)        | `scoop bucket add juliopolycarpo https://github.com/juliopolycarpo/scoop-bucket` e depois `scoop install mangostudio`                    |
+| Cargo                  | `cargo install mangostudio` (app completo; veja [detalhes do launcher](../../crates/mangostudio-launcher/README.md))                     |
+| Docker                 | `docker run -d --name mangostudio -p 3001:3001 -v mango-data:/data -e BETTER_AUTH_SECRET="<segredo>" ghcr.io/juliopolycarpo/mangostudio` |
+| Manual                 | Baixe em [GitHub Releases](https://github.com/juliopolycarpo/mangostudio/releases/latest) e verifique com `SHA256SUMS`                   |
+
+No Docker, troque `<segredo>` por pelo menos 32 caracteres aleatórios, por exemplo os de
+`openssl rand -base64 32`, e guarde o valor: o container não inicia sem ele, e um valor novo desconecta
+todos. Os dados ficam no volume `mango-data`. Pare com `docker stop -t 20 mangostudio`, para que as
+respostas em andamento possam terminar. Veja o
+[deploy com Docker](operations/deployment.md#docker).
 
 O app pré-compilado não precisa de um compilador Rust local. `cargo install mangostudio` compila
 o launcher e exige Rust 1.100.0 ou mais recente. Veja a
@@ -202,6 +208,12 @@ trabalho = "outra-chave-aqui"
 
 O MangoStudio sincroniza essas chaves automaticamente ao carregar a página de Configurações ou ao iniciar uma geração.
 
+As chaves que você escreve à mão são compartilhadas por todos os usuários do hub. Uma chave que um
+usuário adiciona nas Configurações com o método `config.toml` pertence só a ele: o hub também anota o
+nome dela em uma segunda tabela, por exemplo `[gemini_api_keys_private]`, e nunca compartilha uma
+chave listada ali, mesmo depois que o conector ou a conta do dono deixa de existir. Para compartilhar
+uma chave assim, apague a linha dela nessa tabela quando o conector não existir mais.
+
 ### Cursor
 
 O Cursor **não** é um conector. Ele roda como agente externo — escolha-o no seletor de
@@ -253,8 +265,7 @@ mangostudio/
 │   │       └── routes/             # Páginas TanStack Router
 │   └── shared/
 │       └── src/
-│           ├── contracts/          # Barrel de contratos
-│           ├── <module>/           # Contratos + schemas por módulo (auth, chat, connectors…)
+│           ├── <module>/           # Contratos + schemas por módulo (chat, connectors…)
 │           ├── streaming/          # Tipos e schemas de eventos SSE
 │           ├── types/              # Tipos de domínio (provider, agent-events, gallery)
 │           ├── i18n/               # Dicionários pt-BR / en + tipos
@@ -355,7 +366,7 @@ O Zed usa Bun fmt pela interface de formatador externo. O VS Code oferece as tar
 ### Lint e formatação
 
 `bun lint` e `bun fmt` são as ferramentas padrão do repositório. Regras, sobrescritas e exclusões
-de arquivos ficam em [`bunfig.toml`](bunfig.toml). Consulte o [guia de ferramentas Bun](../reference/bun-tooling.md)
+de arquivos ficam em [`bunfig.toml`](../../bunfig.toml). Consulte o [guia de ferramentas Bun](../reference/bun-tooling.md)
 para conhecer a cobertura e os detalhes da migração. Editores usam Bun fmt quando a interface de
 formatador externo permite; o VS Code oferece as tarefas `lint` e `format`, pois Bun não fornece
 um language server de editor. Os hooks de agentes executam lint e formatação em JavaScript e
@@ -376,16 +387,16 @@ Verificada via `jscpd` durante CI (qa-gate). A configuração é definida direta
 
 O frontend usa um design system próprio em `apps/frontend/src/components/ui/`:
 
-- **`Button`** — variantes `primary`, `secondary`, `ghost`; prop `loading`
+- **`Button`** — variantes `primary`, `secondary`, `subtle`, `subtle-danger`, `danger`; prop `loading`
 - **`Input`** — label, mensagem de erro, spread de `InputHTMLAttributes`
-- **`Card`** — variantes `glass` (glassmorphism) e `solid`
+- **`Card`** — superfície plana com borda fina
 - **`Spinner`** — indicador de carregamento com tamanhos `sm`, `md`, `lg`
 - **`Toast`** — notificações não-bloqueantes via hook `useToast()`
 - **`Toggle`** — interruptor com foco em acessibilidade
 
 ## Internacionalização (i18n)
 
-Strings de UI centralizadas em `@mangostudio/shared/i18n`. Suporte a pt-BR (padrão) e en, com detecção automática via `navigator.language`.
+Strings de UI centralizadas em `@mangostudio/shared/i18n`. Suporte a en (padrão) e pt-BR, com detecção automática via `navigator.language`.
 
 ```tsx
 import { useI18n } from '@/hooks/use-i18n';
@@ -396,7 +407,7 @@ function MyComponent() {
 }
 ```
 
-O tipo `Messages` é inferido diretamente do dicionário `pt-BR.ts` (`as const`). Adicionar uma chave sem traduzir em `en.ts` gera erro de compilação imediatamente.
+O tipo `Messages` é inferido diretamente do dicionário `pt-BR.ts` (`as const`). Adicionar uma chave sem tradução em inglês (`en.ts`, ou `en-<nome>.ts` para as chaves próprias de uma feature) gera erro de compilação.
 
 ## Documentação
 
@@ -413,14 +424,14 @@ O tipo `Messages` é inferido diretamente do dicionário `pt-BR.ts` (`as const`)
 - [`./reference/agent-playbooks.md`](./reference/agent-playbooks.md) — mapas de arquivos por feature
 - [`./reference/labels.md`](./reference/labels.md) — taxonomia de labels de classificação
 - [`./operations/deployment.md`](./operations/deployment.md) — deploy e builds standalone
+- [`./operations/backup.md`](./operations/backup.md) — backup dos dados do usuário
 - [`./operations/security.md`](./operations/security.md) — política e modelo de segurança
 - [`./CONTRIBUTING.md`](./CONTRIBUTING.md) — diretrizes de contribuição em Português
 
 ## Cobertura em Português e fallbacks
 
-Em 2026-11-06, 37 das 59 páginas Markdown, MDX e MDC de `docs/` fora de
-`pt-br/` tinham uma versão em português no mesmo caminho. Consulte a
-[lista das 22 páginas disponíveis apenas em inglês](../README.md#portuguese-coverage-and-english-fallbacks).
+As páginas de `docs/` têm uma versão em português no mesmo caminho dentro de `pt-br/`, exceto as da
+[lista das páginas disponíveis apenas em inglês](../README.md#portuguese-coverage-and-english-fallbacks).
 As pastas seguem a organização em inglês onde há traduções. Ao editar uma
 página que já tem tradução, atualize as duas versões na mesma tarefa.
 

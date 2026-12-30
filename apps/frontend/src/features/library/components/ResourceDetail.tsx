@@ -11,7 +11,7 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { LibraryResource, PropagationSourceGroup } from '@mangostudio/shared/library';
 import { useQueries } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
@@ -39,6 +39,7 @@ import { ContentGroupList } from './ContentGroupList';
 import { CoverageList } from './CoverageList';
 import { InlineNote } from './InlineNote';
 import { InstanceDiff } from './InstanceDiff';
+import { KeptDifferentNotice } from './KeptDifferentNotice';
 import { LibraryPageState } from './LibraryPageState';
 import { PropagationWizard } from './PropagationWizard';
 import { RemovalWizard } from './RemovalWizard';
@@ -68,6 +69,7 @@ export function ResourceDetail({
   const { t } = useI18n(libraryMessages);
   const l = t.library;
   const scope = useEnvironmentScope();
+  const navigate = useNavigate();
   const isLocal = scope.environmentId === LOCAL_ENVIRONMENT_ID;
   const [comparing, setComparing] = useState(initialCompare);
   const [propagating, setPropagating] = useState(false);
@@ -115,9 +117,14 @@ export function ResourceDetail({
   }
 
   if (resourceQuery.isPending) return <LibraryPageState variant="loading" />;
-  if (resourceQuery.error || !resource) {
-    const notFound =
-      resourceQuery.error instanceof ApiError && resourceQuery.error.code === ERROR_CODES.NOT_FOUND;
+  const notFound =
+    resourceQuery.error instanceof ApiError && resourceQuery.error.code === ERROR_CODES.NOT_FOUND;
+  // Removing the last copy makes the refetch answer "not found", and the wizard
+  // still holds the result with its Undo. So an open wizard keeps the page.
+  const wizardOpen = propagating || removing;
+  // A failed refetch keeps the page too. Only the hub saying the resource is
+  // gone takes a loaded one away.
+  if (!resource || (notFound && !wizardOpen)) {
     return scope.environment && !scope.isConnected ? (
       <EnvironmentScopeNotice
         environment={scope.environment}
@@ -133,7 +140,7 @@ export function ResourceDetail({
     );
   }
 
-  if (!isLocal && scope.environment && !scope.isConnected) {
+  if (!isLocal && scope.environment && !scope.isConnected && !wizardOpen) {
     return (
       <EnvironmentScopeNotice
         environment={scope.environment}
@@ -144,9 +151,26 @@ export function ResourceDetail({
   }
 
   const invalid = resource.instances.filter((instance) => !instance.valid);
+  const closeRemoval = () => {
+    setRemoving(false);
+    // The resource is gone, so this page has nothing left to show but an error.
+    if (notFound) {
+      void navigate({
+        to: libraryKindPath(resource.ref.kind),
+        search: libraryEnvironmentSearch(scope.environmentId),
+      });
+    }
+  };
 
   return (
     <div className="space-y-6" data-testid="resource-detail" data-resource-key={resource.key}>
+      {resourceQuery.error && !notFound && (
+        <LibraryPageState
+          variant="error"
+          title={l.detail.loadError}
+          onRetry={() => void resourceQuery.refetch()}
+        />
+      )}
       {/* The way back sits on its own line above the header, so the actions
           stay beside the name they act on — or wrap under it on a phone —
           rather than sharing a line with a 12px link. */}
@@ -170,7 +194,9 @@ export function ResourceDetail({
             <h2 className="font-semibold text-base text-fg">{resource.ref.slug}</h2>
             <p className="flex flex-wrap items-center gap-2 text-fg-muted text-sm">
               {l.kinds[resource.ref.kind]}
-              <Badge variant={DIVERGENCE_BADGE[resource.divergence]}>
+              <Badge
+                variant={resource.keptDifferent ? 'neutral' : DIVERGENCE_BADGE[resource.divergence]}
+              >
                 {l.divergence[resource.divergence]}
               </Badge>
             </p>
@@ -196,6 +222,7 @@ export function ResourceDetail({
         </header>
       </div>
 
+      {resource.keptDifferent && <KeptDifferentNotice resourceKey={resource.key} />}
       {resource.divergence === 'not-comparable' && (
         <Callout tone="neutral" data-testid="not-comparable">
           {l.detail.notComparable}
@@ -215,7 +242,9 @@ export function ResourceDetail({
           <ContentGroupList groups={groups} locationLabel={locationLabel} />
         )}
 
-        {groups.length >= 2 && resource.divergence !== 'incomparable' && (
+        {/* Files of different vendors, settings and hooks, have nothing to compare line by line,
+            and the hub does not hand out their content: they can hold keys. */}
+        {groups.length >= 2 && resource.divergence === 'divergent' && (
           <div className="space-y-3">
             <Button variant="secondary" size="sm" onClick={() => setComparing((open) => !open)}>
               {comparing
@@ -282,7 +311,7 @@ export function ResourceDetail({
           resourceKeys={[resource.key]}
           locationIds={candidates.locationIds}
           environmentId={scope.environmentId}
-          onClose={() => setRemoving(false)}
+          onClose={closeRemoval}
         />
       )}
     </div>
@@ -324,23 +353,24 @@ function contentGroupsOf(
 ): PropagationSourceGroup[] {
   const instances = validInstances(resource);
   return resource.contentGroups.flatMap((group) => {
-    const members = instances.filter((instance) => instance.contentHash === group.contentHash);
-    if (members.length === 0) return [];
+    const members = instances.filter((instance) => group.locationIds.includes(instance.locationId));
+    // The copy `contentHash` belongs to, which is the one to read.
+    const files = members.filter((instance) => instance.contentHash === group.contentHash);
+    if (files.length === 0) return [];
     const locationIds = members.map((instance) => instance.locationId).sort();
     return [
       {
         contentHash: group.contentHash,
-        locationIds,
+        placements: locationIds.map((locationId) => ({ environmentId, locationId })),
         instanceCount: members.length,
-        formats: [...new Set(members.map((instance) => instance.format))].sort(),
+        formats: [...new Set(files.map((instance) => instance.format))].sort(),
         newestModifiedAtMs: Math.max(...members.map((instance) => instance.modifiedAtMs)),
-        sizeBytes: members[0].sizeBytes,
-        contentLocationId: locationIds[0],
+        sizeBytes: files[0].sizeBytes,
+        contentLocationId: files[0].locationId,
         // The detail view describes one machine, so every group on it is that
         // machine's. The wizard is where copies from several machines meet.
-        environmentIds: [environmentId],
         contentEnvironmentId: environmentId,
-        contentPath: members[0].path,
+        contentPath: files[0].path,
       },
     ];
   });

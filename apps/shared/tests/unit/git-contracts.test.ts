@@ -71,6 +71,10 @@ describe('Git write contracts', () => {
       true
     );
     expect(Value.Check(CommitBodySchema, { chatId: 'chat-1', title: '   ' })).toBe(false);
+    const amending = (amend: unknown) =>
+      Value.Check(CommitBodySchema, { chatId: 'chat-1', title: 'title', amend });
+    expect(amending('a'.repeat(40))).toBe(true);
+    expect(amending(true)).toBe(false);
     expect(Value.Check(CommitBodySchema, { chatId: 'chat-1', title: 'x'.repeat(73) })).toBe(false);
   });
 
@@ -91,12 +95,6 @@ describe('Git write contracts', () => {
     ).toBe(true);
   });
 
-  it('defaults stash selection at the application boundary while rejecting negative indexes', () => {
-    expect(Value.Check(StashPopBodySchema, { chatId: 'chat-1' })).toBe(true);
-    expect(Value.Check(StashPopBodySchema, { chatId: 'chat-1', index: 2 })).toBe(true);
-    expect(Value.Check(StashPopBodySchema, { chatId: 'chat-1', index: -1 })).toBe(false);
-  });
-
   it('validates branch, history, and diff navigation inputs', () => {
     expect(Value.Check(SwitchBranchBodySchema, { chatId: 'chat-1', name: 'feat/history' })).toBe(
       true
@@ -114,20 +112,27 @@ describe('Git write contracts', () => {
     expect(Value.Check(GitDiffQuerySchema, { chatId: 'chat-1', path: '../secret' })).toBe(true);
   });
 
-  it('shares the stash-pop selector shape with apply and drop', () => {
-    for (const schema of [StashApplyBodySchema, StashDropBodySchema]) {
-      expect(Value.Check(schema, { chatId: 'chat-1' })).toBe(true);
-      expect(Value.Check(schema, { chatId: 'chat-1', index: 3 })).toBe(true);
-      expect(Value.Check(schema, { chatId: 'chat-1', index: -1 })).toBe(false);
-      expect(Value.Check(schema, { index: 0 })).toBe(false);
-    }
+  it.each([
+    ['pop', StashPopBodySchema],
+    ['apply', StashApplyBodySchema],
+    ['drop', StashDropBodySchema],
+  ])('names the entry of a stash %s by its full commit hash only', (_action, schema) => {
+    expect(Value.Check(schema, { chatId: 'chat-1', hash: 'a'.repeat(40) })).toBe(true);
+    expect(Value.Check(schema, { chatId: 'chat-1', hash: 'a'.repeat(64) })).toBe(true);
+    expect(Value.Check(schema, { chatId: 'chat-1' })).toBe(false);
+    expect(Value.Check(schema, { chatId: 'chat-1', index: 0 })).toBe(false);
+    expect(Value.Check(schema, { chatId: 'chat-1', hash: 'abcdef1' })).toBe(false);
+    expect(Value.Check(schema, { chatId: 'chat-1', hash: 'stash@{0}' })).toBe(false);
+    expect(Value.Check(schema, { hash: 'a'.repeat(40) })).toBe(false);
   });
 
   it('validates branch delete and rename administration bodies', () => {
     expect(Value.Check(DeleteBranchBodySchema, { chatId: 'chat-1', name: 'feat/old' })).toBe(true);
-    expect(
-      Value.Check(DeleteBranchBodySchema, { chatId: 'chat-1', name: 'feat/old', force: true })
-    ).toBe(true);
+    const forcing = (force: unknown) =>
+      Value.Check(DeleteBranchBodySchema, { chatId: 'chat-1', name: 'feat/old', force });
+    expect(forcing('a'.repeat(40))).toBe(true);
+    // A bare flag names no commit, so it could discard work nobody was shown.
+    expect(forcing(true)).toBe(false);
     expect(Value.Check(DeleteBranchBodySchema, { chatId: 'chat-1', name: '' })).toBe(false);
 
     expect(
@@ -145,7 +150,9 @@ describe('Git write contracts', () => {
 
   it('allows a leased force push and rejects any other forced form', () => {
     expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1' })).toBe(true);
-    expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: 'with-lease' })).toBe(true);
+    expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: 'a'.repeat(40) })).toBe(true);
+    // Without the commit, a fetch in the background would renew the lease.
+    expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: 'with-lease' })).toBe(false);
     expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: true })).toBe(false);
     expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: 'force' })).toBe(false);
   });
@@ -173,12 +180,13 @@ describe('Git write contracts', () => {
   });
 
   it('makes force optional on a worktree removal but the path required', () => {
-    expect(Value.Check(RemoveWorktreeBodySchema, { chatId: 'chat-1', path: '/work/x' })).toBe(true);
-    expect(
-      Value.Check(RemoveWorktreeBodySchema, { chatId: 'chat-1', path: '/work/x', force: true })
-    ).toBe(true);
-    expect(Value.Check(RemoveWorktreeBodySchema, { chatId: 'chat-1' })).toBe(false);
-    expect(Value.Check(RemoveWorktreeBodySchema, { chatId: 'chat-1', path: '' })).toBe(false);
+    const removal = { chatId: 'chat-1', path: '/work/x', head: 'a'.repeat(40) };
+    expect(Value.Check(RemoveWorktreeBodySchema, removal)).toBe(true);
+    expect(Value.Check(RemoveWorktreeBodySchema, { ...removal, force: true })).toBe(true);
+    expect(Value.Check(RemoveWorktreeBodySchema, { ...removal, head: null })).toBe(true);
+    expect(Value.Check(RemoveWorktreeBodySchema, { ...removal, head: undefined })).toBe(false);
+    expect(Value.Check(RemoveWorktreeBodySchema, { ...removal, path: undefined })).toBe(false);
+    expect(Value.Check(RemoveWorktreeBodySchema, { ...removal, path: '' })).toBe(false);
   });
 
   it('lets a worktree report no HEAD and no branch, as a bare or detached one does', () => {
@@ -225,7 +233,7 @@ describe('Git write contracts', () => {
   it('describes the HEAD message used to prefill an amend', () => {
     expect(
       Value.Check(GitHeadMessageResponseSchema, {
-        hash: 'abcdef1234567890',
+        hash: 'a'.repeat(40),
         title: 'feat(git): amend from the panel',
         body: 'Explain the change.',
       })

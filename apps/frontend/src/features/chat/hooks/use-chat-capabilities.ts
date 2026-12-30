@@ -5,11 +5,10 @@
  */
 
 import { isAgentId } from '@mangostudio/shared/agents';
-import type { ChatCapabilitiesResponse } from '@mangostudio/shared/capabilities';
 import { queryOptions } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 export interface ChatCapabilitiesSelection {
   readonly chatId: string;
@@ -37,14 +36,14 @@ export function chatCapabilitiesQueryOptions(selection: ChatCapabilitiesSelectio
     queryFn: async () => {
       const agentId =
         selection.agentId && isAgentId(selection.agentId) ? selection.agentId : undefined;
-      const { data, error } = await client.api.chats({ id: selection.chatId }).capabilities.get({
-        query: {
-          ...(selection.model ? { model: selection.model } : {}),
-          ...(agentId ? { agentId } : {}),
-        },
-      });
-      if (error) throw new ApiError(error.value);
-      return data as ChatCapabilitiesResponse;
+      return unwrapApi(
+        client.api.chats({ id: selection.chatId }).capabilities.get({
+          query: {
+            ...(selection.model ? { model: selection.model } : {}),
+            ...(agentId ? { agentId } : {}),
+          },
+        })
+      );
     },
   });
 }

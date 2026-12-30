@@ -16,13 +16,14 @@ import {
   type ResourceKind,
 } from '@mangostudio/shared/library';
 import { getLibraryLocation } from '@mangostudio/shared/library/host';
+import type { RuntimeLibrarySharing } from '@mangostudio/shared/runtime-contract';
 
+import type { AdapterCatalog } from '../../../../src/modules/library/application/adapters/registry';
 import type { AcknowledgedKeysOptions } from '../../../../src/modules/library/application/conflict-resolution';
 import {
   type EnvironmentSnapshot,
   previewLibraryPropagation,
 } from '../../../../src/modules/library/application/propagation-preview';
-import type { AdapterCatalog } from '../../../../src/modules/library/domain/format-adapters';
 import { LibraryRequestError } from '../../../../src/modules/library/domain/library-request-error';
 
 function instance(
@@ -104,6 +105,8 @@ interface PreviewHarness {
     }
   >;
   readonly environmentIds?: string[];
+  /** What every runtime reports about shared files; `null` for one that predates it. */
+  readonly sharing?: Partial<RuntimeLibrarySharing> | null;
   /** Directory-hash domain of the Local snapshot. Defaults to this build's domain. */
   readonly directoryHashDomain?: number;
 }
@@ -134,6 +137,9 @@ function snapshotFor(
       targetLocationIds.map((id) => [id, machine.statuses?.[id] ?? status(id)] as const)
     ),
     directoryHashDomain: machine.directoryHashDomain ?? directoryHashDomainVersion(),
+    ...(harness.sharing !== null && {
+      sharing: { copies: [], folders: [], unreadable: [], ...harness.sharing },
+    }),
   };
 }
 
@@ -240,7 +246,10 @@ describe('previewLibraryPropagation — operation classification', () => {
     expect(entry.sourceGroups).toHaveLength(1);
     expect(entry.sourceGroups[0]).toMatchObject({
       instanceCount: 2,
-      locationIds: ['claude-skills', 'mango-skills'],
+      placements: [
+        { environmentId: 'local', locationId: 'claude-skills' },
+        { environmentId: 'local', locationId: 'mango-skills' },
+      ],
       contentLocationId: 'claude-skills',
       sizeBytes: 12,
     });
@@ -648,7 +657,7 @@ describe('previewLibraryPropagation across machines', () => {
       environments: {
         'wsl-ubuntu': {
           resources: [
-            resource('skill:gh', 'skill', 'gh', [instance('mango-skills', 'hash-local')]),
+            resource('skill:gh', 'skill', 'gh', [instance('claude-skills', 'hash-local')]),
           ],
         },
       },
@@ -656,7 +665,11 @@ describe('previewLibraryPropagation across machines', () => {
 
     const entry = result.entries[0];
     expect(entry.sourceGroups).toHaveLength(1);
-    expect(entry.sourceGroups[0].environmentIds).toEqual(['local', 'wsl-ubuntu']);
+    // Paired: each location stays with the machine that holds it.
+    expect(entry.sourceGroups[0].placements).toEqual([
+      { environmentId: 'local', locationId: 'mango-skills' },
+      { environmentId: 'wsl-ubuntu', locationId: 'claude-skills' },
+    ]);
     expect(entry.requiresWinnerSelection).toBe(false);
     // The bytes are read from one machine, deterministically, so two previews of
     // the same disks name the same copy.
@@ -702,6 +715,17 @@ describe('previewLibraryPropagation across machines', () => {
     });
 
     expect(seen).toEqual([{ complete: false }]);
+  });
+
+  it('reports the sources as incomplete while a machine in scope is offline', async () => {
+    const answer = await preview(['skill:gh'], ['mango-skills'], {
+      resources: [ghOnLocal],
+      environmentIds: ['local', 'ssh-box'],
+      environments: { 'ssh-box': { blockedReason: 'environment-offline' } },
+    });
+
+    // An apply refuses to keep a divergence it cannot see in full, so the wizard must know first.
+    expect(answer.entries[0]?.sourceScanIncomplete).toBe(true);
   });
 
   it('marks the acknowledgement lookup incomplete when a location failed to scan', async () => {
@@ -866,5 +890,41 @@ describe('previewLibraryPropagation across machines', () => {
     expect(entry.destinations.every((destination) => destination.blockedReason === undefined)).toBe(
       true
     );
+  });
+});
+
+describe('previewLibraryPropagation with copies that are one file', () => {
+  const targets: LibraryLocationId[] = ['mango-skills', 'agents-skills', 'claude-skills'];
+  const own = instance('mango-skills', 'new');
+
+  it('names a location that a new copy would also appear in', async () => {
+    const entry = firstEntry(
+      await preview(['skill:gh'], targets, {
+        resources: [resource('skill:gh', 'skill', 'gh', [own])],
+        sharing: { folders: [['agents-skills', 'claude-skills']] },
+      })
+    );
+    const agents = entry.destinations.find(({ locationId }) => locationId === 'agents-skills');
+
+    expect(agents?.alsoChanges).toEqual([
+      { resourceKey: 'skill:gh', locationId: 'claude-skills', path: '/home/test/claude-skills' },
+    ]);
+  });
+
+  it('refuses to overwrite, but not to create, where the runtime cannot say what is shared', async () => {
+    const entry = firstEntry(
+      await preview(['skill:gh'], targets, {
+        resources: [resource('skill:gh', 'skill', 'gh', [own, instance('agents-skills', 'old')])],
+        sharing: null,
+      })
+    );
+
+    expect(
+      entry.destinations.map(({ locationId, blockedReason }) => [locationId, blockedReason])
+    ).toEqual([
+      ['mango-skills', 'runtime-outdated'],
+      ['agents-skills', 'runtime-outdated'],
+      ['claude-skills', undefined],
+    ]);
   });
 });

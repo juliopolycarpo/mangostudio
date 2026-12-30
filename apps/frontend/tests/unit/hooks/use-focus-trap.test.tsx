@@ -1,5 +1,6 @@
 import { describe, expect, it, jest } from 'bun:test';
 
+import { useDismissable } from '@/hooks/use-dismissable';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
 
 import { fireEvent, render, screen } from '../../support/harness/render';
@@ -149,6 +150,22 @@ describe('useFocusTrap with a tabIndex={-1} control after the last real stop', (
   });
 });
 
+describe('useFocusTrap with a control that is not drawn', () => {
+  it('ends the ring on the last visible stop', () => {
+    render(<DialogWithSkippedButton onEscape={jest.fn()} />);
+    const dialog = screen.getByRole('dialog');
+    const hidden = document.createElement('button');
+    hidden.checkVisibility = () => false;
+    dialog.append(hidden);
+    const first = screen.getByRole('button', { name: 'First' });
+
+    dialog.focus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+
+    expect(document.activeElement).toBe(first);
+  });
+});
+
 /**
  * A field the dialog exists to edit grabs focus as it mounts (`autoFocus`), a
  * beat before the trap's own "focus the dialog" step. The trap must not undo it,
@@ -189,5 +206,113 @@ describe('useFocusTrap with a control that takes focus as it mounts', () => {
 
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+});
+
+describe('useFocusTrap when one dialog replaces another', () => {
+  it('leaves focus on the control of the new dialog, and returns it to the first opener', () => {
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    trigger.focus();
+
+    const { rerender, unmount } = render(
+      <TrappedDialog key="1" label="First" onEscape={jest.fn()} />
+    );
+    screen.getByRole('button', { name: 'First action' }).focus();
+    rerender(<DialogWithAutofocusField key="2" />);
+    expect(screen.getByRole('textbox', { name: 'Field' })).toHaveFocus();
+
+    unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+});
+
+/**
+ * A row whose actions are drawn only while it holds focus. happy-dom focuses an undrawn button, so
+ * the button refuses focus here as a browser does; `menu-focus.spec.ts` covers a real one.
+ */
+function buildRowWithHiddenAction() {
+  const row = document.createElement('li');
+  const name = document.createElement('button');
+  const action = document.createElement('button');
+  row.append(name, action);
+  document.body.append(row);
+  const focusAction = action.focus.bind(action);
+  action.focus = () => {
+    if (row.contains(document.activeElement)) focusAction();
+  };
+  return { row, name, action };
+}
+
+describe('useFocusTrap opened from a control that hides when focus leaves it', () => {
+  it('returns focus to that control', () => {
+    const { row, name, action } = buildRowWithHiddenAction();
+    name.focus();
+    action.focus();
+
+    const { unmount } = render(<DialogWithAutofocusField />);
+    unmount();
+
+    expect(document.activeElement === action).toBe(true);
+    row.remove();
+  });
+});
+
+describe('Escape while an IME composes', () => {
+  function Popover({ onClose }: { onClose: () => void }) {
+    const { containerRef, onKeyDown } = useDismissable(true, onClose);
+    return (
+      // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- The hook listens on the wrapper.
+      <div ref={containerRef} onKeyDown={onKeyDown}>
+        <input aria-label="Name" />
+      </div>
+    );
+  }
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    'keeps the dialog and the popover around the field open (%j)',
+    (composing) => {
+      const onEscape = jest.fn();
+      const onClose = jest.fn();
+      render(
+        <>
+          <TrappedDialog label="Rename" onEscape={onEscape} />
+          <Popover onClose={onClose} />
+        </>
+      );
+      const field = screen.getByLabelText('Name');
+
+      fireEvent.keyDown(field, { key: 'Escape', ...composing });
+      expect([onEscape.mock.calls.length, onClose.mock.calls.length]).toEqual([0, 0]);
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      fireEvent.keyDown(field, { key: 'Escape' });
+      expect([onEscape.mock.calls.length, onClose.mock.calls.length]).toEqual([1, 1]);
+    }
+  );
+});
+
+describe('useFocusTrap closing after focus has moved on', () => {
+  function Late({ open }: { readonly open: boolean }) {
+    return (
+      <>
+        <button type="button">Opener</button>
+        {/* The command palette: not a trap, so it takes focus without engaging one. */}
+        <input aria-label="Palette" />
+        {open ? <TrappedDialog label="Closing" onEscape={() => undefined} /> : null}
+      </>
+    );
+  }
+
+  it('leaves focus where it is instead of pulling it back to the opener', () => {
+    const { rerender } = render(<Late open={false} />);
+    screen.getByRole('button', { name: 'Opener' }).focus();
+    rerender(<Late open />);
+    screen.getByLabelText('Palette').focus();
+
+    rerender(<Late open={false} />);
+
+    expect(document.activeElement).toBe(screen.getByLabelText('Palette'));
   });
 });

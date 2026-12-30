@@ -128,6 +128,33 @@ describe('useChatSearch', () => {
     expect(result.current.paging.hasMore).toBe(false);
   });
 
+  it('keeps a refresh that runs while the next page is asked for', async () => {
+    let refreshed: ReturnType<typeof page> | null = null;
+    const refresh = Promise.withResolvers<void>();
+    mockList.mockImplementation(async ({ query }: { query: { cursor?: string } }) => {
+      if (query.cursor) return page([chatNamed('older')]);
+      if (!refreshed) return page([chatNamed('known')], 'cursor-after-known');
+      await refresh.promise;
+      return refreshed;
+    });
+    const { result } = renderHook(() => ({
+      search: useChatSearch('x'),
+      queryClient: useQueryClient(),
+    }));
+    await waitFor(() => expect(result.current.search.paging.canLoadMore).toBe(true));
+
+    refreshed = page([chatNamed('new'), chatNamed('known')], 'cursor-after-known');
+    act(() => void result.current.queryClient.invalidateQueries());
+    await waitFor(() => expect(result.current.search.paging.canLoadMore).toBe(false));
+    await act(() => result.current.search.paging.loadMore());
+    refresh.resolve();
+
+    await waitFor(() =>
+      expect(result.current.search.chats.map((chat) => chat.id)).toEqual(['new', 'known'])
+    );
+    expect(result.current.search.paging.canLoadMore).toBe(true);
+  });
+
   it('reports a refused search as an error and keeps asking nothing more', async () => {
     mockList.mockResolvedValue({ data: null, error: { value: 'boom' } });
     const { result } = renderHook(() => useChatSearch('x'));

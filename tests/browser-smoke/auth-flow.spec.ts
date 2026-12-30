@@ -88,3 +88,74 @@ test('signup lands in first-run setup, resumes on reload, and skipping reaches t
   // Skipping is not a send: nothing was asked, so no chat exists to answer.
   await expect(page.locator('[data-testid="onboarding-chat-answered"]')).toHaveCount(0);
 });
+
+// Signing in is a client-side navigation, so whatever the tab remembers of the
+// first account is still there when the second one arrives.
+test('a second account signing up in the same tab starts from nothing of the first', async ({
+  page,
+}) => {
+  const stamp = Date.now();
+  const fillSignUp = async (label: string) => {
+    await page.locator('#name').fill(label);
+    await page.locator('#email').fill(`smoke-${label}-${stamp}@test.local`);
+    await page.locator('#password').fill('smoke-pass-123');
+    await page.locator('form#signup-form button[type="submit"]').click();
+  };
+  const composer = page.locator('textarea').first();
+
+  await page.goto('/signup');
+  await fillSignUp('first');
+  await page.getByTestId('onboarding-skip-all').click({ timeout: 15_000 });
+  await composer.fill('written by the first account');
+  await page.getByTestId('logout-button').click();
+  await expect(page).toHaveURL(/\/login/, { timeout: 10_000 });
+
+  // Through the link, not `goto`: a page load would clear the memory by itself.
+  await page.locator('a[href="/signup"]').click();
+  await fillSignUp('second');
+
+  // The first account finished setup; its cached settings must not vouch for this one.
+  await expect(page).toHaveURL(/\/welcome/, { timeout: 15_000 });
+  await page.getByTestId('onboarding-skip-all').click();
+  await expect(composer).toHaveValue('', { timeout: 10_000 });
+});
+
+test('an expired session reaches the login page once, and the same user keeps the draft', async ({
+  page,
+  context,
+}) => {
+  const email = `smoke-expired-${Date.now()}@test.local`;
+  await page.goto('/signup');
+  await page.locator('#name').fill('Expired User');
+  await page.locator('#email').fill(email);
+  await page.locator('#password').fill('smoke-pass-123');
+  await page.locator('form#signup-form button[type="submit"]').click();
+  await page.getByTestId('onboarding-skip-all').click({ timeout: 15_000 });
+  const composer = page.locator('textarea').first();
+  await composer.fill('not sent yet');
+
+  await context.clearCookies();
+  // Any request finds out.
+  await page.getByRole('button', { name: 'New chat' }).first().click();
+  await expect(page).toHaveURL(/\/login/, { timeout: 10_000 });
+  // The form has to stay: the page used to leave it again at once.
+  await page.locator('#email').fill(email);
+  await page.locator('#password').fill('smoke-pass-123');
+  await page.locator('form#login-form button[type="submit"]').click();
+
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 10_000 });
+  await expect(composer).toHaveValue('not sent yet', { timeout: 10_000 });
+});
+
+test('the login form keeps what was typed when the window gets focus back', async ({ page }) => {
+  await page.goto('/login');
+  await page.locator('#email').fill('typed@test.local');
+
+  // What the browser reports when the user returns from another tab, such as a
+  // password manager. The auth client then reads the session again.
+  const sessionRead = page.waitForResponse('**/api/auth/get-session');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await sessionRead;
+
+  await expect(page.locator('#email')).toHaveValue('typed@test.local');
+});

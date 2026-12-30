@@ -7,7 +7,7 @@
 // Usage: bun run release:prepare <version>
 
 import { ROOT_DIR } from '../lib/config';
-import { bumpLockstepVersions } from '../lib/prepare-release';
+import { bumpLockstepVersions, releaseNextSteps } from '../lib/prepare-release';
 import { isValidSemver, normalizeVersion } from '../lib/release-version';
 import { error, header, log, success } from '../lib/runner';
 
@@ -54,9 +54,7 @@ function main(): void {
   run(['./scripts/check-versions.ts', '--expect', version], 'Release self-check');
 
   success(`\nRelease v${version} is staged in the working tree. Next:
-  git add -A && git commit -s -S -m "chore(release): v${version}"
-  git tag -s v${version} -m "v${version}"
-  git push origin main v${version}`);
+${releaseNextSteps(version)}`);
 }
 
 try {

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::frame::present;
-use crate::validate::{MAX_NAME_CHARS, ValidationError, is_valid_method_name};
+use crate::validate::{MAX_NAME_CHARS, ValidationError, check_length, check_method_name};
 use crate::version::ProtocolVersion;
 
 /// One method a contract offers.
@@ -172,10 +172,10 @@ impl Catalog {
     /// assert_eq!(catalog.validate().unwrap_err().field, "catalog.methods[0].name");
     /// ```
     pub fn validate(&self) -> Result<(), ValidationError> {
-        check_name("catalog.name", &self.name)?;
-        check_name("catalog.version", &self.version)?;
+        check_length("catalog.name", &self.name, 1, MAX_NAME_CHARS)?;
+        check_length("catalog.version", &self.version, 1, MAX_NAME_CHARS)?;
         for (index, method) in self.methods.iter().enumerate() {
-            check_grammar(&format!("catalog.methods[{index}].name"), &method.name)?;
+            check_method_name(&format!("catalog.methods[{index}].name"), &method.name)?;
             check_document(&format!("catalog.methods[{index}].params"), &method.params)?;
             check_document(&format!("catalog.methods[{index}].result"), &method.result)?;
             check_capabilities(
@@ -184,7 +184,7 @@ impl Catalog {
             )?;
         }
         for (index, event) in self.events.iter().enumerate() {
-            check_grammar(&format!("catalog.events[{index}].topic"), &event.topic)?;
+            check_method_name(&format!("catalog.events[{index}].topic"), &event.topic)?;
             check_document(&format!("catalog.events[{index}].payload"), &event.payload)?;
         }
         if let Some(capabilities) = &self.capabilities {
@@ -192,18 +192,6 @@ impl Catalog {
         }
         Ok(())
     }
-}
-
-fn check_name(field: &str, value: &str) -> Result<(), ValidationError> {
-    let count = value.chars().count();
-    if (1..=MAX_NAME_CHARS).contains(&count) {
-        return Ok(());
-    }
-    Err(ValidationError {
-        field: field.to_owned(),
-        received: format!("a string of {count} characters"),
-        expected: format!("a string of 1 to {MAX_NAME_CHARS} characters"),
-    })
 }
 
 /// Every schema document a catalog carries — `params`, `result`, `payload`,
@@ -268,19 +256,6 @@ fn describe_json(value: &Value) -> String {
         Value::Array(values) => format!("an array of {} items", values.len()),
         Value::Object(_) => "an object".to_string(),
     }
-}
-
-fn check_grammar(field: &str, value: &str) -> Result<(), ValidationError> {
-    if is_valid_method_name(value) {
-        return Ok(());
-    }
-    Err(ValidationError {
-        field: field.to_owned(),
-        received: format!("{value:?}"),
-        expected: format!(
-            "at least two dot-separated lowercase segments, at most {MAX_NAME_CHARS} characters"
-        ),
-    })
 }
 
 #[cfg(test)]

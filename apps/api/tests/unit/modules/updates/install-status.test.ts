@@ -8,7 +8,7 @@ import { probe } from './support/install-origin-probes';
 
 describe('resolveInstallStatus', () => {
   it('uses the build’s own channel when none is configured', () => {
-    const status = resolveInstallStatus(probe(), null, '0.1.1');
+    const status = resolveInstallStatus(probe(), null);
 
     expect(status.channel).toBe('stable');
     expect(status.installedVia.manager).toBe('self-managed');
@@ -17,7 +17,7 @@ describe('resolveInstallStatus', () => {
   });
 
   it('lets a configured channel override the build’s own', () => {
-    const status = resolveInstallStatus(probe(), 'canary', '0.1.1');
+    const status = resolveInstallStatus(probe(), 'canary');
 
     expect(status.channel).toBe('canary');
     expect(status.command).toBe('mangostudio upgrade --canary');
@@ -26,8 +26,7 @@ describe('resolveInstallStatus', () => {
   it('delegates to the owning package manager', () => {
     const status = resolveInstallStatus(
       probe({ execPath: '/home/j/.bun/install/global/node_modules/mangostudio/bin/mangostudio' }),
-      null,
-      '0.1.1'
+      null
     );
 
     expect(status.installedVia.manager).toBe('bun');
@@ -36,13 +35,13 @@ describe('resolveInstallStatus', () => {
   });
 
   it('lets a request override the channel for a specific ask, ahead of the configured one', () => {
-    const status = resolveInstallStatus(probe(), 'stable', '0.1.1', { channel: 'canary' });
+    const status = resolveInstallStatus(probe(), 'stable', { channel: 'canary' });
 
     expect(status.channel).toBe('canary');
   });
 
   it('threads a request’s version and sha into the plan for a self-managed install', () => {
-    const status = resolveInstallStatus(probe(), null, '0.1.1', {
+    const status = resolveInstallStatus(probe(), null, {
       channel: 'canary',
       sha: 'abc1234',
     });
@@ -54,12 +53,10 @@ describe('resolveInstallStatus', () => {
   });
 
   it('threads a request’s pinned version into a delegate plan (cargo stable)', () => {
-    const status = resolveInstallStatus(
-      probe({ env: { MANGOSTUDIO_LAUNCHER: 'cargo' } }),
-      null,
-      '0.1.1',
-      { channel: 'stable', version: '0.2.0' }
-    );
+    const status = resolveInstallStatus(probe({ env: { MANGOSTUDIO_LAUNCHER: 'cargo' } }), null, {
+      channel: 'stable',
+      version: '0.2.0',
+    });
 
     expect(status.plan).toEqual({
       kind: 'delegate',

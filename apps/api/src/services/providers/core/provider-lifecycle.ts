@@ -8,13 +8,12 @@ interface ProviderLifecycleConfig<TPreparedRuntime> {
   provider: ProviderType;
   loadPreparedRuntime(userId: string, modelName?: string): Promise<TPreparedRuntime>;
   invalidateCachedModels?(userId?: string): void;
-  syncConfigFileConnectors?(userId: string): Promise<void>;
 }
 
 interface ProviderLifecycle<TPreparedRuntime> {
   prepareRuntime(userId: string, modelName?: string): Promise<TPreparedRuntime>;
   invalidateModelCache(userId?: string): void;
-  syncConfigFileConnectors(userId: string): Promise<void>;
+  invalidatePreparedRuntime(userId?: string): void;
   warmup(req: ProviderWarmupRequest): Promise<void>;
 }
 
@@ -50,10 +49,6 @@ export function createProviderLifecycle<TPreparedRuntime>(
     invalidatePreparedRuntime(userId);
   };
 
-  const syncConfigFileConnectors = (userId: string): Promise<void> => {
-    return config.syncConfigFileConnectors?.(userId) ?? Promise.resolve();
-  };
-
   const warmup = (req: ProviderWarmupRequest): Promise<void> => {
     return preparedRuntimeCache.prime(createReadinessCacheKey(req.userId, req.modelName), () =>
       config.loadPreparedRuntime(req.userId, req.modelName)
@@ -63,7 +58,7 @@ export function createProviderLifecycle<TPreparedRuntime>(
   return {
     prepareRuntime,
     invalidateModelCache,
-    syncConfigFileConnectors,
+    invalidatePreparedRuntime,
     warmup,
   };
 }

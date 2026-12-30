@@ -18,18 +18,19 @@ import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agent
 
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { SettingsLoadError } from '@/components/settings/SettingsStates';
 import { Badge } from '@/components/ui/Badge';
 import {
   externalAgentSelectable,
   useExternalAgents,
 } from '@/features/external-agents/useExternalAgents';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useApp } from '@/lib/app-context';
-
-import { formatTimestamp } from '../utils';
+import { formatDateTime, formatMessage } from '@/lib/i18n-format';
 
 export function ExternalAgentDiscoveryLog() {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const app = useApp();
   // `currentEnvironmentId` is derived from the open chat, and Settings is not a
   // chat. Without a fallback the query never runs for a user with no chats — a
@@ -47,6 +48,10 @@ export function ExternalAgentDiscoveryLog() {
         // one: claiming it before discovery answers would read as a machine
         // with nothing installed.
         <p className="px-4 py-3 text-sm text-fg-muted">{t.common.loading}</p>
+      ) : external.isError && external.agents.length === 0 ? (
+        <div className="p-4">
+          <SettingsLoadError message={labels.loadFailed} onRetry={external.retry} />
+        </div>
       ) : external.agents.length === 0 ? (
         <p className="px-4 py-3 text-sm text-fg-muted">{labels.empty}</p>
       ) : (
@@ -63,9 +68,9 @@ export function ExternalAgentDiscoveryLog() {
                     // The time and its footnotes sit beside the state, so a row with
                     // a probe and a row without one are the same height.
                     <span className="font-mono text-micro text-fg-muted tabular-nums">
-                      {formatTimestamp(agent.discovery.probedAtMs, locale)}
+                      {formatDateTime(agent.discovery.probedAtMs, locale)}
                       {agent.discovery.attempts > 1
-                        ? ` · ${labels.attempts.replace('{count}', String(agent.discovery.attempts))}`
+                        ? ` · ${formatMessage(labels.attempts, { count: String(agent.discovery.attempts) })}`
                         : ''}
                       {agent.discovery.failureCode ? ` · ${agent.discovery.failureCode}` : ''}
                     </span>

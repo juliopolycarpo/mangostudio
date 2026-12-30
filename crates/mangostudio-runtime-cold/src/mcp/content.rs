@@ -1,9 +1,9 @@
-//! Byte-exact port of `@mangostudio/shared/mcp/content-mapping` plus the descriptor mappings in
-//! the TypeScript host's `client-factory.ts`.
+//! Maps MCP tool-call content and descriptors to the shapes that cross the runtime wire. The hub
+//! applies the same text cap and marker to resources it reads
+//! (`@mangostudio/shared/mcp/content-mapping`).
 //!
-//! Everything here works on JSON as the server sent it (after the SDK accepted the result), so
-//! the capping, markers, and field presence match the TypeScript host exactly: a server that
-//! dumps a megabyte of text must not put a megabyte on the runtime wire.
+//! Everything here works on JSON as the server sent it (after the SDK accepted the result): a
+//! server that dumps a megabyte of text must not put a megabyte on the runtime wire.
 
 use serde_json::{Map, Value, json};
 

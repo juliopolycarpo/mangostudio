@@ -1,17 +1,17 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { buildProfileOf, newestWorkspaceBuild } from '../bench/runtime-binary';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 let root: string;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'runtime-binary-test-'));
+  root = makeDir('runtime-binary-test-');
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
-
 /** Writes `target/<profile>/mangostudio-runtime` with the given age in seconds. */
 function build(profile: string, ageSeconds: number): string {
   const directory = join(root, 'target', profile);

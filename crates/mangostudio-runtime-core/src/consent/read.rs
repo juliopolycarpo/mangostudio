@@ -20,14 +20,15 @@
 //! A timed-out read keeps running (blocking work cannot be interrupted) and keeps its
 //! [`crate::blocking`] permit until it returns. A watcher therefore reads through a
 //! [`ConsentReader`], which never starts a second read while one is still outstanding, so a
-//! hung store costs one permit rather than one per poll.
+//! hung store costs one permit rather than one per poll. Neither kind of read counts as an
+//! effect, so polling or a hung store never refuses a binary update.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::watch;
 
-use crate::blocking::run_blocking;
+use crate::blocking::run_blocking_read;
 
 /// How long one consent read may take before its answer counts as unknown.
 pub const CONSENT_READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -82,7 +83,7 @@ pub async fn read_consent<F>(capability: &str, timeout: Duration, read: F) -> Co
 where
     F: FnOnce() -> bool + Send + 'static,
 {
-    match tokio::time::timeout(timeout, run_blocking(read)).await {
+    match tokio::time::timeout(timeout, run_blocking_read(read)).await {
         Ok(granted) => ConsentRead::answered(granted),
         Err(_) => {
             report_unknown(capability, timeout);
@@ -203,7 +204,7 @@ impl<T: Clone + Send + Sync + 'static> ConsentReader<T> {
         state.in_flight = Some(answer.clone());
         let clear = ClearOnDrop(Arc::clone(&self.state));
         tokio::spawn(async move {
-            let granted = run_blocking(read).await;
+            let granted = run_blocking_read(read).await;
             // Answered before clearing: a caller that joins in between receives this answer
             // instead of starting a second read; only a caller after the clear reads afresh.
             // A panicking read unwinds past both lines, so `clear` still clears on drop and
@@ -233,7 +234,11 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+    use crate::blocking::run_blocking;
     use crate::consent::stall_gate::StallGate;
+    use crate::ports::exclusivity::{
+        CallExclusivity, NotUpdating, ProcessBlockingEffects, UpdateExclusivityTracker,
+    };
 
     /// The bound a read under test is expected to miss: it is held by a [`StallGate`].
     const SHORT: Duration = Duration::from_millis(50);
@@ -401,6 +406,55 @@ mod tests {
             (Some(Some(true)), Some(Some(true)), 1),
             "expected (answer published, answer a joiner in the window receives, reads started) \
              = (Some(Some(true)), Some(Some(true)), 1) | received ({published:?}, {joinable:?}, {started})"
+        );
+    }
+
+    /// Whether an update may begin while some blocking work is stuck. Waits out effects of
+    /// other tests in this process, which share the count; stuck work itself never settles.
+    async fn update_admitted_within(bound: Duration) -> bool {
+        let tracker = UpdateExclusivityTracker::with_effects(
+            Arc::new(NotUpdating),
+            Arc::new(ProcessBlockingEffects),
+        );
+        tokio::time::timeout(bound, async {
+            while tracker.begin("runtime.update.begin", "update").is_err() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    #[tokio::test]
+    async fn a_stuck_consent_read_does_not_refuse_an_update_but_a_stuck_effect_does() {
+        let gate = StallGate::new();
+        let (watched, launch) = (gate.handle(), gate.handle());
+        let reader = ConsentReader::new("shell");
+        let polled = reader
+            .read(SHORT, move || {
+                watched.wait();
+                true
+            })
+            .await;
+        let launched = read_consent("shell", SHORT, move || {
+            launch.wait();
+            true
+        })
+        .await;
+        let during_reads = update_admitted_within(FINISH).await;
+
+        let effect = gate.handle();
+        let stuck_effect = tokio::spawn(run_blocking(move || effect.wait()));
+        tokio::task::yield_now().await;
+        let during_effect = update_admitted_within(SHORT).await;
+        gate.release();
+        stuck_effect.await.unwrap();
+        assert_eq!(
+            (polled, launched, during_reads, during_effect),
+            (ConsentRead::Unknown, ConsentRead::Unknown, true, false),
+            "expected (poll, launch check, update admitted during reads, during an effect) = \
+             (Unknown, Unknown, true, false) | received ({polled:?}, {launched:?}, \
+             {during_reads}, {during_effect})"
         );
     }
 

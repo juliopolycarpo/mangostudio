@@ -4,7 +4,6 @@ import { RemoteError, Session } from '@mangostudio/protocol';
 import { createInProcessPortPair } from '@mangostudio/protocol/in-process';
 import { HUB_WORKSPACE_AUTHORIZE_METHOD } from '@mangostudio/shared/runtime-contract';
 
-import { getDb } from '../../../../src/db/database';
 import {
   type EnvironmentWorkspacePolicy,
   type HubWorkspaceBinding,
@@ -19,12 +18,7 @@ const ENVIRONMENT = 'devbox';
 
 /** Stores a chat owned by `userId` on `environmentId` with `workdir`. */
 async function seedChat(userId: string, environmentId: string, workdir: string): Promise<void> {
-  const chat = await insertTestChat(userId);
-  await getDb()
-    .updateTable('chats')
-    .set({ environmentId, workdir })
-    .where('id', '=', chat.id)
-    .execute();
+  await insertTestChat(userId, { environmentId, workdir });
 }
 
 /** A policy that records every question and answers a fixed value. */

@@ -3,11 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  DEFAULT_APP_SETTINGS,
-  libraryLocationsFor,
-  withLibraryLocations,
-} from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS, libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import type {
   LibraryLocationId,
   PropagationBackupUsage,
@@ -16,6 +12,7 @@ import type {
 } from '@mangostudio/shared/library';
 import { directoryHashDomainVersion, enabledLibraryLocations } from '@mangostudio/shared/library';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../src/db/database';
 import {
@@ -36,6 +33,7 @@ import {
   describeLocation,
 } from '../../../src/modules/library/infrastructure/location-probe';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 const TEST_USER = {
@@ -118,6 +116,7 @@ function previewSkills(
           [...targetLocationIds].map((id) => [id, describeLocation(id, pathEnv)] as const)
         ),
         directoryHashDomain: directoryHashDomainVersion(),
+        sharing: { copies: [], folders: [], unreadable: [] },
       }),
       // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
       enabledLocationIds: async () =>
@@ -182,7 +181,10 @@ describe('library propagation preview over real locations', () => {
 
     expect(entry.divergence).toBe('divergent');
     expect(entry.requiresWinnerSelection).toBe(true);
-    expect(shared.locationIds).toEqual(['agents-skills', 'mango-skills']);
+    expect(shared.placements.map(({ locationId }) => locationId)).toEqual([
+      'agents-skills',
+      'mango-skills',
+    ]);
     expect(operationsFor(entry, shared.contentHash)).toEqual({
       'mango-skills': 'noop',
       'agents-skills': 'noop',
@@ -262,14 +264,6 @@ function harness(service: Partial<PropagationRouteService>) {
   );
   authRestores.push(restore);
   return app;
-}
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'content-type': 'application/json' },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-  });
 }
 
 describe('POST /library/propagate/preview', () => {
@@ -418,10 +412,11 @@ describe('library divergence acknowledgements', () => {
     );
 
     const blockedDirectory = join(home, '.claude', 'skills');
+    // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
     rmSync(blockedDirectory, { recursive: true });
     writeFileSync(blockedDirectory, 'not a directory');
     const partial = entry.sourceGroups
-      .filter(({ locationIds }) => !locationIds.includes('claude-skills'))
+      .filter(({ placements }) => !placements.some((p) => p.locationId === 'claude-skills'))
       .map(({ contentHash }) => contentHash);
     await expect(
       acknowledgeDivergence(userId, { resourceKey: 'skill:gh', contentHashes: partial }, ackDeps())

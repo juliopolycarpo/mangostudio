@@ -59,12 +59,24 @@ describe.skipIf(!binary.available)('Rust filesystem search matches the TypeScrip
     return isWindows ? matches.filter((match) => !match.endsWith(STAR_FILE)) : [...matches];
   }
 
-  /** Grep matches in placeholder form, grouped by file with each file's line order kept. */
-  function normalizedGrep(result: RuntimeGrepResult) {
+  /**
+   * Grep matches in placeholder form, grouped by file with each file's line order kept.
+   * The recorded runtime counted a file it did not search as scanned and named no skips,
+   * so the files left out by reason go back into that count here.
+   */
+  function normalizedGrep({
+    skippedHidden: _skippedHidden,
+    skippedLargeFiles = 0,
+    skippedBinaryFiles = 0,
+    skippedUnreadableFiles = 0,
+    ...result
+  }: RuntimeGrepResult) {
     const matches = result.matches
       .map((match) => ({ ...match, file: placeholderPath(match.file) }))
       .sort((left, right) => (left.file < right.file ? -1 : left.file > right.file ? 1 : 0));
-    return { ...result, matches };
+    const filesScanned =
+      result.filesScanned + skippedLargeFiles + skippedBinaryFiles + skippedUnreadableFiles;
+    return { ...result, matches, filesScanned };
   }
 
   function expectedGrep(recorded: RecordedGrep): RuntimeGrepResult {

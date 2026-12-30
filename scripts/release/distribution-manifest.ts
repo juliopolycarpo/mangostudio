@@ -29,7 +29,7 @@ interface Args {
   readonly runtimeProfile?: RuntimeProfile;
 }
 
-const MANIFEST_SCOPES = ['all', 'checksums', 'assets', 'npm', 'packaged'] as const;
+const MANIFEST_SCOPES = ['all', 'checksums', 'assets', 'npm'] as const;
 const MANIFEST_EXPECTATIONS = ['built', 'downloaded'] as const;
 
 function isManifestScope(value: string): value is DistributionManifestScope {

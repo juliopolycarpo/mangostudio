@@ -2,8 +2,8 @@
 // binary of one release platform (issue #2698, stage 2). Since the release
 // version is stamped after the link (`runtime-stamp.ts`), cargo's output
 // depends only on what is hashed here, never on the commit it was built at.
-// Nothing consumes the digest yet: the runtime build job publishes the
-// unstamped binary under it, and a later stage may reuse it.
+// The runtime build job publishes the unstamped binary under it, and with
+// `RUNTIME_REUSE=true` a main push ships an earlier binary that has the same digest.
 //
 // Pure and dependency-free (node builtins only): it runs before `bun install`.
 // Git and tool execution come in through parameters, so tests drive it with
@@ -82,7 +82,7 @@
 // that run through the Actions API (workflow path, head SHA, job success,
 // artifact digest), never by artifact name alone.
 
-import { createHash } from 'node:crypto';
+import { sha256OfBytes } from './script-guards';
 
 /** Version prefix of the canonical manifest text; bump it when the layout changes. */
 const RUNTIME_INPUT_DIGEST_SCHEMA = 'mangostudio-runtime-input-digest/v1';
@@ -101,8 +101,6 @@ export const RUNTIME_INPUT_FILES: readonly string[] = [
   // Read by `mangostudio-runtime-contract/build.rs` (catalog.json) and `include_str!`.
   'apps/shared/src/runtime-contract/generated/catalog.json',
   'apps/shared/src/runtime-contract/generated/hub-catalog.json',
-  'apps/shared/src/runtime-contract/generated/health.schema.json',
-  'apps/shared/src/runtime-contract/generated/install-output.schema.json',
   'apps/shared/src/runtime-contract/generated/manifest.schema.json',
   'apps/shared/src/runtime-contract/generated/runtime-home.schema.json',
   'apps/shared/src/runtime-contract/generated/strings.json',
@@ -486,7 +484,7 @@ export function runtimeInputDigest(
   files: readonly RuntimeInputFile[],
   facts: RuntimeBuildFacts
 ): string {
-  return createHash('sha256').update(canonicalRuntimeManifest(files, facts)).digest('hex');
+  return sha256OfBytes(canonicalRuntimeManifest(files, facts));
 }
 
 /**
@@ -680,7 +678,7 @@ export function renderDeterminismSummary(receipt: RuntimeInputReceipt): string {
     '| --- | --- | ---: |',
     `| \`${receipt.digest}\` | \`${receipt.binary.sha256}\` | ${receipt.binary.bytes} |`,
     '',
-    'Determinism evidence only: two main runs with the same input digest should print the same SHA-256. Nothing reuses or gates on it yet.',
+    'Two main runs with the same input digest should print the same SHA-256. With `RUNTIME_REUSE=true` a main push may ship the binary of an earlier run with this digest.',
     '',
   ].join('\n');
 }

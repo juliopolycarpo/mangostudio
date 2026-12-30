@@ -1,17 +1,17 @@
 import type { GenerateCommitMessageResponse, GitStatus } from '@mangostudio/shared/git';
 import { parseCommitMessageOutput } from '@mangostudio/shared/git';
 
-import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../services/providers/core/generation-deadline';
-import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
+import { generateShortText } from '../../generation/application/generate-short-text';
+import { GitCliError, isOutputLimitError, runGit } from '../infrastructure/git-cli';
 import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
-import { resolveModel } from '../../generation/application/resolve-model';
-import { GitCliError, runGit } from '../infrastructure/git-cli';
-import { buildCommitContextWithMetadata, RECENT_COMMIT_SUBJECTS_LIMIT } from './commit-context';
+  buildCommitContextWithMetadata,
+  describesStagedChanges,
+  RECENT_COMMIT_SUBJECTS_LIMIT,
+} from './commit-context';
 
 const COMMIT_MESSAGE_MAX_OUTPUT_TOKENS = 512;
+/** Width, name width and at most 200 files, so the summary stays far below the runtime's cap. */
+const DIFF_SUMMARY_ARG = '--stat=160,120,200';
 const NO_HEAD_PATTERN =
   /does not have any commits yet|unknown revision or path not in the working tree/i;
 
@@ -31,7 +31,6 @@ export class NoCommitChangesError extends Error {
 
 export interface GenerateCommitMessageInput {
   readonly userId: string;
-  readonly chatId: string;
   readonly environmentId: string;
   readonly repoRoot: string;
   readonly status: GitStatus;
@@ -41,6 +40,36 @@ export interface GenerateCommitMessageInput {
   readonly systemPrompt: string;
   readonly maxDiffBytes: number;
   readonly signal?: AbortSignal;
+}
+
+/**
+ * Reads the diff the message describes. One the runtime will not return whole is
+ * replaced by its per-file summary, which still tells the model what changed.
+ */
+async function readSelectedDiff(
+  input: GenerateCommitMessageInput
+): Promise<{ text: string; summarized: boolean }> {
+  const diff = async (...options: string[]) => {
+    const scope = describesStagedChanges(input.status) ? ['--cached'] : [];
+    const args = ['diff', ...scope, '--no-ext-diff', '--no-color', ...options];
+    const result = await runGit(args, {
+      cwd: input.repoRoot,
+      signal: input.signal,
+      userId: input.userId,
+      environmentId: input.environmentId,
+    });
+    return result.stdout;
+  };
+  try {
+    return { text: await diff(), summarized: false };
+  } catch (error) {
+    if (!isOutputLimitError(error)) throw error;
+    const summary = await diff(DIFF_SUMMARY_ARG);
+    return {
+      text: `The diff is too large to include. Changed lines per file:\n${summary}`,
+      summarized: true,
+    };
+  }
 }
 
 async function recentCommitSubjects(
@@ -93,61 +122,27 @@ export async function generateCommitMessageUseCase(
 ): Promise<GenerateCommitMessageResponse> {
   if (!hasChanges(input.status)) throw new NoCommitChangesError();
 
-  const [stagedDiff, unstagedDiff, recentSubjects] = await Promise.all([
-    runGit(['diff', '--cached', '--no-ext-diff', '--no-color'], {
-      cwd: input.repoRoot,
-      signal: input.signal,
-      userId: input.userId,
-      environmentId: input.environmentId,
-    }),
-    runGit(['diff', '--no-ext-diff', '--no-color'], {
-      cwd: input.repoRoot,
-      signal: input.signal,
-      userId: input.userId,
-      environmentId: input.environmentId,
-    }),
+  const [selectedDiff, recentSubjects] = await Promise.all([
+    readSelectedDiff(input),
     recentCommitSubjects(input.repoRoot, input),
   ]);
   const commitContext = buildCommitContextWithMetadata({
     status: input.status,
-    stagedDiff: stagedDiff.stdout,
-    unstagedDiff: unstagedDiff.stdout,
+    diff: selectedDiff.text,
     recentSubjects,
     maxDiffBytes: input.maxDiffBytes,
   });
 
-  const { modelId, capabilities, providerType } = await resolveModel({
+  const { text } = await generateShortText({
+    userId: input.userId,
     requestedModel: selectedModel(input),
-    userId: input.userId,
-    type: 'text',
-  });
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
-  await warmProviderForRequest(provider.providerType, {
-    userId: input.userId,
-    modelName: modelId,
-    purpose: 'text',
-  });
-  const result = await provider.generateText({
-    userId: input.userId,
-    chatId: input.chatId,
-    environmentId: input.environmentId,
-    history: [],
     prompt: commitContext.context,
     systemPrompt: input.systemPrompt,
-    modelName: modelId,
-    modelCapabilities: capabilities,
     signal: input.signal,
-    timeoutMs: SHORT_TEXT_GENERATION_TIMEOUT_MS,
-    generationConfig: {
-      thinkingEnabled: false,
-      reasoningEffort: 'low',
-      maxOutputTokens: COMMIT_MESSAGE_MAX_OUTPUT_TOKENS,
-    },
+    maxOutputTokens: COMMIT_MESSAGE_MAX_OUTPUT_TOKENS,
   });
 
-  const parsed = parseCommitMessageOutput(result.text);
+  const parsed = parseCommitMessageOutput(text);
   if (!parsed.title) throw new EmptyGeneratedCommitMessageError();
-  return { ...parsed, truncated: commitContext.truncated };
+  return { ...parsed, truncated: selectedDiff.summarized || commitContext.truncated };
 }

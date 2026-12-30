@@ -2,8 +2,7 @@
 //! `probing.agent-clis`.
 //!
 //! Four layers, each its own module:
-//! - [`detection`] — the pure algorithms, a method-by-method Rust port of
-//!   `apps/shared/src/environments/detection/`, behind small traits
+//! - [`detection`] — the pure algorithms, behind small traits
 //!   standing in for the filesystem/subprocess seams a real host adapter
 //!   implements. No filesystem access and no subprocess spawn anywhere in
 //!   this module.
@@ -14,11 +13,9 @@
 //! - [`host`] — the real implementations of every trait [`detection`] and
 //!   [`locations`] leave injected: PATH walks and filesystem checks over
 //!   [`mangostudio_runtime_core::blocking`], `--version`/`winget list` subprocess probes over
-//!   [`mangostudio_runtime_core::subprocess`], mirroring
-//!   `apps/runtime/src/services/probing/host-env.ts`.
-//! - [`methods`] — the three RPC handlers built on top of the other three,
-//!   mirroring `apps/runtime/src/services/probing/service.ts`. This
-//!   module's own `register` function is what the transport layer's own
+//!   [`mangostudio_runtime_core::subprocess`].
+//! - [`methods`] — the three RPC handlers built on top of the other three.
+//!   This module's own `register` function is what the transport layer's own
 //!   `build_host_with_restart` calls.
 pub mod detection;
 pub mod host;

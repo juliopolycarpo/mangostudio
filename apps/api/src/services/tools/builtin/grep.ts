@@ -3,9 +3,8 @@
  * Searches files for lines matching a regular expression.
  */
 
-import { GrepPatternError } from '@mangostudio/shared/runtime-contract';
+import { GrepPatternError, type RuntimeGrepResult } from '@mangostudio/shared/runtime-contract';
 
-import { getRuntimeClient } from '../../runtime-client';
 import {
   clampIntegerSetting,
   getOptionalBoolean,
@@ -16,8 +15,10 @@ import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
   createResultPathReporter,
+  fileToolPolicy,
   getRequiredPathArg,
   normalizePathValidationSettings,
+  openFsCall,
   pathPolicyParameterDescriptors,
   type PathValidationSettings,
   resolveAndValidatePath,
@@ -47,19 +48,7 @@ export interface GrepToolArgs {
   caseInsensitive?: boolean;
 }
 
-interface GrepMatch {
-  file: string;
-  line: number;
-  text: string;
-}
-
-export interface GrepToolResult {
-  pattern: string;
-  path: string;
-  matches: GrepMatch[];
-  filesScanned: number;
-  truncated: boolean;
-}
+export type GrepToolResult = RuntimeGrepResult;
 
 export interface GrepToolSettings extends PathValidationSettings {
   maxResults: number;
@@ -74,7 +63,13 @@ const definition = {
     'Searches files for lines that match a regular expression and returns the file, line number, and line text. ' +
     'Use this when the user asks to find code, strings, or patterns across files. ' +
     'Each reported file is relative to the chat working directory rather than to the searched path — absolute ' +
-    'when it lies outside, or when no working directory is bound — so it can be passed straight to another tool.',
+    'when it lies outside, or when no working directory is bound — so it can be passed straight to another tool. ' +
+    'Directories named node_modules are not searched unless path or glob names node_modules; ' +
+    'skippedNodeModules in the result counts the ones left out. ' +
+    'A folder search also leaves out hidden files and folders, large files, binary files and files it cannot read. ' +
+    'The result counts them in skippedHidden, skippedLargeFiles, skippedBinaryFiles and skippedUnreadableFiles, ' +
+    'so no matches together with one of these counts does not prove that the text is absent. ' +
+    'Name a hidden folder in path or glob (".github/**"), or a large file in path, to search it.',
   parameters: {
     type: 'object',
     properties: {
@@ -92,7 +87,7 @@ const definition = {
       glob: {
         type: 'string',
         description:
-          'Glob filter applied to directory searches (e.g. "*.ts", "src/**/*.tsx"). Ignored when path is a single file. Omit or pass null for no filter.',
+          'Glob filter applied to directory searches. Without a slash it matches file names at any depth ("*.ts"); with one it matches paths relative to the searched folder ("src/**/*.tsx", "./*.ts" for that folder only). A leading ! excludes what the rest matches ("!**/*.test.ts", "!dist/**"). Ignored when path is a single file. Omit or pass null for no filter.',
       },
       caseInsensitive: {
         type: 'boolean',
@@ -136,15 +131,9 @@ export async function executeGrep(
 ): Promise<GrepToolResult> {
   const settings = normalizeGrepToolSettings(context.parameters);
   const path = getRequiredPathArg(args.path ?? context.workdir, 'path');
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
+  const { fs, options, callOptions } = await openFsCall(context, settings);
   const rootPath = resolveAndValidatePath(path, options);
-  const result = await runtime.fs.grep(
+  const result = await fs.grep(
     {
       pattern: args.pattern,
       inputPath: path,
@@ -157,7 +146,7 @@ export async function executeGrep(
       includeDotfiles: settings.includeDotfiles,
       ...runtimePathPolicy(options),
     },
-    context.signal ? { signal: context.signal } : undefined
+    callOptions
   );
 
   // A directory search answers relative to the search root, so `path: 'src'`
@@ -194,8 +183,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'safe_read',
-      requiredCapabilities: ['fsRead'],
+      ...fileToolPolicy('read'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],
@@ -232,7 +220,8 @@ export function register(): void {
         {
           name: 'maxFileSizeBytes',
           label: 'Maximum file size (bytes)',
-          description: 'Files larger than this are skipped to avoid slow scans.',
+          description:
+            'A folder search skips and counts files larger than this to avoid slow scans. A file named directly is searched up to 10 MB.',
           type: 'number',
           required: true,
           defaultValue: GREP_DEFAULT_MAX_FILE_BYTES,

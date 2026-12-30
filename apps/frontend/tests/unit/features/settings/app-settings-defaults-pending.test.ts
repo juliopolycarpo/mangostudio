@@ -11,9 +11,9 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
   libraryLocationsFor,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import { QueryClient } from '@tanstack/react-query';
 
 import {
@@ -26,7 +26,12 @@ import {
   refreshAppSettingsAfterConflict,
 } from '../../../../src/features/settings/app/queries';
 import { ApiError } from '../../../../src/lib/utils';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+
+const EXPANDED_DIFFS = {
+  ...DEFAULT_APP_SETTINGS.chatDisplaySettings,
+  diffPreviewMode: 'expanded',
+} as const;
 
 const PENDING_ANSWER: AppSettingsResponse = {
   ...DEFAULT_APP_SETTINGS,
@@ -58,16 +63,14 @@ describe('libraryLocationDefaultsPending', () => {
 });
 
 describe('appSettingsForLocationWrite', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
   let queryClient: QueryClient;
 
   beforeEach(() => {
-    fetchScenario.install();
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   });
 
   afterEach(() => {
-    fetchScenario.restore();
     queryClient.clear();
   });
 
@@ -186,7 +189,7 @@ describe('app settings revision metadata', () => {
     };
     const optimistic = keepAppSettingsMetadata(source, {
       ...DEFAULT_APP_SETTINGS,
-      thinkingEnabled: true,
+      chatDisplaySettings: EXPANDED_DIFFS,
     });
     expect(appSettingsRevision(optimistic)).toBe('"r1"');
     expect(libraryLocationDefaultsPending(optimistic)).toBe(true);

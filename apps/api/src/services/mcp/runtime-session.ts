@@ -1,4 +1,3 @@
-import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 /**
  * Opens an MCP session on the environment that owns the server row and hands
  * back the hub-side handle. Every request is a protocol call; the session, the
@@ -21,6 +20,7 @@ import {
   type RuntimeMcpSessionEvent,
 } from '@mangostudio/shared/runtime-contract';
 
+import { withoutUrlSecrets } from '../../lib/credential-policy';
 import {
   environmentUnavailableText,
   isEnvironmentUnavailable,
@@ -28,13 +28,14 @@ import {
 import { environmentRepository } from '../../modules/environments/infrastructure/environment-repository';
 import type { RuntimeClient } from '../runtime-client/runtime-client';
 import { getRuntimeClient } from '../runtime-client/runtime-connection-manager';
+import { type McpCallDeadline, startMcpCallDeadline } from './call-deadline';
+import { classifyMcpCallFailure } from './call-failure';
 import { createPendingElicitation } from './elicitation-registry';
-import { readMcpHeaders } from './header-secrets';
+import { mcpEnvSecrets, mcpHeaderSecrets } from './mcp-secret-bundle';
 import {
   assertSecretsMayReachEnvironment,
   type McpSecretTransportTarget,
 } from './secret-transport-guard';
-import { readMcpSecretEnv } from './stdio-env-secrets';
 import {
   type McpClientHandle,
   McpConnectionError,
@@ -50,6 +51,13 @@ import {
  * always be the slower of the pair.
  */
 export const RUNTIME_MCP_CALL_GRACE_MS = 5_000;
+
+/**
+ * The longest one tool call waits on its server's forms, all of them together.
+ * The runtime owns the limit (`FORM_WAIT_LIMIT` in its MCP client); the hub adds
+ * the same head start as above, for a runtime that stopped answering.
+ */
+export const RUNTIME_MCP_FORM_WAIT_LIMIT_MS = 30 * 60_000;
 
 /** Cap on delivering one elicitation answer back down; not a user-facing wait. */
 const ELICIT_RESPONSE_TIMEOUT_MS = 10_000;
@@ -92,7 +100,7 @@ export async function connectMcpClient(
   if (hasSecrets(secrets)) {
     assertSecretsMayReachEnvironment(config.slug, transport);
   }
-  const { environmentId, ...wireConfig } = config;
+  const { environmentId, secretSlot, ...wireConfig } = config;
 
   const capabilities = await connectSession(runtime, wireConfig, secrets, config);
   return createRuntimeMcpHandle({ runtime, config, capabilities, options });
@@ -122,10 +130,10 @@ async function readSecrets(
   options: ConnectMcpClientOptions
 ): Promise<RuntimeMcpSecrets> {
   if (config.transport === 'stdio') {
-    const env = await (options.resolveSecretEnv ?? readMcpSecretEnv)(config.id);
+    const env = await (options.resolveSecretEnv?.(config.id) ?? mcpEnvSecrets.read(config));
     return Object.keys(env).length > 0 ? { env } : {};
   }
-  const headers = await (options.resolveHeaders ?? readMcpHeaders)(config.id);
+  const headers = await (options.resolveHeaders?.(config.id) ?? mcpHeaderSecrets.read(config));
   return Object.keys(headers).length > 0 ? { headers } : {};
 }
 
@@ -155,11 +163,14 @@ async function connectSession(
     );
     return result.capabilities;
   } catch (error) {
+    hideUrlSecrets(error);
     if (error instanceof McpConnectionError) throw error;
-    throw new McpConnectionError(
-      `Failed to connect to MCP server "${config.slug}": ${messageOf(error)}`,
-      { cause: error }
-    );
+    // A runtime words its own refusals the same way, so the lead is not said twice.
+    const lead = `Failed to connect to MCP server "${config.slug}": `;
+    const message = messageOf(error);
+    throw new McpConnectionError(message.startsWith(lead) ? message : `${lead}${message}`, {
+      cause: error,
+    });
   }
 }
 
@@ -178,11 +189,11 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
   const { runtime, config, options } = input;
   const serverId = config.id;
   /**
-   * Signals of the tool calls currently in flight, by the id the runtime
-   * echoes back. A cancelled call has to cancel the question it raised, and
-   * the answer arrives on a different path than the call that asked it.
+   * The tool calls currently in flight, by the id the runtime echoes back. A
+   * cancelled call has to cancel the question it raised, and the question has to
+   * stop the call's deadline; it arrives on a different path than the call.
    */
-  const activeCalls = new Map<string, AbortSignal | undefined>();
+  const activeCalls = new Map<string, { signal?: AbortSignal; deadline: McpCallDeadline }>();
   let closedByUs = false;
   let forgotten = false;
   let detachEvent: () => void = () => undefined;
@@ -220,7 +231,9 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
   });
 
   async function answerElicitation(event: RuntimeMcpElicitationEvent): Promise<void> {
-    const signal = activeCalls.get(event.toolCallId);
+    const call = activeCalls.get(event.toolCallId);
+    const signal = call?.signal;
+    call?.deadline.formOpened();
     try {
       const result = await createPendingElicitation({
         userId: options.userId,
@@ -244,11 +257,14 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
       // tool call's own failure reports this to the turn. Swallow so the
       // fire-and-forget `void answerElicitation` never becomes an unhandled
       // rejection (abort of createPendingElicitation used to).
+    } finally {
+      call?.deadline.formClosed();
     }
   }
 
   /** Marks the session dead when the failure means the far end is unreachable. */
   function noteFailure(error: unknown): never {
+    hideUrlSecrets(error);
     if (isSessionGone(error)) {
       forgetSession();
     }
@@ -307,25 +323,33 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
         .then(async () => {
           detachAbort();
           signal?.throwIfAborted();
-          if (toolCallId) activeCalls.set(toolCallId, signal);
+          const limit = startMcpCallDeadline({
+            callMs: deadline(callOptions),
+            formMs: RUNTIME_MCP_FORM_WAIT_LIMIT_MS + RUNTIME_MCP_CALL_GRACE_MS,
+            label: `${config.slug}/${name}`,
+          });
+          if (toolCallId) {
+            activeCalls.set(toolCallId, { ...(signal ? { signal } : {}), deadline: limit });
+          }
           try {
-            return await runtime.mcp
-              .callTool(
-                {
-                  serverId,
-                  toolName: name,
-                  args,
-                  ...(toolCallId ? { toolCallId } : {}),
-                  ...(callOptions?.timeoutMs !== undefined
-                    ? { timeoutMs: callOptions.timeoutMs }
-                    : config.timeoutMs !== null
-                      ? { timeoutMs: config.timeoutMs }
-                      : {}),
-                },
-                requestOptions(callOptions, deadline(callOptions))
-              )
-              .catch(noteFailure);
+            const reply = runtime.mcp.callTool(
+              {
+                serverId,
+                toolName: name,
+                args,
+                ...(toolCallId ? { toolCallId } : {}),
+                ...(callOptions?.timeoutMs !== undefined
+                  ? { timeoutMs: callOptions.timeoutMs }
+                  : config.timeoutMs !== null
+                    ? { timeoutMs: config.timeoutMs }
+                    : {}),
+              },
+              // No protocol `timeoutMs`: it could not stop for a form.
+              { signal: signal ? AbortSignal.any([signal, limit.signal]) : limit.signal }
+            );
+            return await limit.bound(reply).catch(noteFailure);
           } finally {
+            limit.dispose();
             if (toolCallId) activeCalls.delete(toolCallId);
           }
         });
@@ -365,9 +389,10 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
         .catch(noteFailure);
     },
 
-    async close() {
+    async close(options) {
       closedByUs = true;
       forgetSession();
+      if (options?.sessionReplaced) return;
       try {
         await runtime.mcp.disconnect({ serverId }, { timeoutMs: RUNTIME_MCP_CALL_GRACE_MS });
       } catch {
@@ -393,12 +418,26 @@ export function requestDeadline(mcpTimeoutMs: number | null | undefined): number
   return (mcpTimeoutMs ?? DEFAULT_MCP_TIMEOUT_MS) + RUNTIME_MCP_CALL_GRACE_MS;
 }
 
-/** True when the failure means the far end is gone, not that a call failed. */
+/**
+ * True when the failure means the session is gone, not that a call failed. A
+ * current runtime also publishes `closed` for a lost session; an older one only
+ * says so in the failure of the call.
+ */
 function isSessionGone(error: unknown): boolean {
-  if (!(error instanceof RemoteError)) return false;
-  return (
-    error.code === RESERVED_ERROR_CODES.UNAVAILABLE || error.details?.kind === 'mcp_session_missing'
-  );
+  return classifyMcpCallFailure(error) === 'server_closed';
+}
+
+/**
+ * Rewrites the messages of a failure and its causes in place. The runtime names the
+ * whole URL of the server, whose query can hold its key, and the message goes on to
+ * the settings page, the turn, the hub log and API keys.
+ */
+function hideUrlSecrets(error: unknown): void {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    // An abort reason is a `DOMException`, whose message cannot be set.
+    if (current instanceof DOMException) continue;
+    current.message = withoutUrlSecrets(current.message);
+  }
 }
 
 function messageOf(error: unknown): string {

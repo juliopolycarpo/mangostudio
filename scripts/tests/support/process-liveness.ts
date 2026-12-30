@@ -96,7 +96,8 @@ export function readPsProcessState(
 }
 
 /**
- * Count live processes while excluding unreaped zombies; refuse unknown states.
+ * Whether a process still runs; refuses unknown states. One that has exited is `Z`
+ * until its parent asks for it, and `X` for a moment while it is reaped.
  *
  * @example
  * const survivors = pids.filter((pid) => isAlive(pid));
@@ -109,5 +110,5 @@ export const isAlive = (pid: number, table: ProcessStateTable = readProcessState
       `process ${pid}: expected a process state letter | received: ${JSON.stringify(state)}`
     );
   }
-  return state !== 'Z';
+  return state !== 'Z' && state !== 'X';
 };

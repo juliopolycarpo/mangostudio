@@ -63,6 +63,38 @@ export async function listAttachmentsByMessageIds(
   return attachmentsByMessageId;
 }
 
+/** Uploads-relative paths of every file attached to the chat, linked to a message or not. */
+export async function listChatAttachmentPaths(
+  db: Kysely<Database>,
+  chatId: string
+): Promise<string[]> {
+  const rows = await db
+    .selectFrom('chat_attachments')
+    .select('relativePath')
+    .where('chatId', '=', chatId)
+    .execute();
+  return rows.map((row) => row.relativePath);
+}
+
+/**
+ * The user a stored attachment file belongs to, or null when no attachment row
+ * names the path.
+ *
+ * @example
+ * const owner = await findAttachmentFileOwner(db, 'Chat_abc/1710000000000/id-photo.png');
+ */
+export async function findAttachmentFileOwner(
+  db: Kysely<Database>,
+  relativePath: string
+): Promise<string | null> {
+  const row = await db
+    .selectFrom('chat_attachments')
+    .select('userId')
+    .where('relativePath', '=', relativePath)
+    .executeTakeFirst();
+  return row?.userId ?? null;
+}
+
 export async function linkAttachmentsToMessage(
   input: {
     attachmentIds: string[];
@@ -145,7 +177,8 @@ async function listAttachableRows(
   return query.execute();
 }
 
-function uniqueAttachmentIds(attachmentIds: string[]): string[] {
+/** The ids without blanks and repeats, in the caller's order. */
+export function uniqueAttachmentIds(attachmentIds: string[]): string[] {
   return Array.from(new Set(attachmentIds.filter((id) => id.trim().length > 0)));
 }
 

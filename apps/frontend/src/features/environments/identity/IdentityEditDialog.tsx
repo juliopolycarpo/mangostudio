@@ -139,7 +139,9 @@ export function IdentityEditDialog({ identity, defaultName, onClose }: IdentityE
   return (
     <Dialog
       testId="identity-edit-dialog"
+      onSubmit={handleSave}
       onClose={onClose}
+      closeDisabled={save.isPending}
       title={formatMessage(nameEditable ? labels.dialogTitle : labels.customizeDialogTitle, {
         name: identity.name,
       })}
@@ -156,15 +158,10 @@ export function IdentityEditDialog({ identity, defaultName, onClose }: IdentityE
       }
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
             {labels.cancel}
           </Button>
-          <Button
-            variant="primary"
-            disabled={blocked}
-            loading={save.isPending}
-            onClick={handleSave}
-          >
+          <Button type="submit" variant="primary" disabled={blocked} loading={save.isPending}>
             {labels.save}
           </Button>
         </>

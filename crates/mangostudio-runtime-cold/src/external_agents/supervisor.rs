@@ -1,8 +1,7 @@
 //! Owns every external-agent session this runtime hosts: admission, the
-//! aggregate cap, private scratch, consent revocation and awaited cleanup.
+//! aggregate cap, consent revocation and awaited cleanup.
 //!
-//! A port of the session half of `apps/runtime/src/services/external-agents/
-//! supervisor.ts`. Vendor protocols are the SDK's; this module decides who may
+//! Vendor protocols are the SDK's; this module decides who may
 //! open what, holds what was opened, and proves it gone.
 //!
 //! # Owners
@@ -10,7 +9,7 @@
 //! | What | Owned by | Ends when |
 //! | --- | --- | --- |
 //! | An opening | its [`Slot::Opening`] entry and the task in [`Supervisor::tasks`] | the open settles; a result nobody will register is closed by that same task |
-//! | A live session | its [`Slot::Live`] entry | [`Supervisor::close_session`] awaits the vendor close and removes the scratch |
+//! | A live session | its [`Slot::Live`] entry | [`Supervisor::close_session`] awaits the vendor close |
 //! | The consent watcher | [`Supervisor::tasks`] | the hub session closes, after every session is closed |
 //!
 //! Every spawned task is tracked. When the hub session ends, the watcher
@@ -50,9 +49,13 @@ use super::wire::{
     RefreshAccountUsageResult, TargetId,
 };
 use crate::probing::detection::path_env::PathEnv;
-use mangostudio_runtime_contract::errors::EXTERNAL_AGENT_SESSION_DETAIL;
+use mangostudio_runtime_contract::errors::{
+    EXTERNAL_AGENT_LISTING_DETAIL, EXTERNAL_AGENT_LISTING_UNSUPPORTED,
+    EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED, EXTERNAL_AGENT_SESSION_DETAIL,
+};
+use mangostudio_runtime_core::blocking::run_blocking;
 use mangostudio_runtime_core::consent::read::{ConsentRead, ConsentReader};
-use mangostudio_runtime_core::hex::hex;
+use mangostudio_runtime_core::ports::audit::lock;
 use mangostudio_runtime_core::tool_argument::tool_argument;
 
 /// How many sessions may be live or opening at once, as in the TS host.
@@ -138,7 +141,7 @@ pub(crate) struct Ports {
     /// A fresh `externalAgents` consent read.
     pub consent: ConsentProbe,
     /// A private, runtime-owned directory. Probes run with it as their
-    /// working directory; each session gets a scratch leaf beneath it.
+    /// working directory.
     pub private_root: PathBuf,
     /// This runtime's version, sent to vendors as the client identity.
     pub runtime_version: String,
@@ -170,7 +173,6 @@ pub(crate) struct LiveSession {
     opened_at: Instant,
     open_result: OpenResult,
     pub(super) session: Box<dyn AgentSession>,
-    scratch: PathBuf,
     pub(super) closing: AtomicBool,
     closed: watch::Sender<Option<Result<(), CloseFailure>>>,
     /// Turns, receipts, interactions and the event stream to the hub.
@@ -183,7 +185,7 @@ enum CloseFailure {
     /// The owning close was dropped before the vendor finished closing — the
     /// hub went away mid-request. Expected at teardown, not a vendor fault.
     Interrupted,
-    /// The vendor close or the scratch cleanup failed; the detail says how.
+    /// The vendor close failed; the detail says how.
     Failed(String),
 }
 
@@ -201,12 +203,6 @@ struct CloseOwner<'a> {
 
 impl Drop for CloseOwner<'_> {
     fn drop(&mut self) {
-        // A close dropped before it finished (the hub went away mid-request) never reached the
-        // scratch removal after the vendor close. The session is closing and takes no more work,
-        // and nothing else sweeps the leaf, so it goes here; removing a leaf twice is harmless.
-        if matches!(self.outcome, Some(Err(CloseFailure::Interrupted))) {
-            remove_scratch(&self.live.scratch);
-        }
         {
             let mut slots = self.supervisor.slots();
             if matches!(slots.get(&self.live.session_id), Some(Slot::Live(current)) if Arc::ptr_eq(current, self.live))
@@ -256,10 +252,7 @@ struct Opening {
 
 impl Opening {
     fn cancel_with(&self, cause: CloseCause) {
-        let mut recorded = self
-            .close_cause
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut recorded = lock(&self.close_cause);
         recorded.get_or_insert(cause);
         drop(recorded);
         self.cancel.cancel();
@@ -267,20 +260,13 @@ impl Opening {
 
     fn record_cleanup(&self, outcome: Result<(), String>) {
         if let Err(detail) = outcome {
-            *self
-                .cleanup_failure
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) = Some(detail);
+            *lock(&self.cleanup_failure) = Some(detail);
         }
     }
 
     /// Whether everything this open produced was released.
     fn cleanup_outcome(&self) -> Result<(), RemoteError> {
-        let failure = self
-            .cleanup_failure
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
+        let failure = lock(&self.cleanup_failure).clone();
         match failure {
             None => Ok(()),
             Some(detail) => Err(RemoteError::new(
@@ -291,10 +277,7 @@ impl Opening {
     }
 
     fn cause(&self) -> Option<CloseCause> {
-        *self
-            .close_cause
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        *lock(&self.close_cause)
     }
 }
 
@@ -345,9 +328,7 @@ impl Supervisor {
     }
 
     fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Slot>> {
-        self.slots
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.slots)
     }
 
     /// The bound on one turn, from its start to its end.
@@ -409,10 +390,8 @@ impl Supervisor {
             "liveSessions": rows,
         });
         if !isolation_withdrawn
-            && let Some(isolation) = mangostudio_runtime_core::blocking::run_blocking(
-                super::isolation::detect_external_agent_isolation,
-            )
-            .await
+            && let Some(isolation) =
+                run_blocking(super::isolation::detect_external_agent_isolation).await
         {
             health["identityIsolation"] = serde_json::json!(isolation);
         }
@@ -435,34 +414,21 @@ impl Supervisor {
     /// costs only its own descriptor. A batch where nothing answered is still
     /// a failure, carrying the first target's error.
     pub(crate) async fn discover(
-        self: &Arc<Self>,
+        &self,
         params: DiscoverParams,
         cancel: &CancellationToken,
     ) -> Result<DiscoverResult, RemoteError> {
         let deadline = Duration::from_millis(params.timeout_ms);
-        let mut probes = tokio::task::JoinSet::new();
-        for (index, target) in params.target_ids.iter().copied().enumerate() {
-            let this = Arc::clone(self);
-            let cancel = cancel.child_token();
-            probes.spawn(async move {
-                let outcome = this.discover_one(target, deadline, &cancel).await;
-                (index, outcome)
-            });
-        }
-        let mut outcomes: Vec<Option<Result<Descriptor, RemoteError>>> =
-            (0..params.target_ids.len()).map(|_| None).collect();
-        while let Some(joined) = probes.join_next().await {
-            let (index, outcome) = joined.map_err(|error| {
-                RemoteError::new(
-                    codes::INTERNAL,
-                    format!("External-agent discovery task failed: {error}"),
-                )
-            })?;
-            outcomes[index] = Some(outcome);
-        }
+        let outcomes = futures_util::future::join_all(
+            params
+                .target_ids
+                .iter()
+                .map(|target| self.discover_one(*target, deadline, cancel)),
+        )
+        .await;
         let mut first_error = None;
         let mut descriptors = Vec::new();
-        for outcome in outcomes.into_iter().flatten() {
+        for outcome in outcomes {
             match outcome {
                 Ok(descriptor) => descriptors.push(descriptor),
                 Err(error) => {
@@ -490,8 +456,8 @@ impl Supervisor {
         let host_cancel = CancellationToken::new();
         let work = async {
             let executable = self.ports.executables.resolve(target, cancel).await;
-            let probe_dir = self.probe_dir()?;
-            let host = self.host_context(&probe_dir, None, None, &host_cancel);
+            let probe_dir = self.probe_dir().await?;
+            let host = self.host_context(&probe_dir, None, &host_cancel).await;
             stopped_before_launch(cancel, &host_cancel)?;
             let key = self.account_key(target).await;
             let found = self
@@ -655,28 +621,18 @@ impl Supervisor {
                 .resolve(target, &cancel)
                 .await
                 .ok_or_else(|| not_installed(target))?;
-            let scratch = self.session_scratch(&params.session_id)?;
-            let host = self.host_context(
-                &workspace,
-                Some(&scratch),
-                params.toolchain.as_ref(),
-                &host_cancel,
-            );
-            if let Err(error) = stopped_before_launch(&cancel, &host_cancel) {
-                remove_scratch(&scratch);
-                return Err(error);
-            }
+            let host = self
+                .host_context(&workspace, params.toolchain.as_ref(), &host_cancel)
+                .await;
+            stopped_before_launch(&cancel, &host_cancel)?;
             let opened = self
                 .ports
                 .harnesses
                 .open(target, executable.clone(), host, &params)
                 .await;
             match opened {
-                Ok(session) => Ok((session, workspace, authorized_roots, executable, scratch)),
-                Err(error) => {
-                    remove_scratch(&scratch);
-                    Err(error.into_remote())
-                }
+                Ok(session) => Ok((session, workspace, authorized_roots, executable)),
+                Err(error) => Err(error.into_remote()),
             }
         };
         let opened = self
@@ -687,12 +643,12 @@ impl Supervisor {
                 )
             })
             .await;
-        let (session, workspace, authorized_roots, executable, scratch) = match opened {
+        let (session, workspace, authorized_roots, executable) = match opened {
             Ok(opened) => opened,
             Err(stopped) => {
                 // The vendor finished opening while it was being told to stop:
                 // nobody will register that session, so it is closed here.
-                if let Some((session, _, _, _, scratch)) = stopped.late {
+                if let Some((session, ..)) = stopped.late {
                     let cause = opening.cause().unwrap_or(if self.shutdown.is_cancelled() {
                         CloseCause::Shutdown
                     } else {
@@ -700,7 +656,6 @@ impl Supervisor {
                     });
                     let closed =
                         tokio::time::timeout(self.close_bound(target), session.close(cause)).await;
-                    remove_scratch(&scratch);
                     opening.record_cleanup(match closed {
                         Ok(Ok(())) => Ok(()),
                         Ok(Err(error)) => Err(error.to_string()),
@@ -721,7 +676,6 @@ impl Supervisor {
             opened_at: Instant::now(),
             open_result,
             session,
-            scratch,
             closing: AtomicBool::new(false),
             closed,
             turns: super::turns::TurnState::new(hub),
@@ -878,12 +832,10 @@ impl Supervisor {
         })
     }
 
-    /// The vendor close, bounded, then the scratch leaf. Both always run.
+    /// The vendor close, bounded.
     async fn finish_close(&self, live: &LiveSession, cause: CloseCause) -> Result<(), String> {
         let bound = self.close_bound(live.target);
-        let vendor = tokio::time::timeout(bound, live.session.close(cause)).await;
-        remove_scratch(&live.scratch);
-        match vendor {
+        match tokio::time::timeout(bound, live.session.close(cause)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(error.to_string()),
             Err(_) => Err(format!(
@@ -908,7 +860,10 @@ impl Supervisor {
     ///
     /// Never opens a conversation: it asks the harness, which uses a bounded
     /// probe connection. A `workspacePath` is authorised exactly as `open`
-    /// authorises one, because a listing is a read of conversation titles.
+    /// authorises one, because a listing is a read of conversation titles. A target
+    /// that lists one workspace at a time is refused when neither the request nor a
+    /// live session names one: the probe directory holds no session, so its empty
+    /// page would read as "this machine has none".
     pub(crate) async fn list_sessions(
         &self,
         params: ListSessionsParams,
@@ -919,6 +874,19 @@ impl Supervisor {
         let deadline = Duration::from_millis(params.timeout_ms);
         let host_cancel = CancellationToken::new();
         let target = params.target_id;
+        if params.workspace_path.is_none()
+            && live.is_none()
+            && self.ports.harnesses.lists_one_workspace(target)
+        {
+            return Err(tool_argument(format!(
+                "External-agent target {:?} lists sessions one workspace at a time; expected a workspacePath | received: none.",
+                target.as_str()
+            ))
+            .with_detail(
+                EXTERNAL_AGENT_LISTING_DETAIL,
+                EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
+            ));
+        }
         let work = async {
             let workspace = match &params.workspace_path {
                 Some(path) => Some(self.authorized_workspace(hub, path).await?),
@@ -931,9 +899,9 @@ impl Supervisor {
             let cwd = match (&workspace, &live) {
                 (Some(workspace), _) => workspace.clone(),
                 (None, Some(live)) => live.workspace.clone(),
-                (None, None) => self.probe_dir()?,
+                (None, None) => self.probe_dir().await?,
             };
-            let host = self.host_context(&cwd, None, None, &host_cancel);
+            let host = self.host_context(&cwd, None, &host_cancel).await;
             let query = SessionQuery {
                 cursor: params.cursor.clone(),
                 limit: params.limit.map(|limit| limit as usize),
@@ -954,7 +922,8 @@ impl Supervisor {
                 }) => Err(tool_argument(format!(
                     "External-agent target {:?} cannot list sessions; expected a target with session listing.",
                     target.as_str()
-                ))),
+                ))
+                .with_detail(EXTERNAL_AGENT_LISTING_DETAIL, EXTERNAL_AGENT_LISTING_UNSUPPORTED)),
                 Err(error) => Err(error.into_remote()),
             }
         };
@@ -970,9 +939,10 @@ impl Supervisor {
 
     /// `external-agent.refresh-account-usage`.
     ///
-    /// A live session is asked through its own connection. Without one, the
-    /// SDK has no harness-level usage service, so the answer is `{}`: nothing
-    /// to report, which is not the same as "no limits".
+    /// A live session is asked through its own connection. Without one there is
+    /// nobody to ask: `Harness::account_usage` exists in the SDK, but no vendor
+    /// crate implements it. The answer is then `{}`: nothing to report, which is
+    /// not the same as "no limits".
     pub(crate) async fn refresh_account_usage(
         &self,
         params: RefreshAccountUsageParams,
@@ -1036,7 +1006,7 @@ impl Supervisor {
         input: &str,
     ) -> Result<PathBuf, RemoteError> {
         let requested = PathBuf::from(input);
-        let canonical = mangostudio_runtime_core::blocking::run_blocking(move || mangostudio_runtime_core::canonical::canonical_directory(&requested))
+        let canonical = run_blocking(move || mangostudio_runtime_core::canonical::canonical_directory(&requested))
         .await
         .ok_or_else(|| {
             tool_argument(format!(
@@ -1057,22 +1027,26 @@ impl Supervisor {
         Ok(canonical)
     }
 
-    fn host_context(
+    /// What a vendor launch needs from this machine. The environment snapshot and the toolchain
+    /// selection both read the filesystem, so they run on the blocking pool.
+    async fn host_context(
         &self,
         cwd: &Path,
-        scratch: Option<&Path>,
         toolchain: Option<&crate::commands::toolchain::Selection>,
         cancel: &CancellationToken,
     ) -> Host {
-        let path_env = (self.ports.environment)();
-        let env = crate::commands::toolchain::build(
-            &path_env,
-            toolchain,
-            &crate::commands::toolchain::NativeToolchainFs,
-        );
+        let snapshot = Arc::clone(&self.ports.environment);
+        let toolchain = toolchain.cloned();
+        let env = run_blocking(move || {
+            crate::commands::toolchain::build(
+                &snapshot(),
+                toolchain.as_ref(),
+                &crate::commands::toolchain::NativeToolchainFs,
+            )
+        })
+        .await;
         Host {
             cwd: cwd.to_path_buf(),
-            scratch: scratch.map(Path::to_path_buf),
             environment: env,
             runtime_version: self.ports.runtime_version.clone(),
             cancel: cancel.clone(),
@@ -1086,29 +1060,13 @@ impl Supervisor {
             return None;
         }
         let source = Arc::clone(&self.ports.account_key);
-        tokio::task::spawn_blocking(move || source())
-            .await
-            .ok()
-            .flatten()
+        run_blocking(move || source()).await
     }
 
     /// The private directory probes run in. Created owner-only on first use.
-    fn probe_dir(&self) -> Result<PathBuf, RemoteError> {
+    async fn probe_dir(&self) -> Result<PathBuf, RemoteError> {
         let dir = self.ports.private_root.join("probe");
-        create_private_dir(&dir)?;
-        Ok(dir)
-    }
-
-    /// A fresh scratch leaf for one session, under the private root.
-    fn session_scratch(&self, session_id: &str) -> Result<PathBuf, RemoteError> {
-        let scratch_root = self.ports.private_root.join("scratch");
-        create_private_dir(&scratch_root)?;
-        // Unique per open, not per session id: supervisors of successive hub
-        // connections share this root, and one's close must never remove the
-        // leaf another's live session is using.
-        let leaf = scratch_root.join(scratch_leaf_name(session_id, open_nonce()));
-        create_private_dir(&leaf)?;
-        Ok(leaf)
+        run_blocking(move || create_private_dir(&dir).map(|()| dir)).await
     }
 
     /// Runs `work` under `deadline`, the caller's `cancel` and shutdown.
@@ -1344,24 +1302,6 @@ fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// A scratch leaf name that is a pure function of the session id, holds no
-/// path syntax, and stays short enough for a vendor command line.
-fn scratch_leaf_name(session_id: &str, nonce: u64) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(session_id.as_bytes());
-    let hex = hex(&digest[..8]);
-    format!("s-{hex}-{nonce:016x}")
-}
-
-/// A value no other open in this process, or a recent one, will reuse.
-fn open_nonce() -> u64 {
-    use std::sync::atomic::AtomicU64;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let mut random = [0_u8; 8];
-    let _ = getrandom::fill(&mut random);
-    u64::from_le_bytes(random) ^ NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
 /// Creates `dir` and every missing ancestor as directories only this account
 /// can enter: mode `0700` on Unix, an owner-only ACL on Windows. An existing
 /// directory is re-restricted, so a loosened mode does not survive a restart.
@@ -1391,10 +1331,6 @@ fn create_private_dir(dir: &Path) -> Result<(), RemoteError> {
         }
     }
     Ok(())
-}
-
-fn remove_scratch(dir: &Path) {
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[cfg(test)]

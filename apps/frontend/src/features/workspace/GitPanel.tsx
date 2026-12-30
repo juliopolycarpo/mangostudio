@@ -1,3 +1,4 @@
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type {
   GitFileChange,
   GitFileStatus,
@@ -6,6 +7,7 @@ import type {
 } from '@mangostudio/shared/git';
 import type { GithubContext } from '@mangostudio/shared/github';
 import type { Messages } from '@mangostudio/shared/i18n';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Archive,
@@ -14,6 +16,7 @@ import {
   FileCode2,
   FolderGit2,
   GitBranch,
+  GitMerge,
   History,
   Minus,
   MoreHorizontal,
@@ -22,11 +25,11 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
-import { Dialog } from '@/components/ui/Dialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/Menu';
 import { Spinner } from '@/components/ui/Spinner';
@@ -35,8 +38,9 @@ import { useToast } from '@/components/ui/Toast';
 import { ExternalReviewAction } from '@/features/external-agents/ExternalReviewAction';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
-import { cn, resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { BranchControl } from './BranchControl';
 import { BranchPrChip } from './BranchPrChip';
@@ -50,22 +54,25 @@ import type { DiffSelection } from './DiffViewer';
 import { readGitPanelPrefs, writeGitPanelPrefs } from './git-panel-prefs';
 import {
   type GitDiscardSelection,
+  invalidateAllGitScopes,
   useDiscardPaths,
   useGitRealtimeInvalidation,
   useGitState,
-  useGitWorktrees,
   useInitRepo,
+  useReadGitAgainOnOpen,
   useStagePaths,
   useUnstagePaths,
 } from './hooks/use-git-state';
 import { useGithubContext } from './hooks/use-github-context';
 import { LazyDiffViewer } from './LazyDiffViewer';
+import { mergeNeedsCommit, OperationNotice } from './OperationNotice';
 import { RailPanelActions } from './rail/RailPanel';
 import { RemoteActions } from './RemoteActions';
 import { RepositoryHistory } from './RepositoryHistory';
 import { shortHash } from './short-hash';
 import { StashSheet } from './StashSheet';
 import { type AmendMode, useAmendMode } from './use-amend-mode';
+import { useRemoteFailure } from './use-remote-failure';
 import { WorktreeSection } from './WorktreeSection';
 
 interface GitPanelProps {
@@ -101,15 +108,25 @@ export function GitPanel({ chatId }: GitPanelProps) {
   const [prefs, setPrefs] = useState(readGitPanelPrefs);
   const amend = useAmendMode(chatId);
   const isRepo = stateQuery.data?.state === 'repo';
-  // Read here as well as by the worktree section below: both observe one cache
-  // entry, and the header's refresh is the only refresh the panel has.
-  const worktreesQuery = useGitWorktrees(chatId, isRepo);
-  const isFetching = stateQuery.isFetching || githubQuery.isFetching || worktreesQuery.isFetching;
+  // An amend would replace the commit before the one being applied.
+  const replaying =
+    stateQuery.data?.state === 'repo' && stateQuery.data.status.operation?.replaying === true;
+  // After the queries above, so their first read is under way and is joined.
+  useReadGitAgainOnOpen(chatId);
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const isFetching = refreshing || stateQuery.isFetching || githubQuery.isFetching;
 
+  // Everything the panel shows: an open history or diff and the branch list too.
+  const [refreshes, setRefreshes] = useState(0);
   const refresh = async () => {
-    const requests: Array<Promise<unknown>> = [stateQuery.refetch()];
-    if (isRepo) requests.push(githubQuery.refetch(), worktreesQuery.refetch());
-    await Promise.all(requests);
+    setRefreshes((count) => count + 1);
+    setRefreshing(true);
+    try {
+      await invalidateAllGitScopes(queryClient, chatId);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const togglePrune = () => {
@@ -162,7 +179,7 @@ export function GitPanel({ chatId }: GitPanelProps) {
           </MenuItem>
           <MenuItem
             icon={<History size={ICON_MD} />}
-            disabled={!isRepo || amend.active}
+            disabled={!isRepo || amend.active || replaying}
             onSelect={() => {
               setMenuOpen(false);
               amend.request();
@@ -186,18 +203,36 @@ export function GitPanel({ chatId }: GitPanelProps) {
         announcing it would interrupt the user. The panel is a labelled region
         that screen-reader users navigate to when they want it.
       */}
-      <div className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="app-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        {/* Beside the content, never instead of it: a refetch that fails would
+            otherwise unmount the commit form and lose the typed message. */}
+        {stateQuery.error ? (
+          <Callout
+            tone="danger"
+            title={labels.loadError}
+            action={
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void stateQuery.refetch()}
+              >
+                {t.common.retry}
+              </Button>
+            }
+          />
+        ) : null}
         <GitPanelContent
           chatId={chatId}
           state={stateQuery.data}
           loading={stateQuery.isLoading}
-          error={stateQuery.error}
           githubContext={githubQuery.data}
+          readAt={stateQuery.dataUpdatedAt}
+          refreshes={refreshes}
           amend={amend}
           initPending={initMutation.isPending}
           initError={initMutation.error}
           onInitialize={() => initMutation.mutate()}
-          onRetry={() => void stateQuery.refetch()}
         />
       </div>
 
@@ -213,46 +248,32 @@ interface GitPanelContentProps {
   readonly chatId: string;
   readonly state: GitRepoState | undefined;
   readonly loading: boolean;
-  readonly error: Error | null;
   readonly githubContext: GithubContext | undefined;
+  readonly readAt: number;
+  readonly refreshes: number;
   readonly amend: AmendMode;
   readonly initPending: boolean;
   readonly initError: Error | null;
   readonly onInitialize: () => void;
-  readonly onRetry: () => void;
 }
 
 function GitPanelContent({
   chatId,
   state,
   loading,
-  error,
   githubContext,
+  readAt,
+  refreshes,
   amend,
   initPending,
   initError,
   onInitialize,
-  onRetry,
 }: GitPanelContentProps) {
   const { t } = useI18n(gitMessages);
   const labels = t.git;
 
-  if (error) {
-    return (
-      <Callout
-        tone="danger"
-        title={labels.loadError}
-        action={
-          <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
-            {t.common.retry}
-          </Button>
-        }
-      />
-    );
-  }
-  if (loading || !state) {
-    return <EmptyState icon={<Spinner />} title={labels.loading} />;
-  }
+  if (loading) return <EmptyState icon={<Spinner />} title={labels.loading} />;
+  if (!state) return null;
 
   switch (state.state) {
     case 'git-unavailable':
@@ -295,8 +316,11 @@ function GitPanelContent({
         <RepositoryStatus
           key={chatId}
           chatId={chatId}
+          repositoryRoot={state.root}
           status={state.status}
           githubContext={githubContext}
+          readAt={readAt}
+          refreshes={refreshes}
           amend={amend}
         />
       );
@@ -305,13 +329,19 @@ function GitPanelContent({
 
 function RepositoryStatus({
   chatId,
+  repositoryRoot,
   status,
   githubContext,
+  readAt,
+  refreshes,
   amend,
 }: {
   readonly chatId: string;
+  readonly repositoryRoot: string;
   readonly status: GitStatus;
   readonly githubContext: GithubContext | undefined;
+  readonly readAt: number;
+  readonly refreshes: number;
   readonly amend: AmendMode;
 }) {
   const { t } = useI18n(gitMessages);
@@ -325,17 +355,31 @@ function RepositoryStatus({
   // A bulk discard over the merged group needs one call per mode, so the
   // pending request is a list even when the user picked a single file.
   const [discardRequest, setDiscardRequest] = useState<GitDiscardSelection[] | null>(null);
+  // Conflicted files the hub did not stage because of the markers still in them.
+  const [markedStage, setMarkedStage] = useState<{
+    requested: string[];
+    marked: string[];
+  } | null>(null);
   // Shared so the recovery banner appears whether the push came from the branch
   // row or from a commit chain.
-  const [remoteFailure, setRemoteFailure] = useState<unknown>(null);
+  const [remoteFailure, setRemoteFailure] = useRemoteFailure(status.branch, readAt, refreshes);
+  const openDiff = ({ path, oldPath }: GitFileChange, staged?: boolean) =>
+    setDiffSelection({
+      path,
+      // Spread, so an ordinary file sends no `oldPath` at all.
+      ...(oldPath ? { oldPath } : {}),
+      ...(staged === true ? { staged } : {}),
+      title: formatMessage(labels.diff.view, { path }),
+    });
   const branchName = status.branch.name
     ? status.branch.name
-    : labels.detachedAt.replace(
-        '{commit}',
-        status.branch.detachedAt ? shortHash(status.branch.detachedAt) : 'HEAD'
-      );
+    : formatMessage(labels.detachedAt, {
+        commit: status.branch.detachedAt ? shortHash(status.branch.detachedAt) : 'HEAD',
+      });
   const upstream = status.branch.upstream;
-  const [trackingBefore, trackingAfter = ''] = labels.branch.tracking.split('{upstream}');
+  const { upstreamGone, pushTarget } = status.branch;
+  const trackingText = upstreamGone ? labels.pushTarget.upstreamGone : labels.branch.tracking;
+  const [trackingBefore, trackingAfter = ''] = trackingText.split('{upstream}');
 
   // Amend entered from the panel menu while History is showing brings the form
   // it fills into view. Adjusted during render, on the change itself, so a
@@ -349,18 +393,25 @@ function RepositoryStatus({
     }
   }
 
-  // A rejected remote operation describes the branch it was rejected on. Its
-  // guidance — and the leased force push it can offer — must not survive a
-  // checkout onto a different branch.
-  useEffect(() => setRemoteFailure(null), [status.branch.name]);
-
-  const mutatePaths = async (action: 'stage' | 'unstage', paths: string[] | { all: true }) => {
+  const mutatePaths = async (action: 'stage' | 'unstage', paths: string[]) => {
     try {
-      if (action === 'stage') {
-        await stageMutation.mutateAsync(Array.isArray(paths) ? { paths } : paths);
-      } else {
-        await unstageMutation.mutateAsync(Array.isArray(paths) ? { paths } : paths);
+      if (action === 'stage') await stageMutation.mutateAsync({ paths });
+      else await unstageMutation.mutateAsync({ paths });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === ERROR_CODES.CONFLICT_MARKERS) {
+        const marked = error.details?.paths?.split('\n').filter(Boolean) ?? [];
+        setMarkedStage({ requested: paths, marked });
+        return;
       }
+      toast(resolveApiErrorMessage(error, labels.actions.failed), 'error');
+    }
+  };
+
+  const stageWithMarkers = async () => {
+    if (!markedStage) return;
+    try {
+      await stageMutation.mutateAsync({ paths: markedStage.requested, withConflictMarkers: true });
+      setMarkedStage(null);
     } catch (error) {
       toast(resolveApiErrorMessage(error, labels.actions.failed), 'error');
     }
@@ -382,7 +433,11 @@ function RepositoryStatus({
   };
 
   const changes = [...status.unstaged, ...status.untracked];
-  const hasUnstagedWork = changes.length > 0 || status.conflicted.length > 0;
+  const awaitsMergeCommit = mergeNeedsCommit(status);
+  // While a rebase or `git am` applies a commit, only `--continue` may make it.
+  const commitsElsewhere = status.operation?.replaying === true;
+  // Staging a conflicted file marks it as resolved: a step of its own, not part of a commit.
+  const canStageAll = changes.some(canStage) && status.conflicted.length === 0;
   const anyPending =
     stageMutation.isPending || unstageMutation.isPending || discardMutation.isPending;
   const discardText = discardRequest ? discardCopy(discardRequest, labels.discard) : null;
@@ -412,11 +467,24 @@ function RepositoryStatus({
         {upstream ? (
           <p className="w-full min-w-0 truncate pl-8 text-micro text-fg-subtle" title={upstream}>
             {trackingBefore}
-            <span className="font-mono">{upstreamLabel(upstream, status.branch.name)}</span>
+            <span className="font-mono">
+              {upstreamGone ? upstream : upstreamLabel(upstream, status.branch.name)}
+            </span>
             {trackingAfter}
           </p>
         ) : null}
+        {pushTarget ? (
+          <p
+            className="w-full min-w-0 truncate pl-8 text-micro text-fg-subtle"
+            title={pushTarget.remote}
+          >
+            {formatMessage(labels.pushTarget.destination, { remote: pushTarget.remote })}
+          </p>
+        ) : null}
       </section>
+
+      {/* Above both views, and before the commit form it changes the meaning of. */}
+      <OperationNotice status={status} />
 
       <Tabs
         tabs={viewTabs}
@@ -438,11 +506,12 @@ function RepositoryStatus({
           <RepositoryHistory chatId={chatId} onOpenDiff={setDiffSelection} />
         )
       ) : (
-        // CommitForm stays mounted while a diff is open: it holds the in-progress
-        // commit message in local state, and unmounting it would discard the draft.
+        // CommitForm stays mounted while a diff is open, so reading one does not
+        // drop its overwrite question or a generation in flight.
         // A clean tree has nothing to commit, so it draws no form: an empty
         // summary and a dead "Commit changes" above "Working tree clean" read as
-        // an invitation. Amending needs no changes, so amend mode brings it back.
+        // an invitation. Amending needs no changes, so amend mode brings it back, and
+        // so does a merge that changed nothing but still needs its commit.
         <>
           {/*
             Above the commit form, because reviewing comes before committing —
@@ -450,13 +519,14 @@ function RepositoryStatus({
             "Auto-review" option means something else entirely.
           */}
           <ExternalReviewAction chatId={chatId} hasChanges={!status.clean} />
-          {status.clean && !amend.active ? null : (
+          {commitsElsewhere || (status.clean && !amend.active && !awaitsMergeCommit) ? null : (
             <CommitForm
               chatId={chatId}
+              repositoryRoot={repositoryRoot}
               branch={status.branch}
               hasChanges={!status.clean}
-              hasStagedChanges={status.staged.length > 0}
-              hasUnstagedWork={hasUnstagedWork}
+              hasStagedChanges={status.staged.length > 0 || awaitsMergeCommit}
+              canStageAll={canStageAll}
               amend={amend.active}
               onEnterAmend={amend.request}
               onExitAmend={amend.exit}
@@ -468,6 +538,13 @@ function RepositoryStatus({
               chatId={chatId}
               selection={diffSelection}
               onClose={() => setDiffSelection(null)}
+            />
+          ) : awaitsMergeCommit && status.clean ? (
+            <EmptyState
+              icon={<GitMerge size={ICON_LG} />}
+              title={labels.mergePendingTitle}
+              hint={labels.mergePendingHint}
+              tone="warning"
             />
           ) : status.clean ? (
             // The region's own message, top-anchored like the terminal rail's
@@ -484,15 +561,18 @@ function RepositoryStatus({
               {status.conflicted.length > 0 ? (
                 <Callout tone="danger">{labels.conflicts.hint}</Callout>
               ) : null}
+              {awaitsMergeCommit ? (
+                <Callout tone="warning" title={labels.mergePendingTitle}>
+                  {labels.mergePendingChangesHint}
+                </Callout>
+              ) : null}
               <ChangeGroup
                 title={labels.groups.conflicted}
                 changes={status.conflicted}
                 action="stage"
                 pending={anyPending}
                 onAction={(paths) => void mutatePaths('stage', paths)}
-                onDiff={(path) =>
-                  setDiffSelection({ path, title: labels.diff.view.replace('{path}', path) })
-                }
+                onDiff={openDiff}
               />
               <ChangeGroup
                 title={labels.groups.changes}
@@ -501,9 +581,7 @@ function RepositoryStatus({
                 pending={anyPending}
                 onAction={(paths) => void mutatePaths('stage', paths)}
                 onDiscard={setDiscardRequest}
-                onDiff={(path) =>
-                  setDiffSelection({ path, title: labels.diff.view.replace('{path}', path) })
-                }
+                onDiff={openDiff}
               />
               <ChangeGroup
                 title={labels.groups.staged}
@@ -511,13 +589,7 @@ function RepositoryStatus({
                 action="unstage"
                 pending={anyPending}
                 onAction={(paths) => void mutatePaths('unstage', paths)}
-                onDiff={(path) =>
-                  setDiffSelection({
-                    path,
-                    staged: true,
-                    title: labels.diff.view.replace('{path}', path),
-                  })
-                }
+                onDiff={(change) => openDiff(change, true)}
               />
             </div>
           )}
@@ -528,30 +600,32 @@ function RepositoryStatus({
 
       <BranchPrChip chatId={chatId} context={githubContext} />
 
+      {markedStage ? (
+        <ConfirmDialog
+          title={labels.conflicts.markersTitle}
+          description={labels.conflicts.markersHint}
+          confirmLabel={labels.conflicts.markersConfirm}
+          cancelLabel={labels.conflicts.markersCancel}
+          isPending={stageMutation.isPending}
+          onConfirm={() => void stageWithMarkers()}
+          onCancel={() => setMarkedStage(null)}
+        >
+          <DialogPathList paths={markedStage.marked} />
+        </ConfirmDialog>
+      ) : null}
+
       {discardRequest && discardText ? (
-        <Dialog
-          size="sm"
+        <ConfirmDialog
           title={discardText.title}
           description={discardText.hint}
-          onClose={() => setDiscardRequest(null)}
-          footer={
-            <>
-              <Button type="button" variant="secondary" onClick={() => setDiscardRequest(null)}>
-                {labels.discard.cancel}
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                loading={discardMutation.isPending}
-                onClick={() => void confirmDiscard()}
-              >
-                {discardText.confirm}
-              </Button>
-            </>
-          }
+          confirmLabel={discardText.confirm}
+          cancelLabel={labels.discard.cancel}
+          isPending={discardMutation.isPending}
+          onConfirm={() => void confirmDiscard()}
+          onCancel={() => setDiscardRequest(null)}
         >
           <DialogPathList paths={discardRequest.flatMap((selection) => selection.paths)} />
-        </Dialog>
+        </ConfirmDialog>
       ) : null}
     </div>
   );
@@ -603,11 +677,19 @@ function discardModeFor(change: GitFileChange): GitDiscardSelection['mode'] {
   return change.status === 'untracked' ? 'untracked' : 'tracked';
 }
 
-/** Splits a mixed group into the one call per mode the discard contract takes. */
+/** Files changed inside a submodule are staged there: this repository only records its commit. */
+function canStage(change: GitFileChange): boolean {
+  return change.submodule !== 'own-changes';
+}
+
+/** Splits a mixed group into the one call per mode the discard contract takes. Git leaves
+ * a submodule's checkout alone, so one that changed is not among them. */
 function splitDiscardSelections(changes: readonly GitFileChange[]): GitDiscardSelection[] {
   const selections: GitDiscardSelection[] = [];
   for (const mode of ['tracked', 'untracked'] as const) {
-    const paths = changePaths(changes.filter((change) => discardModeFor(change) === mode));
+    const paths = changePaths(
+      changes.filter((change) => !change.submodule && discardModeFor(change) === mode)
+    );
     if (paths.length > 0) selections.push({ paths, mode });
   }
   return selections;
@@ -628,7 +710,7 @@ function ChangeGroup({
   readonly pending: boolean;
   readonly onAction: (paths: string[]) => void;
   readonly onDiscard?: (selections: GitDiscardSelection[]) => void;
-  readonly onDiff: (path: string) => void;
+  readonly onDiff: (change: GitFileChange) => void;
 }) {
   const { t } = useI18n(gitMessages);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -636,12 +718,13 @@ function ChangeGroup({
 
   const allLabel =
     action === 'stage'
-      ? t.git.actions.stageAll.replace('{group}', title)
-      : t.git.actions.unstageAll.replace('{group}', title);
+      ? formatMessage(t.git.actions.stageAll, { group: title })
+      : formatMessage(t.git.actions.unstageAll, { group: title });
   const selections = onDiscard ? splitDiscardSelections(changes) : [];
   // "Everything" only means something once the group holds both kinds; with one
   // kind it would repeat the item above it.
   const mixed = selections.length > 1;
+  const actionable = action === 'stage' ? changes.filter(canStage) : changes;
 
   return (
     <section>
@@ -654,14 +737,13 @@ function ChangeGroup({
           Each carries the glyph its row action wears (a file's restore arrow,
           its trash can), so a menu of three red items is scanned by shape.
         */}
-        {onDiscard ? (
+        {selections.length > 0 ? (
           <Menu
             open={menuOpen}
             onOpenChange={setMenuOpen}
-            panelClassName="w-max min-w-56 max-w-72"
             trigger={(triggerProps) => (
               <IconButton
-                label={t.git.actions.groupMenu.replace('{group}', title)}
+                label={formatMessage(t.git.actions.groupMenu, { group: title })}
                 disabled={pending}
                 {...triggerProps}
               >
@@ -682,7 +764,7 @@ function ChangeGroup({
                 }
                 onSelect={() => {
                   setMenuOpen(false);
-                  onDiscard([selection]);
+                  onDiscard?.([selection]);
                 }}
               >
                 {selection.mode === 'untracked'
@@ -698,22 +780,24 @@ function ChangeGroup({
                   icon={<Eraser size={ICON_MD} />}
                   onSelect={() => {
                     setMenuOpen(false);
-                    onDiscard(selections);
+                    onDiscard?.(selections);
                   }}
                 >
-                  {t.git.discard.discardAll.replace('{group}', title)}
+                  {formatMessage(t.git.discard.discardAll, { group: title })}
                 </MenuItem>
               </>
             ) : null}
           </Menu>
         ) : null}
-        <IconButton
-          label={allLabel}
-          disabled={pending}
-          onClick={() => onAction(changePaths(changes))}
-        >
-          {action === 'stage' ? <Plus size={ICON_SM} /> : <Minus size={ICON_SM} />}
-        </IconButton>
+        {actionable.length > 0 ? (
+          <IconButton
+            label={allLabel}
+            disabled={pending}
+            onClick={() => onAction(changePaths(actionable))}
+          >
+            {action === 'stage' ? <Plus size={ICON_SM} /> : <Minus size={ICON_SM} />}
+          </IconButton>
+        ) : null}
       </GroupHeading>
       <RowList>
         {changes.map((change) => (
@@ -722,13 +806,13 @@ function ChangeGroup({
             change={change}
             action={action}
             pending={pending}
-            onAction={() => onAction(changePaths([change]))}
+            onAction={canStage(change) ? () => onAction(changePaths([change])) : undefined}
             onDiscard={
-              onDiscard
+              onDiscard && !change.submodule
                 ? () => onDiscard([{ paths: changePaths([change]), mode: discardModeFor(change) }])
                 : undefined
             }
-            onDiff={() => onDiff(change.path)}
+            onDiff={() => onDiff(change)}
           />
         ))}
       </RowList>
@@ -747,21 +831,21 @@ function FileChangeRow({
   readonly change: GitFileChange;
   readonly action: 'stage' | 'unstage';
   readonly pending: boolean;
-  readonly onAction: () => void;
+  readonly onAction?: () => void;
   readonly onDiscard?: () => void;
   readonly onDiff: () => void;
 }) {
   const { t } = useI18n(gitMessages);
   const presentation = STATUS_PRESENTATION[change.status];
   const statusLabel = t.git.status[presentation.labelKey];
-  const actionLabel = (action === 'stage' ? t.git.actions.stage : t.git.actions.unstage).replace(
-    '{path}',
-    change.path
+  const actionLabel = formatMessage(
+    action === 'stage' ? t.git.actions.stage : t.git.actions.unstage,
+    { path: change.path }
   );
   const untracked = discardModeFor(change) === 'untracked';
-  const discardLabel = (untracked ? t.git.discard.deletePath : t.git.discard.restorePath).replace(
-    '{path}',
-    change.path
+  const discardLabel = formatMessage(
+    untracked ? t.git.discard.deletePath : t.git.discard.restorePath,
+    { path: change.path }
   );
   return (
     <li className="group flex min-h-8 min-w-0 items-center gap-2 px-3 py-0.5 transition-colors hover:bg-fill-hover">
@@ -774,14 +858,24 @@ function FileChangeRow({
       </span>
       <span className="sr-only">{statusLabel}</span>
       <FileCode2 size={ICON_SM} className="shrink-0 text-fg-muted" />
-      <button
-        type="button"
-        onClick={onDiff}
-        aria-label={t.git.actions.viewDiff.replace('{path}', change.path)}
-        className="flex min-w-0 flex-1 cursor-pointer text-left"
-      >
-        <FilePathLabel path={change.path} oldPath={change.oldPath} className="flex-1" />
-      </button>
+      <div className="min-w-0 flex-1">
+        <button
+          type="button"
+          onClick={onDiff}
+          aria-label={formatMessage(t.git.actions.viewDiff, { path: change.path })}
+          className="flex w-full min-w-0 cursor-pointer items-center text-left"
+        >
+          <FilePathLabel path={change.path} oldPath={change.oldPath} className="flex-1" />
+        </button>
+        {/* Why the row lacks an action that the others have. */}
+        {change.submodule ? (
+          <p className="text-micro text-fg-muted">
+            {change.submodule === 'own-changes'
+              ? t.git.submodule.ownChanges
+              : t.git.submodule.newCommits}
+          </p>
+        ) : null}
+      </div>
       {/*
         The row actions take no room until they are wanted, so the file name —
         what this list is scanned for — keeps the width instead of ending in an
@@ -797,9 +891,11 @@ function FileChangeRow({
             {untracked ? <Trash2 size={ICON_SM} /> : <RotateCcw size={ICON_SM} />}
           </IconButton>
         ) : null}
-        <IconButton label={actionLabel} disabled={pending} onClick={onAction}>
-          {action === 'stage' ? <Plus size={ICON_SM} /> : <Minus size={ICON_SM} />}
-        </IconButton>
+        {onAction ? (
+          <IconButton label={actionLabel} disabled={pending} onClick={onAction}>
+            {action === 'stage' ? <Plus size={ICON_SM} /> : <Minus size={ICON_SM} />}
+          </IconButton>
+        ) : null}
       </div>
     </li>
   );

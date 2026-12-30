@@ -23,6 +23,14 @@ export const TEXT_GENERATION_TIMEOUT_MS = 120_000;
  */
 export const SHORT_TEXT_GENERATION_TIMEOUT_MS = 60_000;
 
+/**
+ * How long one image request may stay silent. The answer arrives in one piece, so the connection
+ * is quiet until the image is done. Bun's fetch gives up on a quiet connection after 5 minutes;
+ * image requests switch that off (`timeout: false`) and use this limit, so the limit of the
+ * `generate_image` call is the one that ends them. It equals the longest that one can be set to.
+ */
+export const IMAGE_REQUEST_TIMEOUT_MS = 20 * 60 * 1000;
+
 /** `call` ran past its deadline without the caller aborting it. */
 export class GenerationDeadlineError extends Error {
   readonly call: string;

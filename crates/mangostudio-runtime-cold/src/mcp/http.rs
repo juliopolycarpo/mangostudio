@@ -142,6 +142,24 @@ pub(crate) fn endpoint_url(raw: &str) -> Result<reqwest::Url, String> {
     }
 }
 
+/// The address for an error message, without its credentials, its query and its fragment: a query
+/// can hold the server's key.
+///
+/// # Example
+/// ```ignore
+/// let url = endpoint_url("https://ada:pw@mcp.test/sse?key=x")?;
+/// assert_eq!(shown_address(&url), "https://mcp.test/sse");
+/// ```
+pub(crate) fn shown_address(url: &reqwest::Url) -> String {
+    let mut shown = url.clone();
+    // Both refuse only a URL without a host, which has no credentials either.
+    let _ = shown.set_username("");
+    let _ = shown.set_password(None);
+    shown.set_query(None);
+    shown.set_fragment(None);
+    shown.into()
+}
+
 /// Converts the row's secret headers for the wire. A refusal names the header, never its value.
 ///
 /// # Example
@@ -186,6 +204,25 @@ pub(crate) fn should_fall_back_to_sse(error: &ClientInitializeError) -> bool {
         error.error.downcast_ref::<StreamableHttpError<HttpError>>(),
         Some(StreamableHttpError::Client(HttpError::Status { status, .. })) if (400..500).contains(status)
     )
+}
+
+/// Whether a failed streamable-HTTP request says something about the request only.
+///
+/// `false` means the session cannot be used again: the server does not know it (404, or a 400 it
+/// did not tie to the request), or the connection failed. A 2xx whose body is unusable and the
+/// other error statuses (401, 429, 5xx) leave the session alone, so one refused request does not
+/// cost a stateful server its state.
+pub(crate) fn session_survives(error: &StreamableHttpError<HttpError>) -> bool {
+    match error {
+        StreamableHttpError::Client(HttpError::Status { status, .. }) => {
+            !matches!(status, 400 | 404 | 410)
+        }
+        StreamableHttpError::Client(HttpError::BodyTooLarge(_))
+        | StreamableHttpError::UnexpectedServerResponse(_)
+        | StreamableHttpError::UnexpectedContentType(_)
+        | StreamableHttpError::Deserialize(_) => true,
+        _ => false,
+    }
 }
 
 /// The SDK's streamable-HTTP client trait over the shared [`http_client`].
@@ -288,6 +325,21 @@ fn expects_no_reply(message: &ClientJsonRpcMessage) -> bool {
     )
 }
 
+/// Whether `reply` is an error that the SDK cannot match to `message`, which is a request.
+///
+/// A server that cannot tell which request failed answers with `id: null`, and the Python SDK
+/// uses the fixed id `"server-error"`. The SDK drops both, and the request would then wait for
+/// its whole timeout. A numeric id sent back as a string still matches, as it does in the SDK.
+fn is_unmatched_error(message: &ClientJsonRpcMessage, reply: &ServerJsonRpcMessage) -> bool {
+    let (JsonRpcMessage::Request(request), JsonRpcMessage::Error(error)) = (message, reply) else {
+        return false;
+    };
+    error
+        .id
+        .as_ref()
+        .is_none_or(|id| id.to_string() != request.id.to_string())
+}
+
 impl StreamableHttpClient for McpHttp {
     type Error = HttpError;
 
@@ -371,7 +423,7 @@ impl StreamableHttpClient for McpHttp {
                 }
             };
             return match serde_json::from_slice::<ServerJsonRpcMessage>(&bytes) {
-                Ok(error @ JsonRpcMessage::Error(_)) => {
+                Ok(error @ JsonRpcMessage::Error(_)) if !is_unmatched_error(&message, &error) => {
                     Ok(StreamableHttpPostResponse::Json(error, session))
                 }
                 _ => Err(StreamableHttpError::Client(HttpError::Status {
@@ -396,6 +448,12 @@ impl StreamableHttpClient for McpHttp {
                     .map_err(StreamableHttpError::Client)?;
                 self.order.observe(&bytes);
                 match serde_json::from_slice::<ServerJsonRpcMessage>(&bytes) {
+                    Ok(parsed) if is_unmatched_error(&message, &parsed) => Err(
+                        StreamableHttpError::UnexpectedServerResponse(Cow::Owned(format!(
+                            "the error does not name the request it answers: {}",
+                            String::from_utf8_lossy(&bytes)
+                        ))),
+                    ),
                     Ok(parsed) => Ok(StreamableHttpPostResponse::Json(parsed, session)),
                     Err(_) if expects_no_reply(&message) => {
                         Ok(StreamableHttpPostResponse::Accepted)

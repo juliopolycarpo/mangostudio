@@ -46,7 +46,7 @@ describe('createGeminiClient', () => {
     expect(clientA).toBeInstanceOf(GoogleGenAI);
     expect(clientA).toBe(clientB);
     expect(
-      getProviderObservabilityMetrics().providers[0]?.caches.find(
+      getProviderObservabilityMetrics('any-user').providers[0]?.caches.find(
         (entry) => entry.cacheName === 'sdk-client'
       )
     ).toMatchObject({ hits: 1, misses: 1 });

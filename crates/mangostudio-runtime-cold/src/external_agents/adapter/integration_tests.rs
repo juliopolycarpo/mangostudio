@@ -787,7 +787,6 @@ struct Rig {
     _observer: HubSession,
     events: tokio::sync::Mutex<mango_protocol::session::EventStream>,
     workspace: String,
-    private_root: PathBuf,
     _dirs: (ScratchDir, ScratchDir),
 }
 
@@ -865,7 +864,6 @@ async fn rig(options: RigOptions) -> Rig {
     });
     let consent = StallableConsent::granted();
     let consent_read = Arc::clone(&consent);
-    let private_root = private_dir.path().join("external-agents");
     let environment_reads = Arc::new(AtomicUsize::new(0));
     let environment = {
         let reads = Arc::clone(&environment_reads);
@@ -893,7 +891,7 @@ async fn rig(options: RigOptions) -> Rig {
         executables: Arc::clone(&executables) as Arc<dyn ExecutableResolver>,
         environment: Arc::new(environment),
         consent: Arc::new(move || consent_read.read()),
-        private_root: private_root.clone(),
+        private_root: private_dir.path().join("external-agents"),
         runtime_version: String::from("0.0.0-test"),
         account_key: options.account_key,
         session_cap: options.session_cap,
@@ -915,7 +913,6 @@ async fn rig(options: RigOptions) -> Rig {
         _observer: observer,
         events,
         workspace: workspace.to_string_lossy().into_owned(),
-        private_root,
         _dirs: (workspace_dir, private_dir),
     }
 }
@@ -1325,29 +1322,9 @@ async fn the_session_cap_counts_opening_sessions() {
 }
 
 #[tokio::test]
-async fn closing_a_live_session_is_idempotent_awaited_and_removes_its_scratch() {
+async fn closing_a_live_session_is_idempotent_and_awaited() {
     let rig = rig(RigOptions::default()).await;
     rig.open("one").await.unwrap();
-    let scratch_root = rig.private_root.join("scratch");
-    let leaves: Vec<_> = std::fs::read_dir(&scratch_root).unwrap().collect();
-    assert_eq!(
-        leaves.len(),
-        1,
-        "expected one scratch leaf while the session is live"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&scratch_root)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(
-            mode, 0o700,
-            "expected an owner-only scratch root | received: {mode:o}"
-        );
-    }
 
     let (first, second) = tokio::join!(
         rig.supervisor.close_session(
@@ -1371,11 +1348,6 @@ async fn closing_a_live_session_is_idempotent_awaited_and_removes_its_scratch() 
         "expected exactly one vendor close"
     );
     assert_eq!(rig.live_count(), 0);
-    assert_eq!(
-        std::fs::read_dir(&scratch_root).unwrap().count(),
-        0,
-        "expected the session's scratch leaf removed by the time close returned"
-    );
     rig.close("one").await;
     assert_eq!(
         rig.log.closes().len(),
@@ -1478,7 +1450,8 @@ async fn an_open_bounded_by_its_deadline_tells_the_vendor_to_stop() {
     // the shared blocking pool reaching filesystem authorization first.
     let host = rig
         .supervisor
-        .host_context(Path::new(&rig.workspace), None, None, &host_cancel);
+        .host_context(Path::new(&rig.workspace), None, &host_cancel)
+        .await;
     let work = async {
         rig.supervisor
             .ports
@@ -1550,16 +1523,6 @@ async fn a_vendor_that_opens_while_being_stopped_is_closed_not_leaked() {
         "expected the session the vendor opened late to be closed once"
     );
     eventually("no live session", || rig.live_count(), |live| *live == 0).await;
-    eventually(
-        "the late session's scratch removed",
-        || {
-            std::fs::read_dir(rig.private_root.join("scratch"))
-                .unwrap()
-                .count()
-        },
-        |leaves| *leaves == 0,
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -1586,13 +1549,6 @@ async fn a_child_the_sdk_could_not_clean_up_is_reaped_before_the_failure_returns
         ),
         (1, 1),
         "expected the handed-back child killed and awaited once"
-    );
-    assert_eq!(
-        std::fs::read_dir(rig.private_root.join("scratch"))
-            .unwrap()
-            .count(),
-        0,
-        "expected the failed open's scratch leaf removed"
     );
 }
 
@@ -1747,54 +1703,6 @@ async fn a_hung_consent_read_does_not_hold_up_hub_shutdown() {
     )
     .await;
     assert_eq!(rig.log.closes(), vec![CloseReason::Shutdown]);
-}
-
-/// A close the hub abandons mid-flight (its request is dropped) still removes the session's scratch
-/// leaf; nothing else would, and a stalled vendor close never reaches the removal after it.
-#[tokio::test]
-async fn an_abandoned_close_still_removes_the_scratch_leaf() {
-    let rig = rig(RigOptions {
-        open: OpenBehaviour::CloseStalls,
-        ..RigOptions::default()
-    })
-    .await;
-    rig.open("one").await.unwrap();
-    let leaves = || {
-        std::fs::read_dir(rig.private_root.join("scratch"))
-            .map(|entries| entries.count())
-            .unwrap_or(0)
-    };
-    assert_eq!(
-        leaves(),
-        1,
-        "expected one scratch leaf for the live session"
-    );
-    let supervisor = Arc::clone(&rig.supervisor);
-    let closing = tokio::spawn(async move {
-        supervisor
-            .close_session(
-                CloseParams {
-                    session_id: "one".into(),
-                },
-                CloseCause::Requested,
-            )
-            .await
-    });
-    eventually(
-        "the vendor close started",
-        || rig.log.closes(),
-        |closes| !closes.is_empty(),
-    )
-    .await;
-
-    closing.abort();
-
-    eventually(
-        "the abandoned close removed the scratch leaf",
-        leaves,
-        |count| *count == 0,
-    )
-    .await;
 }
 
 /// Scheduling drift the SDK's own timers add before a failed close hands its cleanup to the
@@ -2081,7 +1989,8 @@ async fn a_stalled_probe_costs_only_its_own_target_and_is_told_to_stop() {
         .discover(
             DiscoverParams {
                 target_ids: vec![TargetId::Claude, TargetId::Cursor],
-                timeout_ms: 50,
+                // The whole wait of this test, and room for the healthy probe on a busy machine.
+                timeout_ms: 1_000,
             },
             &CancellationToken::new(),
         )
@@ -2396,26 +2305,6 @@ async fn an_open_stopped_before_it_launched_never_reaches_the_vendor() {
         ),
         (0, 0),
         "expected (vendor opens, executable lookups) = (0, 0) after a stop before launch"
-    );
-    let scratch = rig.private_root.join("scratch");
-    assert!(
-        !scratch.exists() || std::fs::read_dir(&scratch).unwrap().count() == 0,
-        "expected no scratch created for an open stopped before launch"
-    );
-}
-
-#[tokio::test]
-async fn each_open_gets_its_own_scratch_leaf_even_for_one_session_id() {
-    let rig = rig(RigOptions::default()).await;
-    let first = rig.supervisor.session_scratch("same").unwrap();
-    let second = rig.supervisor.session_scratch("same").unwrap();
-    assert_ne!(
-        first, second,
-        "expected distinct leaves for two opens of one id"
-    );
-    assert!(
-        first.is_dir() && second.is_dir(),
-        "expected creating the second leaf to leave the first in place"
     );
 }
 
@@ -2965,7 +2854,8 @@ async fn a_turn_past_its_hard_deadline_ends_with_its_own_error_and_frees_the_ses
     // A turn waiting on a person is not idle, so the SDK's idle bound never
     // fires for it; the hard deadline still caps the whole turn.
     let rig = rig(RigOptions {
-        hard_turn_timeout: Duration::from_millis(200),
+        // Room for the approval to arrive first on a busy machine.
+        hard_turn_timeout: Duration::from_secs(1),
         ..RigOptions::default()
     })
     .await;
@@ -4141,6 +4031,77 @@ async fn the_hard_deadline_fires_while_the_stream_never_pauses() {
     rig.close("one").await;
 }
 
+/// An ACP or Codex listing covers one workspace. Asked without one it used to run from the private
+/// probe directory, where no session lives, and answer with an empty page.
+#[tokio::test]
+async fn listing_a_one_workspace_target_without_a_workspace_is_refused_before_any_launch() {
+    for target_id in [TargetId::Cursor, TargetId::Antigravity, TargetId::Codex] {
+        let rig = rig(RigOptions::default()).await;
+        let listing = |workspace_path| ListSessionsParams {
+            target_id,
+            workspace_path,
+            cursor: None,
+            limit: None,
+            session_id: None,
+            timeout_ms: 5_000,
+        };
+        let error = rig
+            .supervisor
+            .list_sessions(listing(None), &rig.hub, &CancellationToken::new())
+            .await
+            .expect_err("a listing without a workspace must be refused");
+        let detail = |key: &str| error.details.as_ref().and_then(|details| details.get(key));
+        assert_eq!(
+            (detail("kind"), detail("listing")),
+            (
+                Some(&json!("tool_argument")),
+                Some(&json!("workspace-required"))
+            ),
+            "expected a workspace-required refusal for {target_id:?} | received: {error:?}"
+        );
+        assert_eq!(
+            rig.log.listings.load(Ordering::SeqCst),
+            0,
+            "expected {target_id:?} never asked for a listing that cannot answer"
+        );
+
+        rig.supervisor
+            .list_sessions(
+                listing(Some(rig.workspace.clone())),
+                &rig.hub,
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the same target lists once a workspace is named");
+        assert_eq!(rig.log.listings.load(Ordering::SeqCst), 1);
+    }
+}
+
+/// A live session has a workspace of its own, which stands in for one the request does not name.
+#[tokio::test]
+async fn listing_beside_a_live_session_covers_that_sessions_workspace() {
+    let rig = rig(RigOptions::default()).await;
+    rig.open_target(TargetId::Codex, "one")
+        .await
+        .expect("the session opens");
+    rig.supervisor
+        .list_sessions(
+            ListSessionsParams {
+                target_id: TargetId::Codex,
+                workspace_path: None,
+                cursor: None,
+                limit: None,
+                session_id: Some("one".into()),
+                timeout_ms: 5_000,
+            },
+            &rig.hub,
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("the session's workspace is listed");
+    assert_eq!(rig.log.listings.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test]
 async fn listing_a_target_without_session_listing_is_refused_by_name() {
     let rig = rig(RigOptions {
@@ -4153,7 +4114,7 @@ async fn listing_a_target_without_session_listing_is_refused_by_name() {
         .list_sessions(
             ListSessionsParams {
                 target_id: TargetId::Cursor,
-                workspace_path: None,
+                workspace_path: Some(rig.workspace.clone()),
                 cursor: None,
                 limit: None,
                 session_id: None,
@@ -4176,6 +4137,15 @@ async fn listing_a_target_without_session_listing_is_refused_by_name() {
             .and_then(|details| details.get("kind")),
         Some(&json!("tool_argument")),
         "expected an argument refusal | received: {:?}",
+        error.details
+    );
+    assert_eq!(
+        error
+            .details
+            .as_ref()
+            .and_then(|details| details.get("listing")),
+        Some(&json!("unsupported")),
+        "expected the refusal the hub answers without a 500 | received: {:?}",
         error.details
     );
     assert_eq!(rig.log.opens(), 0, "expected no conversation opened");

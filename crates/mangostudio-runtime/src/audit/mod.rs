@@ -1,29 +1,10 @@
 //! Recording every call's outcome to `audit.log`, for real.
 //!
-//! Mirrors `apps/runtime/src/audit-log.ts`: one JSON line per call, size-
-//! bounded rotation, a bounded in-memory buffer for a line a write could
-//! not yet land, and a sidecar `.error` file naming the last write failure.
+//! One JSON line per call, size-bounded rotation, a bounded in-memory buffer
+//! for a line a write could not yet land, and a sidecar `.error` file naming the last write failure.
 //!
-//! # Why `AuditEntry` still carries no `params`
-//!
-//! [`crate::ports::audit`]'s own module docs already give the reason for
-//! leaving `params` off [`crate::ports::audit::AuditEntry`]. The
-//! filesystem and command method groups now exist, but the params
-//! whitelist has not been designed against them yet, so the field stays
-//! off. [`redact::redact_credential_shapes`] is built and tested here
-//! ahead of that because TypeScript's `summarizeAuditArgs` is two things,
-//! not one — a fixed whitelist of known-safe parameter keys (`path`,
-//! `command`, `cols`, …), which is genuinely params-shape-aware and still
-//! has no real caller in this crate, and the credential-shape redaction
-//! pass applied to whatever survives that whitelist, which is not
-//! params-shape-aware at all. Building the whitelist blind, with no real
-//! method params to check it against, would risk exactly the leak this
-//! crate's other seams (`panic::catch_panics`, the masked result check) exist to
-//! prevent; the redaction pass has no such dependency and is mirrored in
-//! full. The change that designs that whitelist against the implemented
-//! filesystem and command params also adds `params` to `AuditEntry`.
-
-pub mod redact;
+//! Entries carry no `params`; [`crate::ports::audit`]'s module docs give the
+//! reason.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -37,10 +18,12 @@ use serde_json::{Map, Value, json};
 use crate::ports::audit::{Audit, AuditEntry, Outcome, lock};
 use crate::ports::wall_clock::{WallClock, format_iso8601_millis};
 use crate::runtime_home::atomic::{Rename, RenameRetryPolicy, StdRename, rename_with_retry};
+use crate::runtime_home::lock::{LockPolicy, with_slot_lock};
+use crate::runtime_home::owner_only::{
+    close_to_other_accounts, create_private_dir_all, private_file_options,
+};
 
-/// Written before any hub has identified itself — mirrors `audit-log.ts`'s
-/// own local `UNIDENTIFIED_HUB`, not exported from the shared contract
-/// there either.
+/// Written before any hub has identified itself.
 const UNIDENTIFIED_HUB: &str = "unidentified hub";
 
 /// Rotate once the active file would exceed one megabyte.
@@ -63,8 +46,7 @@ const DEFAULT_MAX_FILES: u32 = 3;
 const MAX_BUFFERED_RECORDS: usize = 1_024;
 
 /// Methods whose successful calls are per-interaction rather than
-/// per-operation. Mirrors `audit-log.ts`'s `HIGH_FREQUENCY_METHODS`: a
-/// terminal sends one `terminal.write` per keystroke and one `terminal.ack`
+/// per-operation. A terminal sends one `terminal.write` per keystroke and one `terminal.ack`
 /// per output window, so recording their successes would rotate the whole
 /// retention window (`DEFAULT_MAX_BYTES` x `DEFAULT_MAX_FILES`) away in
 /// hours and put keystroke timing on disk. `terminal.open`, `.attach`,
@@ -72,8 +54,7 @@ const MAX_BUFFERED_RECORDS: usize = 1_024;
 const HIGH_FREQUENCY_METHODS: [&str; 3] = ["terminal.write", "terminal.ack", "terminal.resize"];
 
 /// Whether one call earns a line. A denial or a failure always does; only
-/// the successful high-frequency legs are dropped. Mirrors
-/// `audit-log.ts`'s `shouldRecordAudit`.
+/// the successful high-frequency legs are dropped.
 ///
 /// Usage: `should_record("terminal.write", Outcome::Ok)` is `false`.
 fn should_record(method: &str, outcome: Outcome) -> bool {
@@ -99,8 +80,7 @@ impl HubIdentity {
     /// than trusted: `capabilities.hub` must be exactly `{ host, user }`,
     /// both non-empty strings of at most 255 characters, as the shared
     /// `HubIdentitySchema` requires. Anything else is `None`, so an audit
-    /// line never names a host taken from an unvalidated field. Mirrors
-    /// `session.ts`'s `hubIdentityOf`.
+    /// line never names a host taken from an unvalidated field.
     ///
     /// # Example
     ///
@@ -168,6 +148,7 @@ struct State {
     buffered: VecDeque<String>,
     dropped: usize,
     error_maybe_present: bool,
+    old_files_closed: bool,
 }
 
 impl State {
@@ -190,7 +171,7 @@ impl State {
 }
 
 /// Records every call's outcome (bar a successful keystroke-rate terminal
-/// leg, as `audit-log.ts` drops) as one JSON line per call in `audit.log`,
+/// leg, see `should_record`) as one JSON line per call in `audit.log`,
 /// under `slot`'s runtime-home directory.
 ///
 /// # Example
@@ -269,6 +250,7 @@ impl FileAudit {
                 // A previous process may have left a sidecar. The first
                 // successful drain checks once without doing I/O in `new`.
                 error_maybe_present: true,
+                old_files_closed: false,
             })),
             write_lock: Arc::new(Mutex::new(())),
             drain_gate: Arc::new(tokio::sync::Mutex::new(())),
@@ -300,8 +282,7 @@ impl FileAudit {
             hub.map_or_else(|| UNIDENTIFIED_HUB.to_string(), |hub| hub.label());
     }
 
-    /// Drains every currently buffered line, retrying its write. Mirrors
-    /// `audit-log.ts`'s own drain-on-close loop; a line that still cannot
+    /// Drains every currently buffered line, retrying its write. A line that still cannot
     /// be written is put back (in order) while the buffer has room, and
     /// reported via the sidecar error file. If producers refilled the
     /// buffer to its cap meanwhile, that oldest line is dropped instead and
@@ -340,6 +321,17 @@ impl FileAudit {
         PathBuf::from(name)
     }
 
+    /// Older versions made the log readable for everybody. Once per sink, before its first line.
+    fn close_old_files(&self) {
+        if std::mem::replace(&mut lock(&self.state).old_files_closed, true) {
+            return;
+        }
+        close_to_other_accounts(&self.path);
+        for index in 1..=self.max_files {
+            close_to_other_accounts(&self.generation_path(index));
+        }
+    }
+
     fn rotate(&self) -> std::io::Result<()> {
         self.rotate_with(&StdRename)
     }
@@ -375,28 +367,42 @@ impl FileAudit {
         // even the sidecar `.error` file explaining why — a silent no-op
         // audit log instead of a directory that gets created on demand.
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+            create_private_dir_all(parent)?;
         }
+        self.close_old_files();
         let incoming_len = (line.len() + 1) as u64;
-        let current_len = std::fs::metadata(&self.path)
-            .map(|meta| meta.len())
-            .unwrap_or(0);
-        if current_len > 0 && current_len + incoming_len > self.max_bytes {
-            self.rotate()?;
+        let is_full = || {
+            let current_len = std::fs::metadata(&self.path)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            current_len > 0 && current_len + incoming_len > self.max_bytes
+        };
+        if is_full() {
+            // Other sinks, in this process or another, append to the same file and hold their own
+            // `write_lock`. Whoever gets the file lock second finds the log already rotated.
+            let mut lock_path = self.path.clone().into_os_string();
+            lock_path.push(".lock");
+            with_slot_lock(lock_path.as_ref(), &LockPolicy::default(), || {
+                if is_full() { self.rotate() } else { Ok(()) }
+            })
+            .map_err(std::io::Error::other)??;
         }
         use std::io::Write as _;
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        file.write_all(line.as_bytes())?;
-        file.write_all(b"\n")
+        let mut file = private_file_options().append(true).open(&self.path)?;
+        // One write: the system appends each write whole, but another sink's record can land
+        // between two of them.
+        file.write_all(format!("{line}\n").as_bytes())
     }
 
     fn set_error(&self, message: &str) {
         // Even a failed write may have created a partial sidecar.
         lock(&self.state).error_maybe_present = true;
-        let _ = std::fs::write(&self.error_path, format!("{message}\n"));
+        use std::io::Write as _;
+        let _ = private_file_options()
+            .write(true)
+            .truncate(true)
+            .open(&self.error_path)
+            .and_then(|mut file| file.write_all(format!("{message}\n").as_bytes()));
     }
 
     fn clear_error(&self) {
@@ -488,12 +494,9 @@ impl FileAudit {
             "outcome".to_string(),
             Value::String(outcome_str(entry.outcome).to_string()),
         );
-        // Rounded to a whole millisecond, matching `audit-log.ts`'s own
-        // `Math.max(0, Math.round(durationMs))` (the `max(0, ...)` half is
-        // structurally unreachable here: `Duration` cannot be negative).
-        // Without the rounding, `serde_json` would serialise a value like
-        // `5.0` as `"5.0"` rather than `"5"` — a wire difference from every
-        // TypeScript-written line, which is always a whole number.
+        // Rounded to a whole millisecond, as an integer: every line an older
+        // runtime wrote to the same `audit.log` holds a whole number, and
+        // `serde_json` would write a float `5.0` as `5.0`, not `5`.
         object.insert(
             "durationMs".to_string(),
             json!((entry.duration.as_secs_f64() * 1000.0).round() as u64),
@@ -984,6 +987,36 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_log_is_closed_to_other_accounts_new_or_old() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = ScratchDir::created("audit-private");
+        let mode = |name: &str| {
+            let mode = std::fs::metadata(scratch.join(name))
+                .unwrap()
+                .permissions()
+                .mode();
+            format!("{name} {:o}", mode & 0o777)
+        };
+        for old in ["old.log", "old.log.1"] {
+            std::fs::write(scratch.join(old), "{}\n").unwrap();
+            let readable = std::fs::Permissions::from_mode(0o644);
+            std::fs::set_permissions(scratch.join(old), readable).unwrap();
+        }
+
+        for log in ["new.log", "old.log"] {
+            FileAudit::new(scratch.join(log), Arc::new(FixedWallClock::new(UNIX_EPOCH)))
+                .write_or_buffer("{}".to_string());
+        }
+
+        assert_eq!(
+            [mode("new.log"), mode("old.log"), mode("old.log.1")],
+            ["new.log 600", "old.log 640", "old.log.1 640"],
+            "expected a new log for the owner only, and old ones closed to others"
+        );
+    }
+
     #[tokio::test]
     async fn rotation_moves_the_active_file_to_generation_one() {
         let dir = scratch_dir("rotate");
@@ -1126,6 +1159,90 @@ mod tests {
                 total, 3,
                 "attempt {attempt}: seed plus two concurrent writers must total 3 lines across \
                  every generation combined — a lost or duplicated generation means fewer or more"
+            );
+        }
+    }
+
+    /// Every session host builds its own sink, and two runtimes can serve one slot, so
+    /// `write_lock` does not cover the file. Each record must still get a line of its own.
+    #[test]
+    fn separate_sinks_on_one_log_never_join_two_records() {
+        const SINKS: usize = 4;
+        const RECORDS: usize = 1_000;
+        let dir = scratch_dir("shared-log");
+        let path = dir.join("audit.log");
+        let barrier = Arc::new(Barrier::new(SINKS));
+        let writers: Vec<_> = (0..SINKS)
+            .map(|sink| {
+                let audit = FileAudit::new(
+                    path.clone(),
+                    Arc::new(FixedWallClock::new(SystemTime::now())),
+                );
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for record in 0..RECORDS {
+                        audit.write_or_buffer(format!("sink-{sink}-record-{record}"));
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+
+        let contents = std::fs::read_to_string(&path).unwrap();
+        let received: std::collections::HashSet<_> = contents.lines().collect();
+        let missing: Vec<_> = (0..SINKS)
+            .flat_map(|sink| (0..RECORDS).map(move |record| format!("sink-{sink}-record-{record}")))
+            .filter(|line| !received.contains(line.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "(audit log): expected {} records, each on its own line | received: {} without one, \
+             first {:?}",
+            SINKS * RECORDS,
+            missing.len(),
+            missing.first()
+        );
+    }
+
+    /// Two sinks that both see a full file must rotate it once: a second rotation moves the
+    /// generations again and drops the oldest before its time.
+    #[test]
+    fn separate_sinks_rotate_a_full_log_once() {
+        for attempt in 0..50 {
+            let dir = scratch_dir(&format!("shared-rotation-{attempt}"));
+            let path = dir.join("audit.log");
+            std::fs::write(&path, "x".repeat(100) + "\n").unwrap();
+            std::fs::write(dir.join("audit.log.1"), "older\n").unwrap();
+            let barrier = Arc::new(Barrier::new(2));
+            let sinks: Vec<_> = ["RACER-B", "RACER-C"]
+                .into_iter()
+                .map(|label| {
+                    let audit = FileAudit::new(
+                        path.clone(),
+                        Arc::new(FixedWallClock::new(SystemTime::now())),
+                    )
+                    .with_rotation(100, 2);
+                    let barrier = Arc::clone(&barrier);
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        audit.write_or_buffer(label.to_string());
+                    })
+                })
+                .collect();
+            for sink in sinks {
+                sink.join().unwrap();
+            }
+
+            let received = ["audit.log", "audit.log.1", "audit.log.2"]
+                .map(|name| count_lines(&dir.join(name)));
+            assert_eq!(
+                received,
+                [2, 1, 1],
+                "attempt {attempt}: (audit log, .1, .2): expected both new lines, the full file \
+                 and the older one | received line counts: {received:?}"
             );
         }
     }

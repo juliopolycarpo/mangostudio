@@ -2,7 +2,9 @@ import type { ChatGptResetCredit } from '@mangostudio/shared/connectors';
 import type { Messages } from '@mangostudio/shared/i18n';
 
 import { Badge } from '@/components/ui/Badge';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
 
 import { formatCompactDuration } from './ChatGptUsageMeter';
@@ -38,7 +40,7 @@ function statusLabel(status: string, s: ConnectorMessages): string {
  * expires. Spent and expired credits drop to `fg-subtle` as the reset history.
  */
 export function ChatGptResetCreditList({ credits }: { credits: ChatGptResetCredit[] }) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const now = Date.now();
 
@@ -49,10 +51,9 @@ export function ChatGptResetCreditList({ credits }: { credits: ChatGptResetCredi
         const meta: string[] = [];
         if (credit.grantedAt !== undefined) {
           meta.push(
-            s.chatgptCreditGranted.replace(
-              '{date}',
-              new Date(credit.grantedAt).toLocaleDateString(locale)
-            )
+            formatMessage(s.chatgptCreditGranted, {
+              date: new Date(credit.grantedAt).toLocaleDateString(locale),
+            })
           );
         }
         if (
@@ -61,7 +62,9 @@ export function ChatGptResetCreditList({ credits }: { credits: ChatGptResetCredi
           credit.expiresAt > now
         ) {
           meta.push(
-            s.chatgptCreditExpires.replace('{time}', formatCompactDuration(credit.expiresAt - now))
+            formatMessage(s.chatgptCreditExpires, {
+              time: formatCompactDuration(credit.expiresAt - now),
+            })
           );
         }
         return (

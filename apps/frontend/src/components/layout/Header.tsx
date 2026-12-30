@@ -73,8 +73,9 @@ export function Header({
   };
 
   return (
-    <header className="sticky top-0 z-40 flex h-12 w-full shrink-0 items-center justify-between border-b border-stroke bg-canvas px-2 sm:px-4">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+    <header className="sticky top-0 z-40 flex min-h-12 w-full shrink-0 items-start justify-between border-b border-stroke bg-canvas px-2 sm:px-4">
+      {/* Below `sm` this wraps: the machine takes a line of its own. */}
+      <div className="flex min-h-12 min-w-0 flex-1 flex-wrap items-center gap-x-2 sm:flex-nowrap">
         <Button
           variant="subtle"
           size="icon"
@@ -89,19 +90,18 @@ export function Header({
             the selector's own label already truncates. Below `md` the right-hand
             side is two buttons, so the name keeps almost the whole row. */}
         {RUNNER_PAGES.has(currentPage) && runnerSelector ? (
-          <div className="min-w-0">{runnerSelector}</div>
+          <div className="flex h-12 min-w-0 items-center max-sm:flex-1">{runnerSelector}</div>
         ) : null}
-        {/* `sm`, one step earlier than the breadcrumb: the machine is a choice
-            worth keeping reachable on small screens now that the composer no
-            longer carries it, while the breadcrumb stays informational. */}
+        {/* On every width: which machine runs the chat is a choice, and nothing
+            else on the page names it, while the breadcrumb is informational. */}
         {environmentSelector ? (
-          <div className="hidden shrink-0 sm:flex">{environmentSelector}</div>
+          <div className="flex max-w-full shrink-0 max-sm:basis-full">{environmentSelector}</div>
         ) : null}
         {workspaceContext ? (
           <div className="hidden min-w-0 flex-1 md:flex">{workspaceContext}</div>
         ) : null}
       </div>
-      <div className="ml-2 flex shrink-0 items-center gap-1 sm:gap-2">
+      <div className="ml-2 flex h-12 shrink-0 items-center gap-1 sm:gap-2">
         {quotaPill}
         {/* New chat is the phone's way to start one without opening the
             slide-over; from `md` the sidebar carries it. On every page, as the

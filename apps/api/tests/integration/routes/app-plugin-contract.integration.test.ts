@@ -15,7 +15,7 @@
  * route visible.
  */
 
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
 import { ERROR_CODES } from '@mangostudio/shared/errors';
@@ -24,6 +24,8 @@ import { OperationReceiptSchema } from '@mangostudio/shared/operations';
 import { app } from '../../../src/app';
 import { getConfig, loadConfigForTest } from '../../../src/lib/config';
 import { REALTIME_WEBSOCKET_OPTIONS } from '../../../src/modules/realtime/http/realtime-routes';
+import { insertTestUser } from '../../support/factories';
+import { mockSignedInUser } from '../../support/harness/create-api-test-app';
 import { listenOnEphemeralPort, stopEphemeralServer } from '../../support/listen-ephemeral';
 import { SPLIT_DEPLOYMENT_TEST_ORIGIN } from '../../support/setup/test-environment';
 
@@ -128,7 +130,7 @@ describe('CORS policy', () => {
     expect(response.headers.get('access-control-allow-origin')).toBe('http://localhost:3001');
     expect(response.headers.get('access-control-allow-credentials')).toBe('true');
     expect(response.headers.get('access-control-allow-methods')).toBe(
-      'GET, POST, PUT, DELETE, OPTIONS'
+      'GET, POST, PUT, PATCH, DELETE, OPTIONS'
     );
     expect(response.headers.get('access-control-allow-headers')).toBe(
       'Content-Type, Authorization, x-api-key, If-Match, x-mangostudio-writer-id'
@@ -154,6 +156,23 @@ describe('CORS policy', () => {
     expect(getConfig().server.allowedOrigins).toContain(SPLIT_DEPLOYMENT_TEST_ORIGIN);
     expect(response.headers.get('access-control-allow-origin')).toBe(SPLIT_DEPLOYMENT_TEST_ORIGIN);
     expect(response.headers.get('access-control-allow-credentials')).toBe('true');
+  });
+
+  // Renaming a terminal is a PATCH; the browser drops it at preflight when the
+  // verb is not listed.
+  it('allows the PATCH a split deployment sends to rename a terminal', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/api/terminals/terminal-1', {
+        method: 'OPTIONS',
+        headers: {
+          Origin: SPLIT_DEPLOYMENT_TEST_ORIGIN,
+          'Access-Control-Request-Method': 'PATCH',
+        },
+      })
+    );
+
+    expect(response.headers.get('access-control-allow-origin')).toBe(SPLIT_DEPLOYMENT_TEST_ORIGIN);
+    expect(response.headers.get('access-control-allow-methods')?.split(', ')).toContain('PATCH');
   });
 
   it('withholds the allow-origin header from an origin that is not configured', async () => {
@@ -382,6 +401,14 @@ describe('OpenAPI document', () => {
 });
 
 describe('file-serving prefixes', () => {
+  let signOut: () => void;
+
+  beforeEach(async () => {
+    signOut = mockSignedInUser(await insertTestUser());
+  });
+
+  afterEach(() => signOut());
+
   it('answers a missing generated image with 404 rather than an SPA shell', async () => {
     const response = await app.handle(new Request('http://localhost/images/not-there.png'));
 

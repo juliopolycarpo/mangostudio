@@ -11,6 +11,7 @@ import {
   LibraryTargetIdSchema,
   ResourceKindSchema,
 } from './choices';
+import { PROPAGATION_PREVIEW_MAX_RESOURCES } from './limits';
 
 export {
   CUSTOM_INSTRUCTION_LOCATION_ID,
@@ -155,8 +156,16 @@ export const LibraryDivergenceSchema = Type.Union([
   Type.Literal('incomparable'),
 ]);
 
+/**
+ * Hash of the text, on a version whose copy at `contentHash` is a converted
+ * file. It only says which copies are the same version: writes, backups and
+ * expected-hash checks use `contentHash`.
+ */
+const comparableHash = Type.Optional(Type.String({ minLength: 1 }));
+
 export const LibraryContentGroupSchema = Type.Object({
   contentHash: Type.String({ minLength: 1 }),
+  comparableHash,
   locationIds: Type.Array(LibraryLocationIdSchema),
   instanceCount: Type.Integer({ minimum: 1 }),
 });
@@ -172,6 +181,8 @@ export const LibraryResourceSchema = Type.Object({
   whitespaceOnlyDivergence: Type.Boolean(),
   /** Distinct content hashes, most-replicated first. */
   contentGroups: Type.Array(LibraryContentGroupSchema),
+  /** Set on a divergent resource whose differing versions the user decided to keep. */
+  keptDifferent: Type.Optional(Type.Literal(true)),
 });
 
 export const LibraryResourceListSchema = Type.Array(LibraryResourceSchema);
@@ -437,7 +448,20 @@ export const PropagationBlockedReasonSchema = Type.Union([
    * described: the preview must not offer a write it cannot verify.
    */
   Type.Literal('hash-domain-mismatch'),
+  /**
+   * The machine's runtime does not say which copies are one file, so a write
+   * over an existing copy could change another one unannounced.
+   */
+  Type.Literal('runtime-outdated'),
 ]);
+
+/** Another copy on the same machine that a write or a removal also reaches. */
+export const LibraryReachedCopySchema = Type.Object({
+  resourceKey: Type.String({ minLength: 1 }),
+  locationId: LibraryLocationIdSchema,
+  /** The location's path, for a user who never switched it on. */
+  path: Type.String({ minLength: 1 }),
+});
 
 export const PropagationAdaptationSchema = Type.Object({
   fromFormat: ResourceFormatSchema,
@@ -453,11 +477,23 @@ export const PropagationAdaptationSchema = Type.Object({
  */
 export const PropagationSourceGroupSchema = Type.Object({
   contentHash: Type.String({ minLength: 1 }),
-  locationIds: Type.Array(LibraryLocationIdSchema),
+  comparableHash,
+  /**
+   * Every copy holding these bytes, ordered by machine then location. Divergence
+   * across machines reads exactly like divergence across locations: there is no
+   * canonical copy, and any machine's version can be the one the user picks. The
+   * two ids stay paired, because a location names a different file per machine.
+   */
+  placements: Type.Array(
+    Type.Object({
+      environmentId: LibraryEnvironmentIdSchema,
+      locationId: LibraryLocationIdSchema,
+    })
+  ),
   instanceCount: Type.Integer({ minimum: 1 }),
   /**
-   * Formats the identical bytes are stored under. Normally one; two locations
-   * of different formats can still land in one group when their bytes match.
+   * Formats the bytes at `contentHash` are stored under. Normally one; two
+   * locations of different formats can still hold the same bytes.
    */
   formats: Type.Array(ResourceFormatSchema),
   newestModifiedAtMs: Type.Integer({ minimum: 0 }),
@@ -466,12 +502,6 @@ export const PropagationSourceGroupSchema = Type.Object({
   contentLocationId: LibraryLocationIdSchema,
   /** Absolute path of that copy — the source an apply reads from. */
   contentPath: Type.String({ minLength: 1 }),
-  /**
-   * Machines holding these bytes. Divergence across machines reads exactly like
-   * divergence across locations: there is no canonical copy, and any machine's
-   * version can be the one the user picks.
-   */
-  environmentIds: Type.Array(LibraryEnvironmentIdSchema),
   /**
    * Machine `contentPath` is on. Load-bearing rather than decorative — the path
    * only means something on this machine, and reading it anywhere else would
@@ -503,6 +533,8 @@ export const PropagationDestinationSchema = Type.Object({
   path: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
   /** Hash of what is there now, absent when the destination holds nothing. */
   currentContentHash: Type.Optional(Type.String({ minLength: 1 })),
+  /** Copies that change with this one, because they are links to it or share its folder. */
+  alsoChanges: Type.Optional(Type.Array(LibraryReachedCopySchema)),
   /** Set when no winner can be written here; `outcomes` is then empty. */
   blockedReason: Type.Optional(PropagationBlockedReasonSchema),
   outcomes: Type.Array(PropagationOutcomeSchema),
@@ -515,14 +547,19 @@ export const PropagationPreviewEntrySchema = Type.Object({
   sourceGroups: Type.Array(PropagationSourceGroupSchema),
   /** True when more than one group could win, so an apply must name one. */
   requiresWinnerSelection: Type.Boolean(),
-  /** True while the user has accepted this exact set of diverging hashes. */
+  /** True while the user has accepted every one of these diverging versions. */
   acknowledgedDivergence: Type.Boolean(),
-  /** A failed location or unreadable copy can hide versions of this resource. */
+  /** An offline machine, failed location or unreadable copy can hide versions of this resource. */
   sourceScanIncomplete: Type.Optional(Type.Literal(true)),
   destinations: Type.Array(PropagationDestinationSchema),
 });
 
-export const PROPAGATION_PREVIEW_MAX_RESOURCES = 200;
+/**
+ * Every machine a preview reads. No upper bound: the wizards send all the
+ * account's enabled machines, and leaving one out would hide a copy from the
+ * last-copy guard. An id that names no machine only yields a blocked snapshot.
+ */
+const LibraryPreviewEnvironmentIdsSchema = Type.Array(LibraryEnvironmentIdSchema, { minItems: 1 });
 
 export const PropagationPreviewRequestSchema = Type.Object({
   resourceKeys: Type.Array(Type.String({ minLength: 1 }), {
@@ -538,9 +575,7 @@ export const PropagationPreviewRequestSchema = Type.Object({
    * alone, which is what a client that predates cross-machine propagation could
    * only have meant.
    */
-  environmentIds: Type.Optional(
-    Type.Array(LibraryEnvironmentIdSchema, { minItems: 1, maxItems: 16 })
-  ),
+  environmentIds: Type.Optional(LibraryPreviewEnvironmentIdsSchema),
   /** Reserved: profiles are not selectable yet. Omitted requests use the active profile. */
   profileId: Type.Optional(ProfileIdSchema),
 });
@@ -607,6 +642,8 @@ export const PropagationSkipReasonSchema = Type.Union([
   Type.Literal('user-skipped'),
   Type.Literal('already-in-sync'),
   Type.Literal('divergence-acknowledged'),
+  /** An earlier failure stopped the apply, so this copy was not made or was put back. */
+  Type.Literal('not-attempted'),
 ]);
 
 export const PropagationFailureReasonSchema = Type.Union([
@@ -634,6 +671,8 @@ export const PropagationAppliedSchema = Type.Object({
       provenance: Type.Optional(AdaptProvenanceSchema),
     })
   ),
+  /** Copies this write changed too, other than those it was also applied to. */
+  alsoChanges: Type.Optional(Type.Array(LibraryReachedCopySchema)),
 });
 
 export const PropagationSkippedSchema = Type.Object({
@@ -721,7 +760,20 @@ export const PropagationUndoSkippedSchema = Type.Object({
     /** Someone changed the destination after the apply; undo leaves it alone. */
     Type.Literal('changed-since-apply'),
     Type.Literal('backup-missing'),
+    /** The removed copy was a link that now leads nowhere, or that the machine refused to create. */
+    Type.Literal('link-not-restored'),
+    /** A copy the backup set does not know uses the same file. */
+    Type.Literal('shared-copy'),
+    /** Such a copy may be in a location that cannot be read. */
+    Type.Literal('location-unreadable'),
+    /** The destination was moved, or a link now takes it to the place in `reasonPaths`. */
+    Type.Literal('destination-moved'),
+    /** The machine could not do it; `detail` is its error. */
+    Type.Literal('undo-failed'),
   ]),
+  /** The other library paths the reason is about. */
+  reasonPaths: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+  detail: Type.Optional(Type.String({ minLength: 1 })),
 });
 
 /**
@@ -882,8 +934,8 @@ export const PropagationBackupPurgeQuerySchema = Type.Object({
 
 /**
  * A recorded "this divergence is intentional" — Cursor's copy of a skill is
- * sometimes meant to differ. Keyed by the exact hashes it covers, so editing any
- * copy makes the resource diverge again instead of muting it permanently.
+ * sometimes meant to differ. It covers the versions listed, so a copy with any
+ * other content makes the resource diverge again instead of muting it permanently.
  */
 export const LibraryDivergenceAckSchema = Type.Object({
   resourceKey: Type.String({ minLength: 1 }),
@@ -938,6 +990,14 @@ export const RemovalBlockedReasonSchema = Type.Union([
    * is best-effort is worse than no removal — so it blocks rather than removes.
    */
   Type.Literal('invalid-instance'),
+  /** A copy that cannot outlive this one is in a location that cannot be included. */
+  Type.Literal('shared-copy'),
+  /** Such a copy belongs to a resource that this request does not name. */
+  Type.Literal('shared-resource'),
+  /** Such a copy may be in a location that cannot be read; see `reasonPaths`. */
+  Type.Literal('location-unreadable'),
+  /** The machine's runtime deletes the target of a link instead of the link. */
+  Type.Literal('runtime-outdated'),
 ]);
 
 export const RemovalLocationSchema = Type.Object({
@@ -954,6 +1014,7 @@ export const RemovalLocationSchema = Type.Object({
    * locations hold the same version exactly when these match.
    */
   contentHash: Type.Optional(Type.String({ minLength: 1 })),
+  comparableHash,
   modifiedAtMs: Type.Optional(Type.Integer({ minimum: 0 })),
   /**
    * True when removing this instance takes the last copy of its version with
@@ -962,7 +1023,14 @@ export const RemovalLocationSchema = Type.Object({
    * common resolution. The user only needs to know which of the two they are doing.
    */
   eliminatesContentGroup: Type.Boolean(),
+  /**
+   * Copies that cannot outlive this one, because they link to it or share its
+   * folder. An apply removes all of them or none. A link can go on its own.
+   */
+  removesWith: Type.Optional(Type.Array(LibraryReachedCopySchema)),
   blockedReason: Type.Optional(RemovalBlockedReasonSchema),
+  /** The other library paths `blockedReason` is about. */
+  reasonPaths: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
 });
 
 export const RemovalPreviewEntrySchema = Type.Object({
@@ -1021,9 +1089,7 @@ export const RemovalPreviewRequestSchema = Type.Object({
    * is offered as a place to remove from *and* counted by the last-copy guard —
    * the two cannot be separated without the guard lying.
    */
-  environmentIds: Type.Optional(
-    Type.Array(LibraryEnvironmentIdSchema, { minItems: 1, maxItems: 16 })
-  ),
+  environmentIds: Type.Optional(LibraryPreviewEnvironmentIdsSchema),
   /** Reserved: profiles are not selectable yet. Omitted requests use the active profile. */
   profileId: Type.Optional(ProfileIdSchema),
 });
@@ -1216,6 +1282,7 @@ export type PropagationBackupSet = Static<typeof PropagationBackupSetSchema>;
 export type PropagationBackupUsage = Static<typeof PropagationBackupUsageSchema>;
 export type RemovalOperation = Static<typeof RemovalOperationSchema>;
 export type RemovalBlockedReason = Static<typeof RemovalBlockedReasonSchema>;
+export type LibraryReachedCopy = Static<typeof LibraryReachedCopySchema>;
 export type RemovalLocation = Static<typeof RemovalLocationSchema>;
 export type RemovalPreviewEntry = Static<typeof RemovalPreviewEntrySchema>;
 export type LibraryStagedRemoval = Static<typeof LibraryStagedRemovalSchema>;

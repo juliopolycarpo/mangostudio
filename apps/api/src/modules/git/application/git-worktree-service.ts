@@ -6,22 +6,26 @@ import type {
   RemoveWorktreeBody,
 } from '@mangostudio/shared/git';
 
-import { getRuntimeClient } from '../../../services/runtime-client';
+import { expandHome, type TargetPaths } from '../../../services/runtime-client/target-paths';
 import {
   buildWorktreeAddArgs,
   buildWorktreeRemoveArgs,
   GitWorktreeArgumentError,
 } from '../domain/worktree-command';
 import { parseWorktreeList } from '../domain/worktree-parser';
-import { findWorktree, type WorktreePathSemantics } from '../domain/worktree-selection';
+import { findWorktree } from '../domain/worktree-selection';
 import { GitCliError, type GitRuntimeSelection, runGit } from '../infrastructure/git-cli';
-import { withRepoMutationLock } from './git-mutation-lock';
+import { readRuntimePaths, withRepoMutationLock } from './git-mutation-lock';
 import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
 import {
   combinedCommandOutput,
   commandDetail,
+  GIT_MUTATION_TIMEOUT_MS,
+  type GitInRepository,
   GitWriteError,
+  hasLocalBranch,
   mapWriteFailure,
+  refuseToLoseCommit,
   requireRepoRoot,
 } from './git-write-service';
 import {
@@ -29,10 +33,6 @@ import {
   type OtherChatWorkdirs,
   type WorktreeOwnership,
 } from './worktree-ownership';
-
-// Adding a worktree checks out a whole tree, so it gets the same headroom a
-// commit gets rather than the default read timeout.
-const WORKTREE_CHECKOUT_TIMEOUT_MS = 60_000;
 
 type WorktreeMutation = 'worktreeAdd' | 'worktreeRemove';
 
@@ -56,7 +56,7 @@ export async function listWorktrees(
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
     const ownership = createWorktreeOwnership(
-      await readTargetPaths(selection),
+      await readRuntimePaths(selection),
       selection,
       otherChatWorkdirs,
       signal
@@ -89,23 +89,25 @@ export function addWorktree(
     otherChatWorkdirs,
     'Adding worktree',
     'worktreeAdd',
-    async (root, selection) => {
+    async (root, selection, _ownership, paths) => {
       // Built before anything runs so a dashed path or branch is refused
-      // without Git having created or touched anything.
-      const args = buildWorktreeAddArgs(input);
-      if (input.mode === 'new-branch') {
-        await runGit(['check-ref-format', '--branch', input.branch], {
-          cwd: root,
-          signal,
-          ...selection,
-        });
+      // without Git having created or touched anything. No shell runs here to
+      // expand `~`, and Git would create a folder of that name.
+      const args = buildWorktreeAddArgs({ ...input, path: expandHome(input.path, paths) });
+      const git: GitInRepository = (command, options) =>
+        runGit(command, { ...options, cwd: root, ...selection });
+      const { branch } = input;
+      if (input.mode === 'new-branch') await git(['check-ref-format', '--branch', branch]);
+      const mayLeaveBranch = !(await hasLocalBranch(git, branch));
+      try {
+        await git(args, { timeoutMs: GIT_MUTATION_TIMEOUT_MS });
+      } catch (error) {
+        // Git makes the branch before it looks at the folder, and leaves it: a new one, or the
+        // local one of a name that only a remote has. The next try would be told that the name is
+        // taken, or start from an old commit. A branch that a worktree did get, Git keeps.
+        if (mayLeaveBranch) await git(['branch', '-D', '--', branch]).catch(() => undefined);
+        throw error;
       }
-      await runGit(args, {
-        cwd: root,
-        signal,
-        timeoutMs: WORKTREE_CHECKOUT_TIMEOUT_MS,
-        ...selection,
-      });
     }
   );
 }
@@ -117,7 +119,13 @@ export function addWorktree(
  * from the very list built here, so a row the panel offers to delete is one the
  * guard lets through for those reasons.
  *
- * There is a window this does not close: a chat can be pointed at the worktree
+ * The worktree must still be on the commit the client listed (`head`), and a
+ * detached one is removed only when a branch, remote branch or tag has that
+ * commit or `abandonCommit` names it: the only reflog that knows the commit goes
+ * with the worktree. Git has no removal that checks this itself, so a commit made
+ * in the milliseconds before the removal is not seen.
+ *
+ * There is another window this does not close: a chat can be pointed at the worktree
  * after the list below is read and before `git worktree remove` runs. The
  * repository lock held here serializes Git mutations; it does not cover
  * `updateChatUseCase`, which writes a chat's workdir without touching Git, and
@@ -127,13 +135,13 @@ export function addWorktree(
  * the read and the removal.
  *
  * @example
- * await removeWorktree('/repo', { path: '/wt/x', force: true }, target, signal, () =>
+ * await removeWorktree('/repo', { path: '/wt/x', head, force: true }, target, signal, () =>
  *   listOtherChatWorkdirs(userId, environmentId, chatId, db)
  * );
  */
 export function removeWorktree(
   workdir: string,
-  input: Pick<RemoveWorktreeBody, 'path' | 'force'>,
+  input: Pick<RemoveWorktreeBody, 'path' | 'head' | 'force' | 'abandonCommit'>,
   invalidationTarget: GitInvalidationTarget,
   signal: AbortSignal | undefined,
   otherChatWorkdirs: OtherChatWorkdirs
@@ -146,7 +154,7 @@ export function removeWorktree(
     'Removing worktree',
     'worktreeRemove',
     async (root, selection, ownership, paths) => {
-      const { worktrees } = await readWorktreeList(root, ownership, signal, selection);
+      const { worktrees } = await readWorktreeList(root, ownership, undefined, selection);
       // The target machine's path semantics, not the hub's: these are paths on
       // that filesystem, and comparing them through `node:path` here would
       // match nothing at all whenever the two platforms disagree. Reused from
@@ -161,12 +169,26 @@ export function removeWorktree(
         );
       }
       refuseUnremovableWorktree(worktree);
+      if (worktree.head !== input.head) {
+        throw new GitWriteError(
+          `The worktree is at ${worktree.head ?? 'no commit'}, expected ${input.head ?? 'no commit'}.`,
+          409,
+          ERROR_CODES.WORKTREE_CHANGED
+        );
+      }
+      if (worktree.isDetached && worktree.head) {
+        await refuseToLoseCommit(
+          (args) => runGit(args, { cwd: root, timeoutMs: GIT_MUTATION_TIMEOUT_MS, ...selection }),
+          worktree.head,
+          input.abandonCommit
+        );
+      }
       // Git's own canonical path goes on the command line, not the caller's
       // spelling of it: the entry has already been identified, and re-sending
       // an approximate path would let Git resolve it to a different worktree.
       await runGit(buildWorktreeRemoveArgs({ path: worktree.path, force: input.force }), {
         cwd: root,
-        signal,
+        timeoutMs: GIT_MUTATION_TIMEOUT_MS,
         ...selection,
       });
     }
@@ -232,7 +254,8 @@ function refuseUnremovableWorktree(worktree: GitWorktree): void {
  * The same lock every other repository mutation takes — `withRepoMutationLock`
  * keys on the common directory, which is exactly the state `worktree add` and
  * `worktree remove` write: the worktree registry and the ref database, shared
- * by every worktree of the repository.
+ * by every worktree of the repository. `signal` stops the call only until that
+ * lock is held, as `withMutationLock` explains.
  */
 async function runWorktreeMutation(
   workdir: string,
@@ -245,7 +268,7 @@ async function runWorktreeMutation(
     root: string,
     selection: GitRuntimeSelection,
     ownership: WorktreeOwnership,
-    paths: WorktreePathSemantics
+    paths: TargetPaths
   ) => Promise<void>
 ): Promise<GitWorktreeListResponse> {
   const selection: GitRuntimeSelection = target;
@@ -254,14 +277,14 @@ async function runWorktreeMutation(
     // Read once and reused for both the lock key below and whichever mutation
     // needs to compare worktree paths: they are paths on the runtime, not the
     // hub, and every caller of this function is about that same machine.
-    const paths = await readTargetPaths(selection);
-    const ownership = createWorktreeOwnership(paths, selection, otherChatWorkdirs, signal);
+    const paths = await readRuntimePaths(selection);
+    const ownership = createWorktreeOwnership(paths, selection, otherChatWorkdirs);
     const worktrees = await withRepoMutationLock(
       selection,
       root,
       async () => {
         await mutation(root, selection, ownership, paths);
-        return await readWorktreeList(root, ownership, signal, selection);
+        return await readWorktreeList(root, ownership, undefined, selection);
       },
       signal
     );
@@ -287,12 +310,6 @@ async function readWorktreeList(
   return { worktrees: await ownership.annotate(parseWorktreeList(result.stdout), root) };
 }
 
-/** How the machine that owns the repository writes and compares its own paths. */
-async function readTargetPaths(selection: GitRuntimeSelection): Promise<WorktreePathSemantics> {
-  const runtime = await getRuntimeClient(selection.userId, selection.environmentId);
-  return runtime.paths;
-}
-
 function mapWorktreeFailure(error: unknown, operation: string): never {
   if (error instanceof GitWorktreeArgumentError) {
     throw new GitWriteError(
@@ -312,14 +329,29 @@ function mapWorktreeFailure(error: unknown, operation: string): never {
         commandDetail(error)
       );
     }
-    if (/already used by worktree|is already checked out|already exists/i.test(output)) {
+    if (/containing submodules cannot be moved or removed/i.test(output)) {
       throw new GitWriteError(
-        'That path or branch is already taken by another worktree.',
+        'Git removes a worktree with submodules only with force. That also discards the changes and the unpushed commits inside them.',
         409,
-        ERROR_CODES.CONFLICT,
-        commandDetail(error)
+        ERROR_CODES.WORKTREE_HAS_SUBMODULES
       );
     }
+    const taken = takenMessage(output);
+    if (taken) throw new GitWriteError(taken, 409, ERROR_CODES.CONFLICT, commandDetail(error));
   }
   return mapWriteFailure(error, operation);
+}
+
+/** Which of the two names `git worktree add` was given is in use, and by what. */
+function takenMessage(output: string): string | undefined {
+  if (/already used by worktree|is already checked out/i.test(output)) {
+    return 'That branch is already checked out in another worktree.';
+  }
+  if (/a branch named .+ already exists/i.test(output)) {
+    return 'A branch with that name already exists. Use the existing branch or choose another name.';
+  }
+  if (/already exists/i.test(output)) {
+    return 'That path already exists and is not an empty folder. Choose another path.';
+  }
+  return undefined;
 }

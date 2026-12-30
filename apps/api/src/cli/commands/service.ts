@@ -6,7 +6,7 @@
 import type { UserServiceManager } from '@mangostudio/shared/machine/service';
 import type { UserServiceStatus } from '@mangostudio/shared/runtime-home';
 
-import { getConfig, getConfigEnvFilePath } from '../../lib/config';
+import { findConfigProblem, getConfig, getConfigEnvFilePath } from '../../lib/config';
 import { ensureRuntimeDirs } from '../../lib/mango-paths';
 import {
   classifyStateProcess,
@@ -35,6 +35,7 @@ import { CliError } from '../errors';
 import { writeLine } from '../output';
 import {
   createProcessController,
+  HUB_SHUTDOWN_WAIT_MS,
   type ProcessController,
   stopPidOrThrow,
 } from '../process-control';
@@ -54,6 +55,10 @@ export interface ServiceDeps {
   /** Where `config.toml` and this shell's environment would bind on their own. */
   configuredTarget: () => { host: string; port: number };
   assertServeConfig: () => void;
+  /** Throws when the configuration cannot be loaded: a started or restarted unit would not serve. */
+  assertConfig: () => void;
+  /** Why the configuration cannot be loaded, if it cannot. */
+  configProblem: () => string | undefined;
   ensureDirs: () => Promise<void>;
   executable: () => HubExecutable;
   /** The package manager's launcher that follows its upgrades, when this install has one. */
@@ -94,6 +99,7 @@ export async function runService(
     printStatus(status, args.json, d);
     return;
   }
+  if (action !== 'stop') d.assertConfig();
   await d.manager[action]();
   d.log(VERB_MESSAGES[action](unit));
 }
@@ -203,7 +209,7 @@ async function stopPredecessor(
   await stopPidOrThrow(
     { ...d, notice: d.log },
     state,
-    `The service (${unit}) is installed, but the instance started outside it (PID ${state.pid}) did not stop within 10s. Run "mangostudio killserver"; the service takes the port once that pid is gone.`
+    `The service (${unit}) is installed, but the instance started outside it (PID ${state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s. Run "mangostudio killserver"; the service takes the port once that pid is gone.`
   );
 }
 
@@ -220,6 +226,9 @@ function printStatus(status: UserServiceStatus, json: boolean, d: Required<Servi
   if (status.execPath) d.log(`Runs:      ${status.execPath}`);
   if (status.manager?.unitPath) d.log(`Unit:      ${status.manager.unitPath}`);
   if (status.error) d.log(`Error:     ${status.error}`);
+  // The likely reason for an installed unit that never stays up.
+  const problem = status.running ? undefined : d.configProblem();
+  if (problem !== undefined) d.log(`Config:    ${problem}`);
 }
 
 function resolveDeps(deps: Partial<ServiceDeps>): Required<ServiceDeps> {
@@ -236,6 +245,8 @@ function resolveDeps(deps: Partial<ServiceDeps>): Required<ServiceDeps> {
       deps.configuredTarget ??
       (() => ({ host: getConfig().server.host, port: getConfig().server.port })),
     assertServeConfig: deps.assertServeConfig ?? assertServeConfig,
+    assertConfig: deps.assertConfig ?? (() => void getConfig()),
+    configProblem: deps.configProblem ?? findConfigProblem,
     ensureDirs: deps.ensureDirs ?? ensureRuntimeDirs,
     executable: deps.executable ?? (() => currentHubExecutable()),
     launcherPath: deps.launcherPath ?? currentLauncherPath,

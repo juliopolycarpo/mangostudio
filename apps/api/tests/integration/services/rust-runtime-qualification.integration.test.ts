@@ -81,11 +81,9 @@ import {
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
 import { RuntimeDiscoveryCache } from '../../../src/services/runtime-client/runtime-discovery-cache';
-import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { spawnRuntimeChild } from '../../../src/services/runtime-client/spawn-runtime-child';
 import { insertTestUser } from '../../support/factories';
 import { describeInstallStall, stallProbeLogPath } from '../../support/install-stall-probe';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import { expectRuntimeChildAlive } from '../../support/runtime-child-liveness';
 import {
   assertRustRuntimeCommandMethods,
@@ -148,15 +146,16 @@ async function setRustRuntimeProfile(mangoHome: string, profile: 'full' | 'none'
   ]);
   expect(exitCode).toBe(0);
   expect(stdout.trim()).toBe(`Configured the remote runtime as ${profile}.`);
-  expect(stderr).toBe('');
+  // Only `full` allows Shell, and setup says what that means.
+  expect(stderr.startsWith('Shell is allowed')).toBe(profile === 'full');
 }
 
 describe('Real Rust runtime qualification', () => {
   let runtimeVersion: string;
 
-  beforeAll(async () => {
+  beforeAll(() => {
     if (!binary.available) return;
-    runtimeVersion = await rustRuntimeVersion(binary.path);
+    runtimeVersion = rustRuntimeVersion(binary.path);
   });
 
   describe('stdio', () => {
@@ -737,7 +736,6 @@ describe('Real Rust runtime qualification', () => {
         child = undefined;
       }
       setRuntimeConnectionManagerForTests(undefined);
-      setRuntimeTokenStoreForTests(undefined);
       if (mangoHome) await cleanupMangoHome(mangoHome);
       await getDb().deleteFrom('environments').where('userId', '=', TEST_USER.id).execute();
       await getDb().deleteFrom('user').where('id', '=', TEST_USER.id).execute();
@@ -747,8 +745,6 @@ describe('Real Rust runtime qualification', () => {
       'reports the shape runtime.health promises, over a direct URL serve connection',
       async () => {
         await insertTestUser(TEST_USER);
-        const store = new InMemorySecretStore();
-        setRuntimeTokenStoreForTests(store);
         const token = 'rust-serve-qualification-token';
         mangoHome = await scratchMangoHome('serve-health');
         const port = reserveEphemeralPort();
@@ -767,7 +763,7 @@ describe('Real Rust runtime qualification', () => {
           connectors: { http: connectHttpRuntime },
         });
         setRuntimeConnectionManagerForTests(manager);
-        const service = createEnvironmentService(repository, manager, () => undefined, store);
+        const service = createEnvironmentService(repository, manager, () => undefined);
 
         await service.create(TEST_USER.id, {
           id: 'rust-serve-box',
@@ -800,8 +796,6 @@ describe('Real Rust runtime qualification', () => {
       'preserves the implementation ceiling across repeated consent changes',
       async () => {
         await insertTestUser(TEST_USER);
-        const store = new InMemorySecretStore();
-        setRuntimeTokenStoreForTests(store);
         const token = 'rust-serve-qualification-refresh-token';
         mangoHome = await scratchMangoHome('serve-refresh');
         const port = reserveEphemeralPort();
@@ -820,7 +814,7 @@ describe('Real Rust runtime qualification', () => {
           connectors: { http: connectHttpRuntime },
         });
         setRuntimeConnectionManagerForTests(manager);
-        const service = createEnvironmentService(repository, manager, () => undefined, store);
+        const service = createEnvironmentService(repository, manager, () => undefined);
 
         await service.create(TEST_USER.id, {
           id: 'rust-serve-refresh-box',
@@ -881,8 +875,6 @@ describe('Real Rust runtime qualification', () => {
       'announces its implementation, serves runtime.discover, and applies a later grant without a reconnect',
       async () => {
         await insertTestUser(TEST_USER);
-        const store = new InMemorySecretStore();
-        setRuntimeTokenStoreForTests(store);
         const token = 'rust-serve-qualification-discover-token';
         mangoHome = await scratchMangoHome('serve-discover');
         await setRustRuntimeProfile(mangoHome, 'none');
@@ -904,7 +896,7 @@ describe('Real Rust runtime qualification', () => {
           discoveryCache,
         });
         setRuntimeConnectionManagerForTests(manager);
-        const service = createEnvironmentService(repository, manager, () => undefined, store);
+        const service = createEnvironmentService(repository, manager, () => undefined);
         const environmentId = 'rust-serve-discover-box';
 
         await service.create(TEST_USER.id, {
@@ -944,8 +936,6 @@ describe('Real Rust runtime qualification', () => {
       'workspace, filesystem, snapshot and command methods round-trip over a direct URL serve connection',
       async () => {
         await insertTestUser(TEST_USER);
-        const store = new InMemorySecretStore();
-        setRuntimeTokenStoreForTests(store);
         const token = 'rust-serve-qualification-workspace-token';
         mangoHome = await scratchMangoHome('serve-workspace');
         const port = reserveEphemeralPort();
@@ -964,7 +954,7 @@ describe('Real Rust runtime qualification', () => {
           connectors: { http: connectHttpRuntime },
         });
         setRuntimeConnectionManagerForTests(manager);
-        const service = createEnvironmentService(repository, manager, () => undefined, store);
+        const service = createEnvironmentService(repository, manager, () => undefined);
 
         await service.create(TEST_USER.id, {
           id: 'rust-serve-workspace-box',
@@ -992,8 +982,6 @@ describe('Real Rust runtime qualification', () => {
     /** Starts `serve` under a scratch home and returns a connected hub client. */
     async function connectServe(name: string) {
       await insertTestUser(TEST_USER);
-      const store = new InMemorySecretStore();
-      setRuntimeTokenStoreForTests(store);
       const token = `rust-serve-${name}-token`;
       mangoHome = await scratchMangoHome(`serve-${name}`);
       const port = reserveEphemeralPort();
@@ -1009,7 +997,7 @@ describe('Real Rust runtime qualification', () => {
         connectors: { http: connectHttpRuntime },
       });
       setRuntimeConnectionManagerForTests(manager);
-      const service = createEnvironmentService(repository, manager, () => undefined, store);
+      const service = createEnvironmentService(repository, manager, () => undefined);
       const environmentId = `rust-serve-${name}-box`;
       await service.create(TEST_USER.id, {
         id: environmentId,
@@ -1043,7 +1031,7 @@ describe('Real Rust runtime qualification', () => {
           );
           // No request was left to answer, so the owner wrote the audit line itself.
           const audit = join(mangoHome, 'runtime', 'remote', 'audit.log');
-          await waitUntilAsync(async () => {
+          await waitUntil(async () => {
             const text = await readFile(audit, 'utf8').catch(() => '');
             return text.includes('"method":"install.run"');
           }, 'an install.run audit line recorded by the run owner');
@@ -1092,18 +1080,3 @@ describe('Real Rust runtime qualification', () => {
     );
   });
 });
-
-/** {@link waitUntil} for an asynchronous condition. */
-async function waitUntilAsync(
-  condition: () => Promise<boolean>,
-  what: string,
-  timeoutMs = 10_000
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await condition())) {
-    if (Date.now() >= deadline) {
-      throw new Error(`expected ${what} | received: nothing within ${timeoutMs}ms`);
-    }
-    await Bun.sleep(20);
-  }
-}

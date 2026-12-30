@@ -513,7 +513,8 @@ row, whose name steps down to `fg-muted` ([decisions 17 and 21](./decisions.md))
 
 `Menu`, `MenuItem` and `MenuSeparator` render a `.dropdown-panel` (solid `surface-raised`,
 `stroke` border, `rounded-md`, `shadow-popover`, 4px padding) below the trigger, aligned
-`right` by default (`align="left"` to flip), `w-56` unless `panelClassName` says otherwise.
+`right` by default (`align="left"` to flip). As wide as its longest entry, from 14 to 20 rem, unless
+`panelClassName` says otherwise; a longer entry wraps.
 
 - Items are 32px, `rounded-sm`, 14px, with a 16px icon in `fg-muted`. Hover uses
   `fill-hover`; keyboard focus draws the shared focus outline. A disabled item fades to 50%.
@@ -523,8 +524,15 @@ row, whose name steps down to `fg-muted` ([decisions 17 and 21](./decisions.md))
 - **Accessibility.** `trigger` is a render prop: spread the props it receives
   (`aria-haspopup="menu"`, `aria-expanded`, `onClick`) onto the trigger. Items are
   `role="menuitem"`, or `menuitemcheckbox` with `aria-checked` when `checked` is set. Arrow
-  keys move between items; Escape closes the menu (and only the menu, inside a dialog) and
-  returns focus to the trigger.
+  keys move between items; Escape closes the menu (and only the menu, inside a dialog).
+  Focus returns to the trigger as described below; choosing an item returns it before
+  `onSelect` runs, so a dialog opened from an item gives focus back to the trigger when it
+  closes. A toggle keeps focus.
+- **Focus after closing.** `Menu`, `Select`, `ChipSelect` and every popover built on
+  `useDismissable` follow one rule: after a choice, Escape or a press outside, focus is on the
+  trigger, unless the choice or the press put it on something else (a dialog, the composer,
+  another control). A popover that closes by other means calls `useFocusReturn` from the same
+  file instead of focusing its trigger itself.
 
 ## Containers
 
@@ -573,13 +581,16 @@ actions right-aligned at natural width, the quiet one first and the primary last
   dialog calls `preventDefault` first, so Enter in a field never navigates the page. `Button`
   defaults to `type="button"`; the submit action passes `type="submit"`.
 - **`closeDisabled`** makes Escape and the backdrop do nothing, as a disabled Cancel does,
-  while a write is in flight.
+  while a write is in flight. Every dialog that writes sets it and disables each control that
+  closes the dialog, so the result is seen and a late answer cannot act on a dialog opened
+  later. The exceptions have their own way to stop: an install, and a sign-in that waits on a
+  person.
 - **Accessibility.** `role="dialog"`, `aria-modal`, named by the title and described by
   `description`. Focus moves in (unless a control inside takes it with `autoFocus`), Tab
   stays inside, Escape and a click on the backdrop call `onClose`, and focus returns to
-  whatever opened it. A drag that starts in the panel and ends on the backdrop does not
-  close it. The dialog mounts on `document.body`, so a transformed ancestor cannot cut
-  the scrim short.
+  whatever opened it, unless something else has taken focus meanwhile. A drag that starts in
+  the panel and ends on the backdrop does not close it. The dialog mounts on `document.body`,
+  so a transformed ancestor cannot cut the scrim short.
 
 ### `ConfirmDialog`
 
@@ -603,9 +614,10 @@ then a `danger` button with the verb. No oversized icon disc. `children` adds co
 - **Face.** 360px wide (never wider than the screen), `surface-raised`, `stroke` border,
   `rounded-md`, `shadow-popover`. The type shows in the `ICON_LG` glyph only
   (`CircleCheck` in `success`, `CircleX` in `danger`, `Info` in `info`); the message stays
-  in `fg`. A `subtle` icon button dismisses it.
-- **Timing.** It dismisses after 4s. The clock stops while the pointer is over the toast
-  or focus is inside it, and resumes with the time that was left.
+  in `fg` and keeps its line breaks. A `subtle` icon button dismisses it.
+- **Timing.** It dismisses after 4s; a message over 66 characters gets 60ms per character,
+  up to 20s. The clock stops while the pointer is over the toast or focus is inside it, and
+  resumes with the time that was left.
 - **Accessibility.** The stack is a `region` named "Notifications" and a polite live
   region; an error toast is also `role="alert"`, so a toast is announced as well as seen.
 - An error that needs action belongs in a `Callout`, not a toast.
@@ -742,6 +754,14 @@ wash) and tints its leading icon with `--composer-accent`, so on and open never 
 does something shows the pointer cursor and a static one does not, which is what tells a
 toggle with no value beside it (`thinking`) from a fact. Chip hover fills apply only on a
 pointer that can hover.
+
+The box stays editable while a reply runs, and a send leaves the focus in it (a tap on Send
+does not, so the on-screen keyboard stays closed): the next message is typed there and Enter
+holds it until the reply ends. It is `disabled` only for a
+runner that cannot start a turn, and `readOnly` while a steer is on its way.
+
+A chat chosen by keyboard or screen reader, from the sidebar or the command palette, puts the
+focus in the box. A pointer keeps its place, and a touch screen does not open its keyboard.
 
 ### `ComposerPopover`
 

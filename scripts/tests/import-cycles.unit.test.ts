@@ -1,4 +1,12 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from 'bun:test';
 import {
   cpSync,
   existsSync,
@@ -20,6 +28,10 @@ import { countCircularDeps } from '../qa-gate/collect/circular';
 import { runCapture } from '../qa-gate/collect/support';
 import { canonicalPath } from './support/canonical-path';
 import { readText } from './support/read-text';
+
+// These cases start the real scanner and check up to three times each: 2 to 7 s on a quiet
+// machine, over the lane's 15 s on an overloaded one. The limit covers this file only.
+setDefaultTimeout(60_000);
 
 const WORKSPACES = ['apps/api', 'apps/frontend', 'apps/shared', 'packages/protocol'];
 const NO_IMPORT_CYCLES = 'import/no-cycle';
@@ -995,7 +1007,7 @@ describe('import cycle checks', () => {
     expectCheck(required, 'fail', 'workspace check with an ignored type cycle');
     const direct = await countCycles(root, ['api-alias']);
     expectCycleCount(direct, 1, 'QA scan through a directory alias', required.output);
-  }, 30_000);
+  });
 
   test('excludes generated build trees and resolved imports into them', async () => {
     const root = createFixture();
@@ -1214,6 +1226,33 @@ describe('import cycle checks', () => {
     expect(result.exitCode, 'malformed.ts: expected a failing scanner exit').not.toBe(0);
     expect(posix(result.stderr)).toContain('apps/api/src/malformed.ts:1:18');
     expect(result.stderr).toContain('Expression expected');
+  });
+
+  // Each prefix makes the compiler's token reader skip what follows it.
+  test.each([
+    ['a regex with a backtick', "export const tick = /`/;\nexport * from './b';\n"],
+    ['a regex with a comment opener', "export const open = /\\/*/;\nexport * from './b';\n"],
+    ['JSX text with a backtick', "export const p = <p>a ` b</p>;\nexport * from './b';\n"],
+    ['a deferred import', "import defer * as b from './b';\nexport { b };\n"],
+  ])('finds a cycle through an import after %s', (name, source) => {
+    const root = createFixture();
+    injectCycle(root, 'apps/api/src', { 'a.tsx': source, 'b.ts': "import './a';\n" });
+    expect(
+      scanImportCycles(['apps/api'], root).map(({ files }) => files),
+      `(import cycles): expected the a.tsx and b.ts cycle after ${name}`
+    ).toEqual([['apps/api/src/a.tsx', 'apps/api/src/b.ts', 'apps/api/src/a.tsx']]);
+  });
+
+  test.each([
+    ['block comments', `import${'/**/'.repeat(20_000)}'./b';\n`],
+    ['line comments', `import${'//\n'.repeat(20_000)}'./b';\n`],
+    ['angle brackets', `import './b';\n// import<${'><'.repeat(20_000)}\n`],
+  ])('reads a file with many %s after "import" in linear time', (_name, source) => {
+    const root = createFixture();
+    injectCycle(root, 'apps/api/src', { 'a.ts': source, 'b.ts': 'export const b = 1;\n' });
+    const started = performance.now();
+    expect(scanImportCycles(['apps/api'], root)).toEqual([]);
+    expect(performance.now() - started, 'expected under 1000 ms').toBeLessThan(1000);
   });
 
   test('cycle scanner ignores import-like text inside a regular expression', async () => {

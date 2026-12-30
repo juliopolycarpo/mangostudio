@@ -5,7 +5,7 @@
  */
 
 import type { InstallGuardReason } from '@mangostudio/shared/environments';
-import type { CoreMessages, LoadedMessages } from '@mangostudio/shared/i18n';
+import type { LoadedMessages } from '@mangostudio/shared/i18n';
 import type {
   HubHealth,
   HubLaunchMode,
@@ -46,7 +46,10 @@ export const HUB_HEALTH_TONE: Record<
   unprobed: { badge: 'neutral', text: 'text-fg-muted' },
 };
 
-export function supervisorLabel(t: CoreMessages, platform: UserServicePlatform): string {
+export function supervisorLabel(
+  t: LoadedMessages<'environments'>,
+  platform: UserServicePlatform
+): string {
   return t.environments.machine.service.supervisor[platform];
 }
 
@@ -65,7 +68,7 @@ export function machineGuardReasonLabel(
   return specific[reason] ?? guardReasonLabel(t, reason);
 }
 
-function actionReasonLabel(t: CoreMessages, reason: MachineActionReason): string {
+function actionReasonLabel(t: LoadedMessages<'environments'>, reason: MachineActionReason): string {
   return t.environments.machine.actions.reasons[reason];
 }
 
@@ -122,12 +125,18 @@ export function actionRefusalLines(
 }
 
 /** Which tool owns the running binary, worded for a reader rather than a wire id. */
-export function installedViaManagerLabel(t: CoreMessages, manager: InstallManager): string {
+export function installedViaManagerLabel(
+  t: LoadedMessages<'environments'>,
+  manager: InstallManager
+): string {
   return t.environments.machine.update.manager[manager];
 }
 
 /** Why the hub refuses to upgrade itself, for a `POST /machine/upgrade` 409 or a `refused` report. */
-export function upgradeRefusalReasonLabel(t: CoreMessages, reason: UpgradeRefusalReason): string {
+export function upgradeRefusalReasonLabel(
+  t: LoadedMessages<'environments'>,
+  reason: UpgradeRefusalReason
+): string {
   return t.environments.machine.update.refusalReasons[reason];
 }
 
@@ -141,7 +150,7 @@ export function upgradeRefusalReasonLabel(t: CoreMessages, reason: UpgradeRefusa
  * `status.check?.error` themselves (a `title` attribute, say) alongside this.
  */
 export function updateLatestLabel(
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   status: Pick<MachineUpdateStatus, 'checksEnabled' | 'check'>
 ): string {
   const m = t.environments.machine.update;

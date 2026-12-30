@@ -2,6 +2,7 @@
 
 import { Buffer } from 'node:buffer';
 
+import { findCredentialQueryNames } from '../../../lib/credential-arguments';
 import { looksCredentialShaped } from '../../../lib/credential-policy';
 
 export { looksCredentialShaped };
@@ -26,11 +27,7 @@ export function analyzeMcpHttpUrl(value: string): AnalyzedMcpHttpUrl {
   url.hash = '';
 
   const queryEntries = [...url.searchParams.entries()];
-  const credentialQueryNames = [
-    ...new Set(
-      queryEntries.filter(([name, item]) => looksCredentialShaped(name, item)).map(([name]) => name)
-    ),
-  ].sort();
+  const credentialQueryNames = findCredentialQueryNames(url).sort();
   if (credentialQueryNames.length > 0) {
     const credentialNames = new Set(credentialQueryNames);
     url.search = '';

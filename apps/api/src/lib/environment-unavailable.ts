@@ -26,6 +26,8 @@ export const ENVIRONMENT_UNAVAILABLE_REASONS = [
   'binary-missing',
   /** The runtime or its transport failed while connecting. */
   'start-failed',
+  /** The runtime answered and refused the token the hub presented; only a user can replace it. */
+  'credential-refused',
   /** A recent attempt failed; the next one is allowed after a wait. */
   'backing-off',
   /** Attempts stopped after repeated failures; a user must reconnect. */
@@ -44,6 +46,8 @@ export const MAX_RETRY_AFTER_SECONDS = 3_600;
 const REASON_MESSAGES: Readonly<Record<EnvironmentUnavailableReason, string>> = {
   'binary-missing': 'The runtime for this environment is not installed on the hub.',
   'start-failed': 'The environment could not be started.',
+  'credential-refused':
+    "The runtime refused this environment's token. Save the token that runtime uses, then connect again.",
   'backing-off': 'The environment is unavailable; a new connection attempt is allowed shortly.',
   'stopped-retrying':
     'The environment stopped retrying after repeated failures; reconnect it from Environments.',

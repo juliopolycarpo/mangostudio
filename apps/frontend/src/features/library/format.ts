@@ -37,6 +37,7 @@ export type CoverageCellState =
   | 'absent'
   | 'shadowed'
   | 'divergent'
+  | 'kept-different'
   | 'only-here'
   | 'incomparable'
   | 'scan-incomplete';
@@ -98,6 +99,20 @@ function instanceAt(
 }
 
 /**
+ * What tells this copy's version apart: its group, which holds a converted copy
+ * together with its source although their file hashes differ.
+ */
+function versionAt(
+  resource: LibraryResource,
+  locationId: LibraryLocationId | undefined
+): string | undefined {
+  const hash = instanceAt(resource, locationId)?.contentHash;
+  if (hash === undefined || locationId === undefined) return hash;
+  const group = resource.contentGroups.find(({ locationIds }) => locationIds.includes(locationId));
+  return group?.contentHash ?? hash;
+}
+
+/**
  * The hash a majority of copies agree on, or null when there is no majority —
  * either because every copy agrees already, or because the largest two groups
  * are the same size and nothing can claim to be the common version.
@@ -149,17 +164,18 @@ export function coverageCell(resource: LibraryResource, coverage: LibraryCoverag
 
   const localHashes = new Set(
     [coverage.effectiveLocationId, ...coverage.shadowedLocationIds]
-      .map((locationId) => instanceAt(resource, locationId)?.contentHash)
+      .map((locationId) => versionAt(resource, locationId))
       .filter((hash): hash is string => hash !== undefined)
   );
+  const differs = resource.keptDifferent ? 'kept-different' : 'divergent';
   // This target reads two locations that hold different bytes: which one wins is
   // a precedence rule the user probably does not have in mind.
-  if (localHashes.size > 1) return { ...base, state: 'divergent' };
+  if (localHashes.size > 1) return { ...base, state: differs };
 
   if (resource.contentGroups.length > 1 && effective?.contentHash !== undefined) {
     const majority = majorityContentHash(resource.contentGroups);
-    if (majority === null || effective.contentHash !== majority) {
-      return { ...base, state: 'divergent' };
+    if (majority === null || versionAt(resource, coverage.effectiveLocationId) !== majority) {
+      return { ...base, state: differs };
     }
   }
 
@@ -211,9 +227,10 @@ export function shadowedCopyComparison(
   shadowedLocationId: LibraryLocationId
 ): ShadowedCopyComparison {
   if (resource.divergence === 'incomparable') return 'unknown';
-  const shadowedHash = instanceAt(resource, shadowedLocationId)?.contentHash;
-  if (cell.contentHash === undefined || shadowedHash === undefined) return 'unknown';
-  return cell.contentHash === shadowedHash ? 'identical' : 'differs';
+  const effectiveHash = versionAt(resource, cell.effectiveLocationId);
+  const shadowedHash = versionAt(resource, shadowedLocationId);
+  if (effectiveHash === undefined || shadowedHash === undefined) return 'unknown';
+  return effectiveHash === shadowedHash ? 'identical' : 'differs';
 }
 
 export interface TargetCoverageSummary {
@@ -307,7 +324,8 @@ export function propagationCandidateLocationIds(
   return locations.filter((location) => location.kind === kind).map((location) => location.id);
 }
 
-export type LibraryShowFilter = 'all' | 'divergent' | 'single-location' | 'shadowed';
+export type LibraryShowFilter =
+  'all' | 'divergent' | 'kept-different' | 'single-location' | 'shadowed';
 export type LibrarySort = 'name' | 'divergence' | 'coverage' | 'modified';
 
 export interface LibraryFilters {
@@ -328,19 +346,21 @@ export const DEFAULT_LIBRARY_FILTERS: LibraryFilters = {
   groupByLocation: false,
 };
 
-export function hasActiveFilters(filters: LibraryFilters): boolean {
-  return (
-    filters.search.trim().length > 0 ||
-    filters.targetId !== 'any' ||
-    filters.locationId !== 'any' ||
-    filters.show !== 'all'
-  );
+/**
+ * Whether the copies differ and the user has not decided that they should.
+ *
+ * // Usage: resources.filter(isFlaggedDivergent).length
+ */
+export function isFlaggedDivergent(resource: LibraryResource): boolean {
+  return resource.divergence === 'divergent' && !resource.keptDifferent;
 }
 
 function matchesShowFilter(resource: LibraryResource, show: LibraryShowFilter): boolean {
   switch (show) {
     case 'divergent':
-      return resource.divergence === 'divergent';
+      return isFlaggedDivergent(resource);
+    case 'kept-different':
+      return resource.keptDifferent === true;
     case 'single-location':
       return (
         resource.instances.length === 1 &&
@@ -387,6 +407,11 @@ const DIVERGENCE_RANK: Readonly<Record<LibraryResource['divergence'], number>> =
   'not-comparable': 4,
 };
 
+/** Copies kept different are settled, so they sort with the ones that match. */
+function divergenceRank(resource: LibraryResource): number {
+  return DIVERGENCE_RANK[resource.keptDifferent ? 'uniform' : resource.divergence];
+}
+
 export function sortResources(
   resources: readonly LibraryResource[],
   sort: LibrarySort
@@ -397,10 +422,7 @@ export function sortResources(
   return [...resources].sort((left, right) => {
     switch (sort) {
       case 'divergence':
-        return (
-          DIVERGENCE_RANK[left.divergence] - DIVERGENCE_RANK[right.divergence] ||
-          byName(left, right)
-        );
+        return divergenceRank(left) - divergenceRank(right) || byName(left, right);
       case 'coverage':
         return presentTargetCount(left) - presentTargetCount(right) || byName(left, right);
       case 'modified':
@@ -431,4 +453,18 @@ export function groupResourcesByLocation(resources: readonly LibraryResource[]):
     else groups.set(locationId, [resource]);
   }
   return [...groups].map(([locationId, grouped]) => ({ locationId, resources: grouped }));
+}
+
+/**
+ * A location or path, with the machine it is on in front when the caller has to
+ * tell machines apart. The same path exists on every one of them.
+ *
+ * // Usage: placeLabel(environmentName, 'box', '~/.claude/CLAUDE.md') // 'Build box · ~/.claude/CLAUDE.md'
+ */
+export function placeLabel(
+  environmentName: ((environmentId: string) => string) | undefined,
+  environmentId: string,
+  place: string
+): string {
+  return environmentName ? `${environmentName(environmentId)} · ${place}` : place;
 }

@@ -1,5 +1,4 @@
-import type { ModelCatalogResponse, ModelOption } from '@mangostudio/shared/catalog';
-import { isDeprecatedModelId } from '@mangostudio/shared/provider-settings';
+import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 
 export const EMPTY_MODEL_CATALOG: ModelCatalogResponse = {
   configured: false,
@@ -25,36 +24,6 @@ export const LOADING_MODEL_CATALOG: ModelCatalogResponse = {
   ...EMPTY_MODEL_CATALOG,
   status: 'loading',
 };
-
-export function hasModelOption(modelId: string | undefined, options: ModelOption[]): boolean {
-  return Boolean(modelId) && options.some((option) => option.modelId === modelId);
-}
-
-export function resolveSelectedModel(
-  selectedModel: string | undefined,
-  options: ModelOption[]
-): string {
-  if (selectedModel && hasModelOption(selectedModel, options)) {
-    return selectedModel;
-  }
-
-  return options[0]?.modelId ?? '';
-}
-
-export function resolveActiveModeModel(
-  chatModel: string | undefined,
-  globalModel: string | undefined,
-  options: ModelOption[]
-): string {
-  // Deprecated ids are hidden from the catalog on purpose. Keep the stored
-  // value anyway: replacing it with the first live model would send a
-  // different provider and skip the server's named refusal.
-  if (chatModel && (hasModelOption(chatModel, options) || isDeprecatedModelId(chatModel))) {
-    return chatModel;
-  }
-
-  return resolveSelectedModel(globalModel, options);
-}
 
 export interface ModelSelectorLabels {
   loading: string;

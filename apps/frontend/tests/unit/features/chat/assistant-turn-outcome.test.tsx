@@ -73,34 +73,37 @@ describe('the turn cost line', () => {
     expect(screen.queryByText(/Responded in/)).not.toBeInTheDocument();
   });
 
-  it('says "Stopped after" for a turn that was interrupted', () => {
-    renderTurn(
-      [
-        { type: 'text', text: 'Partial.' },
-        {
-          type: 'turn_checkpoint',
-          version: 1,
-          turnId: 'turn-1',
-          status: 'interrupted',
-          reasonCode: 'client_disconnect',
-          sequence: 1,
-          startedAt: 1,
-          checkpointedAt: 2,
-          provider: 'openai',
-          modelName: 'gpt-5.2',
-          agentId: 'default',
-          lastAssistantText: 'Partial.',
-          todoSnapshot: [],
-          completedCalls: [],
-          incompleteCalls: [],
-        },
-      ],
-      '5m 02s'
-    );
+  it.each(['interrupted', 'resumed', 'dismissed'] as const)(
+    'says "Stopped after" for a turn left %s',
+    (status) => {
+      renderTurn(
+        [
+          { type: 'text', text: 'Partial.' },
+          {
+            type: 'turn_checkpoint',
+            version: 1,
+            turnId: 'turn-1',
+            status,
+            reasonCode: 'client_disconnect',
+            sequence: 1,
+            startedAt: 1,
+            checkpointedAt: 2,
+            provider: 'openai',
+            modelName: 'gpt-5.2',
+            agentId: 'default',
+            lastAssistantText: 'Partial.',
+            todoSnapshot: [],
+            completedCalls: [],
+            incompleteCalls: [],
+          },
+        ],
+        '5m 02s'
+      );
 
-    expect(screen.getByText('Stopped after 5m 02s')).toBeInTheDocument();
-    expect(screen.queryByText(/Responded in/)).not.toBeInTheDocument();
-  });
+      expect(screen.getByText('Stopped after 5m 02s')).toBeInTheDocument();
+      expect(screen.queryByText(/Responded in/)).not.toBeInTheDocument();
+    }
+  );
 
   it('explains an external turn the hub ended on the same line, with its time', () => {
     renderTurn([externalTurn('runtime-disconnected'), { type: 'text', text: 'Partial.' }], '4.2s');

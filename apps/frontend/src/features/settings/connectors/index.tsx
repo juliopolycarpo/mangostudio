@@ -2,12 +2,18 @@
 
 import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 import type { Connector } from '@mangostudio/shared/connectors';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { useState } from 'react';
 
+import { SettingsPage } from '@/components/settings/SettingsPage';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { formatMessage } from '@/lib/i18n-format';
+import { secretsLeftMessage } from '@/lib/secrets-left-message';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { deleteConnector } from './api';
 import { AddConnectorModal } from './components/AddConnectorModal';
@@ -25,37 +31,41 @@ interface ConnectorsSettingsProps {
 }
 
 export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: ConnectorsSettingsProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const s = t.settings.connectors;
 
-  const { connectors, reload: reloadConnectors } = useConnectors();
+  const connectorList = useConnectors();
+  const { connectors, status, reload: reloadConnectors } = connectorList;
   const usageAlerts = useChatGptUsageAlerts(connectors);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [connectorToDelete, setConnectorToDelete] = useState<Connector | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  /**
+   * A new connector starts with every model off, because some providers list hundreds and
+   * bill each call: the person chooses. So the choice is offered right after adding.
+   */
+  const handleAdded = async (connectorId: string | undefined) => {
+    setIsAddModalOpen(false);
+    toast(s.addSuccess, 'success');
+    const added = (await reloadConnectors()).find((c) => c.id === connectorId);
+    await reloadModelCatalog();
+    if (added) modelSelection.openModals(added);
+  };
+
   const connectorForm = useConnectorForm({
     errorRequired: s.errorRequired,
     baseUrlRequired: s.baseUrlRequired,
     addError: s.failedToAdd,
-    onSuccess: async () => {
-      setIsAddModalOpen(false);
-      toast(s.addSuccess, 'success');
-      await reloadConnectors();
-      await reloadModelCatalog();
-    },
+    keyCheckErrors: s.keyCheckErrors,
+    onSuccess: handleAdded,
   });
 
-  const modelSelection = useModelSelection(
-    modelCatalog,
-    reloadConnectors,
-    reloadModelCatalog,
-    (err) => {
-      console.error('[connectors] Failed to update models', err);
-      toast(resolveApiErrorMessage(err, s.failedToUpdateModels), 'error');
-    }
-  );
+  const modelSelection = useModelSelection(connectorList, reloadModelCatalog, (err) => {
+    console.error('[connectors] Failed to update models', err);
+    toast(resolveApiErrorMessage(err, s.failedToUpdateModels), 'error');
+  });
 
   const handleDeleteConnector = async (id: string) => {
     const connector = connectors.find((c) => c.id === id);
@@ -67,18 +77,39 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
 
     setIsDeleting(true);
     try {
-      await deleteConnector(id);
+      const { secretsLeft } = await deleteConnector(id);
       await reloadModelCatalog();
-      toast(s.deleteSuccess, 'success');
+      if (secretsLeft) toast(secretsLeftMessage(secretsLeft, s.secretsLeft), 'error');
+      else toast(s.deleteSuccess, 'success');
     } catch (err) {
       console.error(err);
-      toast(resolveApiErrorMessage(err, s.failedToDelete), 'error');
+      const keyNotRemoved =
+        err instanceof ApiError && err.code === ERROR_CODES.CONNECTOR_KEY_NOT_REMOVED;
+      const file = connector?.source === 'environment' ? '.env' : 'config.toml';
+      toast(
+        keyNotRemoved
+          ? formatMessage(s.keyNotRemoved, { file })
+          : resolveApiErrorMessage(err, s.failedToDelete),
+        'error'
+      );
     } finally {
       await reloadConnectors();
       setConnectorToDelete(null);
       setIsDeleting(false);
     }
   };
+
+  if (status !== 'ready') {
+    return (
+      <SettingsPage title={s.title} description={s.description}>
+        {status === 'loading' ? (
+          <SettingsLoading shape="card" />
+        ) : (
+          <SettingsLoadError message={s.loadError} onRetry={() => void reloadConnectors()} />
+        )}
+      </SettingsPage>
+    );
+  }
 
   return (
     <>
@@ -111,12 +142,9 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
           showKey={connectorForm.showKey}
           setShowKey={connectorForm.setShowKey}
           onSubmit={() => void connectorForm.submit()}
-          onOAuthSuccess={async () => {
-            setIsAddModalOpen(false);
+          onOAuthSuccess={async (connectorId) => {
             connectorForm.reset();
-            toast(s.addSuccess, 'success');
-            await reloadConnectors();
-            await reloadModelCatalog();
+            await handleAdded(connectorId);
           }}
           onClose={() => {
             setIsAddModalOpen(false);

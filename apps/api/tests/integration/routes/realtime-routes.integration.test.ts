@@ -4,6 +4,7 @@ import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import {
   ACTIVITY_TOPIC,
+  CHAT_ACTIVITY_TOPIC,
   CHATS_TOPIC,
   ENVIRONMENTS_TOPIC,
   EXTERNAL_AGENTS_TOPIC,
@@ -26,8 +27,10 @@ import {
 import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { rateLimit } from '../../../src/plugins/rate-limit';
+import type { BrowserSession } from '../../../src/plugins/session-connections';
 import { authRoutes } from '../../../src/routes/auth';
 import { createRealtimeBus, type RealtimeBus } from '../../../src/services/realtime/realtime-bus';
+import { fixtureBrowserSession } from '../../support/browser-session-fixture';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
 import { listenOnEphemeralPort } from '../../support/listen-ephemeral';
 
@@ -85,8 +88,8 @@ async function startServer(
   };
 }
 
-function resolveRateLimitFixtureUser(): Promise<string> {
-  return Promise.resolve('rate-limit-fixture-user');
+function resolveRateLimitFixtureSession(): Promise<BrowserSession> {
+  return Promise.resolve(fixtureBrowserSession('rate-limit-fixture-user'));
 }
 
 async function signUp(httpUrl: string): Promise<TestUser> {
@@ -187,7 +190,7 @@ describe('realtime WebSocket authentication', () => {
   it('does not resolve realtime sessions for neighboring HTTP routes', async () => {
     let sessionResolutions = 0;
     const { httpUrl } = await startServer({
-      resolveUserId: () => {
+      resolveSession: () => {
         sessionResolutions += 1;
         return Promise.resolve(null);
       },
@@ -348,6 +351,7 @@ describe('realtime WebSocket origins and liveness', () => {
         publicUrl: '',
         allowedOrigins: ['https://split.example.com'],
       },
+      security: { trustProxy: false, allowDirectLoopback: true, allowSignUp: true },
     });
 
     const { httpUrl, wsUrl } = await startServer();
@@ -437,7 +441,7 @@ describe('realtime WebSocket subscriptions', () => {
   it('charges the HTTP limit for upgrades, not for realtime messages', async () => {
     const limiter = rateLimit({ max: 1, windowMs: 60_000 });
     const { httpUrl, wsUrl } = await startServer(
-      { resolveUserId: resolveRateLimitFixtureUser, now: () => 10_000 },
+      { resolveSession: resolveRateLimitFixtureSession, now: () => 10_000 },
       { limiter }
     );
     const client = connect(wsUrl);
@@ -571,6 +575,23 @@ describe('realtime WebSocket subscriptions', () => {
 
     bus.publish(user.id, { type: 'invalidate', topic: CHATS_TOPIC });
     expect(await client.nextMessage()).toEqual({ type: 'invalidate', topic: CHATS_TOPIC });
+  });
+
+  it('lets a signed-in tab subscribe to chat activity', async () => {
+    const { bus, httpUrl, wsUrl } = await startServer();
+    const user = await signUp(httpUrl);
+    const client = connect(wsUrl, { Cookie: user.cookie });
+
+    await client.opened;
+    await client.nextMessage();
+    send(client.socket, { type: 'subscribe', topics: [CHAT_ACTIVITY_TOPIC] });
+    expect(await client.nextMessage()).toEqual({
+      type: 'subscribed',
+      topics: [CHAT_ACTIVITY_TOPIC],
+    });
+
+    bus.publish(user.id, { type: 'invalidate', topic: CHAT_ACTIVITY_TOPIC });
+    expect(await client.nextMessage()).toEqual({ type: 'invalidate', topic: CHAT_ACTIVITY_TOPIC });
   });
 
   it('delivers settings invalidations only to subscribed sockets for the same user', async () => {
@@ -820,6 +841,7 @@ describe('realtime WebSocket subscriptions', () => {
     let activeListeners = 0;
     const trackingBus: RealtimeBus = {
       publish: underlyingBus.publish,
+      broadcast: underlyingBus.broadcast,
       subscribe(userId, listener) {
         activeListeners += 1;
         const unsubscribe = underlyingBus.subscribe(userId, listener);

@@ -12,12 +12,11 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../db/types';
 import { createDiagnosticLogger } from '../../lib/logger';
 import {
-  buildAttachmentStoragePath,
-  writeAttachmentFile,
-} from '../../modules/attachments/application/attachment-storage';
-import { insertChatAttachment } from '../../modules/attachments/infrastructure/attachment-repository';
+  type ChatAttachmentFile,
+  type ChatAttachmentScope,
+  storeChatAttachment,
+} from '../../modules/attachments/application/store-chat-attachment';
 import { getById as getChatById } from '../../modules/chats/infrastructure/chat-repository';
-import { generateId } from '../../utils/id';
 import { saveGeneratedImage } from '../generated-images/generated-image-storage';
 import type { McpContentBlock, McpResourceContents } from './types';
 
@@ -63,13 +62,7 @@ export interface McpMediaStorage {
   /** Persists image bytes and returns the public URL. */
   saveImage(input: { data: Uint8Array; mimeType: string }): Promise<string>;
   /** Persists a binary file as a chat attachment and returns the public URL. */
-  saveFile(input: {
-    data: Uint8Array;
-    mimeType: string;
-    originalName: string;
-    extension: string;
-    kind: ChatAttachmentKind;
-  }): Promise<string>;
+  saveFile(file: ChatAttachmentFile): Promise<string>;
 }
 
 /** One persistable block extracted from a tool result. */
@@ -202,15 +195,17 @@ function createDefaultMcpMediaStorage(
         filenamePrefix: 'mcp',
       });
     },
-    async saveFile({ data, mimeType, originalName, extension, kind }) {
+    async saveFile(file) {
       const chat = await getChatById(ctx.chatId, ctx.db);
       if (chat?.userId !== ctx.userId) {
         throw new Error('Chat not found for MCP media attachment.');
       }
-      const attachment = await storeMcpResourceAttachment(
-        { data, mimeType, originalName, extension, kind },
-        { db: ctx.db, userId: ctx.userId, chatId: chat.id, chatTitle: chat.title }
-      );
+      const attachment = await storeChatAttachment(file, {
+        db: ctx.db,
+        userId: ctx.userId,
+        chatId: chat.id,
+        chatTitle: chat.title,
+      });
       return attachment.url;
     },
   };
@@ -226,14 +221,14 @@ function createDefaultMcpMediaStorage(
  */
 export async function persistMcpResourceAttachments(
   contents: ReadonlyArray<McpResourceContents>,
-  scope: { db: Kysely<Database>; userId: string; chatId: string; chatTitle: string }
+  scope: ChatAttachmentScope
 ): Promise<ChatAttachment[]> {
   const attachments: ChatAttachment[] = [];
   for (const entry of contents) {
     try {
       const file = toAttachableResourceFile(entry);
       if (!file) continue;
-      attachments.push(await storeMcpResourceAttachment(file, scope));
+      attachments.push(await storeChatAttachment(file, scope));
     } catch (error) {
       logger.warn('resource_attach_failed', { uri: entry.uri, mimeType: entry.mimeType, error });
     }
@@ -241,9 +236,7 @@ export async function persistMcpResourceAttachments(
   return attachments;
 }
 
-function toAttachableResourceFile(
-  entry: McpResourceContents
-): Parameters<typeof storeMcpResourceAttachment>[0] | null {
+function toAttachableResourceFile(entry: McpResourceContents): ChatAttachmentFile | null {
   if (entry.text !== undefined) {
     const mimeType =
       entry.mimeType && entry.mimeType in TEXT_MIME_EXTENSIONS ? entry.mimeType : 'text/plain';
@@ -282,53 +275,4 @@ function assertAttachableSize(data: Uint8Array): void {
       `Resource content exceeds the ${MCP_MEDIA_MAX_BYTES / (1024 * 1024)} MiB limit.`
     );
   }
-}
-
-/**
- * Writes binary content to attachment storage and records the chat-scoped
- * attachment row. Shared by tool-result media and the resource attach flow.
- */
-async function storeMcpResourceAttachment(
-  file: {
-    data: Uint8Array;
-    mimeType: string;
-    originalName: string;
-    extension: string;
-    kind: ChatAttachmentKind;
-  },
-  scope: { db: Kysely<Database>; userId: string; chatId: string; chatTitle: string }
-): Promise<ChatAttachment> {
-  const attachmentId = generateId();
-  const uploadedAt = Date.now();
-  const storagePath = buildAttachmentStoragePath({
-    chatId: scope.chatId,
-    chatTitle: scope.chatTitle,
-    attachmentId,
-    originalName: file.originalName,
-    extension: file.extension,
-    uploadedAt,
-  });
-  await writeAttachmentFile(
-    storagePath.absolutePath,
-    file.data.buffer.slice(
-      file.data.byteOffset,
-      file.data.byteOffset + file.data.byteLength
-    ) as ArrayBuffer
-  );
-  return insertChatAttachment(
-    {
-      id: attachmentId,
-      userId: scope.userId,
-      chatId: scope.chatId,
-      originalName: file.originalName,
-      storedName: storagePath.storedName,
-      relativePath: storagePath.relativePath,
-      url: storagePath.url,
-      mimeType: file.mimeType,
-      sizeBytes: file.data.byteLength,
-      kind: file.kind,
-      createdAt: uploadedAt,
-    },
-    scope.db
-  );
 }

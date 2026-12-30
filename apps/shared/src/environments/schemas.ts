@@ -10,10 +10,15 @@ import { ProfileIdSchema } from '../profiles';
 import { RuntimeErrorCodeSchema } from '../runtime-contract/errors';
 import { RuntimeDiscoverResultSchema } from '../runtime-contract/implementation';
 import { RuntimeCapabilityManifestSchema } from '../runtime-contract/manifest';
-import { RuntimeCapabilityAllowSchema, RuntimeHealthReportSchema } from '../runtime-home/schemas';
+import {
+  RuntimeCapabilityAllowSchema,
+  RuntimeHealthPlatformIdSchema,
+  RuntimeHealthReportSchema,
+} from '../runtime-home/schemas';
 import { ReadonlyArraySchema } from '../schema-helpers';
 import { RuntimeIdSchema, VersionManagerIdSchema } from './choices';
-import { CONTAINER_MAX_MOUNTS } from './constants';
+import { CONTAINER_MAX_MOUNTS, CONTAINER_RUN_AS_PATTERN } from './constants';
+import { HTTP_BASE_URL_PATTERN } from './http-url';
 import { ToolchainSelectionSchema } from './toolchain-schemas';
 
 export {
@@ -82,7 +87,7 @@ export const HttpEnvironmentConfigSchema = Type.Object(
     baseUrl: Type.String({
       minLength: 1,
       maxLength: 2_048,
-      pattern: '^https?://',
+      pattern: HTTP_BASE_URL_PATTERN,
     }),
   },
   { additionalProperties: Type.Never() }
@@ -140,6 +145,9 @@ export const ContainerMountSchema = Type.Object(
  * `cpus` and `memoryMib` are engine limits, not isolation guarantees — they
  * bound what a runaway agent consumes, and no copy should present them as part
  * of the sandbox boundary.
+ *
+ * `runAs` is opt-in because images that install packages need root, and because
+ * rootless engines already map root to the user who started them.
  */
 export const ContainerEnvironmentConfigSchema = Type.Object(
   {
@@ -161,6 +169,12 @@ export const ContainerEnvironmentConfigSchema = Type.Object(
     network: Type.Optional(Type.Boolean()),
     cpus: Type.Optional(Type.Number({ minimum: 0.01, maximum: 1_024 })),
     memoryMib: Type.Optional(Type.Integer({ minimum: 64, maximum: 1_048_576 })),
+    /**
+     * `uid:gid` the container runs as; absent keeps the image's own user. Both
+     * halves are required: with a uid alone the engine picks the group, and new
+     * files in a mounted folder get one the host user is not in.
+     */
+    runAs: Type.Optional(Type.String({ pattern: CONTAINER_RUN_AS_PATTERN })),
     mounts: Type.Optional(Type.Array(ContainerMountSchema, { maxItems: CONTAINER_MAX_MOUNTS })),
   },
   { additionalProperties: Type.Never() }
@@ -620,12 +634,8 @@ export type Environment = Static<typeof EnvironmentSchema>;
 /**
  * A version floor a runtime has to clear.
  *
- * Here rather than beside the analysis that applies it because the floors
- * travel: the hub decides them and a `probing.runtimes` call carries them to
- * whichever machine is being probed. `environments/detection` reaches for
- * `node:path` and cannot be imported by a wire contract, so the shape the wire
- * moves lives in this browser-safe module and the analysis derives its type
- * from here.
+ * The floors travel: the hub decides them and a `probing.runtimes` call carries
+ * them to whichever machine is being probed.
  */
 export const MinimumRuntimeVersionSchema = Type.Object({
   major: Type.Number(),
@@ -697,7 +707,8 @@ export const RuntimeFindingCodeSchema = Type.Union([
  * `warn` escalates the owning status's `health`; `info` is detail a card can
  * still list but that never moves the badge. Absent means `warn` — every
  * finding predating this field escalated unconditionally, so an old caller
- * that never sets it keeps that behavior.
+ * that never sets it keeps that behavior. A reader makes one exception, the
+ * unmarked absence of an optional tool (`isQuietFinding`).
  */
 export const RuntimeFindingSeveritySchema = Type.Union([
   Type.Literal('warn'),
@@ -859,11 +870,15 @@ export const InstallPlatformSchema = Type.Union([
 ]);
 
 /**
- * Why a recipe is listed but never run. A recipe MangoStudio executes must have
- * a vendor-documented shape; one that does not is offered as a copyable
- * command with this reason beside it.
+ * Why a recipe is listed but not run; it is offered as a copyable command with
+ * this reason beside it. `vendor-undocumented`: the vendor documents no
+ * unattended shape. `runtime-outdated`: the recipe runs a downloaded script, and
+ * the machine's runtime is from a release that cannot receive one.
  */
-export const InstallUnrunnableReasonSchema = Type.Union([Type.Literal('vendor-undocumented')]);
+export const InstallUnrunnableReasonSchema = Type.Union([
+  Type.Literal('vendor-undocumented'),
+  Type.Literal('runtime-outdated'),
+]);
 
 export const NodeVersionSpecSchema = Type.String({
   minLength: 1,
@@ -965,9 +980,8 @@ export const InstallRecipePreviewSchema = Type.Object({
   missingRequirements: Type.Array(RuntimeIdSchema),
   guard: InstallGuardSchema,
   /**
-   * Whether MangoStudio will execute this recipe at all. False is a property
-   * of the recipe, not of the machine: `argv` is empty, `copyCommand` is the
-   * whole offer, and `unrunnableReason` says why.
+   * Whether MangoStudio will execute this recipe on this machine. When false,
+   * `copyCommand` is the whole offer and `unrunnableReason` says why.
    */
   runnable: Type.Boolean(),
   unrunnableReason: Type.Optional(InstallUnrunnableReasonSchema),
@@ -1178,28 +1192,77 @@ export const RuntimeStagedAssetSchema = Type.Object(
 export type RuntimeStagedAsset = Static<typeof RuntimeStagedAssetSchema>;
 
 /**
- * Copyable commands for a machine the hub cannot reach (dial-in WS, Direct URL).
- *
- * `platformId` names the release build these commands are for. It is not
- * decoration: the hub only knows a peer's platform once it has connected, and a
- * machine that has never paired is exactly when this block is read — so the
- * card has to say which build it just handed you rather than defaulting
- * silently to Linux.
+ * Copyable commands for a machine the hub cannot reach (dial-in WS, Direct URL),
+ * for one release build. They run in the order of the fields, all from the
+ * folder `download` saves the runtime in.
  */
 export const RuntimeManualCommandsSchema = Type.Object(
   {
-    platformId: Type.String({ minLength: 1, maxLength: 64 }),
-    /** True when `platformId` is a fallback guess rather than a peer-reported platform. */
-    platformAssumed: Type.Boolean(),
-    install: Type.Optional(Type.String({ maxLength: 4_096 })),
+    platformId: RuntimeHealthPlatformIdSchema,
+    /** Fetches the runtime; on POSIX it also checks the checksum and makes it executable. */
+    download: Type.String({ minLength: 1, maxLength: 4_096 }),
     /** Checksum check against the release `SHA256SUMS`; separate line where one command cannot chain. */
     verify: Type.Optional(Type.String({ maxLength: 4_096 })),
-    setup: Type.Optional(Type.String({ maxLength: 4_096 })),
-    serviceInstall: Type.Optional(Type.String({ maxLength: 4_096 })),
+    /** Copies the download into the slot, which `serviceInstall` refuses to do without. */
+    install: Type.String({ minLength: 1, maxLength: 4_096 }),
+    setup: Type.String({ minLength: 1, maxLength: 4_096 }),
+    /** Runs only after `connect` or `serve` has run once and stored its address and token. */
+    serviceInstall: Type.String({ minLength: 1, maxLength: 4_096 }),
   },
   { additionalProperties: Type.Never() }
 );
 export type RuntimeManualCommands = Static<typeof RuntimeManualCommandsSchema>;
+
+/**
+ * Whether removing the environment can also delete the runtime the hub placed on its machine,
+ * and if not, why it stays.
+ */
+export const RuntimeRemovalSchema = Type.Union([
+  Type.Object({ allowed: Type.Literal(true) }),
+  /** The environment starts a runtime somebody else placed at this path. */
+  Type.Object({
+    allowed: Type.Literal(false),
+    reason: Type.Literal('custom-path'),
+    runtimePath: Type.String({ minLength: 1 }),
+  }),
+  /** Other environments start the same runtime. */
+  Type.Object({
+    allowed: Type.Literal(false),
+    reason: Type.Literal('shared'),
+    /** Names of the reader's own ones; empty when only other accounts have them. */
+    environments: ReadonlyArraySchema(Type.String()),
+    /** Some of them belong to other accounts of this hub. */
+    otherAccounts: Type.Boolean(),
+  }),
+]);
+export type RuntimeRemoval = Static<typeof RuntimeRemovalSchema>;
+
+/** How many chats and MCP servers {@link EnvironmentUsageSchema} names; the totals count the rest. */
+export const ENVIRONMENT_USAGE_NAMED = 5;
+
+/** What still uses an environment, and so keeps it from being removed. */
+export const EnvironmentUsageSchema = Type.Object({
+  chats: Type.Object({
+    total: Type.Integer({ minimum: 0 }),
+    /** How many have no messages. Only those can be given another environment. */
+    withoutMessages: Type.Integer({ minimum: 0 }),
+    /** The ones used last, newest first. */
+    named: ReadonlyArraySchema(
+      Type.Object({
+        id: Type.String({ minLength: 1 }),
+        title: Type.String(),
+        hasMessages: Type.Boolean(),
+      })
+    ),
+  }),
+  mcpServers: Type.Object({
+    total: Type.Integer({ minimum: 0 }),
+    named: ReadonlyArraySchema(
+      Type.Object({ id: Type.String({ minLength: 1 }), name: Type.String() })
+    ),
+  }),
+});
+export type EnvironmentUsage = Static<typeof EnvironmentUsageSchema>;
 
 /**
  * What the environment card needs to render runtime install/upgrade/setup/
@@ -1213,7 +1276,14 @@ export const RuntimeLifecycleViewSchema = Type.Object({
   stale: Type.Boolean(),
   slotBytes: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   actions: ReadonlyArraySchema(RuntimeLifecycleActionSchema),
-  manualCommands: Type.Optional(RuntimeManualCommandsSchema),
+  /**
+   * One entry for the platform the machine reported. A machine that never
+   * connected has not named one, so there is an entry for every published build
+   * and the reader picks.
+   */
+  manualCommands: Type.Optional(ReadonlyArraySchema(RuntimeManualCommandsSchema, { minItems: 1 })),
+  /** Present for a machine the hub places runtimes on (SSH and WSL). */
+  runtimeRemoval: Type.Optional(RuntimeRemovalSchema),
   /**
    * The runtime this hub would install, and whether a verified copy is already
    * staged. Absent when the hub cannot name one — a dev checkout, or a machine

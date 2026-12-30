@@ -12,6 +12,10 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../../support/mocks/recording-realtime-bus';
 
 let testUser!: UserFixture;
 let restoreAuth: (() => void) | null = null;
@@ -23,6 +27,7 @@ beforeAll(async () => {
 afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
+  restoreRealtimeBus();
 });
 
 function createCheckpoint(messageId: string) {
@@ -179,10 +184,15 @@ describe('turn recovery routes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(testUser, turnRecoveryRoutes);
     restoreAuth = restore;
 
+    const bus = installRecordingRealtimeBus();
     const response = await app.handle(recoveryRequest(chat.id, messageId, 'dismiss'));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ messageId, status: 'dismissed' });
+    expect(
+      bus.chatListFramesFor(testUser.id),
+      'expected other open pages to be told once'
+    ).toHaveLength(1);
     const row = await getDb()
       .selectFrom('messages')
       .select(['text', 'parts'])

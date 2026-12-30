@@ -5,6 +5,7 @@ import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { ApiError } from '../../../src/lib/utils';
 import { render } from '../../support/harness/render';
 
 const hooks = {
@@ -16,6 +17,7 @@ const hooks = {
   add: jest.fn(),
   addPending: false,
   remove: jest.fn(),
+  createBranch: jest.fn(),
   removePending: false,
 };
 
@@ -29,6 +31,7 @@ void mock.module('../../../src/features/workspace/hooks/use-git-state', () => ({
   }),
   useAddWorktree: () => ({ mutateAsync: hooks.add, isPending: hooks.addPending }),
   useRemoveWorktree: () => ({ mutateAsync: hooks.remove, isPending: hooks.removePending }),
+  useCreateBranch: () => ({ mutateAsync: hooks.createBranch, isPending: false }),
 }));
 
 // Below the mock, never as a static import: those are evaluated first and the
@@ -66,6 +69,7 @@ beforeEach(() => {
   hooks.refetch.mockReset();
   hooks.add.mockReset();
   hooks.remove.mockReset();
+  hooks.createBranch.mockReset();
 });
 
 function renderSection() {
@@ -270,8 +274,103 @@ describe('WorktreeSection', () => {
     await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
 
     await waitFor(() =>
-      expect(hooks.remove).toHaveBeenCalledWith({ path: '/work/feature', force: true })
+      expect(hooks.remove).toHaveBeenCalledWith({
+        path: '/work/feature',
+        head: linkedWorktree.head,
+        force: true,
+      })
     );
+  });
+
+  it('closes the dialog and explains when the worktree has moved', async () => {
+    const user = userEvent.setup();
+    hooks.data = { worktrees: [mainWorktree, linkedWorktree] };
+    hooks.remove.mockRejectedValue(new ApiError({ error: 'It moved.', code: 'WORKTREE_CHANGED' }));
+
+    renderSection();
+    await user.click(
+      screen.getByRole('button', { name: labels.removeLabel.replace('{path}', '/work/feature') })
+    );
+    await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
+
+    expect(await screen.findByText(labels.changedError)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: labels.removeConfirm })).not.toBeInTheDocument();
+  });
+
+  it('says why a worktree with submodules needs the box, and what is lost with it', async () => {
+    const user = userEvent.setup();
+    hooks.data = { worktrees: [mainWorktree, linkedWorktree] };
+    hooks.remove.mockRejectedValueOnce(
+      new ApiError({ error: 'It has submodules.', code: 'WORKTREE_HAS_SUBMODULES' })
+    );
+    hooks.remove.mockResolvedValue({ worktrees: [mainWorktree] });
+
+    renderSection();
+    await user.click(
+      screen.getByRole('button', { name: labels.removeLabel.replace('{path}', '/work/feature') })
+    );
+    await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
+
+    const reason = await screen.findByRole('alert');
+    expect(reason).toHaveTextContent(labels.submodulesTitle);
+    expect(reason).toHaveTextContent('unpushed commits inside the submodules are then lost');
+    await user.click(screen.getByLabelText(labels.force));
+    await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
+    expect(hooks.remove).toHaveBeenLastCalledWith(expect.objectContaining({ force: true }));
+  });
+
+  describe('when the removal would lose commits that no branch has', () => {
+    const TIP = 'e'.repeat(40);
+    const detached = worktree('/work/detached', { branch: null, head: TIP, isDetached: true });
+
+    async function removeDetached() {
+      const user = userEvent.setup();
+      hooks.data = { worktrees: [mainWorktree, detached] };
+      hooks.remove
+        .mockRejectedValueOnce(
+          new ApiError({ error: 'No branch.', code: 'DETACHED_COMMITS', details: { tip: TIP } })
+        )
+        .mockResolvedValueOnce({ worktrees: [mainWorktree] });
+      renderSection();
+      await user.click(
+        screen.getByRole('button', { name: labels.removeLabel.replace('{path}', '/work/detached') })
+      );
+      expect(screen.getByText(labels.removeDetachedHint)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
+      const dialog = await screen.findByRole('dialog', { name: en.git.keepCommits.title });
+      expect(dialog).toHaveTextContent('eeeeeee');
+      return user;
+    }
+
+    it('creates a branch at the commit and then removes the worktree', async () => {
+      const user = await removeDetached();
+
+      await user.type(screen.getByLabelText(en.git.keepCommits.nameLabel), 'rescue');
+      await user.click(screen.getByRole('button', { name: en.git.keepCommits.create }));
+
+      expect(await screen.findByText(labels.removed)).toBeInTheDocument();
+      expect(hooks.createBranch).toHaveBeenCalledWith({ name: 'rescue', at: TIP });
+      expect(hooks.remove).toHaveBeenLastCalledWith({
+        path: '/work/detached',
+        head: TIP,
+        force: false,
+      });
+    });
+
+    it('removes it without a branch only when asked to', async () => {
+      const user = await removeDetached();
+
+      await user.click(screen.getByRole('button', { name: en.git.keepCommits.abandon }));
+
+      expect(await screen.findByText(labels.removed)).toBeInTheDocument();
+      expect(hooks.createBranch).not.toHaveBeenCalled();
+      expect(hooks.remove).toHaveBeenLastCalledWith({
+        path: '/work/detached',
+        head: TIP,
+        force: false,
+        abandonCommit: TIP,
+      });
+    });
   });
 
   // The Repository panel's header has the one refresh, and it refetches this

@@ -1,9 +1,18 @@
 import { Database as SQLiteDatabase } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { fixtureHomeEnv } from '../../../../../scripts/lib/temp-home';
@@ -12,6 +21,7 @@ import {
   createManagedProcessFixture,
   type ManagedProcessFixture,
 } from '../../support/fixtures/managed-process';
+import { SseRecorder } from '../../support/harness/sse-recorder';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 
 /**
@@ -26,11 +36,12 @@ const START_TIMEOUT_MS = 15_000;
  * How long a test waits for the Hub to exit, whether it is booting into a refusal or shutting
  * down. Exit is the event the test waits on, so this only bounds a Hub that never exits. A
  * cold boot takes about 0.5 s on an idle host and 6 s measured with four cores shared with
- * 40 busy loops (the fixture's 5 s default failed there), so 15 s is the bound the readiness
- * waits already use. It stays under TEST_TIMEOUT_MS so the named failure is the one reported.
+ * 40 busy loops (the fixture's 5 s default failed there). The hub ends a stop itself after 15 s
+ * and says so, so this outlasts that. It stays under TEST_TIMEOUT_MS so the named failure is the
+ * one reported.
  */
-const EXIT_TIMEOUT_MS = START_TIMEOUT_MS;
-const TEST_TIMEOUT_MS = 30_000;
+const EXIT_TIMEOUT_MS = 20_000;
+const TEST_TIMEOUT_MS = 45_000;
 const VALID_AUTH_SECRET = 'test-secret-at-least-32-characters-long';
 
 /**
@@ -53,6 +64,8 @@ function serverEnv(
     MANGOSTUDIO_DEFAULT_API_HOST: '',
     DATABASE_PATH: ':memory:',
     MANGOSTUDIO_DIAGNOSTIC_LOGS: '0',
+    // The child loads no preload: without this its secrets go to the OS keychain.
+    MANGO_SECRET_STORE_UNSAFE_FILE_FALLBACK_DIR: join(home, 'secret-store'),
   };
 }
 
@@ -158,6 +171,174 @@ describe('startServer via __serve', () => {
     TEST_TIMEOUT_MS
   );
 
+  // The temp file of the state file is named after the pid, which `exec` keeps.
+  it.skipIf(process.platform !== 'linux')(
+    'ends with one message, and no temp file, when the disk is full for its state file',
+    async () => {
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-full-disk-' });
+      const runDir = join(running.tempDir, '.mango', 'run');
+      try {
+        const child = running.spawn((port) => ({
+          cmd: [
+            'bash',
+            '-c',
+            'mkdir -p "$HOME/.mango/run" && ln -s /dev/full "$HOME/.mango/run/server.json.$$.tmp" && exec "$0" "$@"',
+            'bun',
+            ENTRY,
+            '__serve',
+            String(port),
+          ],
+          env: { ...serverEnv(running.tempDir, port), BETTER_AUTH_SECRET: VALID_AUTH_SECRET },
+        }));
+        await running.waitForExit(EXIT_TIMEOUT_MS);
+
+        expect(child.exitCode).toBe(1);
+        expect(running.diagnostics()).toContain(
+          `[serve] Cannot start: The disk is full, so MangoStudio could not write ${join(runDir, 'server.json')}.`
+        );
+        expect(running.diagnostics()).not.toContain('ENOSPC');
+        expect(await readdir(runDir)).toEqual([]);
+      } finally {
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  /** Boots a Hub on `<tempDir>/.mango` and returns the modes of `paths` below it while it runs. */
+  async function modesWhileServing(
+    running: ManagedProcessFixture,
+    paths: readonly string[]
+  ): Promise<Record<string, string>> {
+    const home = join(running.tempDir, '.mango');
+    running.spawn((port) => ({
+      cmd: ['bun', ENTRY, '__serve', String(port)],
+      env: {
+        ...serverEnv(running.tempDir, port),
+        DATABASE_PATH: join(home, 'database.sqlite'),
+        BETTER_AUTH_SECRET: VALID_AUTH_SECRET,
+      },
+    }));
+    await running.waitUntilReady(() => probeHealthOnce('127.0.0.1', running.port), {
+      label: 'health of the Hub with a private home',
+      timeoutMs: START_TIMEOUT_MS,
+    });
+    await waitForState(join(home, 'run', 'server.json'));
+    return Object.fromEntries(
+      paths.map((path) => [path, (statSync(join(home, path)).mode & 0o7777).toString(8)])
+    );
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'makes a new home for its owner only',
+    async () => {
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-private-home-' });
+      try {
+        expect(
+          await modesWhileServing(running, [
+            '.',
+            'logs',
+            'database.sqlite',
+            'database.sqlite-wal',
+            'database.sqlite-shm',
+          ])
+        ).toEqual({
+          '.': '700',
+          logs: '700',
+          'database.sqlite': '600',
+          'database.sqlite-wal': '600',
+          'database.sqlite-shm': '600',
+        });
+      } finally {
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'takes the access of other accounts to an existing home, and leaves the group its own',
+    async () => {
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-open-home-' });
+      const home = join(running.tempDir, '.mango');
+      try {
+        // What an older version left behind with the usual umask.
+        for (const path of [home, join(home, 'logs'), join(home, 'images')]) {
+          await mkdir(path);
+          await chmod(path, 0o755);
+        }
+        new SQLiteDatabase(join(home, 'database.sqlite')).close();
+        await writeFile(join(home, '.env'), '');
+        for (const name of ['database.sqlite', '.env']) await chmod(join(home, name), 0o644);
+
+        expect(
+          await modesWhileServing(running, [
+            '.',
+            'logs',
+            'images',
+            '.env',
+            'database.sqlite',
+            'database.sqlite-wal',
+          ])
+        ).toEqual({
+          '.': '750',
+          logs: '750',
+          images: '750',
+          '.env': '640',
+          'database.sqlite': '640',
+          'database.sqlite-wal': '640',
+        });
+      } finally {
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'keeps an old generated image that its database does not know',
+    async () => {
+      // What a hub finds after somebody put an older copy of the database back: the image was
+      // made later, and only the newer database, kept aside, still lists it.
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-unknown-image-' });
+      const imagesDir = join(running.tempDir, 'images');
+      const image = join(
+        imagesDir,
+        'generated-1700000000000-0b3d1f0e-6a51-4d6e-9a53-0d6f2f1f7a10.png'
+      );
+      await mkdir(imagesDir);
+      await writeFile(image, 'a mango');
+      const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      await utimes(image, monthAgo, monthAgo);
+      try {
+        running.spawn((port) => ({
+          cmd: ['bun', ENTRY, '__serve', String(port)],
+          env: {
+            ...serverEnv(running.tempDir, port),
+            DATABASE_PATH: join(running.tempDir, 'database.sqlite'),
+            IMAGES_DIR: imagesDir,
+            BETTER_AUTH_SECRET: VALID_AUTH_SECRET,
+          },
+        }));
+        await running.waitUntilReady(() => probeHealthOnce('127.0.0.1', running.port), {
+          label: 'health of the Hub with an unknown image',
+          timeoutMs: START_TIMEOUT_MS,
+        });
+        // A graceful stop waits for the background work of the start.
+        await running.stop(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM', EXIT_TIMEOUT_MS);
+
+        expect(await readdir(imagesDir)).toEqual([basename(image)]);
+      } finally {
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
   it(
     'leaves the uploads root absent when backup owns the configured database',
     async () => {
@@ -181,6 +362,48 @@ describe('startServer via __serve', () => {
         expect(existsSync(uploads)).toBe(false);
       } finally {
         await release();
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'says from serve -d which version can open a database that a newer one updated',
+    async () => {
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-newer-database-' });
+      const databasePath = join(running.tempDir, 'database.sqlite');
+      const env = {
+        ...serverEnv(running.tempDir, running.port),
+        DATABASE_PATH: databasePath,
+        BETTER_AUTH_SECRET: VALID_AUTH_SECRET,
+      };
+      try {
+        const migrate = Bun.spawnSync({
+          cmd: ['bun', join(import.meta.dir, '../../../src/db/migrate.ts')],
+          env,
+        });
+        expect(migrate.exitCode, migrate.stderr.toString()).toBe(0);
+        const database = new SQLiteDatabase(databasePath);
+        const lastMigration = '999_from_a_newer_version';
+        database
+          .query('INSERT INTO kysely_migration (name, timestamp) VALUES (?, ?)')
+          .run(lastMigration, new Date().toISOString());
+        database
+          .query('INSERT INTO hub_schema_versions VALUES (?, ?, ?)')
+          .run('9.8.7', lastMigration, Date.now() + 1);
+        database.close();
+
+        running.spawn({ cmd: ['bun', ENTRY, 'serve', String(running.port), '-d'], env });
+
+        expect(await running.waitForExit(EXIT_TIMEOUT_MS)).toBe(1);
+        expect(running.diagnostics()).toContain(
+          'Server failed to start: the database was updated by version 9.8.7 of MangoStudio'
+        );
+        expect(running.diagnostics()).toContain('Logs: ');
+        expect(running.diagnostics()).not.toContain('    at ');
+      } finally {
         await running.cleanup();
         await running.assertReleased();
       }
@@ -386,6 +609,104 @@ describe('startServer via __serve', () => {
         await reader.cancel().catch(() => undefined);
         reader.releaseLock();
       }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  /** Starts a reply of `words` words, 100 ms each, and resolves once its first words arrived. */
+  async function startSlowReply(running: ManagedProcessFixture, database: string, words: number) {
+    const preload = fileURLToPath(
+      new URL('../../support/fixtures/slow-reply-hub.ts', import.meta.url)
+    );
+    await startServing(running, preload, { databasePath: database });
+    const origin = `http://127.0.0.1:${running.port}`;
+    const seed = await fetch(`${origin}/__seed?words=${words}`, { method: 'POST' });
+    const { chatId } = (await seed.json()) as { chatId: string };
+    const response = await fetch(`${origin}/api/respond/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chatId, prompt: 'Go', model: 'slow-reply-model' }),
+    });
+    expect(`status ${response.status}`).toBe('status 200');
+    const recorder = new SseRecorder(response);
+    await recorder.readUntil((event) => event.type === 'text');
+    return recorder;
+  }
+
+  /** The stored assistant message, read from the database of a hub that has exited. */
+  function readStoredReply(database: string) {
+    const stored = new SQLiteDatabase(database, { readonly: true });
+    try {
+      const row = stored
+        .query<{ text: string; parts: string; isGenerating: number }, []>(
+          "SELECT text, parts, isGenerating FROM messages WHERE role = 'ai'"
+        )
+        .get();
+      if (!row)
+        throw new Error('(slow reply): expected a stored assistant message | received: none');
+      const parts = JSON.parse(row.parts) as Array<{
+        type: string;
+        status?: string;
+        reasonCode?: string;
+      }>;
+      const checkpoint = parts.find((part) => part.type === 'turn_checkpoint');
+      return {
+        words: row.text.trim().split(' ').length,
+        isGenerating: row.isGenerating,
+        status: checkpoint?.status,
+        reasonCode: checkpoint?.reasonCode,
+      };
+    } finally {
+      stored.close();
+    }
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'stops during a long reply: grace first, then the reply is stored as interrupted',
+    async () => {
+      if (!fixture) throw new Error('Expected a managed process fixture.');
+      const database = join(fixture.tempDir, 'long-reply.sqlite');
+      const recorder = await startSlowReply(fixture, database, 400);
+      const reading = recorder.finish();
+
+      const exitCode = await fixture.stop('SIGTERM', EXIT_TIMEOUT_MS);
+
+      expect(`exit ${exitCode}`).toBe('exit 0');
+      await reading;
+      const reply = readStoredReply(database);
+      expect(reply).toMatchObject({
+        isGenerating: 0,
+        status: 'interrupted',
+        reasonCode: 'server_restart',
+      });
+      // About 50 words fit in the 5 s grace; a reply cut at once has a handful.
+      expect(reply.words).toBeGreaterThan(20);
+      const trace = fixture.diagnostics();
+      const aborted = trace.indexOf('shutdown-fixture:reply-aborted:server_restart');
+      expect(aborted).toBeGreaterThan(-1);
+      expect(trace.indexOf('shutdown-fixture:runtime-closing')).toBeGreaterThan(aborted);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'lets a reply that ends within the grace finish before its runtimes close',
+    async () => {
+      if (!fixture) throw new Error('Expected a managed process fixture.');
+      const database = join(fixture.tempDir, 'short-reply.sqlite');
+      const recorder = await startSlowReply(fixture, database, 20);
+      const reading = recorder.finish();
+
+      const exitCode = await fixture.stop('SIGTERM', EXIT_TIMEOUT_MS);
+
+      expect(`exit ${exitCode}`).toBe('exit 0');
+      const events = await reading;
+      expect(events.at(-1)).toMatchObject({ type: 'done' });
+      expect(readStoredReply(database)).toMatchObject({
+        words: 20,
+        isGenerating: 0,
+        status: 'completed',
+      });
     },
     TEST_TIMEOUT_MS
   );

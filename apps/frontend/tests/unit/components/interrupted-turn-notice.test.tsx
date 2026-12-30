@@ -5,6 +5,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { InterruptedTurnNotice } from '@/features/chat/components/InterruptedTurnNotice';
+import { ApiError } from '@/lib/utils';
 
 import { render } from '../../support/harness/render';
 
@@ -78,6 +79,23 @@ describe('InterruptedTurnNotice', () => {
     await user.click(screen.getByRole('button', { name: /Resume turn/i }));
 
     await waitFor(() => expect(onResume).toHaveBeenCalledWith('message-1', ['read-1', 'write-1']));
+  });
+
+  it('shows the reason the hub gave for refusing to resume', async () => {
+    const reason = 'This turn was already resumed in another tab.';
+    render(
+      <InterruptedTurnNotice
+        messageId="message-1"
+        checkpoint={CHECKPOINT}
+        disabled={false}
+        onResume={() => Promise.reject(new ApiError({ error: reason }))}
+        onDismiss={() => Promise.resolve()}
+      />
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: /Resume turn/i }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
   });
 
   // The checkbox keeps its 16px box on a touch screen, so the row around it has

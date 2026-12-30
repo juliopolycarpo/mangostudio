@@ -4,32 +4,22 @@
  * user — accepting a host key — is handed back as a command they can run.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments.entities.ssh;
-const optional = en.environments.entities.add.optional;
+const fieldLabels = en.environments.entities.add;
 
-const LOCAL: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL = localEnvironment();
 
 function sshEnvironment(overrides: Partial<Environment> = {}): Environment {
   return {
@@ -62,8 +52,7 @@ function mount(environment: Environment): void {
         actions: ['install', 'reinstall', 'upgrade', 'setup'],
       },
     })
-    .respondWithJson('PUT', '/api/environments/build-01', { body: environment })
-    .install();
+    .respondWithJson('PUT', '/api/environments/build-01', { body: environment });
   render(<EnvironmentEntitiesOverview />);
 }
 
@@ -77,10 +66,6 @@ function savedBody(): Record<string, unknown> {
     unknown
   >;
 }
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('SshPanel', () => {
   it('prints the reachability check for the configured destination', async () => {
@@ -130,7 +115,9 @@ describe('SshPanel', () => {
     const panel = await screen.findByTestId('ssh-panel');
 
     await user.type(
-      within(panel).getByRole('textbox', { name: `${labels.runtimePathLabel} · ${optional}` }),
+      within(panel).getByRole('textbox', {
+        name: `${fieldLabels.sshRuntimePathLabel} · ${fieldLabels.optional}`,
+      }),
       '/opt/mango/mangostudio-runtime'
     );
     await user.click(within(panel).getByRole('button', { name: labels.save }));
@@ -150,12 +137,28 @@ describe('SshPanel', () => {
     mount(sshEnvironment());
     const panel = await screen.findByTestId('ssh-panel');
 
-    const host = within(panel).getByRole('textbox', { name: labels.hostLabel });
+    const host = within(panel).getByRole('textbox', { name: fieldLabels.sshHostLabel });
     await user.clear(host);
     await user.type(host, '-oProxyCommand=id');
 
     expect(within(panel).getByText(labels.hostInvalid)).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: labels.save })).toBeDisabled();
+  });
+
+  it('flags every refused field, not only the first one', async () => {
+    const user = userEvent.setup();
+    mount(sshEnvironment());
+    const panel = await screen.findByTestId('ssh-panel');
+    const optionalField = (label: string) =>
+      within(panel).getByRole('textbox', { name: `${label} · ${fieldLabels.optional}` });
+
+    await user.clear(within(panel).getByRole('textbox', { name: fieldLabels.sshHostLabel }));
+    await user.type(optionalField(fieldLabels.sshPortLabel), '99999');
+    await user.type(optionalField(fieldLabels.sshIdentityFileLabel), '-oProxyCommand=id');
+
+    expect(within(panel).getByText(labels.hostInvalid)).toBeInTheDocument();
+    expect(within(panel).getByText(fieldLabels.sshPortInvalid)).toBeInTheDocument();
+    expect(within(panel).getByText(fieldLabels.sshDashInvalid)).toBeInTheDocument();
   });
 
   it('keeps Save inert until something actually changed', async () => {

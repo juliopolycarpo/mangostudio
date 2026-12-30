@@ -137,6 +137,64 @@ function stages(events: UpgradeStreamEvent[]): string[] {
     .map((event) => (event as { stage: string }).stage);
 }
 
+describe('upgrade-service with a configuration that cannot be loaded', () => {
+  const PROBLEM = 'Cannot parse config file /home/j/.mango/config.toml, line 2';
+  const unreadable = {
+    configProblem: () => PROBLEM,
+    configuredChannel: (): never => {
+      throw new Error('(upgrade) expected no read of a configuration that cannot be loaded');
+    },
+  };
+
+  it('installs and restarts nothing', async () => {
+    const script = fakeRunScript(0);
+    let restarts = 0;
+    const service = createUpgradeService(
+      baseDeps({
+        ...unreadable,
+        runScript: script.runScript,
+        restartHub: () => {
+          restarts += 1;
+          return Promise.resolve();
+        },
+      })
+    );
+
+    const { report } = await collect(service);
+
+    expect(report.outcome).toBe('refused');
+    expect(report.message).toBe(`Nothing was installed or restarted. ${PROBLEM}`);
+    expect(script.calls).toEqual([]);
+    expect(restarts).toBe(0);
+  });
+
+  it('rolls back but leaves the running hub alone, saying why', async () => {
+    const script = fakeRunScript(0);
+    let restarts = 0;
+    const service = createUpgradeService(
+      baseDeps({
+        ...unreadable,
+        runScript: script.runScript,
+        probe: () =>
+          selfManagedProbe({
+            readFile: () =>
+              JSON.stringify({ origin: 'installer', channel: 'stable', version: '0.0.9' }),
+          }),
+        restartHub: () => {
+          restarts += 1;
+          return Promise.resolve();
+        },
+      })
+    );
+
+    const report = await service.rollback(() => undefined);
+
+    expect(report.outcome, report.message).toBe('upgraded');
+    expect(report.message).toContain(`The hub was not restarted. ${PROBLEM}`);
+    expect(restarts).toBe(0);
+  });
+});
+
 describe('upgrade-service self-managed', () => {
   it('omits buildSha from the resolve context rather than passing the unstamped-build sentinel', async () => {
     // build-info.ts's own fallback for a build with no BUILD_GIT_SHA is the
@@ -582,7 +640,7 @@ describe('upgrade-service self-managed', () => {
   it('still reports the upgrade as successful when the restart effect itself fails', async () => {
     const service = createUpgradeService(
       baseDeps({
-        restartHub: () => Promise.reject(new Error('did not stop within 10s')),
+        restartHub: () => Promise.reject(new Error('did not stop within 15.5s')),
       })
     );
 
@@ -591,7 +649,7 @@ describe('upgrade-service self-managed', () => {
     expect(report.outcome).toBe('upgraded');
     expect(report.exitCode).toBe(0);
     expect(report.restart).toBe('manual');
-    expect(report.message).toContain('did not stop within 10s');
+    expect(report.message).toContain('did not stop within 15.5s');
     expect(report.message).toContain('mangostudio restart');
   });
 });
@@ -1017,6 +1075,27 @@ describe('upgrade-service delegate plans', () => {
     expect(env?.ANTHROPIC_API_KEY).toBeUndefined();
   });
 
+  it('brings an IPv6 hub back with a target `serve` reads', async () => {
+    const waiterCalls: { afterSuccess?: readonly string[] }[] = [];
+    const service = createUpgradeService(
+      baseDeps({
+        probe: () => npmProbe({ platform: 'win32' }),
+        platform: 'win32',
+        readState: () => Promise.resolve(detachedState({ host: '::', port: 4000 })),
+        isAlive: () => true,
+        stopHub: () => Promise.resolve(),
+        spawnDetachedWaiter: (input) => {
+          waiterCalls.push(input);
+          return 1;
+        },
+      })
+    );
+
+    await collect(service);
+
+    expect(waiterCalls[0]?.afterSuccess).toEqual(['mangostudio', 'serve', '-d', '[::]:4000']);
+  });
+
   it('stops a live detached hub first, then has the waiter bring it back once the manager succeeds', async () => {
     // The CLI invoking `mangostudio upgrade` (d.pid) is not the process
     // holding mangostudio.exe open — a hub launched separately (`serve -d`)
@@ -1158,7 +1237,8 @@ describe('upgrade-service delegate plans', () => {
         pid: 555,
         readState: () => Promise.resolve(detachedState({ pid: 999 })),
         isAlive: () => true,
-        stopHub: () => Promise.reject(new Error('MangoStudio (PID 999) did not stop within 10s.')),
+        stopHub: () =>
+          Promise.reject(new Error('MangoStudio (PID 999) did not stop within 15.5s.')),
         spawnDetachedWaiter: () => {
           spawned = true;
           return 1;
@@ -1169,7 +1249,7 @@ describe('upgrade-service delegate plans', () => {
     const { report } = await collect(service);
 
     expect(report.outcome).toBe('failed');
-    expect(report.message).toContain('did not stop within 10s');
+    expect(report.message).toContain('did not stop within 15.5s');
     expect(spawned).toBe(false);
   });
 
@@ -1324,9 +1404,8 @@ describe('upgrade-service rollback', () => {
     expect(report.target).toBeUndefined();
     expect(script.calls[0]?.argv).toEqual([
       'bash',
-      '/home/j/.mango/dist/.rollback-0.1.0-4242/install.sh',
-      '--use',
-      '0.1.0',
+      `/home/j/.mango/dist/.rollback-${CURRENT_VERSION}-4242/install.sh`,
+      '--rollback',
     ]);
     expect(restartCalls).toHaveLength(1);
   });
@@ -1347,6 +1426,25 @@ describe('upgrade-service rollback', () => {
     expect(report.outcome).toBe('upgraded');
     expect(report.restart).toBe('skipped');
     expect(restarted).toBe(false);
+  });
+
+  it('rolls back a first upgrade that stopped before it wrote the record', async () => {
+    const script = fakeRunScript(0);
+    const service = createUpgradeService(
+      baseDeps({
+        runScript: script.runScript,
+        probe: () =>
+          selfManagedProbe({
+            readFile: () =>
+              JSON.stringify({ origin: 'installer', channel: 'stable', version: '0.0.9' }),
+          }),
+      })
+    );
+
+    const report = await service.rollback(() => undefined);
+
+    expect(report.outcome, report.message).toBe('upgraded');
+    expect(script.calls[0]?.argv.at(-1)).toBe('--rollback');
   });
 
   it('refuses when no previous version is recorded', async () => {

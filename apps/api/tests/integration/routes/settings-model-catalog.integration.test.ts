@@ -4,7 +4,7 @@ import Type from 'typebox';
 import Value from 'typebox/value';
 
 import { settingsRoutes } from '../../../src/routes/settings';
-import { clearGeminiModelCatalog } from '../../../src/services/gemini';
+import { geminiProvider } from '../../../src/services/providers/gemini';
 import { isProviderModelsUrl } from '../../support/connectors';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 
@@ -56,12 +56,12 @@ const GeminiModelCatalogSchema = Type.Object({
 describe('settingsRoutes', () => {
   it('retorna o snapshot do catálogo de modelos Gemini com shape correto', async () => {
     installProviderModelListFetch();
-    clearGeminiModelCatalog(TEST_USER.id);
+    geminiProvider.invalidateModelCache?.(TEST_USER.id);
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
 
-    const response = await app.handle(new Request('http://localhost/settings/models/gemini'));
+    const response = await app.handle(new Request('http://localhost/settings/models'));
 
     expect(response.status).toBe(200);
 

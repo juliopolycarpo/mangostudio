@@ -36,7 +36,6 @@ export const ModelCapabilitiesSchema = Type.Object({
   parallelToolCalls: Type.Optional(Type.Boolean()),
   reasoningWithTools: Type.Optional(Type.Boolean()),
   structuredOutput: Type.Optional(Type.Boolean()),
-  fileAttachments: Type.Optional(Type.Boolean()),
   imageInput: Type.Optional(Type.Boolean()),
   pdfInput: Type.Optional(Type.Boolean()),
   textFileInput: Type.Optional(Type.Boolean()),
@@ -56,6 +55,12 @@ export const ModelOptionSchema = Type.Object({
   capabilities: Type.Optional(ModelCapabilitiesSchema),
   /** Maximum input tokens accepted by the model (from provider API). */
   inputTokenLimit: Type.Optional(Type.Number()),
+  /**
+   * The connectors whose model list has this model. Left out when it is not tied
+   * to one (a stand-in or unlisted model): then every connector of the provider
+   * offers it.
+   */
+  connectorIds: Type.Optional(Type.Array(Type.String())),
 });
 
 export type ModelOption = Static<typeof ModelOptionSchema>;
@@ -66,6 +71,8 @@ export const ModelCatalogResponseSchema = Type.Object({
   status: ModelCatalogStatusSchema,
   lastSyncedAt: Type.Optional(Type.Number()),
   error: Type.Optional(Type.String()),
+  /** A provider's list failed or is partial; ask again soon for the whole one. */
+  incomplete: Type.Optional(Type.Boolean()),
   allModels: Type.Array(ModelOptionSchema),
   textModels: Type.Array(ModelOptionSchema),
   imageModels: Type.Array(ModelOptionSchema),

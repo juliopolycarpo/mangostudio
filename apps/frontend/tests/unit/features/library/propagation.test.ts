@@ -8,14 +8,18 @@
 
 import { describe, expect, it } from 'bun:test';
 
+import type { PropagationDestination } from '@mangostudio/shared/library';
+
 import {
   applySummary,
   buildDecisions,
   destinationKey,
+  destinationsByEnvironment,
   effectiveStrategy,
   initialDraft,
   isNoopApply,
   operationKey,
+  pathsAlsoChanged,
   plannedWrite,
   plannedWrites,
   unresolvedEntries,
@@ -60,6 +64,24 @@ describe('initialDraft', () => {
     expect(draft.resolutions['skill:gh'].resolution).toBeNull();
     // 009 has no tiebreaker, so neither does the form — no default selection.
     expect(unresolvedEntries(divergent, draft)).toHaveLength(1);
+  });
+
+  it.each([
+    { scan: 'complete', incomplete: false, expected: 'keep-per-location' },
+    { scan: 'incomplete', incomplete: true, expected: null },
+  ])('starts copies kept different before on that answer: $scan scan', (row) => {
+    const kept = preview([
+      previewEntry({
+        sourceGroups: [
+          sourceGroup({ contentHash: 'a3f9c1' }),
+          sourceGroup({ contentHash: '7c21e8' }),
+        ],
+        acknowledgedDivergence: true,
+        ...(row.incomplete && { sourceScanIncomplete: true as const }),
+      }),
+    ]);
+
+    expect(initialDraft(kept).resolutions['skill:gh'].resolution).toBe(row.expected as never);
   });
 
   it('checks no destination, so the safe path is the default one', () => {
@@ -275,7 +297,7 @@ describe('plannedWrites', () => {
 
     const summary = applySummary(plannedWrites(overwriting, draft));
 
-    expect(summary).toEqual({ writes: 1, backups: 1, blocked: 0, noop: 1 });
+    expect(summary).toEqual({ writes: 1, backups: 1 });
   });
 
   it('reports an already-synced destination as a noop rather than dropping it', () => {
@@ -375,5 +397,87 @@ describe('model-drafted conversions', () => {
     const draft = withDestinations(initialDraft(mechanical), 'cursor-skills');
 
     expect(pendingAcknowledgements(mechanical, draft)).toEqual([]);
+  });
+});
+
+describe('destinations that share a file', () => {
+  it('names the copies that a written destination changes, and none for one in sync', () => {
+    const shared = preview([
+      previewEntry({
+        destinations: [
+          destination({
+            locationId: 'agents-skills',
+            alsoChanges: [
+              { resourceKey: 'skill:gh', locationId: 'claude-skills', path: '/h/.claude/skills' },
+            ],
+          }),
+        ],
+      }),
+    ]);
+    const draft = initialDraft(shared);
+
+    expect(pathsAlsoChanged(shared, draft, 'local', 'agents-skills')).toEqual([
+      '/h/.claude/skills',
+    ]);
+    for (const outcome of shared.entries[0]?.destinations[0]?.outcomes ?? []) {
+      outcome.operation = 'noop';
+    }
+    expect(pathsAlsoChanged(shared, draft, 'local', 'agents-skills')).toEqual([]);
+  });
+});
+
+describe('destinationsByEnvironment', () => {
+  const blocked = destination({
+    blockedReason: 'invalid-destination',
+    currentContentHash: 'bad000',
+    outcomes: [],
+  });
+  const other = destination({ currentContentHash: '7c21e8' });
+  const offered = (...destinations: PropagationDestination[]) => {
+    const machines = destinationsByEnvironment(
+      preview(
+        destinations.map((candidate, index) =>
+          previewEntry({
+            resourceKey: `skill:s${index}`,
+            sourceGroups: [],
+            destinations: [candidate],
+          })
+        )
+      )
+    );
+    return machines[0]?.[1][0];
+  };
+
+  it.each([
+    { order: 'first', destinations: [blocked, other] },
+    { order: 'last', destinations: [other, blocked] },
+  ])('offers a place one resource cannot use when that one comes $order', ({ destinations }) => {
+    const place = offered(...destinations);
+    expect(place?.blockedReason).toBeUndefined();
+    expect(place?.currentVersionHash).toBeUndefined();
+  });
+
+  it('blocks a place no resource can use', () => {
+    expect(offered(blocked, blocked)?.blockedReason).toBe('invalid-destination');
+  });
+
+  it('says what the place holds for a single resource', () => {
+    expect(offered(other)?.currentVersionHash).toBe('7c21e8');
+  });
+
+  it('names a converted copy by the version it belongs to', () => {
+    const cursor = destination({ locationId: 'cursor-rules', currentContentHash: 'wrapped' });
+    const source = sourceGroup({
+      contentHash: 'a3f9c1',
+      placements: [
+        { environmentId: 'local', locationId: 'mango-instructions' },
+        { environmentId: 'local', locationId: 'cursor-rules' },
+      ],
+    });
+    const [, places] =
+      destinationsByEnvironment(
+        preview([previewEntry({ sourceGroups: [source], destinations: [cursor] })])
+      )[0] ?? [];
+    expect(places?.[0]?.currentVersionHash).toBe('a3f9c1');
   });
 });

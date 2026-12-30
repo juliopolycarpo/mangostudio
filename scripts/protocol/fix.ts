@@ -8,9 +8,12 @@
  * bun ./scripts/protocol/fix.ts
  */
 
+import { parseScriptArgsOrExit } from '../lib/args';
 import { ROOT_DIR } from '../lib/config';
 import { exitWithResults, runCommand, runSequential } from '../lib/runner';
 import { hasCargo, warnNoCargo } from './toolchain';
+
+parseScriptArgsOrExit({}, 'Usage: bun ./scripts/protocol/fix.ts');
 
 if (!hasCargo()) {
   warnNoCargo();

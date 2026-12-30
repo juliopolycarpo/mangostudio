@@ -9,18 +9,21 @@ import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import type { AIProvider, ToolDefinition } from '../../../services/providers/types';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
 import { GENERATE_IMAGE_TOOL_NAME } from '../../../services/tools/builtin/generate-image';
 import type { WorkdirPolicy } from '../../../services/tools/types';
+import { appendSubagentsPromptSection } from '../../agents/application/subagents-prompt-section';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
 import { getOwnedChatOrThrow } from '../../chats/domain/chat-ownership';
 import type { OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
+import { chatHasUserMessage } from '../../messages/infrastructure/message-repository';
+import {
+  composeTextTurnRules,
+  type TextTurnPromptRules,
+} from '../../prompt-rules/application/prompt-composer';
 import { appendSkillsPromptSection } from '../../skills/application/skills-prompt-section';
 import { appendTodosPromptSection } from '../../todos/application/todos-prompt-section';
 import {
@@ -33,6 +36,7 @@ import { resolveEnvironmentDisplayName } from './environment-display-name';
 import { resolveAgentRuntime, type ResolvedAgentRuntime } from './resolve-agent-runtime';
 import { type ResolvedModel, resolveModel } from './resolve-model';
 import { resolveRunnerAgentProfile } from './resolve-runner-agent';
+import { selectTurnModel } from './select-turn-model';
 import { assertTextTurnHasContent, normalizeTextTurnAttachmentIds } from './text-turn-content';
 
 export interface TurnContextInput {
@@ -43,7 +47,6 @@ export interface TurnContextInput {
   prompt: string;
   attachmentIds?: string[];
   model?: string;
-  systemPrompt?: string;
   promptSettings?: PromptSettings;
   thinkingEnabled?: boolean;
   reasoningEffort?: ReasoningEffort;
@@ -60,7 +63,6 @@ export interface TurnContext {
   chatId: string;
   userId: string;
   environmentId: string;
-  prompt: string;
   attachmentIds: string[];
   workdir: string | undefined;
   workdirPolicy: WorkdirPolicy | undefined;
@@ -70,14 +72,17 @@ export interface TurnContext {
   multiAgentSettings: MultiAgentSettings;
   toolDefinitions: ToolDefinition[];
   allowedToolNames: Set<string>;
-  delegateToolAvailable: boolean;
   effectiveSystemPrompt: string | undefined;
   /**
-   * The system prompt before the per-turn todo section is appended. Used for
-   * the continuation hash: the todo list changes nearly every turn during
-   * agent work, and hashing it would degrade stateful continuation to replay.
+   * The system prompt before the sections that differ between turns: the
+   * Create images hint and the todo list. Used for
+   * the continuation hash, because hashing them would degrade stateful
+   * continuation to replay on the second turn, around every turn that asks for
+   * an image, and on nearly every turn of agent work.
    */
   continuationSystemPrompt: string | undefined;
+  /** The user's rule files for this turn; the caller wraps the user prompt with them. */
+  promptRules: TextTurnPromptRules;
 }
 
 export async function resolveTurnContext(
@@ -101,22 +106,26 @@ export async function resolveTurnContext(
   const resolvedModel =
     input.resolvedModel ??
     (await resolveModel({
-      requestedModel: input.model ?? resolvedAgentProfile.model,
+      requestedModel: await selectTurnModel(
+        {
+          chat,
+          chatId: input.chatId,
+          requestedModel: input.model,
+          agentModel: resolvedAgentProfile.model,
+        },
+        db
+      ),
       userId: input.userId,
       type: 'text',
+      needsCapabilities: attachmentIds.length > 0,
     }));
 
-  const { modelId, providerType } = resolvedModel;
-
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
+  const provider = getProvider(resolvedModel.providerType);
   const {
     workdir,
     workdirPolicy,
     agentRuntime,
     multiAgentSettings,
-    delegateToolAvailable,
     toolDefinitions,
     allowedToolNames,
   } = await resolveTurnToolRuntime(
@@ -131,18 +140,15 @@ export async function resolveTurnContext(
     db
   );
 
-  let effectiveSystemPrompt = agentRuntime.effectiveSystemPrompt;
-  if (
-    provider.generateAgentTurnStream &&
-    input.toolIntent === 'image_generation_requested' &&
-    allowedToolNames.has(GENERATE_IMAGE_TOOL_NAME)
-  ) {
-    const hint =
-      'The user explicitly clicked Create images for this turn. Use the image generation tool when appropriate.';
-    effectiveSystemPrompt = effectiveSystemPrompt ? `${effectiveSystemPrompt}\n\n${hint}` : hint;
-  }
-  effectiveSystemPrompt = appendWorkdirPromptSection(
-    effectiveSystemPrompt,
+  const promptRules = composeTextTurnRules({
+    settings: input.promptSettings,
+    baseSystemPrompt: agentRuntime.effectiveSystemPrompt,
+    // Without settings there is no rule whose frequency this could decide.
+    isFirstTurn:
+      input.promptSettings !== undefined && !(await chatHasUserMessage(input.chatId, db)),
+  });
+  let effectiveSystemPrompt = appendWorkdirPromptSection(
+    promptRules.stableSystemPrompt,
     workdir,
     Boolean(workdirPolicy?.restricted)
   );
@@ -152,7 +158,22 @@ export async function resolveTurnContext(
     effectiveSystemPrompt,
     allowedToolNames
   );
+  effectiveSystemPrompt = await appendSubagentsPromptSection(
+    db,
+    input.userId,
+    effectiveSystemPrompt,
+    agentRuntime.profile,
+    allowedToolNames
+  );
   const continuationSystemPrompt = effectiveSystemPrompt;
+  if (
+    input.toolIntent === 'image_generation_requested' &&
+    allowedToolNames.has(GENERATE_IMAGE_TOOL_NAME)
+  ) {
+    const hint =
+      'The user explicitly clicked Create images for this turn. Use the image generation tool when appropriate.';
+    effectiveSystemPrompt = effectiveSystemPrompt ? `${effectiveSystemPrompt}\n\n${hint}` : hint;
+  }
   effectiveSystemPrompt = await appendTodosPromptSection(
     db,
     input.userId,
@@ -165,7 +186,6 @@ export async function resolveTurnContext(
     chatId: input.chatId,
     userId: input.userId,
     environmentId: chat.environmentId,
-    prompt: input.prompt,
     attachmentIds,
     workdir,
     workdirPolicy,
@@ -175,9 +195,9 @@ export async function resolveTurnContext(
     multiAgentSettings,
     toolDefinitions,
     allowedToolNames,
-    delegateToolAvailable,
     effectiveSystemPrompt,
     continuationSystemPrompt,
+    promptRules,
   };
 }
 
@@ -195,7 +215,6 @@ export interface TurnToolRuntime {
   workdirPolicy: WorkdirPolicy | undefined;
   agentRuntime: ResolvedAgentRuntime;
   multiAgentSettings: MultiAgentSettings;
-  delegateToolAvailable: boolean;
   toolDefinitions: ToolDefinition[];
   allowedToolNames: Set<string>;
 }
@@ -255,7 +274,6 @@ export async function resolveTurnToolRuntime(
     workdirPolicy,
     agentRuntime,
     multiAgentSettings,
-    delegateToolAvailable,
     toolDefinitions,
     allowedToolNames,
   };
@@ -271,9 +289,6 @@ function getRequestRuntimeSettings(
     ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
     ...(input.maxToolIterations !== undefined
       ? { maxToolIterations: input.maxToolIterations }
-      : {}),
-    ...(input.contextSettings?.providerCompactionEnabled !== undefined
-      ? { providerCompactionEnabled: input.contextSettings.providerCompactionEnabled }
       : {}),
   };
 }

@@ -1,5 +1,5 @@
 /**
- * Use case: list all connectors for a user across all providers.
+ * Use case: list a user's connectors across all providers.
  */
 
 import type { Connector, ConnectorStatus } from '@mangostudio/shared/connectors';
@@ -50,6 +50,6 @@ export async function listConnectors(userId: string): Promise<ConnectorStatus> {
     })
   );
 
-  const rows = await listAllSecretMetadata(userId);
-  return { connectors: await Promise.all(rows.filter(isVisibleConnector).map(toConnectorStatus)) };
+  const rows = (await listAllSecretMetadata(userId)).filter(isVisibleConnector);
+  return { connectors: await Promise.all(rows.map(toConnectorStatus)) };
 }

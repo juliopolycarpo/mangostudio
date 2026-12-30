@@ -5,7 +5,7 @@
  * the processes end up in them.
  */
 import { afterEach, describe, expect, it, onTestFinished } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -48,8 +48,8 @@ import {
   readPsProcessState,
   TRANSITIONAL_STATE_READS,
 } from './support/process-liveness';
+import { createScratchDirs } from './support/scratch-dirs';
 import { fakeLane } from './support/test-worker-fakes';
-import { DrainFixtureScope, withOwnedDrainFixture } from './support/worker-drain-fixture';
 import {
   settleWorkerLanesBeforeRemoval,
   trackWorkerHandle,
@@ -59,15 +59,12 @@ import {
 
 const TEST_DIR = 'tests/unit';
 const FILES = fakeLane(8, 1);
-const workspaces: string[] = [];
+const scratch = createScratchDirs();
 const activeLanes: WorkerLaneOwner[] = [];
 
 afterEach(async () => {
-  const paths = workspaces.splice(0);
   const lanes = activeLanes.splice(0);
-  await settleWorkerLanesBeforeRemoval(lanes, () => {
-    for (const dir of paths) rmSync(dir, { recursive: true, force: true });
-  });
+  await settleWorkerLanesBeforeRemoval(lanes, () => scratch.removeAll());
 });
 
 /** Register a cancellation lane before it starts, for example `const owner = ownLane(controller)`. */
@@ -79,8 +76,7 @@ function ownLane(controller: AbortController): WorkerLaneOwner {
 }
 
 function workspace() {
-  const root = mkdtempSync(join(tmpdir(), 'mangostudio-worker-process-'));
-  workspaces.push(root);
+  const root = scratch.make('mangostudio-worker-process-');
   for (const file of FILES) {
     mkdirSync(dirname(join(root, file.path)), { recursive: true });
     writeFileSync(join(root, file.path), '');
@@ -309,14 +305,14 @@ describe('ps process state reader', () => {
 
 describe('worker liveness assertions', () => {
   it.skipIf(process.platform !== 'linux')(
-    'reads zombie and live states after command names containing spaces and parentheses',
+    'reads exited and live states after command names containing spaces and parentheses',
     () => {
       for (const comm of ['cat fish', 'cat (fish) worker']) {
-        for (const state of ['Z', 'S']) {
+        for (const state of ['Z', 'X', 'S']) {
           const stat = new FakeSuccessfulProcessStat(comm, state);
           const table: ProcessStateTable = (pid) => readProcessState(pid, stat.read);
           expect(readProcessState(4242, stat.read)).toBe(state);
-          expect(isAlive(4242, table)).toBe(state !== 'Z');
+          expect(isAlive(4242, table), `state ${state}`).toBe(state === 'S');
         }
       }
     }
@@ -458,8 +454,7 @@ const writtenPidFiles = (dir: string): string[] =>
 
 describe('writtenPidFiles', () => {
   it('lists only renamed PID files, not ones still staged', () => {
-    const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-    workspaces.push(pidDir);
+    const pidDir = scratch.make('mangostudio-worker-pids-');
     writeFileSync(join(pidDir, 'worker-2.pid'), '2');
     writeFileSync(join(pidDir, 'worker-1.pid'), '1');
     writeFileSync(join(pidDir, 'worker-3.pid.tmp'), '3');
@@ -473,8 +468,7 @@ describe('writtenPidFiles', () => {
 // Settlement is POSIX: Windows has no group to lead (the runner says so there).
 describe.skipIf(process.platform === 'win32')('workers that must settle', () => {
   it('signals the whole group on cancellation without relying on settlement to reap a child', async () => {
-    const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-    workspaces.push(pidDir);
+    const pidDir = scratch.make('mangostudio-worker-pids-');
     const controller = new AbortController();
     const owner = ownLane(controller);
     owner.verify(() => {
@@ -620,75 +614,48 @@ describe('cancellation fixture readiness', () => {
 
 describe('a worker that leaks a process holding its pipes', () => {
   it('does not hold the lane open past the drain grace, and still passes', async () => {
+    // Longer than the fakes take to start and finish, so a lane that lasted this long waited.
+    const drainGraceMs = 1_000;
+    const pidDir = scratch.make('mangostudio-worker-pids-');
     const controller = new AbortController();
-    const lane = ownLane(controller);
-    const scope = new DrainFixtureScope(controller.signal);
-    lane.track(scope.closed);
-    await lane.run(async () => {
-      const owner = await scope.allocate();
-      let pidDir = '';
-      await withOwnedDrainFixture(scope, {
-        async start() {
-          controller.signal.throwIfAborted();
-          pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-          workspaces.push(pidDir);
-          const began = Date.now();
-          scope.markLaneStarted();
-          const result = await lane.start(() =>
-            runLane(
-              2,
-              { 1: 'grandchild' },
-              {
-                pidDir,
-                drainGraceMs: 300,
-                env: fixtureChildEnvironment({ ...process.env, ...owner.env }),
-                signal: controller.signal,
-                owner: lane,
-              }
-            )
-          );
-          controller.signal.throwIfAborted();
-          return { ...result, elapsed: Date.now() - began };
-        },
-        readPid: () => {
-          controller.signal.throwIfAborted();
-          return Number(readFileSync(join(pidDir, 'grandchild-1.pid'), 'utf8'));
-        },
-        async check({ verdict, elapsed }, observedPid) {
-          expect(verdict.failures).toEqual([]);
-          if (process.platform !== 'win32') {
-            expect(await owner.ready()).toBe(observedPid);
-            controller.signal.throwIfAborted();
-            // The holder shared the worker's group, so the sweep after the drain
-            // grace has already ended it: it held the pipes, and no longer lives.
-            expect(owner.holdingPipes, 'expected the leaked process to hold the pipes').toBe(true);
-            for (let polls = 0; polls < 40 && isAlive(observedPid); polls += 1) await Bun.sleep(50);
-            expect(
-              isAlive(observedPid),
-              `expected pipe holder ${observedPid} swept with its group`
-            ).toBe(false);
-            expect(
-              elapsed,
-              'expected the inherited pipes to require the drain grace'
-            ).toBeGreaterThanOrEqual(300);
-          }
-          expect(
-            elapsed,
-            `expected the lane to end soon after the drain grace | received ${elapsed} ms with a leaked process holding the pipes`
-          ).toBeLessThan(10_000);
-        },
-      });
-      expect(owner.settled, 'expected the retained drain connection and listener to close').toBe(
-        true
+    const owner = ownLane(controller);
+    // Runs before the directories are removed, also after a failure or a timeout.
+    owner.verify(async () => {
+      writeFileSync(join(pidDir, 'release-grandchild'), '');
+      const left = writtenPidFiles(pidDir).map((name) => readPid(pidDir, name));
+      if (!(await until(() => !left.some((pid) => isAlive(pid)), 5_000)))
+        throw new Error(`pipe holder cleanup: expected it gone once released | received: ${left}`);
+    });
+
+    await owner.run(async () => {
+      const began = Date.now();
+      const { verdict } = await owner.start(() =>
+        runLane(2, { 1: 'grandchild' }, { pidDir, drainGraceMs, signal: controller.signal, owner })
       );
+      const elapsed = Date.now() - began;
+
+      expect(verdict.failures).toEqual([]);
+      if (process.platform !== 'win32') {
+        // The holder shares the worker's group, so the sweep after the drain grace ends it.
+        const holder = readPid(pidDir, 'grandchild-1.pid');
+        const swept = await until(() => !isAlive(holder), 2_000, controller.signal);
+        expect(swept, `expected pipe holder ${holder} swept with its group`).toBe(true);
+        expect(
+          elapsed,
+          'expected the inherited pipes to require the drain grace'
+        ).toBeGreaterThanOrEqual(drainGraceMs);
+      }
+      expect(
+        elapsed,
+        `expected the lane to end soon after the drain grace | received ${elapsed} ms with a leaked process holding the pipes`
+      ).toBeLessThan(10_000);
     });
   });
 });
 
 describe('cancelling real worker processes', () => {
   it('ends every worker and fails the lane naming each', async () => {
-    const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-    workspaces.push(pidDir);
+    const pidDir = scratch.make('mangostudio-worker-pids-');
     const controller = new AbortController();
     const owner = ownLane(controller);
     owner.verify(() => {
@@ -1413,8 +1380,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('forwards a cancellation to the worker’s whole group, child included', async () => {
-      const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-      workspaces.push(pidDir);
+      const pidDir = scratch.make('mangostudio-worker-pids-');
       const controller = new AbortController();
       const owner = ownLane(controller);
       const running = owner.start(() =>
@@ -1447,8 +1413,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('that leaves a child behind has it killed when the worker exits', async () => {
-      const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-      workspaces.push(pidDir);
+      const pidDir = scratch.make('mangostudio-worker-pids-');
       const { verdict } = await runLane(2, { 1: 'leak' }, { pidDir });
 
       expect(verdict.failures).toEqual([]);

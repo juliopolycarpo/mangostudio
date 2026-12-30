@@ -11,15 +11,18 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
+import { isTomlTable } from '@mangostudio/shared/library/machine';
 import { SNAPSHOT_DEFAULT_MAX_BYTES } from '@mangostudio/shared/runtime-contract';
-import { parseRuntimeEnvFile } from '@mangostudio/shared/runtime-env';
+import { parseRuntimeEnvContent, parseRuntimeEnvFile } from '@mangostudio/shared/runtime-env';
 import { TERMINAL_SCROLLBACK_MAX_BYTES } from '@mangostudio/shared/terminal';
 import type { UpdateChannel } from '@mangostudio/shared/updates';
 
 import { CliError } from '../cli/errors';
-import { parseTomlDocument } from './toml';
+import { browserHost, formatHostForUrl, withoutIpv6Brackets } from './ip-address';
+import { isStandaloneExecutable } from './standalone-executable';
+import { describeTomlError, parseTomlDocument } from './toml';
 
 /** `terminal.scrollback_kib` is threaded to the runtime as bytes; it cannot ask for more than the ring buffer holds. */
 const TERMINAL_SCROLLBACK_KIB_MAX = TERMINAL_SCROLLBACK_MAX_BYTES / 1024;
@@ -27,19 +30,48 @@ const TERMINAL_SCROLLBACK_KIB_MAX = TERMINAL_SCROLLBACK_MAX_BYTES / 1024;
 /**
  * Absolute path to the monorepo root, derived from this file's location.
  * config.ts lives at apps/api/src/lib/ → 4 levels up is the repo root.
+ * In a compiled binary this is the filesystem root.
  */
 const MONOREPO_ROOT = join(import.meta.dir, '../../../..');
 
+export interface PathResolution {
+  /** The folder of config.toml, which the standalone binary resolves relative paths against. */
+  readonly configDir: string;
+  readonly standalone: boolean;
+  readonly sourceRoot?: string;
+  readonly homeDir?: string;
+  readonly exists?: (path: string) => boolean;
+}
+
+export interface ResolvedPath {
+  readonly path: string;
+  /** Where the value points now, set when `path` is still the old location. */
+  readonly replaces?: string;
+}
+
 /**
- * Resolves a user-supplied path to an absolute path.
- * Relative paths (starting with ./ or ../) are resolved against the
- * monorepo root so that config.toml values behave consistently
- * regardless of the process CWD when workspace scripts run.
- * Absolute paths are returned unchanged.
+ * Resolves a configured path. `~` is the home folder. A relative path is relative to the folder
+ * of config.toml in the standalone binary, and to the monorepo root from source, so that it does
+ * not depend on the CWD of the process.
+ *
+ * Earlier versions joined every such value to the monorepo root, which is `/` in the binary, and
+ * did not expand `~`. A hub whose data is still there keeps it, rather than starting on an empty
+ * database or folder.
+ *
+ * @example
+ * resolveUserPath('~/db.sqlite', { configDir: '/home/me/.mango', standalone: true });
  */
-function resolveUserPath(userPath: string): string {
-  if (isAbsolute(userPath)) return userPath;
-  return join(MONOREPO_ROOT, userPath);
+export function resolveUserPath(userPath: string, options: PathResolution): ResolvedPath {
+  const { sourceRoot = MONOREPO_ROOT, homeDir = homedir(), exists = existsSync } = options;
+  const expanded = userPath.replace(/^~(?=$|[/\\])/, () => homeDir);
+  const intended = isAbsolute(expanded)
+    ? expanded
+    : resolve(options.standalone ? options.configDir : sourceRoot, expanded);
+  const old = isAbsolute(userPath) ? userPath : join(sourceRoot, userPath);
+  if (intended !== old && !exists(intended) && exists(old)) {
+    return { path: old, replaces: intended };
+  }
+  return { path: intended };
 }
 
 export interface MangoConfig {
@@ -61,15 +93,6 @@ export interface MangoConfig {
      * keeps working. Empty means same-origin only.
      */
     allowedOrigins: string[];
-  };
-  /**
-   * @deprecated The API serves the frontend itself, so there is no second
-   * origin to allow. Still parsed so an existing config.toml keeps booting,
-   * but nothing reads these values.
-   */
-  frontend: {
-    host: string;
-    port: number;
   };
   database: {
     path: string;
@@ -116,10 +139,10 @@ export interface MangoConfig {
   };
   security: {
     /**
-     * Trust proxy headers (X-Forwarded-For, X-Real-IP, CF-Connecting-IP) when
-     * resolving the client IP for rate limiting. Enable ONLY when the app runs
-     * behind a reverse proxy that overwrites these headers (e.g. nginx, a load
-     * balancer, Docker behind a proxy); otherwise clients can spoof them.
+     * Take the caller's address from the last `X-Forwarded-For` entry, for every
+     * rate limit and for the local-surface guard. Enable ONLY behind a reverse
+     * proxy that writes that entry (e.g. nginx, a load balancer, Docker behind a
+     * proxy); otherwise clients can spoof it.
      */
     trustProxy: boolean;
     /**
@@ -135,6 +158,12 @@ export interface MangoConfig {
      * mean "at this machine's keyboard".
      */
     allowDirectLoopback: boolean;
+    /**
+     * Whether anyone who reaches the hub may create an account once it has one.
+     * The first account can always be created. Off by default, because an account
+     * can run commands on the hub's machine.
+     */
+    allowSignUp: boolean;
   };
   updates: {
     /** Whether the hub checks the release host for a newer build. */
@@ -178,6 +207,8 @@ export interface MangoConfig {
   corsOrigins: string[];
   /** Path to the config.toml that was loaded (for TOML-based services). */
   configFilePath: string;
+  /** What was wrong but did not stop the load, for the start output and `doctor`. */
+  configWarnings: string[];
   chatgpt: {
     /** ChatGPT OAuth issuer base URL. Override only for tests/debugging. */
     authBaseUrl: string;
@@ -193,9 +224,8 @@ export interface MangoConfig {
   };
 }
 
-const DEFAULT_CONFIG: Omit<MangoConfig, 'corsOrigins' | 'configFilePath'> = {
+const DEFAULT_CONFIG: Omit<MangoConfig, 'corsOrigins' | 'configFilePath' | 'configWarnings'> = {
   server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-  frontend: { host: 'localhost', port: 5173 },
   database: { path: '' },
   uploads: { dir: '' },
   images: { dir: '' },
@@ -205,7 +235,7 @@ const DEFAULT_CONFIG: Omit<MangoConfig, 'corsOrigins' | 'configFilePath'> = {
   library: { backupDir: '', backupRetentionCount: 10, backupRetentionBytes: 512 * 1024 * 1024 },
   checkpoints: { dir: '', maxFileBytes: SNAPSHOT_DEFAULT_MAX_BYTES },
   auth: { secret: '', url: '' },
-  security: { trustProxy: false, allowDirectLoopback: true },
+  security: { trustProxy: false, allowDirectLoopback: true, allowSignUp: false },
   updates: { check: true, channel: null },
   environments: { ltsRefresh: false, installsEnabled: false, container: false, wslExecutable: '' },
   terminal: { enabled: true, idleTimeoutMinutes: 30, maxSessionsPerUser: 8, scrollbackKib: 256 },
@@ -217,6 +247,13 @@ const DEFAULT_CONFIG: Omit<MangoConfig, 'corsOrigins' | 'configFilePath'> = {
 };
 
 export const AUTH_SECRET_MIN_LENGTH = 32;
+
+/**
+ * The auth secret `.mango/config.toml.example` and `.mango/.env.example` carried
+ * until it was removed. It is long enough to pass the length check, and hubs set
+ * up by copying those files still have it.
+ */
+export const PUBLISHED_EXAMPLE_AUTH_SECRET = 'your-secret-key-here-min-32-chars';
 
 /**
  * Parses a boolean-ish env/TOML string. Accepts `1`, `true`, `yes`, `on`
@@ -277,10 +314,9 @@ const ENV_KEY_MAP: Record<string, (cfg: MangoConfig, value: string) => void> = {
   ALLOWED_ORIGINS: (cfg, v) => {
     cfg.server.allowedOrigins = parseOriginList(v);
   },
-  // Deprecated and ignored; still parsed so an existing .env keeps booting.
-  FRONTEND_PORT: (cfg, v) => {
-    cfg.frontend.port = Number(v) || cfg.frontend.port;
-  },
+  // Deprecated and ignored. Still listed so that a detached start forwards it,
+  // and the child reports the deprecation too.
+  FRONTEND_PORT: () => {},
   DATABASE_PATH: (cfg, v) => {
     cfg.database.path = v;
   },
@@ -303,10 +339,7 @@ const ENV_KEY_MAP: Record<string, (cfg: MangoConfig, value: string) => void> = {
     cfg.checkpoints.dir = v;
   },
   MANGO_CHECKPOINTS_MAX_FILE_BYTES: (cfg, v) => {
-    const bytes = Number(v);
-    if (Number.isSafeInteger(bytes) && bytes > 0) {
-      cfg.checkpoints.maxFileBytes = bytes;
-    }
+    cfg.checkpoints.maxFileBytes = readPositiveInteger(Number(v)) ?? cfg.checkpoints.maxFileBytes;
   },
   BETTER_AUTH_SECRET: (cfg, v) => {
     cfg.auth.secret = v;
@@ -319,6 +352,9 @@ const ENV_KEY_MAP: Record<string, (cfg: MangoConfig, value: string) => void> = {
   },
   ALLOW_DIRECT_LOOPBACK: (cfg, v) => {
     cfg.security.allowDirectLoopback = parseBooleanFlag(v);
+  },
+  ALLOW_SIGN_UP: (cfg, v) => {
+    cfg.security.allowSignUp = parseBooleanFlag(v);
   },
   MANGO_UPDATES_CHECK: (cfg, v) => {
     cfg.updates.check = parseBooleanFlag(v);
@@ -354,16 +390,12 @@ const ENV_KEY_MAP: Record<string, (cfg: MangoConfig, value: string) => void> = {
     cfg.library.backupDir = v;
   },
   MANGO_LIBRARY_BACKUP_RETENTION_COUNT: (cfg, v) => {
-    const count = Number(v);
-    if (Number.isSafeInteger(count) && count > 0) {
-      cfg.library.backupRetentionCount = count;
-    }
+    cfg.library.backupRetentionCount =
+      readPositiveInteger(Number(v)) ?? cfg.library.backupRetentionCount;
   },
   MANGO_LIBRARY_BACKUP_RETENTION_BYTES: (cfg, v) => {
-    const bytes = Number(v);
-    if (Number.isSafeInteger(bytes) && bytes > 0) {
-      cfg.library.backupRetentionBytes = bytes;
-    }
+    cfg.library.backupRetentionBytes =
+      readPositiveInteger(Number(v)) ?? cfg.library.backupRetentionBytes;
   },
   MANGO_TERMINAL_ENABLED: (cfg, v) => {
     cfg.terminal.enabled = parseBooleanFlag(v);
@@ -482,16 +514,6 @@ export function isDevelopmentVersion(version: string): boolean {
 }
 
 /**
- * Maps the IPv4 wildcard bind address to a browser-reachable host. `0.0.0.0`
- * accepts connections on every interface but is not itself routable from a
- * browser, so user-facing URLs and the derived auth baseURL must fall back to
- * localhost. // Usage: displayHost('0.0.0.0') // → "localhost"
- */
-export function displayHost(host: string): string {
-  return host === '0.0.0.0' ? 'localhost' : host;
-}
-
-/**
  * Returns why a Better Auth secret is unusable, or null when it is safe to use.
  * // Usage: getAuthSecretValidationMessage(process.env.BETTER_AUTH_SECRET ?? '')
  */
@@ -499,6 +521,13 @@ export function getAuthSecretValidationMessage(secret: string): string | null {
   const trimmed = secret.trim();
   if (!trimmed) {
     return `BETTER_AUTH_SECRET is required and must be at least ${AUTH_SECRET_MIN_LENGTH} characters.`;
+  }
+  if (trimmed === PUBLISHED_EXAMPLE_AUTH_SECRET) {
+    return (
+      'BETTER_AUTH_SECRET is the placeholder from the MangoStudio example config, which everyone can read. ' +
+      'Replace it with a random value of your own, such as the output of `openssl rand -base64 32`, ' +
+      'or delete it and run mangostudio serve in a terminal to generate one. Everyone then has to sign in again.'
+    );
   }
   if (trimmed.length < AUTH_SECRET_MIN_LENGTH) {
     return `BETTER_AUTH_SECRET must be at least ${AUTH_SECRET_MIN_LENGTH} characters.`;
@@ -572,9 +601,10 @@ function assertValidAllowedOrigins(origins: string[]): void {
  * `localhost:` as its protocol and an empty hostname — so a login that silently
  * never establishes a session is the first symptom the operator sees.
  *
- * Only the parts Better Auth reads are checked. A path is explicitly allowed:
- * `basePath` is appended to this value, so a subpath deployment
- * (`https://example.com/mango`) is a legitimate configuration.
+ * Only the parts Better Auth reads are checked. A path is one of them: Better Auth
+ * takes it as its own base path, and the app, its assets and every API route are
+ * served from the root, so `https://example.com/mango` answers 404 to every
+ * sign-in. `/api/auth`, where the hub does serve sign-in, stays accepted.
  */
 function assertValidAuthUrl(url: string): void {
   let parsed: URL;
@@ -590,6 +620,13 @@ function assertValidAuthUrl(url: string): void {
     throw new CliError(
       `Invalid auth.url (BETTER_AUTH_URL): "${url}" must use http:// or https:// and name a host. ` +
         'It must be an absolute URL such as https://studio.example.com.'
+    );
+  }
+  const path = parsed.pathname.replace(/\/+$/, '');
+  if (path !== '' && path !== '/api/auth') {
+    throw new CliError(
+      `Invalid auth.url (BETTER_AUTH_URL): "${url}" has a path, and the hub cannot be served ` +
+        'below one. Give it a host name of its own, such as https://studio.example.com.'
     );
   }
 }
@@ -661,9 +698,8 @@ let warnedFrontendPortDeprecated = false;
 
 /**
  * Reports `frontend.host` / `frontend.port` / `FRONTEND_PORT` once per
- * process, and only when the user actually set one of them — the resolved
- * config cannot answer "was it set?", because the fields still carry their
- * Vite-era defaults.
+ * process, and only when the user actually set one of them. The resolved config
+ * keeps none of these, so the caller asks the sources.
  */
 function warnFrontendPortDeprecated(serverPort: number): void {
   if (warnedFrontendPortDeprecated) return;
@@ -679,178 +715,179 @@ export function resetFrontendPortDeprecationWarning(): void {
   warnedFrontendPortDeprecated = false;
 }
 
-/** Deep-clones the default config. */
+/** Deep-clones the default config, so one loaded config never mutates the next. */
 function cloneDefaults(): MangoConfig {
   return {
-    // allowedOrigins is copied, not shared: a spread would alias the default
-    // array into every clone, so one loaded config could mutate the next.
-    server: { ...DEFAULT_CONFIG.server, allowedOrigins: [...DEFAULT_CONFIG.server.allowedOrigins] },
-    frontend: { ...DEFAULT_CONFIG.frontend },
-    database: { ...DEFAULT_CONFIG.database },
-    uploads: { ...DEFAULT_CONFIG.uploads },
-    images: { ...DEFAULT_CONFIG.images },
-    toolImages: { ...DEFAULT_CONFIG.toolImages },
-    agents: { ...DEFAULT_CONFIG.agents },
-    skills: { ...DEFAULT_CONFIG.skills },
-    library: { ...DEFAULT_CONFIG.library },
-    checkpoints: { ...DEFAULT_CONFIG.checkpoints },
-    auth: { ...DEFAULT_CONFIG.auth },
-    security: { ...DEFAULT_CONFIG.security },
-    updates: { ...DEFAULT_CONFIG.updates },
-    environments: { ...DEFAULT_CONFIG.environments },
-    terminal: { ...DEFAULT_CONFIG.terminal },
-    chatgpt: { ...DEFAULT_CONFIG.chatgpt },
-    secretStore: { ...DEFAULT_CONFIG.secretStore },
+    ...structuredClone(DEFAULT_CONFIG),
     corsOrigins: [],
     configFilePath: '',
+    configWarnings: [],
   };
 }
 
+interface ConfigKeyRule {
+  /** The type the value must have, as the error names it. */
+  readonly expected: string;
+  /** A wrong type stops the load instead of leaving the default with a warning. */
+  readonly refused: boolean;
+  /** Applies the value, or returns false when it has the wrong type. */
+  readonly apply: (cfg: MangoConfig, value: unknown) => boolean;
+}
+
+function keyRule<Value>(
+  expected: string,
+  accepts: (value: unknown) => value is Value,
+  set: (cfg: MangoConfig, value: Value) => void
+): ConfigKeyRule {
+  return {
+    expected,
+    refused: false,
+    apply: (cfg, value) => {
+      if (!accepts(value)) return false;
+      set(cfg, value);
+      return true;
+    },
+  };
+}
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+
+const text = (set: (cfg: MangoConfig, value: string) => void) => keyRule('a string', isText, set);
+
+const flag = (set: (cfg: MangoConfig, value: boolean) => void) =>
+  keyRule('true or false', (value): value is boolean => typeof value === 'boolean', set);
+
+const textList = (set: (cfg: MangoConfig, value: string[]) => void) =>
+  keyRule(
+    'a list of strings',
+    (value): value is string[] => Array.isArray(value) && value.every(isText),
+    set
+  );
+
+const count = (set: (cfg: MangoConfig, value: number) => void, max?: number) =>
+  keyRule(
+    max === undefined ? 'a positive integer' : `a positive integer up to ${max}`,
+    (value): value is number => readPositiveInteger(value, max) !== undefined,
+    set
+  );
+
+/**
+ * For the keys that decide who gets in, where the hub listens and which database it opens:
+ * ignoring one of these leaves the hub less guarded, or on other data, than its owner wrote.
+ */
+const refusedIfWrong = (rule: ConfigKeyRule): ConfigKeyRule => ({ ...rule, refused: true });
+
+/** Every config.toml key the hub reads. Unknown keys are accepted: other versions share the file. */
+const TOML_KEY_RULES: Record<string, Record<string, ConfigKeyRule>> = {
+  server: {
+    host: refusedIfWrong(
+      keyRule(
+        'a host name or an address',
+        (value): value is string => isText(value) && value.trim() !== '',
+        (cfg, v) => (cfg.server.host = v)
+      )
+    ),
+    port: refusedIfWrong(count((cfg, v) => (cfg.server.port = v), 65_535)),
+    publicUrl: text((cfg, v) => (cfg.server.publicUrl = v)),
+    allowedOrigins: textList((cfg, v) => (cfg.server.allowedOrigins = normalizeOriginList(v))),
+  },
+  database: { path: refusedIfWrong(text((cfg, v) => (cfg.database.path = v))) },
+  uploads: { dir: text((cfg, v) => (cfg.uploads.dir = v)) },
+  images: { dir: text((cfg, v) => (cfg.images.dir = v)) },
+  tool_images: { dir: text((cfg, v) => (cfg.toolImages.dir = v)) },
+  agents: { dir: text((cfg, v) => (cfg.agents.dir = v)) },
+  skills: { dir: text((cfg, v) => (cfg.skills.dir = v)) },
+  library: {
+    backup_dir: text((cfg, v) => (cfg.library.backupDir = v)),
+    backup_retention_count: count((cfg, v) => (cfg.library.backupRetentionCount = v)),
+    backup_retention_bytes: count((cfg, v) => (cfg.library.backupRetentionBytes = v)),
+  },
+  checkpoints: {
+    dir: text((cfg, v) => (cfg.checkpoints.dir = v)),
+    max_file_bytes: count((cfg, v) => (cfg.checkpoints.maxFileBytes = v)),
+  },
+  auth: {
+    secret: refusedIfWrong(text((cfg, v) => (cfg.auth.secret = v))),
+    url: refusedIfWrong(text((cfg, v) => (cfg.auth.url = v))),
+  },
+  security: {
+    trustProxy: refusedIfWrong(flag((cfg, v) => (cfg.security.trustProxy = v))),
+    allowDirectLoopback: refusedIfWrong(flag((cfg, v) => (cfg.security.allowDirectLoopback = v))),
+    allowSignUp: refusedIfWrong(flag((cfg, v) => (cfg.security.allowSignUp = v))),
+  },
+  updates: {
+    check: flag((cfg, v) => (cfg.updates.check = v)),
+    // Any other value refuses, with its own message.
+    channel: keyRule(
+      'a channel',
+      (value): value is unknown => value !== undefined,
+      (cfg, v) => {
+        assertValidUpdatesChannel('config.toml', v);
+        cfg.updates.channel = v;
+      }
+    ),
+  },
+  environments: {
+    lts_refresh: flag((cfg, v) => (cfg.environments.ltsRefresh = v)),
+    installs_enabled: flag((cfg, v) => (cfg.environments.installsEnabled = v)),
+  },
+  terminal: {
+    enabled: refusedIfWrong(flag((cfg, v) => (cfg.terminal.enabled = v))),
+    idle_timeout_minutes: count((cfg, v) => (cfg.terminal.idleTimeoutMinutes = v)),
+    max_sessions_per_user: count((cfg, v) => (cfg.terminal.maxSessionsPerUser = v)),
+    scrollback_kib: count(
+      (cfg, v) => (cfg.terminal.scrollbackKib = v),
+      TERMINAL_SCROLLBACK_KIB_MAX
+    ),
+  },
+  chatgpt: {
+    auth_base_url: text((cfg, v) => (cfg.chatgpt.authBaseUrl = v || cfg.chatgpt.authBaseUrl)),
+    api_base_url: text((cfg, v) => (cfg.chatgpt.apiBaseUrl = v || cfg.chatgpt.apiBaseUrl)),
+  },
+  secret_store: {
+    unsafe_file_fallback_dir: text((cfg, v) => (cfg.secretStore.unsafeFileFallbackDir = v)),
+  },
+};
+
+/** The type of a TOML value. Errors name this and never the value, which can be a secret. */
+function tomlTypeName(value: unknown): string {
+  if (typeof value === 'string') return value.trim() === '' ? 'empty' : 'a string';
+  if (typeof value === 'boolean') return 'a boolean';
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? 'an integer' : 'a decimal number';
+  }
+  if (Array.isArray(value)) return 'a list';
+  return isTomlTable(value) ? 'a table' : 'a date or time';
+}
+
 /** Applies parsed TOML sections onto a config object. */
-function applyToml(cfg: MangoConfig, parsed: Record<string, unknown>): void {
-  const server = parsed.server as Record<string, unknown> | undefined;
-  if (server) {
-    if (typeof server.host === 'string') cfg.server.host = server.host;
-    if (typeof server.port === 'number') cfg.server.port = server.port;
-    if (typeof server.publicUrl === 'string') cfg.server.publicUrl = server.publicUrl;
-    if (
-      Array.isArray(server.allowedOrigins) &&
-      server.allowedOrigins.every((entry) => typeof entry === 'string')
-    ) {
-      cfg.server.allowedOrigins = normalizeOriginList(server.allowedOrigins);
+function applyToml(cfg: MangoConfig, parsed: Record<string, unknown>, tomlPath: string): void {
+  const refused: string[] = [];
+  for (const [section, rules] of Object.entries(TOML_KEY_RULES)) {
+    if (!Object.hasOwn(parsed, section)) continue;
+    const table = parsed[section];
+    if (!isTomlTable(table)) {
+      const problem = `[${section}] is ${tomlTypeName(table)}, expected a table`;
+      if (Object.values(rules).some((rule) => rule.refused)) refused.push(problem);
+      else cfg.configWarnings.push(`${tomlPath}: ${problem}; the defaults apply.`);
+      continue;
+    }
+    for (const [key, rule] of Object.entries(rules)) {
+      if (!Object.hasOwn(table, key) || rule.apply(cfg, table[key])) continue;
+      // A number that is out of range has the right type, so its type alone would not explain it.
+      const found =
+        typeof table[key] === 'number' && rule.expected.startsWith('a positive integer')
+          ? 'out of range or not an integer'
+          : tomlTypeName(table[key]);
+      const problem = `${section}.${key} is ${found}, expected ${rule.expected}`;
+      if (rule.refused) refused.push(problem);
+      else cfg.configWarnings.push(`${tomlPath}: ${problem}; the default applies.`);
     }
   }
-
-  const frontend = parsed.frontend as Record<string, unknown> | undefined;
-  if (frontend) {
-    if (typeof frontend.host === 'string') cfg.frontend.host = frontend.host;
-    if (typeof frontend.port === 'number') cfg.frontend.port = frontend.port;
-  }
-
-  const database = parsed.database as Record<string, unknown> | undefined;
-  if (database) {
-    if (typeof database.path === 'string') cfg.database.path = database.path;
-  }
-
-  const uploads = parsed.uploads as Record<string, unknown> | undefined;
-  if (uploads) {
-    if (typeof uploads.dir === 'string') cfg.uploads.dir = uploads.dir;
-  }
-
-  const images = parsed.images as Record<string, unknown> | undefined;
-  if (images) {
-    if (typeof images.dir === 'string') cfg.images.dir = images.dir;
-  }
-
-  const toolImages = parsed.tool_images as Record<string, unknown> | undefined;
-  if (toolImages) {
-    if (typeof toolImages.dir === 'string') cfg.toolImages.dir = toolImages.dir;
-  }
-
-  const agents = parsed.agents as Record<string, unknown> | undefined;
-  if (agents) {
-    if (typeof agents.dir === 'string') cfg.agents.dir = agents.dir;
-  }
-
-  const skills = parsed.skills as Record<string, unknown> | undefined;
-  if (skills) {
-    if (typeof skills.dir === 'string') cfg.skills.dir = skills.dir;
-  }
-
-  const library = parsed.library as Record<string, unknown> | undefined;
-  if (library) {
-    if (typeof library.backup_dir === 'string') cfg.library.backupDir = library.backup_dir;
-    if (
-      typeof library.backup_retention_count === 'number' &&
-      Number.isSafeInteger(library.backup_retention_count) &&
-      library.backup_retention_count > 0
-    ) {
-      cfg.library.backupRetentionCount = library.backup_retention_count;
-    }
-    if (
-      typeof library.backup_retention_bytes === 'number' &&
-      Number.isSafeInteger(library.backup_retention_bytes) &&
-      library.backup_retention_bytes > 0
-    ) {
-      cfg.library.backupRetentionBytes = library.backup_retention_bytes;
-    }
-  }
-
-  const checkpoints = parsed.checkpoints as Record<string, unknown> | undefined;
-  if (checkpoints) {
-    if (typeof checkpoints.dir === 'string') cfg.checkpoints.dir = checkpoints.dir;
-    if (
-      typeof checkpoints.max_file_bytes === 'number' &&
-      Number.isSafeInteger(checkpoints.max_file_bytes) &&
-      checkpoints.max_file_bytes > 0
-    ) {
-      cfg.checkpoints.maxFileBytes = checkpoints.max_file_bytes;
-    }
-  }
-
-  const auth = parsed.auth as Record<string, unknown> | undefined;
-  if (auth) {
-    if (typeof auth.secret === 'string') cfg.auth.secret = auth.secret;
-    if (typeof auth.url === 'string') cfg.auth.url = auth.url;
-  }
-
-  const security = parsed.security as Record<string, unknown> | undefined;
-  if (security) {
-    if (typeof security.trustProxy === 'boolean') cfg.security.trustProxy = security.trustProxy;
-    if (typeof security.allowDirectLoopback === 'boolean') {
-      cfg.security.allowDirectLoopback = security.allowDirectLoopback;
-    }
-  }
-
-  const updates = parsed.updates as Record<string, unknown> | undefined;
-  if (updates) {
-    if (typeof updates.check === 'boolean') cfg.updates.check = updates.check;
-    if (updates.channel !== undefined) {
-      assertValidUpdatesChannel('config.toml', updates.channel);
-      cfg.updates.channel = updates.channel;
-    }
-  }
-
-  const environments = parsed.environments as Record<string, unknown> | undefined;
-  if (environments) {
-    if (typeof environments.lts_refresh === 'boolean') {
-      cfg.environments.ltsRefresh = environments.lts_refresh;
-    }
-    if (typeof environments.installs_enabled === 'boolean') {
-      cfg.environments.installsEnabled = environments.installs_enabled;
-    }
-  }
-
-  const terminal = parsed.terminal as Record<string, unknown> | undefined;
-  if (terminal) {
-    if (typeof terminal.enabled === 'boolean') cfg.terminal.enabled = terminal.enabled;
-    cfg.terminal.idleTimeoutMinutes =
-      readPositiveInteger(terminal.idle_timeout_minutes) ?? cfg.terminal.idleTimeoutMinutes;
-    cfg.terminal.maxSessionsPerUser =
-      readPositiveInteger(terminal.max_sessions_per_user) ?? cfg.terminal.maxSessionsPerUser;
-    cfg.terminal.scrollbackKib =
-      readPositiveInteger(terminal.scrollback_kib, TERMINAL_SCROLLBACK_KIB_MAX) ??
-      cfg.terminal.scrollbackKib;
-  }
-
-  const chatgpt = parsed.chatgpt as Record<string, unknown> | undefined;
-  if (chatgpt) {
-    if (typeof chatgpt.auth_base_url === 'string' && chatgpt.auth_base_url) {
-      cfg.chatgpt.authBaseUrl = chatgpt.auth_base_url;
-    }
-    if (typeof chatgpt.api_base_url === 'string' && chatgpt.api_base_url) {
-      cfg.chatgpt.apiBaseUrl = chatgpt.api_base_url;
-    }
-  }
-
-  const secretStore = parsed.secret_store as Record<string, unknown> | undefined;
-  if (secretStore) {
-    if (
-      typeof secretStore.unsafe_file_fallback_dir === 'string' &&
-      secretStore.unsafe_file_fallback_dir
-    ) {
-      cfg.secretStore.unsafeFileFallbackDir = secretStore.unsafe_file_fallback_dir;
-    }
+  if (refused.length > 0) {
+    throw new ConfigFileError(
+      `Invalid config file ${tomlPath}: ${refused.join('; ')}. Correct the file and try again.`
+    );
   }
 }
 
@@ -864,6 +901,26 @@ function applyEnvOverrides(cfg: MangoConfig, env: Record<string, string>): void 
   }
 }
 
+/** Resolves a configured path, warning when the data is still where an earlier version put it. */
+function resolveSetting(cfg: MangoConfig, setting: string, userPath: string): string {
+  const { path, replaces } = resolveUserPath(userPath, {
+    configDir: dirname(cfg.configFilePath),
+    standalone: isStandaloneExecutable(),
+  });
+  if (replaces !== undefined) {
+    cfg.configWarnings.push(
+      `${setting} "${userPath}" means ${replaces}, but the data is at ${path}, where an earlier ` +
+        `version put it, so ${path} is still used. Move it, or write its absolute path.`
+    );
+  }
+  return path;
+}
+
+/** A configured directory, or `~/.mango/<name>` when empty. */
+function resolveDataDir(cfg: MangoConfig, setting: string, dir: string, name: string): string {
+  return dir ? resolveSetting(cfg, setting, dir) : join(getHomeMangoDir(), name);
+}
+
 /** Computes derived values after all overrides are applied. */
 function computeDerived(cfg: MangoConfig, tomlPath: string): void {
   cfg.configFilePath = tomlPath;
@@ -872,65 +929,41 @@ function computeDerived(cfg: MangoConfig, tomlPath: string): void {
   // is OR-ed over whatever MANGO_CONTAINER asked for.
   cfg.environments.container = cfg.environments.container || existsSync('/.dockerenv');
 
-  // auth.url defaults to the server address; the 0.0.0.0 wildcard is not a valid
-  // browser baseURL, so fall back to localhost (matches the running-server log).
+  // `[::1]` is how an IPv6 address reads in a URL; a socket takes it bare.
+  cfg.server.host = withoutIpv6Brackets(cfg.server.host);
+
+  // auth.url defaults to the server address (matches the running-server log).
   if (!cfg.auth.url) {
-    cfg.auth.url = `http://${displayHost(cfg.server.host)}:${cfg.server.port}`;
+    cfg.auth.url = `http://${browserHost(cfg.server.host)}:${cfg.server.port}`;
   }
   assertValidAuthUrl(cfg.auth.url);
 
-  // database.path: auto-detect when empty, resolve relative paths against monorepo root
+  // database.path: auto-detect when empty
   if (!cfg.database.path) {
     cfg.database.path = join(getHomeMangoDir(), 'database.sqlite');
   } else if (cfg.database.path !== ':memory:') {
-    cfg.database.path = resolveUserPath(cfg.database.path);
+    cfg.database.path = resolveSetting(cfg, 'database.path', cfg.database.path);
   }
 
-  // uploads.dir: auto-detect when empty, resolve relative paths against monorepo root
-  if (!cfg.uploads.dir) {
-    cfg.uploads.dir = join(getHomeMangoDir(), 'uploads');
-  } else {
-    cfg.uploads.dir = resolveUserPath(cfg.uploads.dir);
-  }
-
-  if (!cfg.images.dir) {
-    cfg.images.dir = join(getHomeMangoDir(), 'images');
-  } else {
-    cfg.images.dir = resolveUserPath(cfg.images.dir);
-  }
-
-  if (!cfg.toolImages.dir) {
-    cfg.toolImages.dir = join(getHomeMangoDir(), 'tool-images');
-  } else {
-    cfg.toolImages.dir = resolveUserPath(cfg.toolImages.dir);
-  }
-
-  if (!cfg.agents.dir) {
-    cfg.agents.dir = join(getHomeMangoDir(), 'agents');
-  } else {
-    cfg.agents.dir = resolveUserPath(cfg.agents.dir);
-  }
-
-  if (!cfg.skills.dir) {
-    cfg.skills.dir = join(getHomeMangoDir(), 'skills');
-  } else {
-    cfg.skills.dir = resolveUserPath(cfg.skills.dir);
-  }
-
-  if (!cfg.library.backupDir) {
-    cfg.library.backupDir = join(getHomeMangoDir(), 'library-backups');
-  } else {
-    cfg.library.backupDir = resolveUserPath(cfg.library.backupDir);
-  }
-
-  if (!cfg.checkpoints.dir) {
-    cfg.checkpoints.dir = join(getHomeMangoDir(), 'checkpoints');
-  } else {
-    cfg.checkpoints.dir = resolveUserPath(cfg.checkpoints.dir);
-  }
+  cfg.uploads.dir = resolveDataDir(cfg, 'uploads.dir', cfg.uploads.dir, 'uploads');
+  cfg.images.dir = resolveDataDir(cfg, 'images.dir', cfg.images.dir, 'images');
+  cfg.toolImages.dir = resolveDataDir(cfg, 'tool_images.dir', cfg.toolImages.dir, 'tool-images');
+  cfg.agents.dir = resolveDataDir(cfg, 'agents.dir', cfg.agents.dir, 'agents');
+  cfg.skills.dir = resolveDataDir(cfg, 'skills.dir', cfg.skills.dir, 'skills');
+  cfg.library.backupDir = resolveDataDir(
+    cfg,
+    'library.backup_dir',
+    cfg.library.backupDir,
+    'library-backups'
+  );
+  cfg.checkpoints.dir = resolveDataDir(cfg, 'checkpoints.dir', cfg.checkpoints.dir, 'checkpoints');
 
   if (cfg.secretStore.unsafeFileFallbackDir) {
-    cfg.secretStore.unsafeFileFallbackDir = resolveUserPath(cfg.secretStore.unsafeFileFallbackDir);
+    cfg.secretStore.unsafeFileFallbackDir = resolveSetting(
+      cfg,
+      'secret_store.unsafe_file_fallback_dir',
+      cfg.secretStore.unsafeFileFallbackDir
+    );
   }
 
   // The API process serves the frontend, so its own origin is the one every
@@ -958,7 +991,7 @@ function computeDerived(cfg: MangoConfig, tomlPath: string): void {
   const sPort = cfg.server.port;
   const origins = new Set([`http://localhost:${sPort}`, `http://127.0.0.1:${sPort}`]);
   if (sHost !== 'localhost' && sHost !== '127.0.0.1') {
-    origins.add(`http://${sHost}:${sPort}`);
+    origins.add(`http://${formatHostForUrl(sHost)}:${sPort}`);
   }
   for (const origin of cfg.server.allowedOrigins) origins.add(origin);
   cfg.corsOrigins = [...origins];
@@ -994,6 +1027,25 @@ export const TEST_MANAGED_CONFIG_DIR = join(
 );
 export const TEST_MANAGED_CONFIG_PATH = join(TEST_MANAGED_CONFIG_DIR, 'config.toml');
 
+/**
+ * Points every writable directory a test left empty at the managed test
+ * directory. `computeDerived` resolves an empty one to ~/.mango, so a directory
+ * missing here makes tests write to the machine they run on. They sit beside
+ * the managed config file, as they sit beside ~/.mango/config.toml in
+ * production, so a probe's config home and its `mango-*` locations share one
+ * root.
+ */
+function applyTestDirectories(cfg: MangoConfig): void {
+  const testDir = (dir: string, name: string) => dir || join(TEST_MANAGED_CONFIG_DIR, name);
+  cfg.uploads.dir = testDir(cfg.uploads.dir, 'uploads');
+  cfg.images.dir = testDir(cfg.images.dir, 'images');
+  cfg.toolImages.dir = testDir(cfg.toolImages.dir, 'tool-images');
+  cfg.agents.dir = testDir(cfg.agents.dir, 'agents');
+  cfg.skills.dir = testDir(cfg.skills.dir, 'skills');
+  cfg.library.backupDir = testDir(cfg.library.backupDir, 'library-backups');
+  cfg.checkpoints.dir = testDir(cfg.checkpoints.dir, 'checkpoints');
+}
+
 let warnedTestSandboxFallback = false;
 
 /**
@@ -1007,13 +1059,7 @@ function loadTestSandboxConfig(): MangoConfig {
   const cfg = cloneDefaults();
   cfg.database.path = ':memory:';
   cfg.auth.secret = 'test-sandbox-secret-at-least-32-characters';
-  cfg.uploads.dir = join(TEST_MANAGED_CONFIG_DIR, 'uploads');
-  cfg.images.dir = join(TEST_MANAGED_CONFIG_DIR, 'images');
-  cfg.toolImages.dir = join(TEST_MANAGED_CONFIG_DIR, 'tool-images');
-  cfg.agents.dir = join(TEST_MANAGED_CONFIG_DIR, 'agents');
-  cfg.skills.dir = join(TEST_MANAGED_CONFIG_DIR, 'skills');
-  cfg.library.backupDir = join(TEST_MANAGED_CONFIG_DIR, 'library-backups');
-  cfg.checkpoints.dir = join(TEST_MANAGED_CONFIG_DIR, 'checkpoints');
+  applyTestDirectories(cfg);
   computeDerived(cfg, TEST_MANAGED_CONFIG_PATH);
 
   if (!warnedTestSandboxFallback) {
@@ -1030,8 +1076,43 @@ function loadTestSandboxConfig(): MangoConfig {
 }
 
 /**
+ * The configuration file is there but cannot be used: unreadable, not TOML, or a guarded key has
+ * the wrong type. Going on with defaults would open another database and reopen sign-up.
+ */
+export class ConfigFileError extends CliError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigFileError';
+  }
+}
+
+/** The text of a file the configuration comes from, or null when there is no such file. */
+function readConfigText(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT') return null;
+    throw new ConfigFileError(`Cannot read config file ${path}: ${message}`);
+  }
+}
+
+function parseConfigToml(tomlPath: string, content: string): Record<string, unknown> {
+  try {
+    return parseTomlDocument(content);
+  } catch {
+    throw new ConfigFileError(
+      `Cannot parse config file ${tomlPath}, ${describeTomlError(content)}. Correct the file and try again.`
+    );
+  }
+}
+
+const printedWarnings = new Set<string>();
+
+/**
  * Loads configuration from config.toml with .env overrides.
  * @param overridePath - Force a specific config.toml path (for tests).
+ * @throws {CliError} When the file or a value in it cannot be used.
  */
 export function loadConfig(overridePath?: string): MangoConfig {
   // Safety net: under the test runner an absent overridePath means something
@@ -1049,31 +1130,17 @@ export function loadConfig(overridePath?: string): MangoConfig {
 
   // 1. Determine and read config.toml
   const tomlPath = overridePath ?? resolveConfigTomlPath();
-  if (existsSync(tomlPath)) {
-    let parsed: Record<string, unknown> | null = null;
-    try {
-      const content = readFileSync(tomlPath, 'utf8');
-      parsed = parseTomlDocument(content);
-    } catch (err) {
-      console.warn(`[config] Failed to parse ${tomlPath}:`, err);
-    }
-    // Outside the try/catch above on purpose: that one is for a file that
-    // does not parse as TOML at all, which falls back to defaults. A value
-    // this hub understands as TOML but rejects on its own terms — an
-    // updates.channel it does not recognize — is a `CliError` the operator
-    // needs to see, not a warning next to a config that silently kept
-    // running on some other channel.
-    if (parsed) {
-      // Either key: host is as deprecated (and as ignored) as port.
-      const frontendTable = parsed.frontend as Record<string, unknown> | undefined;
-      frontendPortInToml = frontendTable?.port !== undefined || frontendTable?.host !== undefined;
-      applyToml(cfg, parsed);
-    }
+  const content = readConfigText(tomlPath);
+  if (content !== null) {
+    const parsed = parseConfigToml(tomlPath, content);
+    // Either key: host is as deprecated (and as ignored) as port.
+    const frontend = isTomlTable(parsed.frontend) ? parsed.frontend : {};
+    frontendPortInToml = frontend.port !== undefined || frontend.host !== undefined;
+    applyToml(cfg, parsed, tomlPath);
   }
 
   // 2. Read .env next to config.toml (overrides config.toml)
-  const envPath = getConfigEnvFilePath(tomlPath);
-  const envOverrides = parseRuntimeEnvFile(envPath);
+  const envOverrides = parseRuntimeEnvContent(readConfigText(getConfigEnvFilePath(tomlPath)) ?? '');
   applyEnvOverrides(cfg, envOverrides);
 
   // 3. Apply process.env (highest priority — works in dev and standalone binary)
@@ -1082,14 +1149,51 @@ export function loadConfig(overridePath?: string): MangoConfig {
   // 4. Compute derived values
   computeDerived(cfg, tomlPath);
 
-  // 5. Report a setting that still parses but no longer does anything. Asked
-  // of the sources rather than of cfg, which cannot distinguish an explicit
-  // 5173 from the default one.
+  // 5. Report a setting that no longer does anything.
   if (frontendPortInToml || envOverrides.FRONTEND_PORT || process.env.FRONTEND_PORT) {
     warnFrontendPortDeprecated(cfg.server.port);
   }
 
+  for (const warning of cfg.configWarnings) {
+    if (printedWarnings.has(warning)) continue;
+    printedWarnings.add(warning);
+    console.warn(`[config] ${warning}`);
+  }
+
   return cfg;
+}
+
+/**
+ * Whether the hub runs in a container. Answers without a usable config.toml too, because
+ * `rollback` and the install probe have to work then.
+ *
+ * @example
+ * const container = isContainerRuntime();
+ */
+export function isContainerRuntime(load: () => MangoConfig = getConfig): boolean {
+  try {
+    return load().environments.container;
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error;
+    return parseBooleanFlag(process.env.MANGO_CONTAINER ?? '') || existsSync('/.dockerenv');
+  }
+}
+
+/**
+ * Why the configuration on disk cannot be loaded, or undefined when it can. Asked before anything
+ * that ends a running hub: its successor would refuse to start.
+ *
+ * @example
+ * const problem = findConfigProblem();
+ */
+export function findConfigProblem(load: () => MangoConfig = loadConfig): string | undefined {
+  try {
+    load();
+    return undefined;
+  } catch (error) {
+    if (error instanceof CliError) return error.message;
+    throw error;
+  }
 }
 
 // -- Singleton management --
@@ -1103,6 +1207,18 @@ export function getConfig(): MangoConfig {
   if (!configInstance) {
     configInstance = loadConfig();
   }
+  return configInstance;
+}
+
+/**
+ * Reads the configuration again in a running process. When the file cannot be used, this throws
+ * and the values already loaded stay.
+ *
+ * @example
+ * const { environments } = reloadConfig();
+ */
+export function reloadConfig(): MangoConfig {
+  configInstance = loadConfig();
   return configInstance;
 }
 
@@ -1121,23 +1237,9 @@ export function loadConfigForTest(partial: Partial<MangoConfig> = {}): MangoConf
   const cfg = cloneDefaults();
 
   // Apply partial overrides
-  if (partial.server) Object.assign(cfg.server, partial.server);
-  if (partial.frontend) Object.assign(cfg.frontend, partial.frontend);
-  if (partial.database) Object.assign(cfg.database, partial.database);
-  if (partial.uploads) Object.assign(cfg.uploads, partial.uploads);
-  if (partial.images) Object.assign(cfg.images, partial.images);
-  if (partial.toolImages) Object.assign(cfg.toolImages, partial.toolImages);
-  if (partial.agents) Object.assign(cfg.agents, partial.agents);
-  if (partial.skills) Object.assign(cfg.skills, partial.skills);
-  if (partial.library) Object.assign(cfg.library, partial.library);
-  if (partial.checkpoints) Object.assign(cfg.checkpoints, partial.checkpoints);
-  if (partial.auth) Object.assign(cfg.auth, partial.auth);
-  if (partial.security) Object.assign(cfg.security, partial.security);
-  if (partial.updates) Object.assign(cfg.updates, partial.updates);
-  if (partial.environments) Object.assign(cfg.environments, partial.environments);
-  if (partial.terminal) Object.assign(cfg.terminal, partial.terminal);
-  if (partial.chatgpt) Object.assign(cfg.chatgpt, partial.chatgpt);
-  if (partial.secretStore) Object.assign(cfg.secretStore, partial.secretStore);
+  for (const section of Object.keys(DEFAULT_CONFIG) as (keyof typeof DEFAULT_CONFIG)[]) {
+    Object.assign(cfg[section], partial[section]);
+  }
   if (partial.corsOrigins) cfg.corsOrigins = partial.corsOrigins;
 
   // Default to the single managed test config path (not /dev/null, which
@@ -1145,32 +1247,7 @@ export function loadConfigForTest(partial: Partial<MangoConfig> = {}): MangoConf
   // silently deleting just-created connectors). The test environment removes
   // this file between tests, so config-file writes never leak across tests.
   if (!cfg.database.path) cfg.database.path = ':memory:';
-  if (!cfg.library.backupDir) {
-    cfg.library.backupDir = join(TEST_MANAGED_CONFIG_DIR, 'library-backups');
-  }
-  // Kept out of the developer's real ~/.mango for the same reason: a test that
-  // stores a tool image must not write into the machine it runs on. Uploads and
-  // generated images need the same treatment — `computeDerived` resolves an
-  // empty dir to ~/.mango, so leaving them unset pointed the upload suites at
-  // the developer's own uploads directory and left real files behind there.
-  if (!cfg.toolImages.dir) {
-    cfg.toolImages.dir = join(TEST_MANAGED_CONFIG_DIR, 'tool-images');
-  }
-  if (!cfg.uploads.dir) {
-    cfg.uploads.dir = join(TEST_MANAGED_CONFIG_DIR, 'uploads');
-  }
-  if (!cfg.images.dir) {
-    cfg.images.dir = join(TEST_MANAGED_CONFIG_DIR, 'images');
-  }
-  // The library directories sit beside the managed config file, as they sit
-  // beside ~/.mango/config.toml in production, so a probe's config home and its
-  // `mango-*` locations share one root.
-  if (!cfg.agents.dir) {
-    cfg.agents.dir = join(TEST_MANAGED_CONFIG_DIR, 'agents');
-  }
-  if (!cfg.skills.dir) {
-    cfg.skills.dir = join(TEST_MANAGED_CONFIG_DIR, 'skills');
-  }
+  applyTestDirectories(cfg);
   const configFilePath = partial.configFilePath ?? TEST_MANAGED_CONFIG_PATH;
 
   computeDerived(cfg, configFilePath);

@@ -6,14 +6,12 @@
 //! so a hub from another release that answers with a shape this build never
 //! reviewed is refused rather than trusted.
 
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use jsonschema::Validator;
 use mango_protocol::Catalog;
 use serde_json::Value;
 
-use crate::schemas::{Violation, check, compile, unknown_subject};
+use crate::schemas::{MethodValidators, Violation};
 
 /// `hub-catalog.json`, exactly as `bun run contracts:emit` wrote it.
 const HUB_CATALOG_JSON: &str = include_str!(concat!(
@@ -51,28 +49,9 @@ pub fn hub_catalog() -> &'static Catalog {
     })
 }
 
-struct MethodValidators {
-    params: Validator,
-    result: Validator,
-}
-
-fn validators() -> &'static HashMap<&'static str, MethodValidators> {
-    static VALIDATORS: OnceLock<HashMap<&'static str, MethodValidators>> = OnceLock::new();
-    VALIDATORS.get_or_init(|| {
-        hub_catalog()
-            .methods
-            .iter()
-            .map(|method| {
-                (
-                    method.name.as_str(),
-                    MethodValidators {
-                        params: compile(&method.params),
-                        result: compile(&method.result),
-                    },
-                )
-            })
-            .collect()
-    })
+fn validators() -> &'static MethodValidators {
+    static VALIDATORS: OnceLock<MethodValidators> = OnceLock::new();
+    VALIDATORS.get_or_init(|| MethodValidators::compile(hub_catalog(), "hub-method"))
 }
 
 /// Validates `params` against the hub method `method`'s declared schema.
@@ -92,11 +71,7 @@ fn validators() -> &'static HashMap<&'static str, MethodValidators> {
 /// assert!(validate_hub_params(HUB_WORKSPACE_AUTHORIZE, &json!({})).is_err());
 /// ```
 pub fn validate_hub_params(method: &str, params: &Value) -> Result<(), Violation> {
-    let subject = format!("hub-method:{method}:params");
-    match validators().get(method) {
-        Some(validators) => check(&validators.params, subject, params),
-        None => Err(unknown_subject(subject)),
-    }
+    validators().check_params(method, params)
 }
 
 /// Validates `result` against the hub method `method`'s declared schema.
@@ -114,11 +89,7 @@ pub fn validate_hub_params(method: &str, params: &Value) -> Result<(), Violation
 /// assert!(validate_hub_result(HUB_WORKSPACE_AUTHORIZE, &json!({ "authorized": "yes" })).is_err());
 /// ```
 pub fn validate_hub_result(method: &str, result: &Value) -> Result<(), Violation> {
-    let subject = format!("hub-method:{method}:result");
-    match validators().get(method) {
-        Some(validators) => check(&validators.result, subject, result),
-        None => Err(unknown_subject(subject)),
-    }
+    validators().check_result(method, result)
 }
 
 #[cfg(test)]
@@ -176,5 +147,8 @@ mod tests {
     fn an_unknown_hub_method_is_an_unknown_subject() {
         let violation = validate_hub_params("hub.nothing", &json!({})).unwrap_err();
         assert_eq!(violation.keyword, "unknownSubject");
+        assert_eq!(violation.subject, "hub-method:hub.nothing:params");
+        let violation = validate_hub_result("hub.nothing", &json!({})).unwrap_err();
+        assert_eq!(violation.subject, "hub-method:hub.nothing:result");
     }
 }

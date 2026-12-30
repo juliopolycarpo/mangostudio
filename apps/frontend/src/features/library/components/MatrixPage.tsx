@@ -8,6 +8,7 @@
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import type { ResourceKind } from '@mangostudio/shared/library';
+import { PROPAGATION_PREVIEW_MAX_RESOURCES } from '@mangostudio/shared/library/values';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
@@ -20,7 +21,9 @@ import { cn } from '@/lib/utils';
 import { useCandidateLocations } from '../hooks/use-candidate-locations';
 import { useEnabledLocationIds } from '../hooks/use-enabled-location-ids';
 import { useLibraryMatrix } from '../hooks/use-library-matrix';
+import { libraryMessages } from '../library-i18n';
 import { CoverageMatrix, MatrixLegend } from './CoverageMatrix';
+import { InlineNote } from './InlineNote';
 import { LibraryPageState } from './LibraryPageState';
 import { LocationDiagnostics } from './LocationDiagnostics';
 import { MatrixFilters } from './MatrixFilters';
@@ -28,7 +31,7 @@ import { PropagationWizard } from './PropagationWizard';
 import { UnrecognisedEntries } from './UnrecognisedEntries';
 
 export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
-  const { t } = useI18n();
+  const { t } = useI18n(libraryMessages);
   const l = t.library;
   const scope = useEnvironmentScope();
   const isLocal = scope.environmentId === LOCAL_ENVIRONMENT_ID;
@@ -74,7 +77,8 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
     );
   }
 
-  if (!isLocal && scope.environment && !scope.isConnected) {
+  // An open wizard may hold a result with its Undo, so a dropped connection does not close it.
+  if (!isLocal && scope.environment && !scope.isConnected && !wizardKeys) {
     return (
       <EnvironmentScopeNotice
         environment={scope.environment}
@@ -85,6 +89,7 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
   }
 
   const selectedCount = matrix.selected.size;
+  const isOverLimit = selectedCount > PROPAGATION_PREVIEW_MAX_RESOURCES;
 
   return (
     <div className="space-y-4">
@@ -114,6 +119,13 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
               <Button variant="subtle" size="sm" onClick={matrix.clearSelection}>
                 {l.matrix.clearSelection}
               </Button>
+              {isOverLimit && (
+                <InlineNote tone="warning">
+                  {formatMessage(l.matrix.selectionOverLimit, {
+                    max: String(PROPAGATION_PREVIEW_MAX_RESOURCES),
+                  })}
+                </InlineNote>
+              )}
               {candidates.isDetecting && (
                 <span className="text-fg-muted text-xs" data-testid="detecting-agents">
                   {l.locationSettings.detecting}
@@ -122,7 +134,7 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
               <Button
                 size="sm"
                 onClick={() => setWizardKeys([...matrix.selected])}
-                disabled={!candidates.isResolved}
+                disabled={!candidates.isResolved || isOverLimit}
               >
                 {l.matrix.propagate}
               </Button>
@@ -165,10 +177,9 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
           resourceKeys={wizardKeys}
           locationIds={candidates.locationIds}
           environmentId={scope.environmentId}
-          onClose={() => {
-            setWizardKeys(null);
-            matrix.clearSelection();
-          }}
+          // The selection stays: cancelling must not undo it, and clearing it removes the
+          // button that opened the wizard, which gets the focus back.
+          onClose={() => setWizardKeys(null)}
         />
       )}
     </div>

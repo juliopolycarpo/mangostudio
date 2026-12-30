@@ -1,11 +1,11 @@
-// The guards and small helpers every script under `scripts/` shares: the JSON object and
-// positive-integer guards, SHA-256 digests, and POSIX path separators.
+// The guards and small helpers every script under `scripts/` shares: the JSON object,
+// positive-integer, repository and commit guards, SHA-256 digests, and POSIX path separators.
 //
 // Dependency-free (Node built-ins only, no TypeBox): `lib/rust-lanes.ts` and the CI `changes`
 // jobs import this module before `bun install` has run.
 
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
 import { sep } from 'node:path';
 
 /** Longest `received` rendering a guard failure carries before it is cut. */
@@ -91,6 +91,27 @@ export function requirePositiveSafeInteger(value: unknown, label: string): numbe
 }
 
 /**
+ * True for an `owner/name` that is safe to place in a GitHub API path: two segments of the
+ * characters GitHub allows, neither of them `.` or `..`, which would climb out of `repos/`.
+ * // Usage: isGitHubRepository(process.env.GITHUB_REPOSITORY) // true for 'owner/repo'
+ */
+export function isGitHubRepository(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) &&
+    !value.split('/').some((part) => part === '.' || part === '..')
+  );
+}
+
+/**
+ * True for a full commit SHA: 40 lowercase hex characters, never an abbreviation.
+ * // Usage: isCommitSha(run.head_sha)
+ */
+export function isCommitSha(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+}
+
+/**
  * Lowercase hex SHA-256 of `bytes`.
  * // Usage: sha256OfBytes(Buffer.from('abc')) // 'ba7816bf...'
  */
@@ -99,12 +120,22 @@ export function sha256OfBytes(bytes: Uint8Array | string): string {
 }
 
 /**
- * Lowercase hex SHA-256 of a file's bytes, read synchronously and whole. Streams belong to the
- * callers that hash artifacts too large to hold in memory.
+ * Lowercase hex SHA-256 of a file's bytes, read synchronously and whole. For a large file, or
+ * several hashed at once, use {@link sha256OfFileStream}.
  * // Usage: sha256OfFile('release-assets/app.tar.gz') // 'ba7816bf...'
  */
 export function sha256OfFile(filePath: string): string {
   return sha256OfBytes(readFileSync(filePath));
+}
+
+/**
+ * Lowercase hex SHA-256 of a file's bytes, streamed so the file is never held whole.
+ * // Usage: await sha256OfFileStream('bundle.tar') // 'ba7816bf...'
+ */
+export async function sha256OfFileStream(filePath: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
 }
 
 /**

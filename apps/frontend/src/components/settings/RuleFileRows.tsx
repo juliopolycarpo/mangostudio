@@ -7,18 +7,25 @@ import type {
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Toggle, ToggleSwitch } from '@/components/ui/Toggle';
+import { useRuleFileProblem } from '@/hooks/use-rule-file-problem';
+import { useSavedTextDraft } from '@/hooks/use-saved-text-draft';
+import { formatMessage } from '@/lib/i18n-format';
 
 import { SettingsRow } from './SettingsRow';
 import { SettingsSegmented } from './SettingsSegmented';
+import { UnsavedTextNote } from './UnsavedTextNote';
 
 interface RuleFileRowsProps {
   setting: RuleFileSetting;
   isFixed?: boolean;
   onUpdate: (updates: Partial<RuleFileSetting>) => void;
   onRemove?: () => void;
+  /** The write behind a custom rule's path field; rejects when it was not stored. */
+  onSavePath?: (path: string) => unknown;
   labels: {
     enabledLabel: string;
     injectionRoleLabel: string;
+    injectionRoleHint: string;
     injectionRoleSystem: string;
     injectionRoleUser: string;
     frequencyLabel: string;
@@ -28,6 +35,8 @@ interface RuleFileRowsProps {
     removeRule: string;
     rulePathLabel: string;
     rulePathPlaceholder: string;
+    /** Carries `{reason}`, the hub's own words. */
+    rulePathProblem: string;
   };
 }
 
@@ -53,8 +62,16 @@ export function RuleFileRows({
   isFixed = false,
   onUpdate,
   onRemove,
+  onSavePath,
   labels,
 }: RuleFileRowsProps) {
+  const path = useSavedTextDraft(setting.path, (next) => onSavePath?.(next));
+  // Asked about the saved path only, and never while it is being typed. A built-in
+  // file has no path field, and its path is the hub's to resolve.
+  const checked = !isFixed && !path.focused && path.props.value === setting.path;
+  const reason = useRuleFileProblem(checked ? setting.path : '');
+  const problem = reason ? formatMessage(labels.rulePathProblem, { reason }) : undefined;
+
   const roleOptions: { value: PromptInjectionRole; label: string }[] = [
     { value: 'system', label: labels.injectionRoleSystem },
     { value: 'user', label: labels.injectionRoleUser },
@@ -89,10 +106,13 @@ export function RuleFileRows({
             <Input
               id={`rule-path-${setting.id}`}
               label={labels.rulePathLabel}
-              value={setting.path}
               placeholder={labels.rulePathPlaceholder}
-              onChange={(e) => onUpdate({ path: e.target.value })}
+              {...path.props}
+              error={problem}
             />
+            {/* The field's description is not read out when it appears; this is. */}
+            <output className="sr-only">{problem}</output>
+            <UnsavedTextNote shown={path.failed} />
           </div>
           <div className="flex h-8 items-center gap-3">
             <Toggle
@@ -117,7 +137,11 @@ export function RuleFileRows({
 
       {setting.enabled ? (
         <>
-          <SettingsRow label={labels.injectionRoleLabel} layout="stacked">
+          <SettingsRow
+            label={labels.injectionRoleLabel}
+            hint={labels.injectionRoleHint}
+            layout="stacked"
+          >
             <SettingsSegmented
               kind="radio"
               name={`role-${setting.id}`}
@@ -128,18 +152,21 @@ export function RuleFileRows({
             />
           </SettingsRow>
 
-          {/* The hint does not depend on the choice: a line that came and went with it
-              moved the control up by a line under the pointer. */}
-          <SettingsRow label={labels.frequencyLabel} hint={labels.frequencyHint} layout="stacked">
-            <SettingsSegmented
-              kind="radio"
-              name={`freq-${setting.id}`}
-              ariaLabel={labels.frequencyLabel}
-              value={setting.sendFrequency}
-              options={frequencyOptions}
-              onChange={(sendFrequency) => onUpdate({ sendFrequency })}
-            />
-          </SettingsRow>
+          {/* A system prompt rule goes with every message, so only a user one has a frequency.
+              Its hint does not depend on the choice: a line that came and went with it moved
+              the control up by a line under the pointer. */}
+          {setting.injectionRole === 'user' ? (
+            <SettingsRow label={labels.frequencyLabel} hint={labels.frequencyHint} layout="stacked">
+              <SettingsSegmented
+                kind="radio"
+                name={`freq-${setting.id}`}
+                ariaLabel={labels.frequencyLabel}
+                value={setting.sendFrequency}
+                options={frequencyOptions}
+                onChange={(sendFrequency) => onUpdate({ sendFrequency })}
+              />
+            </SettingsRow>
+          ) : null}
         </>
       ) : null}
     </>

@@ -32,6 +32,18 @@ describe('describeActivity', () => {
     expect(describeActivity(event, ptBR, 'pt-BR').text).toBe('Iniciou Refactor the git panel');
   });
 
+  it('shows a chat nobody has named by the word for one, not by its stored marker', () => {
+    const title = 'New Chat [2026-12-25 23:35]';
+    const runner = { kind: 'mangostudio', agentId: 'default' } as const;
+    const created: ActivityEvent = { ...BASE, kind: 'chat_created', payload: { title } };
+    const answered: ActivityEvent = { ...BASE, kind: 'turn_completed', payload: { title, runner } };
+    for (const event of [created, answered]) {
+      const { text } = describeActivity(event, ptBR, 'pt-BR');
+      expect(text).toContain(ptBR.chat.untitled);
+      expect(text).not.toContain('New Chat');
+    }
+  });
+
   // Spelled out, not the sidebar's lowercase mono chip label: this is prose.
   it('names the harness that answered for turn_completed, in sentence register', () => {
     const mango: ActivityEvent = {

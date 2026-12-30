@@ -1,7 +1,7 @@
 //! A bounded pool for the blocking OS calls this crate's methods make.
 //!
-//! `apps/runtime`'s Rust rewrite is not allowed a synchronous filesystem,
-//! process, or PTY call sitting directly on a Tokio executor thread — one
+//! No synchronous filesystem, process, or PTY call in this host may sit
+//! directly on a Tokio executor thread — one
 //! slow `stat` or DNS lookup on that thread stalls every other task this
 //! process is mid-way through, including the heartbeat loop and any other
 //! request in flight on the same session. Tokio's own answer,
@@ -39,7 +39,8 @@ use tokio::sync::Semaphore;
 pub const MAX_CONCURRENT_BLOCKING_TASKS: usize = 8;
 static ACTIVE_BLOCKING_TASKS: AtomicUsize = AtomicUsize::new(0);
 
-/// Blocking effects still waiting for a pool permit or executing on a worker.
+/// Blocking effects still waiting for a pool permit or executing on a worker;
+/// a [`run_blocking_read`] is not one.
 /// The update gate reads this before claiming authority to replace a binary.
 pub(crate) fn active_count() -> usize {
     ACTIVE_BLOCKING_TASKS.load(Ordering::SeqCst)
@@ -110,7 +111,28 @@ where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
-    let active = ActiveBlocking::begin();
+    run_on_pool(Some(ActiveBlocking::begin()), f).await
+}
+
+/// [`run_blocking`] for a closure that only reads: same pool and same bound,
+/// but it is not an effect, so it does not refuse a binary update.
+///
+/// Use it only where nothing is written and no process is started. A periodic
+/// read counted as an effect refuses an update at random, and a hung one
+/// refuses every update until it returns.
+pub(crate) async fn run_blocking_read<F, T>(f: F) -> T
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    run_on_pool(None, f).await
+}
+
+async fn run_on_pool<F, T>(active: Option<ActiveBlocking>, f: F) -> T
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
     let permit = blocking_pool()
         .acquire()
         .await

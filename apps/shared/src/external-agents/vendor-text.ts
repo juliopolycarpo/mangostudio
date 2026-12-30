@@ -4,10 +4,11 @@
  * Everything an external agent emits is attacker-adjacent in the ordinary
  * sense: it is text MangoStudio did not write, rendered in MangoStudio's UI and
  * persisted in MangoStudio's database. "Cap the length" is not a specification,
- * so the caps live here as numbers, applied once at the runtime boundary —
- * before an event is persisted or rendered, not at each render site.
+ * so the caps live here as numbers. The runtime applies them once, before an
+ * event is persisted or rendered (`bound` in
+ * `crates/mangostudio-runtime-cold/src/external_agents/adapter/map_events.rs`).
  *
- * Three separate things are done, in this order:
+ * It does four things, in this order:
  *
  * 1. Control characters are stripped. C0 and C1 both, keeping only `\n` and
  *    `\t`, because a lone `\r` or an escape sequence in a "tool name" is a
@@ -91,73 +92,11 @@ export const EXTERNAL_TURN_MAX_EVENTS = 10_000;
  */
 export const EXTERNAL_APPROVAL_MAX_OPTIONS = 16;
 
-export interface BoundedVendorText {
-  readonly text: string;
-  /** True when stripping or truncation changed the input. */
-  readonly truncated: boolean;
-}
-
-/**
- * C0 and C1 controls except tab and newline, every bidirectional formatting
- * character — ALM, LRM/RLM, the LRE-to-RLO overrides with PDF, and the
- * LRI-to-PDI isolates — and lone surrogates.
- *
- * A surrogate code point only ever reaches here unpaired: iterating a string by
- * code point yields a well-formed pair as its combined value at or above
- * U+10000, so anything left in D800-DFFF is half a character that no UTF-8
- * encoder can represent.
- *
- * Expressed as code-point tests rather than a character class: a regex made of
- * escaped control characters is unreviewable, and this is exactly the code
- * where a wrong range would go unnoticed.
- */
-function isStrippable(codePoint: number): boolean {
-  const TAB = 0x09;
-  const NEWLINE = 0x0a;
-  if (codePoint === TAB || codePoint === NEWLINE) return false;
-
-  if (codePoint <= 0x1f) return true; // C0
-  if (codePoint >= 0x7f && codePoint <= 0x9f) return true; // DEL and C1
-  if (codePoint === 0x061c) return true; // ARABIC LETTER MARK
-  if (codePoint === 0x200e || codePoint === 0x200f) return true; // LRM, RLM
-  if (codePoint >= 0x202a && codePoint <= 0x202e) return true; // LRE-to-RLO, PDF
-  if (codePoint >= 0xd800 && codePoint <= 0xdfff) return true; // lone surrogate
-  return codePoint >= 0x2066 && codePoint <= 0x2069; // LRI-to-PDI
-}
-
-/**
- * Applies one field's bound to vendor-supplied text.
- *
- * Returns the text to persist and whether anything was removed, so a caller can
- * mark the event as truncated rather than silently shortening what a user reads.
- */
-export function boundVendorText(raw: string, limit: ExternalTextLimit): BoundedVendorText {
-  const max = EXTERNAL_TEXT_LIMITS[limit];
-  const kept: string[] = [];
-  let removed = false;
-
-  // `for...of` over a string yields whole code points, so a surrogate pair is
-  // one iteration and can never be cut in half by the limit below.
-  for (const character of raw) {
-    if (isStrippable(character.codePointAt(0) ?? 0)) {
-      removed = true;
-      continue;
-    }
-    if (kept.length === max) {
-      removed = true;
-      break;
-    }
-    kept.push(character);
-  }
-
-  return { text: kept.join(''), truncated: removed };
-}
-
 /**
  * The `maxLength` to put on a schema field bounded by `limit`.
  *
  * TypeBox evaluates `maxLength` against `String.prototype.length` - UTF-16
- * units - while the bound above counts code points, and one code point is at
+ * units - while the runtime's bound counts code points, and one code point is at
  * most two units. Doubling keeps the schema from ever rejecting a correctly
  * bounded string while still refusing an unbounded one.
  */

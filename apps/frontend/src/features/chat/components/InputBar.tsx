@@ -26,6 +26,9 @@ import { externalAgentSelectable } from '@/features/external-agents/useExternalA
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { hasTouchPointer, isComposingKey } from '@/lib/keyboard';
+import { randomId } from '@/lib/random-id';
+import { resolveApiErrorMessage } from '@/lib/utils';
 import { steerExternalTurn } from '@/services/external-agent-service';
 
 import { filesFromClipboard, useComposerAttachments } from '../hooks/use-composer-attachments';
@@ -35,7 +38,11 @@ import { useSlashCommands } from '../hooks/use-slash-commands';
 import { availableBuiltIns, resolveModelChoice } from '../lib/built-in-commands';
 import { CHAT_COLUMN_CLASS } from '../lib/chat-column';
 import { COMPOSER_ACCENT_PROPERTY, composerAccent } from '../lib/composer-accent';
-import { onComposerFocusRequest } from '../lib/composer-draft-store';
+import {
+  getComposerDraft,
+  onAttachmentsWithdrawn,
+  onComposerFocusRequest,
+} from '../lib/composer-draft-store';
 import {
   applySlashCompletion,
   matchSlashCommands,
@@ -43,6 +50,7 @@ import {
   type SlashCommandEntry,
   slashQueryAt,
 } from '../lib/slash-commands';
+import { AttachFilesButton } from './AttachFilesButton';
 import { CapabilityInspector } from './CapabilityInspector';
 import { ComposerChipRow, type ComposerChipRowProps } from './ComposerChipRow';
 import { ExternalRunnerBlockedCallout } from './ExternalRunnerBlockedCallout';
@@ -78,9 +86,6 @@ type ForwardedChipRowProps = Omit<
  * is the boundary where the props become optional.
  */
 const CHIP_ROW_DEFAULTS = {
-  thinkingEnabled: false,
-  reasoningEffort: 'medium',
-  reasoningVisible: false,
   threadUsage: null,
   agents: [],
   isAgentListLoading: false,
@@ -95,7 +100,11 @@ const CHIP_ROW_DEFAULTS = {
 } satisfies Partial<ComposerChipRowProps>;
 
 interface Props extends Partial<ForwardedChipRowProps> {
-  onSubmit: (prompt: string, attachmentIds?: string[]) => void;
+  /**
+   * May resolve to false: nothing was sent, and the text is already back in the
+   * draft. The composer then puts back the files that went with it.
+   */
+  onSubmit: (prompt: string, attachments?: ChatAttachment[]) => void | Promise<boolean>;
   chatId?: string | null;
   disabled?: boolean;
   submitDisabled?: boolean;
@@ -142,17 +151,26 @@ export function InputBar({
   const { t } = useI18n();
   const { toast } = useToast();
   const [prompt, setPrompt] = useComposerDraft(chatId);
-  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  // Every chat's unsent files. Only the open chat's are shown or sent: the hub
+  // refuses a send that names another chat's attachment, and an upload can finish
+  // after the user has moved on.
+  const [unsentAttachments, setUnsentAttachments] = useState<ChatAttachment[]>([]);
+  const pendingAttachments = unsentAttachments.filter((attachment) => attachment.chatId === chatId);
   const [steering, setSteering] = useState(false);
   // `warning` is a steer whose delivery the hub could not confirm; `danger` is a
   // refusal or a send that failed. They differ because the first may have landed.
-  const [steerError, setSteerError] = useState<{
+  const [lastSteerError, setLastSteerError] = useState<{
+    readonly chatId: string;
     readonly tone: 'danger' | 'warning';
     readonly title: string;
     readonly detail?: string;
   } | null>(null);
+  const steerError = lastSteerError?.chatId === chatId ? lastSteerError : null;
   const [dragging, setDragging] = useState(false);
-  const pendingSteerId = useRef<string | null>(null);
+  // By chat: a steer that failed without an answer must be retried under its own
+  // id, and only in the chat it was meant for. The text is part of it: the hub
+  // refuses a known id with other text, so an edited steer takes a new one.
+  const unansweredSteers = useRef(new Map<string, { clientMessageId: string; text: string }>());
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const history = usePromptHistory(chatId);
 
@@ -170,19 +188,25 @@ export function InputBar({
 
   const handleAttachments = useCallback((attachments: ChatAttachment[]) => {
     if (attachments.length === 0) return;
-    setPendingAttachments((current) => {
+    setUnsentAttachments((current) => {
       const known = new Set(current.map((attachment) => attachment.id));
       return [...current, ...attachments.filter((attachment) => !known.has(attachment.id))];
     });
   }, []);
 
+  useEffect(
+    () =>
+      onAttachmentsWithdrawn((attachmentIds) =>
+        setUnsentAttachments((current) =>
+          current.filter((attachment) => !attachmentIds.includes(attachment.id))
+        )
+      ),
+    []
+  );
+
   const uploads = useComposerAttachments(chatId, handleAttachments);
 
   useAutoGrow(textareaRef, prompt);
-
-  // The hub's prompt starters fill the composer from outside it; this is the
-  // second half of that gesture.
-  useEffect(() => onComposerFocusRequest(() => textareaRef.current?.focus()), []);
 
   /**
    * A persisted external runner that cannot start a turn right now.
@@ -210,7 +234,23 @@ export function InputBar({
     (!externalDescriptor ||
       !externalAgentSelectable(externalDescriptor) ||
       externalUnavailableReason === 'disclosure-required');
-  const cannotSubmit = submitDisabled || externalRunnerBlocked;
+  // The hub's prompt starters and a chat chosen by keyboard ask for the cursor from outside.
+  // Subscribing again once the box unblocks answers a request made while it could not.
+  useEffect(
+    () =>
+      onComposerFocusRequest(() => {
+        if (externalRunnerBlocked) return false;
+        textareaRef.current?.focus();
+        return true;
+      }),
+    [externalRunnerBlocked]
+  );
+
+  // A file still on its way would miss this message and go out with the next one.
+  // Steering is unaffected: it sends text only and leaves the files for later.
+  const uploadHoldsSend = uploads.uploading.length > 0;
+  const uploadHoldId = useId();
+  const cannotSubmit = submitDisabled || externalRunnerBlocked || uploadHoldsSend;
 
   /**
    * Whether *this* runner ever accepts a correction mid-turn, independent of
@@ -223,7 +263,10 @@ export function InputBar({
     externalDescriptor?.capabilities.steering === true &&
     !externalRunnerBlocked;
   const showSteerAffordance = steerable && isGenerating === true;
-  const inputDisabled = (disabled && !showSteerAffordance) || externalRunnerBlocked || steering;
+  // Not `disabled`, which is a reply being written: the next message can be typed meanwhile, and
+  // `handleSubmit` holds it until the reply ends. A steer on its way only makes the box read-only,
+  // because disabling the focused box would drop the focus to the page.
+  const inputBlocked = externalRunnerBlocked || steering;
 
   // Naming the vendor here is the same courtesy the status line pays: the
   // composer is about to hand this text to a CLI running on someone's machine,
@@ -248,7 +291,7 @@ export function InputBar({
   const [caret, setCaret] = useState(0);
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
-  const slashQuery = slashDismissed || inputDisabled ? null : slashQueryAt(prompt, caret);
+  const slashQuery = slashDismissed || inputBlocked ? null : slashQueryAt(prompt, caret);
 
   // Offered only when there is something to run: `/model` needs a chat whose
   // selector is usable, since it does exactly what the selector does.
@@ -346,39 +389,45 @@ export function InputBar({
   const handleSteer = async (text: string) => {
     if (!chatId || steering) return;
     setSteering(true);
-    setSteerError(null);
+    setLastSteerError(null);
     try {
-      const clientMessageId = pendingSteerId.current ?? crypto.randomUUID();
-      pendingSteerId.current = clientMessageId;
-      const result = await steerExternalTurn(chatId, {
-        clientMessageId,
-        text,
-      });
+      const unanswered = unansweredSteers.current.get(chatId);
+      const steer = unanswered?.text === text ? unanswered : { clientMessageId: randomId(), text };
+      unansweredSteers.current.set(chatId, steer);
+      const result = await steerExternalTurn(chatId, steer);
       // An answer, even "unknown", settles this id: the hub keeps it for good, so
       // the next send is the user's own choice and takes a fresh one. Resending
       // the unknown one here, or after a reload, would never reach the agent
       // again and must not be done on the user's behalf.
-      pendingSteerId.current = null;
-      setPrompt('');
+      unansweredSteers.current.delete(chatId);
+      // A refusal the hub did not record leaves this box with the only copy. Text
+      // that reached the draft meanwhile, an MCP prompt for one, was not sent.
+      const inTranscript = !('reasonCode' in result) || result.recorded;
+      if (inTranscript && getComposerDraft(chatId) === text) setPrompt('');
       // The outcome itself renders inline in the turn once the live stream
       // reports it; this is only for a rejection nobody else will surface.
       if (!result.accepted) {
-        setSteerError(
+        setLastSteerError(
           'deliveryUnknown' in result
             ? {
+                chatId,
                 tone: 'warning',
                 title: t.externalAgents.steer.deliveryUnknownLabel,
                 detail: t.externalAgents.steer.deliveryUnknownHint,
               }
-            : { tone: 'danger', title: t.externalAgents.steer.reason[result.reasonCode] }
+            : { chatId, tone: 'danger', title: t.externalAgents.steer.reason[result.reasonCode] }
         );
       }
-    } catch {
-      setSteerError({ tone: 'danger', title: t.externalAgents.steer.submitError });
+    } catch (error) {
+      const title = resolveApiErrorMessage(error, t.externalAgents.steer.submitError);
+      setLastSteerError({ chatId, tone: 'danger', title });
     } finally {
       setSteering(false);
     }
   };
+
+  const discardPendingAttachments = () =>
+    setUnsentAttachments((current) => current.filter((attachment) => attachment.chatId !== chatId));
 
   /**
    * Runs a built-in instead of sending it. A command that did not take — an
@@ -388,7 +437,7 @@ export function InputBar({
   const runBuiltInCommand = (invocation: BuiltInSlashInvocation) => {
     if (invocation.name === 'clear') {
       setPrompt('');
-      setPendingAttachments([]);
+      discardPendingAttachments();
       void onNewChat?.();
       return;
     }
@@ -425,6 +474,15 @@ export function InputBar({
     setPrompt('');
   };
 
+  /**
+   * Send and Stop go away or turn off when clicked, and would take the focus with them.
+   * Not on a touch screen: there the focus brings the on-screen keyboard back over the reply.
+   * Enter needs none of this, because the focus is already in the box.
+   */
+  const focusBoxAfterClick = () => {
+    if (!hasTouchPointer()) textareaRef.current?.focus();
+  };
+
   const handleSubmit = (e: { preventDefault: () => void }) => {
     e.preventDefault();
     if (!prompt.trim()) return;
@@ -434,25 +492,35 @@ export function InputBar({
     if (showSteerAffordance) {
       if (!chatId || steering) return;
       history.record(prompt);
+      focusBoxAfterClick();
       void handleSteer(prompt);
       return;
     }
     if (disabled || cannotSubmit) return;
+    focusBoxAfterClick();
     const builtIn = parseBuiltInSlashInvocation(prompt);
     if (builtIn && builtIns.includes(builtIn.name)) {
       runBuiltInCommand(builtIn);
       return;
     }
-    const attachmentIds = pendingAttachments.map((attachment) => attachment.id);
     history.record(prompt);
-    onSubmit(prompt, attachmentIds.length > 0 ? attachmentIds : undefined);
+    const outcome = onSubmit(
+      prompt,
+      pendingAttachments.length > 0 ? pendingAttachments : undefined
+    );
     setPrompt('');
-    setPendingAttachments([]);
+    discardPendingAttachments();
+    void outcome?.then((sent) => {
+      if (!sent) handleAttachments(pendingAttachments);
+    });
   };
 
   const handleInsertPrompt = (text: string) => {
     if (!text) return;
-    setPrompt(prompt.trim() ? `${prompt}\n\n${text}` : text);
+    // Read now, not from the render that started the request: the user can type
+    // while the prompt loads.
+    const draft = getComposerDraft(chatId);
+    setPrompt(draft.trim() ? `${draft}\n\n${text}` : text);
   };
 
   /**
@@ -461,9 +529,9 @@ export function InputBar({
    * stay ordinary cursor keys in the middle of a multi-line prompt.
    */
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // An IME candidate window uses Enter to accept a suggestion. `keyCode 229`
-    // is the fallback for browsers that do not set `isComposing` on keydown.
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (isComposingKey(event.nativeEvent)) return;
+    // A read-only box still reports its keys, and ↑ would swap the text of a steer on its way.
+    if (steering) return;
 
     // The palette owns Enter and the arrows while it is open, which is why it
     // is handled before the submit and history branches rather than inside
@@ -531,7 +599,9 @@ export function InputBar({
     setPrompt(recalled);
   };
 
+  // Dragged text is left to the browser, which inserts it where it is dropped.
   const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
     setDragging(false);
     uploads.upload(Array.from(event.dataTransfer.files));
@@ -577,7 +647,7 @@ export function InputBar({
                 <button
                   type="button"
                   onClick={() =>
-                    setPendingAttachments((current) =>
+                    setUnsentAttachments((current) =>
                       current.filter((pending) => pending.id !== attachment.id)
                     )
                   }
@@ -601,12 +671,18 @@ export function InputBar({
                 </span>
               </div>
             ))}
+            {uploadHoldsSend && (
+              <span id={uploadHoldId} className="self-center text-xs text-fg-subtle">
+                {t.chat.input.sendWaitsForUpload}
+              </span>
+            )}
           </div>
         )}
 
         <form
           onSubmit={handleSubmit}
           onDragOver={(event) => {
+            if (!carriesFiles(event)) return;
             event.preventDefault();
             setDragging(true);
           }}
@@ -644,7 +720,7 @@ export function InputBar({
           <div className="flex items-start gap-2 px-3 py-3">
             <span
               aria-hidden="true"
-              className={`composer-prompt-mark ${inputDisabled ? 'opacity-50' : ''}`}
+              className={`composer-prompt-mark ${inputBlocked ? 'opacity-50' : ''}`}
             >
               ❯
             </span>
@@ -680,7 +756,7 @@ export function InputBar({
                 // the text it was showing over, not for the rest of the chat.
                 setSlashDismissed(false);
                 history.release();
-                if (steerError) setSteerError(null);
+                if (steerError) setLastSteerError(null);
                 if (uploads.error) uploads.clearError();
               }}
               onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
@@ -701,11 +777,13 @@ export function InputBar({
                 event.preventDefault();
                 uploads.upload(files);
               }}
-              disabled={inputDisabled}
+              disabled={externalRunnerBlocked}
+              readOnly={steering}
+              aria-describedby={uploadHoldsSend ? uploadHoldId : undefined}
               style={{ maxHeight: `${TEXTAREA_MAX_HEIGHT_PX}px` }}
               // No outline of its own: the shell's border is the focus indicator
               // (`.composer-shell:focus-within`), in the runner's colour.
-              className="app-scrollbar composer-input min-w-0 flex-1 resize-none bg-transparent p-0 text-sm leading-5 text-fg outline-none placeholder:text-fg-subtle disabled:opacity-50"
+              className="app-scrollbar composer-input min-w-0 flex-1 resize-none bg-transparent p-0 text-sm leading-5 text-fg outline-none placeholder:text-fg-subtle disabled:opacity-50 read-only:opacity-50"
               placeholder={placeholder}
             />
           </div>
@@ -727,11 +805,12 @@ export function InputBar({
 
           <div className="flex items-end justify-between gap-2 px-2 pb-2">
             <div className="flex min-w-0 flex-wrap items-center gap-1">
+              <AttachFilesButton onFiles={uploads.upload} />
               <McpComposerMenu
                 chatId={chatId}
                 disabled={disabled}
                 onInsertPrompt={handleInsertPrompt}
-                onAttachments={handleAttachments}
+                onAttach={uploads.attach}
               />
               {/* MangoStudio's own tool settings, and the image tool they gate, do
                   not apply to a turn a vendor CLI runs (the line under the frame
@@ -764,7 +843,10 @@ export function InputBar({
                   type="button"
                   variant="secondary"
                   size="sm"
-                  onClick={onStop}
+                  onClick={() => {
+                    focusBoxAfterClick();
+                    onStop?.();
+                  }}
                   title={t.chat.input.stop}
                   className="shrink-0"
                 >
@@ -798,6 +880,9 @@ export function InputBar({
                   type="submit"
                   size="sm"
                   disabled={disabled || cannotSubmit || !prompt.trim()}
+                  aria-describedby={uploadHoldsSend ? uploadHoldId : undefined}
+                  // The words are not drawn below `sm`, and an icon names nothing.
+                  aria-label={t.chat.input.send}
                   className="shrink-0"
                 >
                   <span className="hidden sm:inline">{t.chat.input.send}</span>
@@ -846,6 +931,11 @@ export function InputBar({
       </div>
     </footer>
   );
+}
+
+/** Whether a drag holds files. A drag of selected text or a link does not. */
+function carriesFiles(event: DragEvent): boolean {
+  return event.dataTransfer.types.includes('Files');
 }
 
 /**

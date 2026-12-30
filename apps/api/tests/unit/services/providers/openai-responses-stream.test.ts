@@ -83,7 +83,6 @@ const ATTACHMENT_CAPABILITIES = {
   text: true,
   image: false,
   streaming: true,
-  fileAttachments: true,
   imageInput: true,
   pdfInput: true,
   textFileInput: true,

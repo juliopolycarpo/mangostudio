@@ -6,7 +6,11 @@
 
 import { describe, expect, it } from 'bun:test';
 
-import { isCommandPaletteShortcut, isNewChatShortcut } from '../../../src/lib/keyboard';
+import {
+  isCommandPaletteShortcut,
+  isComposingKey,
+  isNewChatShortcut,
+} from '../../../src/lib/keyboard';
 
 function keydown(overrides: Partial<KeyboardEvent>): KeyboardEvent {
   return {
@@ -20,6 +24,14 @@ function keydown(overrides: Partial<KeyboardEvent>): KeyboardEvent {
     ...overrides,
   } as KeyboardEvent;
 }
+
+describe('isComposingKey', () => {
+  it('knows a composition by either signal, and an ordinary key by neither', () => {
+    expect(isComposingKey(keydown({ key: 'Enter', isComposing: true }))).toBe(true);
+    expect(isComposingKey(keydown({ key: 'Enter', keyCode: 229 }))).toBe(true);
+    expect(isComposingKey(keydown({ key: 'Enter', keyCode: 13 }))).toBe(false);
+  });
+});
 
 describe('isNewChatShortcut', () => {
   it('accepts mod+N on either platform, in either case', () => {

@@ -50,6 +50,19 @@
       }
     },
     {
+      "name": "y_hello_role_ending_with_a_dash",
+      "verdict": "accept",
+      "line": "{\"type\":\"hello\",\"protocol\":{\"major\":1,\"minor\":0},\"peer\":{\"name\":\"fixture\",\"version\":\"0.0.0\",\"role\":\"tool-\"},\"capabilities\":{}}",
+      "expected": {
+        "type": "hello",
+        "peer": {
+          "name": "fixture",
+          "version": "0.0.0",
+          "role": "tool-"
+        }
+      }
+    },
+    {
       "name": "y_hello_max_in_flight",
       "verdict": "accept",
       "line": "{\"type\":\"hello\",\"protocol\":{\"major\":1,\"minor\":1},\"peer\":{\"name\":\"fixture\",\"version\":\"0.0.0\",\"role\":\"tool\"},\"capabilities\":{},\"limits\":{\"maxFrameBytes\":65536,\"maxInFlight\":16}}",

@@ -7,20 +7,17 @@ import type { ProviderType } from '@mangostudio/shared/types';
 
 import * as agentSettings from '../../../src/modules/agents/application/agent-settings-service';
 import { AgentSettingsError } from '../../../src/modules/agents/domain/agent-profile';
-import { clearSubagentCache } from '../../../src/modules/generation/application/subagent-response-cache';
 import * as subagentRunner from '../../../src/modules/generation/application/subagent-runner';
 import type { AgentTurnRequest } from '../../../src/services/providers/types';
 import * as realToolsNs from '../../../src/services/tools';
-import {
-  getToolDefinitionsForTools,
-  getToolDescriptorsForTools,
-} from '../../../src/services/tools/settings-policy';
+import { getToolDescriptorsForTools } from '../../../src/services/tools/settings-policy';
 import type {
   EffectiveToolSettings,
   RegisteredTool,
   ToolContext,
 } from '../../../src/services/tools/types';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
+import { registryServing } from '../../support/providers/registry-serving';
 import { makeStreamChatRow, type StreamChatOverrides } from '../../support/stream-chat-row';
 
 const mockModule = moduleMockerFor(import.meta.dir);
@@ -30,7 +27,6 @@ const mockModule = moduleMockerFor(import.meta.dir);
 // mock.module() updates live namespace bindings and a later spread would read the fake.
 const realTools = { ...realToolsNs };
 export const realGetAllTools = realTools.getAllTools;
-export const realGetAllToolDefinitions = realTools.getAllToolDefinitions;
 export const realExecuteTool = realTools.executeTool;
 export const realGetTool = realTools.getTool;
 export const realGetSafeEffectiveToolSettings = realTools.getSafeEffectiveToolSettings;
@@ -39,11 +35,10 @@ export { AgentSettingsError };
 
 /**
  * Clears the state a suite's fakes leave behind that is not a module registration:
- * the subagent response cache and the two spies. The faked modules themselves are
+ * the two spies. The faked modules themselves are
  * restored by the global afterEach (support/mocks/module-mocks.ts).
  */
 export function resetStreamTestState(): void {
-  clearSubagentCache();
   agentProfileSpy?.mockRestore();
   agentProfileSpy = undefined;
   subagentRunnerSpy?.mockRestore();
@@ -98,7 +93,7 @@ export interface SubagentProfileMockOptions {
 
 export interface MultiAgentSettingsOverrides {
   enabled?: boolean;
-  traceVisibility?: 'off' | 'summary' | 'full';
+  traceVisibility?: 'on' | 'off';
   maxDepth?: number;
   maxSubagentCalls?: number;
   timeoutMs?: number;
@@ -157,12 +152,19 @@ export function mockPassThroughDb(userId: string): () => { getDb: () => Record<s
  * the PATH the spawned process gets. No row exists here, so it reads the same
  * as an environment with no stored selection.
  */
+/** Tables a stream reads that a new user has no row in; every other one answers a chat row. */
+const TABLES_WITHOUT_ROWS: ReadonlySet<string> = new Set([
+  'environment_toolchains',
+  'activity_events',
+  'user_agent_settings',
+]);
+
 function defaultSelectFrom(
   userId: string,
   overrides?: StreamChatOverrides
 ): (table: string) => Record<string, unknown> {
   return (table) =>
-    table === 'environment_toolchains' || table === 'activity_events'
+    TABLES_WITHOUT_ROWS.has(table)
       ? makeChain(undefined)
       : makeChain(makeStreamChatRow(userId, overrides));
 }
@@ -205,6 +207,8 @@ export function createTestStreamDb(options: TestStreamDbOptions): Record<string,
       return makeChain({ numDeletedRows: 0n });
     },
     getExecutor: () => FullSynchronousExecutor,
+    // Better Auth is built over the database with a plugin of the hub's.
+    withPlugin: () => db,
   };
   db.transaction = () => ({
     execute: (callback: (trx: Record<string, unknown>) => unknown) => callback(db),
@@ -239,9 +243,9 @@ export async function mockProviderRegistry(
   streamFactory: AgentStreamFactory,
   options: ProviderRegistryMockOptions = {}
 ): Promise<void> {
-  await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-    getProviderForModel: () => Promise.resolve(createProviderMock(streamFactory, options)),
-  }));
+  await mockModule('../../../src/services/providers/core/provider-registry', () =>
+    registryServing(createProviderMock(streamFactory, options))
+  );
 }
 
 /**
@@ -259,15 +263,9 @@ export async function mockToolsModule(tools: RegisteredTool[]): Promise<void> {
     registerTool: (tool: RegisteredTool) => toolsByName.set(tool.definition.name, tool),
     getTool,
     getAllTools,
-    getAllToolDefinitions: (
-      settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
-    ) => getToolDefinitionsForTools(getAllTools(), settingsByToolName),
     getToolDescriptors: (
       settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
     ) => getToolDescriptorsForTools(getAllTools(), settingsByToolName),
-    getToolDefinitionsForSettings: (
-      settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
-    ) => getToolDefinitionsForTools(getAllTools(), settingsByToolName),
     executeTool: (
       name: string,
       args: Record<string, unknown>,
@@ -382,7 +380,12 @@ function createInsertCapture(
     values: (values: Record<string, unknown>) => {
       if (table === 'messages') insertedMessages.push({ ...values });
       onInsert?.(table, values);
-      return { execute: () => Promise.resolve() };
+      const insert = { execute: () => Promise.resolve() };
+      // `insertMessage` reads back the time SQLite stored the row under.
+      const returning = () => ({
+        executeTakeFirstOrThrow: () => Promise.resolve({ timestamp: Date.now() }),
+      });
+      return { ...insert, onConflict: () => insert, returning };
     },
     // `insertCheckpointDelta` inserts from a select, so there are no values to capture.
     columns: () => ({
@@ -439,7 +442,7 @@ function valuesMatch(actual: unknown, expected: unknown): boolean {
 function createProviderMock(
   streamFactory: AgentStreamFactory,
   options: ProviderRegistryMockOptions
-): Record<string, unknown> {
+): Record<string, unknown> & { providerType: ProviderType } {
   return {
     providerType: options.providerType ?? 'openai-compatible',
     generateText: () => Promise.resolve({ text: '' }),
@@ -486,7 +489,7 @@ function multiAgentSettings(
 ): Required<MultiAgentSettingsOverrides> {
   return {
     enabled: true,
-    traceVisibility: 'full',
+    traceVisibility: 'on',
     maxDepth: 2,
     maxSubagentCalls: 5,
     timeoutMs: 5_000,

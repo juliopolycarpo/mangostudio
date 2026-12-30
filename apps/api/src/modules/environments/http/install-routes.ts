@@ -12,7 +12,7 @@ import {
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
 import { Elysia, status, t } from 'elysia';
 
-import type { GuardIpPolicy } from '../../../lib/client-ip';
+import type { ClientIpPolicy } from '../../../lib/client-ip';
 import { getConfig } from '../../../lib/config';
 import { ProfileMismatchError } from '../../../lib/profile-context';
 import { sseResponse } from '../../../lib/sse-stream';
@@ -98,7 +98,7 @@ function mapInstallError(error: unknown) {
 
 export function createInstallRoutes(
   service: InstallService = installService,
-  policy: () => GuardIpPolicy = () => getConfig().security
+  policy: () => ClientIpPolicy = () => getConfig().security
 ) {
   return new Elysia()
     .use(requireAuth)

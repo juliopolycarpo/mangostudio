@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { libraryLocationsFor, withLibraryLocations } from '@mangostudio/shared/app-settings';
+import { libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import { ChatCapabilitiesResponseSchema } from '@mangostudio/shared/capabilities';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
@@ -23,6 +23,7 @@ import {
   RUNTIME_CONSENT_PRESETS,
   type RuntimeCapabilityAllow,
 } from '@mangostudio/shared/runtime-home';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../../src/db/database';
@@ -33,10 +34,7 @@ import {
   updateAppSettings,
 } from '../../../../src/modules/app-settings/application/app-settings-service';
 import { ChatNotFoundError } from '../../../../src/modules/chats/domain/chat-ownership';
-import {
-  effectiveToolNames,
-  inspectChatCapabilities,
-} from '../../../../src/modules/generation/application/inspect-chat-capabilities';
+import { inspectChatCapabilities } from '../../../../src/modules/generation/application/inspect-chat-capabilities';
 import { resolveTurnContext } from '../../../../src/modules/generation/application/resolve-turn-context';
 import {
   resetSkillsCache,
@@ -48,19 +46,23 @@ import {
   closeAllMcpClients,
   setMcpClientConnectorForTest,
 } from '../../../../src/services/mcp/connection-manager';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AgentEvent, AIProvider } from '../../../../src/services/providers/types';
 import { RuntimeClient } from '../../../../src/services/runtime-client/runtime-client';
 import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../../src/services/runtime-client/runtime-connection-manager';
-import { insertTestChat, insertTestUser, type UserFixture } from '../../../support/factories';
+import {
+  insertTestChat,
+  insertTestConnector,
+  insertTestUser,
+  type UserFixture,
+} from '../../../support/factories';
 import { connectFakeRuntime } from '../../../support/fake-runtime-host';
 import { makeFakeMcpHandle } from '../../../support/fixtures/mcp/fake-handle';
+import {
+  FakeAgentProvider,
+  useProviderOverride,
+} from '../../../support/providers/fake-agent-provider';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 import {
   FakeRuntimeDefinition,
@@ -71,40 +73,13 @@ import {
 const MODEL_ID = 'capability-e2e-model';
 const SECRET_ENV_VALUE = 'super-secret-env-value';
 const SECRET_COMMAND = 'secret-command-binary';
-/** Long enough that `mcp__alpha__<name>` exceeds the 64-char provider cap. */
-const OVERLONG_TOOL = 'l'.repeat(60);
 
 let user: UserFixture;
 let chatId: string;
 let skillsDir: string;
 let agentsDir: string;
-let previousProvider: AIProvider | null = null;
 
-/** Named minimal fake so model routing resolves to a live provider object. */
-class NoopProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  validateApiKey(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  resolveApiKey(): Promise<string> {
-    return Promise.resolve('test-key');
-  }
-
-  async *generateAgentTurnStream(): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    yield { type: 'turn_completed' };
-  }
-}
+const installProvider = useProviderOverride();
 
 async function insertServer(slug: string, enabled: number): Promise<string> {
   const id = `${user.id}-${slug}`;
@@ -129,28 +104,6 @@ async function insertServer(slug: string, enabled: number): Promise<string> {
     })
     .execute();
   return id;
-}
-
-async function insertConnectorForModel(): Promise<void> {
-  await getDb()
-    .insertInto('secret_metadata')
-    .values({
-      id: `${user.id}-connector`,
-      name: 'Capability Test Connector',
-      provider: 'openai-compatible',
-      configured: 1,
-      source: 'config-file',
-      maskedSuffix: null,
-      updatedAt: Date.now(),
-      lastValidatedAt: null,
-      lastValidationError: null,
-      enabledModels: JSON.stringify([MODEL_ID]),
-      userId: user.id,
-      baseUrl: null,
-      organizationId: null,
-      projectId: null,
-    })
-    .execute();
 }
 
 function writeSkill(root: string, slug: string): void {
@@ -281,20 +234,13 @@ beforeEach(async () => {
   user = await insertTestUser();
   const chat = await insertTestChat(user.id);
   chatId = chat.id;
-  await insertConnectorForModel();
+  await insertTestConnector(user.id, { enabledModels: [MODEL_ID] });
   await allowAllToolsForDefaultAgent();
-
-  try {
-    previousProvider = getProvider('openai-compatible');
-  } catch {
-    previousProvider = null;
-  }
-  registerProvider(new NoopProvider());
+  // Model routing only needs a live provider object; no turn runs here.
+  installProvider(new FakeAgentProvider(() => []));
 });
 
 afterEach(async () => {
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
   setMcpClientConnectorForTest(null);
   await closeAllMcpClients();
   setThirdPartySkillDirsForTest(null);
@@ -303,6 +249,11 @@ afterEach(async () => {
   removeFixtureDirSync({ role: 'capability-inspector', path: agentsDir });
 });
 
+/** The tool names the inspector reports as sent to the provider. */
+function effectiveToolNames(response: Awaited<ReturnType<typeof inspectChatCapabilities>>) {
+  return response.tools.filter((tool) => tool.state === 'enabled').map((tool) => tool.name);
+}
+
 describe('inspectChatCapabilities', () => {
   it('reports exactly the tool names resolveTurnContext hands the provider', async () => {
     await insertServer('alpha', 1);
@@ -310,10 +261,7 @@ describe('inspectChatCapabilities', () => {
       Promise.resolve(
         makeFakeMcpHandle({
           listTools: () =>
-            Promise.resolve([
-              { name: 'echo', description: '', inputSchema: { type: 'object' } },
-              { name: OVERLONG_TOOL, description: '', inputSchema: { type: 'object' } },
-            ]),
+            Promise.resolve([{ name: 'echo', description: '', inputSchema: { type: 'object' } }]),
         })
       )
     );
@@ -346,10 +294,7 @@ describe('inspectChatCapabilities', () => {
       Promise.resolve(
         makeFakeMcpHandle({
           listTools: () =>
-            Promise.resolve([
-              { name: 'echo', description: '', inputSchema: { type: 'object' } },
-              { name: OVERLONG_TOOL, description: '', inputSchema: { type: 'object' } },
-            ]),
+            Promise.resolve([{ name: 'echo', description: '', inputSchema: { type: 'object' } }]),
         })
       )
     );
@@ -363,10 +308,6 @@ describe('inspectChatCapabilities', () => {
     const disabledMcpTool = capabilities.tools.find((tool) => tool.name === 'mcp__alpha__echo');
     expect(disabledMcpTool?.state).toBe('disabled');
     expect(disabledMcpTool?.reason).toBe('tool-setting-disabled');
-
-    const overlong = capabilities.tools.find((tool) => tool.name.startsWith('mcp__alpha__llllll'));
-    expect(overlong?.state).toBe('unavailable');
-    expect(overlong?.reason).toBe('name-over-provider-limit');
 
     const alpha = capabilities.mcpServers.find((server) => server.slug === 'alpha');
     expect(alpha?.state).toBe('enabled');
@@ -505,6 +446,7 @@ describe('inspectChatCapabilities', () => {
   it.skipIf(process.platform === 'win32')(
     'distinguishes an unverified skill from a known shadowed copy',
     async () => {
+      // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
       rmSync(skillsDir, { recursive: true });
       symlinkSync(join(agentsDir, 'missing'), skillsDir, 'dir');
       writeSkill(agentsDir, 'fallback');

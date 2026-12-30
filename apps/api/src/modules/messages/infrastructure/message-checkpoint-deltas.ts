@@ -23,6 +23,8 @@ export type CheckpointPartOp =
 export interface CheckpointDelta {
   /** Appended to the message `text`. */
   readonly text?: string;
+  /** Present only when parts were removed: how many to keep before `ops` apply. */
+  readonly keepParts?: number;
   readonly ops?: readonly CheckpointPartOp[];
   /** Present only when the durable provider state changed (`null` clears it). */
   readonly providerState?: string | null;
@@ -57,6 +59,7 @@ export function foldCheckpointDeltas(
   let generationTime = base.generationTime;
   for (const delta of deltas) {
     if (delta.text) text += delta.text;
+    if (delta.keepParts !== undefined) parts.splice(delta.keepParts);
     for (const op of delta.ops ?? []) {
       if ('part' in op) {
         parts[op.i] = op.part;

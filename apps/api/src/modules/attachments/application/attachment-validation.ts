@@ -1,31 +1,29 @@
 import { extname } from 'node:path';
 
-import type { ChatAttachmentKind } from '@mangostudio/shared/chat';
+import {
+  ATTACHMENT_IMAGE_EXTENSIONS,
+  ATTACHMENT_PDF_EXTENSIONS,
+  ATTACHMENT_TEXT_EXTENSIONS,
+  CHAT_ATTACHMENT_MAX_SIZE_BYTES,
+  CHAT_ATTACHMENT_MAX_SIZE_MB,
+  type ChatAttachmentKind,
+} from '@mangostudio/shared/chat';
 
 import { detectFileType } from '../../../lib/file-type-detector';
 
-const IMAGE_MIME_EXTENSIONS = {
-  'image/jpeg': ['jpg', 'jpeg'],
-  'image/png': ['png'],
-  'image/gif': ['gif'],
-  'image/webp': ['webp'],
-  'image/avif': ['avif'],
-  'image/heic': ['heic', 'heif'],
-  'image/heif': ['heic', 'heif'],
-} as const;
-
-const TEXT_MIME_EXTENSIONS = {
-  'text/plain': ['txt'],
-  'text/markdown': ['md', 'markdown'],
-  'text/csv': ['csv'],
-  'application/json': ['json'],
-} as const;
-
 const PDF_MIME = 'application/pdf';
-const PDF_EXTENSIONS = ['pdf'];
 
-export const CHAT_ATTACHMENT_MAX_SIZE = '20m';
-const CHAT_ATTACHMENT_MAX_SIZE_BYTES = 20 * 1024 * 1024;
+/** Image types an upload may contain. */
+export const IMAGE_MIME_TYPES: readonly string[] = Object.keys(ATTACHMENT_IMAGE_EXTENSIONS);
+
+const ACCEPTED_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...Object.values(ATTACHMENT_IMAGE_EXTENSIONS).flat(),
+  ...Object.values(ATTACHMENT_TEXT_EXTENSIONS).flat(),
+  ...ATTACHMENT_PDF_EXTENSIONS[PDF_MIME],
+]);
+
+/** The limit in the unit `t.File({ maxSize })` reads. */
+export const CHAT_ATTACHMENT_MAX_SIZE = `${CHAT_ATTACHMENT_MAX_SIZE_MB}m` as const;
 
 export class InvalidAttachmentError extends Error {
   constructor(message: string) {
@@ -39,11 +37,12 @@ interface ValidatedAttachmentFile {
   mimeType: string;
   extension: string;
   kind: ChatAttachmentKind;
-  sizeBytes: number;
 }
 
 type SupportedMime =
-  keyof typeof IMAGE_MIME_EXTENSIONS | keyof typeof TEXT_MIME_EXTENSIONS | typeof PDF_MIME;
+  | keyof typeof ATTACHMENT_IMAGE_EXTENSIONS
+  | keyof typeof ATTACHMENT_TEXT_EXTENSIONS
+  | typeof PDF_MIME;
 
 export async function validateChatAttachmentFile(file: File): Promise<ValidatedAttachmentFile> {
   const buffer = await file.arrayBuffer();
@@ -54,7 +53,9 @@ export async function validateChatAttachmentFile(file: File): Promise<ValidatedA
   }
 
   if (bytes.byteLength > CHAT_ATTACHMENT_MAX_SIZE_BYTES) {
-    throw new InvalidAttachmentError('Attachment file exceeds the 20 MB limit.');
+    throw new InvalidAttachmentError(
+      `Attachment file exceeds the ${CHAT_ATTACHMENT_MAX_SIZE_MB} MB limit.`
+    );
   }
 
   const originalExtension = getLowercaseExtension(file.name);
@@ -67,7 +68,6 @@ export async function validateChatAttachmentFile(file: File): Promise<ValidatedA
       mimeType: detectedType.mime,
       extension: preferredExtension(detectedType.mime),
       kind: 'image',
-      sizeBytes: bytes.byteLength,
     };
   }
 
@@ -78,7 +78,6 @@ export async function validateChatAttachmentFile(file: File): Promise<ValidatedA
       mimeType: PDF_MIME,
       extension: 'pdf',
       kind: 'pdf',
-      sizeBytes: bytes.byteLength,
     };
   }
 
@@ -91,19 +90,41 @@ export async function validateChatAttachmentFile(file: File): Promise<ValidatedA
       mimeType: textMimeType,
       extension: preferredExtension(textMimeType),
       kind: 'text',
-      sizeBytes: bytes.byteLength,
     };
   }
 
   throw new InvalidAttachmentError('Unsupported attachment file type.');
 }
 
+/**
+ * The extension (no dot) an image of type `mime` is stored under, or null when
+ * the type is not accepted.
+ *
+ * @example
+ * imageExtensionFor('image/jpeg'); // 'jpg'
+ * imageExtensionFor('image/svg+xml'); // null
+ */
+export function imageExtensionFor(mime: string): string | null {
+  return isImageMime(mime) ? preferredExtension(mime) : null;
+}
+
+/**
+ * True when `name` ends in an extension of an accepted upload type.
+ *
+ * @example
+ * hasAcceptedExtension('brief.PDF'); // true
+ * hasAcceptedExtension('page.html'); // false
+ */
+export function hasAcceptedExtension(name: string): boolean {
+  return ACCEPTED_EXTENSIONS.has(getLowercaseExtension(name));
+}
+
 function getLowercaseExtension(name: string): string {
   return extname(name).replace(/^\./, '').toLowerCase();
 }
 
-function isImageMime(mime: string): mime is keyof typeof IMAGE_MIME_EXTENSIONS {
-  return mime in IMAGE_MIME_EXTENSIONS;
+function isImageMime(mime: string): mime is keyof typeof ATTACHMENT_IMAGE_EXTENSIONS {
+  return Object.hasOwn(ATTACHMENT_IMAGE_EXTENSIONS, mime);
 }
 
 function isPdf(bytes: Uint8Array, detectedMime: string | undefined): boolean {
@@ -114,12 +135,13 @@ function isPdf(bytes: Uint8Array, detectedMime: string | undefined): boolean {
 function normalizeTextMime(
   mimeType: string,
   extension: string
-): keyof typeof TEXT_MIME_EXTENSIONS | null {
-  if (mimeType in TEXT_MIME_EXTENSIONS) return mimeType as keyof typeof TEXT_MIME_EXTENSIONS;
+): keyof typeof ATTACHMENT_TEXT_EXTENSIONS | null {
+  if (mimeType in ATTACHMENT_TEXT_EXTENSIONS)
+    return mimeType as keyof typeof ATTACHMENT_TEXT_EXTENSIONS;
 
-  for (const [mime, extensions] of Object.entries(TEXT_MIME_EXTENSIONS)) {
+  for (const [mime, extensions] of Object.entries(ATTACHMENT_TEXT_EXTENSIONS)) {
     if ((extensions as readonly string[]).includes(extension)) {
-      return mime as keyof typeof TEXT_MIME_EXTENSIONS;
+      return mime as keyof typeof ATTACHMENT_TEXT_EXTENSIONS;
     }
   }
 
@@ -152,8 +174,8 @@ function preferredExtension(mime: SupportedMime): string {
 }
 
 function getAllowedExtensions(mime: SupportedMime): readonly string[] {
-  if (mime === PDF_MIME) return PDF_EXTENSIONS;
-  if (mime in IMAGE_MIME_EXTENSIONS)
-    return IMAGE_MIME_EXTENSIONS[mime as keyof typeof IMAGE_MIME_EXTENSIONS];
-  return TEXT_MIME_EXTENSIONS[mime as keyof typeof TEXT_MIME_EXTENSIONS];
+  if (mime === PDF_MIME) return ATTACHMENT_PDF_EXTENSIONS[PDF_MIME];
+  if (mime in ATTACHMENT_IMAGE_EXTENSIONS)
+    return ATTACHMENT_IMAGE_EXTENSIONS[mime as keyof typeof ATTACHMENT_IMAGE_EXTENSIONS];
+  return ATTACHMENT_TEXT_EXTENSIONS[mime as keyof typeof ATTACHMENT_TEXT_EXTENSIONS];
 }

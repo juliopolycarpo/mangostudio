@@ -3,19 +3,25 @@
  * Shows runtime controls for a single provider based on its descriptor.
  */
 
-import type { UpdateProviderRuntimeSettingsBody } from '@mangostudio/shared/provider-settings';
+import type {
+  ProviderRuntimeSettings,
+  UpdateProviderRuntimeSettingsBody,
+} from '@mangostudio/shared/provider-settings';
 import { Link, useParams } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
-import { Button } from '@/components/ui/Button';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { Callout } from '@/components/ui/Callout';
-import { Skeleton } from '@/components/ui/Skeleton';
 import { Spinner } from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { useSendOnLeave } from '@/lib/page-leave';
+import { changedFields, rebaseDraft } from '@/lib/rebase-draft';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useProviderSettings, useUpdateProviderSettings } from '../hooks/use-provider-settings';
@@ -32,13 +38,12 @@ function areProviderSettingsEqual(
   return JSON.stringify(left ?? {}) === JSON.stringify(right ?? {});
 }
 
-function formFromDescriptor(
-  settings: UpdateProviderRuntimeSettingsBody
-): UpdateProviderRuntimeSettingsBody {
+function formFromDescriptor(settings: ProviderRuntimeSettings): UpdateProviderRuntimeSettingsBody {
   return {
     thinkingEnabled: settings.thinkingEnabled,
     reasoningEffort: settings.reasoningEffort,
-    maxOutputTokens: settings.maxOutputTokens,
+    // Null, not absent: an absent field is left out of the save, and the limit would stay.
+    maxOutputTokens: settings.maxOutputTokens ?? null,
     maxToolIterations: settings.maxToolIterations,
     providerCompactionEnabled: settings.providerCompactionEnabled,
     promptCachePreference: settings.promptCachePreference,
@@ -61,38 +66,16 @@ function BackToProviders({ label }: { label: string }) {
 
 export function ProviderSettingsPage() {
   const { provider } = useParams({ from: '/_authenticated/settings/providers/$provider' });
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { descriptor, isLoading, error, refetch } = useProviderSettings(provider);
   const s = t.settings.providers;
 
-  if (isLoading) {
-    return (
-      <div
-        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-        role="status"
-        className="space-y-3"
-      >
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-40 w-full rounded-md" />
-        <span className="sr-only">{t.common.loading}</span>
-      </div>
-    );
-  }
+  if (isLoading) return <SettingsLoading shape="card" />;
 
-  if (error || !descriptor) {
-    return (
-      <Callout
-        tone="danger"
-        action={
-          <Button variant="secondary" size="sm" onClick={() => void refetch()}>
-            {t.common.retry}
-          </Button>
-        }
-      >
-        {s.loadError}
-      </Callout>
-    );
-  }
+  const loadError = error ? (
+    <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
+  ) : null;
+  if (!descriptor) return loadError;
 
   const providerName = t.providers[descriptor.provider] ?? descriptor.displayName;
 
@@ -110,13 +93,22 @@ export function ProviderSettingsPage() {
   }
 
   return (
-    <ProviderSettingsEditor
-      key={provider}
-      provider={provider}
-      descriptor={descriptor}
-      providerName={providerName}
-    />
+    <div className="space-y-6">
+      {loadError}
+      <ProviderSettingsEditor
+        key={provider}
+        provider={provider}
+        descriptor={descriptor}
+        providerName={providerName}
+      />
+    </div>
   );
+}
+
+/** The one PUT that may be open: what it is saving, and when it has answered either way. */
+interface ActiveSave {
+  readonly form: UpdateProviderRuntimeSettingsBody;
+  readonly settled: Promise<void>;
 }
 
 interface ProviderSettingsEditorProps {
@@ -130,23 +122,23 @@ function ProviderSettingsEditor({
   descriptor,
   providerName,
 }: ProviderSettingsEditorProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
-  const updateMutation = useUpdateProviderSettings(provider);
+  const { mutateAsync, isPending } = useUpdateProviderSettings(provider);
   const s = t.settings.providers;
   const initialForm = formFromDescriptor(descriptor.settings);
   const [form, setForm] = useState<UpdateProviderRuntimeSettingsBody>(initialForm);
   const [committedForm, setCommittedForm] =
     useState<UpdateProviderRuntimeSettingsBody>(initialForm);
+  const activeSaveRef = useRef<ActiveSave | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirty = !areProviderSettingsEqual(form, committedForm);
 
   // Both states are seeded once at mount, so a descriptor refreshed by another
   // tab's write would never reach these controls — the section would keep
-  // showing the value it loaded with, and the next local edit would PUT that
-  // whole stale form back over the remote change. Adopt the remote value only
-  // into a form the user has not edited: one still matching the descriptor this
-  // editor was last showing has no local edit to lose.
+  // showing the value it loaded with. Adopt the remote value of every field the
+  // user has not edited: one still matching the descriptor this editor was last
+  // showing has no local edit to lose.
   const shownFormRef = useRef(initialForm);
 
   useEffect(() => {
@@ -155,43 +147,47 @@ function ProviderSettingsEditor({
     if (areProviderSettingsEqual(shownForm, nextForm)) return;
     shownFormRef.current = nextForm;
 
-    setForm((currentForm) =>
-      areProviderSettingsEqual(currentForm, shownForm) ? nextForm : currentForm
-    );
+    const sentForm = activeSaveRef.current?.form;
+    setForm((currentForm) => rebaseDraft(shownForm, currentForm, nextForm, sentForm));
     // Always the newest known server state, so a dirty form stays dirty against
     // it and a failed save rolls back to what the server actually holds.
     setCommittedForm(nextForm);
   }, [descriptor.settings]);
 
-  const persistForm = useCallback(async () => {
-    if (!dirty) return;
-
-    const requestedForm = form;
-    try {
-      const nextDescriptor = await updateMutation.mutateAsync(requestedForm);
-      const nextCommittedForm = formFromDescriptor(nextDescriptor.settings);
-      setCommittedForm(nextCommittedForm);
-      setForm((currentForm) =>
-        areProviderSettingsEqual(currentForm, requestedForm) ? nextCommittedForm : currentForm
-      );
-    } catch (err) {
-      setForm((currentForm) =>
-        areProviderSettingsEqual(currentForm, requestedForm) ? committedForm : currentForm
-      );
-      toast(resolveApiErrorMessage(err, s.saveError), 'error');
-    }
-  }, [committedForm, dirty, form, s.saveError, toast, updateMutation]);
+  const persistForm = useCallback(
+    (
+      requestedForm: UpdateProviderRuntimeSettingsBody,
+      /** A save that was open while this form was edited. */
+      overtakenForm?: UpdateProviderRuntimeSettingsBody
+    ): void => {
+      const save = async () => {
+        try {
+          // Only the edited fields: the hub merges them, so a field another tab changed since
+          // stays as that tab saved it.
+          const nextDescriptor = await mutateAsync(
+            changedFields(committedForm, requestedForm, overtakenForm)
+          );
+          const nextCommittedForm = formFromDescriptor(nextDescriptor.settings);
+          setCommittedForm(nextCommittedForm);
+          setForm((currentForm) => rebaseDraft(requestedForm, currentForm, nextCommittedForm));
+        } catch (err) {
+          setForm((currentForm) =>
+            areProviderSettingsEqual(currentForm, requestedForm) ? committedForm : currentForm
+          );
+          toast(resolveApiErrorMessage(err, s.saveError), 'error');
+        } finally {
+          activeSaveRef.current = null;
+        }
+      };
+      activeSaveRef.current = { form: requestedForm, settled: save() };
+    },
+    [committedForm, mutateAsync, s.saveError, toast]
+  );
 
   useEffect(() => {
-    if (!dirty || updateMutation.isPending) return;
+    if (!dirty || isPending) return;
 
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-    }
-
-    saveTimerRef.current = setTimeout(() => {
-      void persistForm();
-    }, PROVIDER_SETTINGS_AUTOSAVE_MS);
+    saveTimerRef.current = setTimeout(() => persistForm(form), PROVIDER_SETTINGS_AUTOSAVE_MS);
 
     return () => {
       if (saveTimerRef.current) {
@@ -199,27 +195,44 @@ function ProviderSettingsEditor({
         saveTimerRef.current = null;
       }
     };
-  }, [dirty, persistForm, updateMutation.isPending]);
+  }, [dirty, form, isPending, persistForm]);
 
-  useEffect(
-    () => () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-      }
-      if (!dirty || updateMutation.isPending) return;
-      void persistForm();
-    },
-    [dirty, persistForm, updateMutation.isPending]
-  );
+  // The leave flush reads its inputs from a ref so it can stay subscribed to
+  // nothing. Depending on them would run the cleanup on every render and save
+  // each edit at once, before the debounced save of the same edit.
+  const flushInputsRef = useRef({ dirty, form, persistForm });
+  flushInputsRef.current = { dirty, form, persistForm };
+
+  /** A field that commits while the page is left has no later render to show it. */
+  const changeForm = (next: UpdateProviderRuntimeSettingsBody) => {
+    flushInputsRef.current = {
+      ...flushInputsRef.current,
+      form: next,
+      dirty: !areProviderSettingsEqual(next, committedForm),
+    };
+    setForm(next);
+  };
+
+  useSendOnLeave(() => {
+    const flush = flushInputsRef.current;
+    const activeSave = activeSaveRef.current;
+    if (!activeSave) {
+      if (flush.dirty) flush.persistForm(flush.form);
+      return;
+    }
+    if (areProviderSettingsEqual(activeSave.form, flush.form)) return;
+    // An edit made during a save follows it, so the older form cannot land last.
+    void activeSave.settled.then(() => flush.persistForm(flush.form, activeSave.form));
+  });
 
   return (
     <div className="space-y-6">
       <BackToProviders label={s.backToMenu} />
       <SettingsPage
         title={providerName}
-        description={s.detailDescription.replace('{provider}', providerName)}
+        description={formatMessage(s.detailDescription, { provider: providerName })}
         actions={
-          updateMutation.isPending ? (
+          isPending ? (
             <div
               className="inline-flex items-center gap-1.5 text-xs text-fg-muted"
               // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
@@ -232,17 +245,25 @@ function ProviderSettingsEditor({
           ) : null
         }
       >
-        <ReasoningSettingsSection policy={descriptor.reasoning} form={form} onChange={setForm} />
+        <ReasoningSettingsSection
+          policy={descriptor.reasoning}
+          effortSupported={descriptor.reasoningEffortSupported}
+          form={form}
+          onChange={changeForm}
+        />
         <ToolSettingsSection
           maxOutputTokensLimit={descriptor.maxOutputTokensLimit}
           toolUseSupported={descriptor.toolUseSupported}
+          parallelToolCallsSupported={descriptor.parallelToolCallsSupported}
           form={form}
-          onChange={setForm}
+          onChange={changeForm}
         />
         <CacheSettingsSection
-          cachingSupported={descriptor.promptCachingSupported}
+          preferences={descriptor.promptCachePreferences}
+          alwaysOnForSomeModels={descriptor.promptCacheAlwaysOnForSomeModels}
+          compactionSupported={descriptor.providerCompactionSupported}
           form={form}
-          onChange={setForm}
+          onChange={changeForm}
         />
       </SettingsPage>
     </div>

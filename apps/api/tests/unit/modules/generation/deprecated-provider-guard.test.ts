@@ -39,7 +39,8 @@ async function stubResolution(stub: CatalogStub): Promise<void> {
       Promise.resolve({ textModels: stub.textModels ?? [], imageModels: [] }),
   }));
   await mockModule('../../../../src/services/providers/core/provider-registry', () => ({
-    resolveProviderTypeForModel: () => Promise.resolve(stub.connectorProvider),
+    listProvidersEnablingModel: () =>
+      Promise.resolve(stub.connectorProvider ? [stub.connectorProvider] : []),
   }));
 }
 
@@ -103,16 +104,18 @@ describe('resolveModel deprecation guard', () => {
       type: 'text',
     }).catch(() => undefined);
 
-    const metrics = getProviderObservabilityMetrics().providers.find(
+    const metrics = getProviderObservabilityMetrics(USER_ID).providers.find(
       (entry) => entry.provider === 'cursor'
     );
+    const others = getProviderObservabilityMetrics('somebody-else').providers;
+    expect(others.map((entry) => entry.deprecatedAttempts)).toEqual([undefined]);
     expect(metrics?.deprecatedAttempts?.refusedTurns).toBe(2);
     expect(metrics?.deprecatedAttempts?.lastModelId).toBe('cursor/auto');
     expect(metrics?.deprecatedAttempts?.lastAttemptedAt).toBeGreaterThan(0);
   });
 
   test('leaves a live provider alone', async () => {
-    await stubResolution({ cachedProvider: 'openai' });
+    await stubResolution({ cachedProvider: 'openai', connectorProvider: 'openai' });
     const { resolveModel } = await loadResolveModel();
 
     const resolved = await resolveModel({
@@ -124,25 +127,27 @@ describe('resolveModel deprecation guard', () => {
     expect(resolved.modelId).toBe('gpt-5.2');
     expect(resolved.providerType).toBe('openai');
     expect(
-      getProviderObservabilityMetrics().providers.find((entry) => entry.provider === 'cursor')
-        ?.deprecatedAttempts
+      getProviderObservabilityMetrics(USER_ID).providers.find(
+        (entry) => entry.provider === 'cursor'
+      )?.deprecatedAttempts
     ).toBeUndefined();
   });
 
-  test('leaves a model no connector claims to the caller that already handles it', async () => {
+  test('reports a model no connector has on as removed, not as deprecated', async () => {
     await stubResolution({});
     const { resolveModel } = await loadResolveModel();
 
-    // Not the guard's problem: an unroutable id fails later, where it always
-    // did. Refusing it here would report a deprecation that did not happen.
-    const resolved = await resolveModel({
+    const error = await resolveModel({
       requestedModel: 'some-unknown-model',
       userId: USER_ID,
       type: 'text',
-    });
+    }).catch((caught: unknown) => caught);
 
-    expect(resolved.modelId).toBe('some-unknown-model');
-    expect(resolved.providerType).toBeUndefined();
+    expect((error as NoModelAvailableError).details).toEqual({
+      reason: 'model-removed',
+      action: 'select-model',
+      modelId: 'some-unknown-model',
+    });
   });
 
   test('still reports a plain missing-model failure as not-configured', async () => {

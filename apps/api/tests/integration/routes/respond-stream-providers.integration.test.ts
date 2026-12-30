@@ -5,6 +5,7 @@ import type { AgentTurnRequest } from '../../../src/services/providers/types';
 import { insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
+import { registryServing } from '../../support/providers/registry-serving';
 import {
   createTestStreamDb,
   parsePersistedParts,
@@ -63,26 +64,24 @@ describe('POST /respond/stream — provider cursor and switching', () => {
         }),
     }));
 
-    await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'gemini',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (req: AgentTurnRequest) {
-            await Promise.resolve();
-            if (req.providerState) {
-              yield { type: 'turn_error', error: 'Expected null providerState on switch' };
-              return;
-            }
-            yield { type: 'assistant_text_delta', text: 'Hi from Gemini' };
-            yield { type: 'turn_completed', providerState: GEMINI_ENVELOPE };
-          },
-        }),
-    }));
+    await mockModule('../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'gemini',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (req: AgentTurnRequest) {
+          await Promise.resolve();
+          if (req.providerState) {
+            yield { type: 'turn_error', error: 'Expected null providerState on switch' };
+            return;
+          }
+          yield { type: 'assistant_text_delta', text: 'Hi from Gemini' };
+          yield { type: 'turn_completed', providerState: GEMINI_ENVELOPE };
+        },
+      })
+    );
 
     await mockModule('../../../src/services/tools', () => ({
       getAllTools: () => [],
-      getAllToolDefinitions: () => [],
       executeTool: () => Promise.resolve({}),
     }));
 
@@ -174,26 +173,24 @@ describe('POST /respond/stream — provider cursor and switching', () => {
         }),
     }));
 
-    await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'gemini',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (req: AgentTurnRequest) {
-            await Promise.resolve();
-            if (req.providerState !== GEMINI_ENVELOPE) {
-              yield { type: 'turn_error', error: 'Expected Gemini cursor' };
-              return;
-            }
-            yield { type: 'assistant_text_delta', text: 'Continuing' };
-            yield { type: 'turn_completed', providerState: GEMINI_ENVELOPE };
-          },
-        }),
-    }));
+    await mockModule('../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'gemini',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (req: AgentTurnRequest) {
+          await Promise.resolve();
+          if (req.providerState !== GEMINI_ENVELOPE) {
+            yield { type: 'turn_error', error: 'Expected Gemini cursor' };
+            return;
+          }
+          yield { type: 'assistant_text_delta', text: 'Continuing' };
+          yield { type: 'turn_completed', providerState: GEMINI_ENVELOPE };
+        },
+      })
+    );
 
     await mockModule('../../../src/services/tools', () => ({
       getAllTools: () => [],
-      getAllToolDefinitions: () => [],
       executeTool: () => Promise.resolve({}),
     }));
 
@@ -252,26 +249,24 @@ describe('POST /respond/stream — provider cursor and switching', () => {
         }),
     }));
 
-    await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateAgentTurnStream: async function* (req: AgentTurnRequest) {
-            await Promise.resolve();
-            if (req.providerState) {
-              yield { type: 'turn_error', error: 'Expected null providerState' };
-              return;
-            }
-            yield { type: 'assistant_text_delta', text: 'Hi' };
-            yield { type: 'turn_completed', providerState: STATELESS_STATE };
-          },
-        }),
-    }));
+    await mockModule('../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (req: AgentTurnRequest) {
+          await Promise.resolve();
+          if (req.providerState) {
+            yield { type: 'turn_error', error: 'Expected null providerState' };
+            return;
+          }
+          yield { type: 'assistant_text_delta', text: 'Hi' };
+          yield { type: 'turn_completed', providerState: STATELESS_STATE };
+        },
+      })
+    );
 
     await mockModule('../../../src/services/tools', () => ({
       getAllTools: () => [],
-      getAllToolDefinitions: () => [],
       executeTool: () => Promise.resolve({}),
     }));
 

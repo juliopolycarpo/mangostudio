@@ -1,23 +1,20 @@
 import { writeFile } from 'node:fs/promises';
 
 import type { MessagesPage } from '@mangostudio/shared/chat';
-import type { GithubInboxResponse } from '@mangostudio/shared/github';
 import { expect, type Page, test } from '@playwright/test';
 
-import { observeMotionNodes, readMotionObservations } from './support/motion-observer';
+import { createBoundChat } from './support/chats';
+import {
+  collectMotionErrors,
+  observeMotionNodes,
+  readMotionObservations,
+} from './support/motion-observer';
 import { installMotionReadModels } from './support/motion-read-models';
 
 const diagnostics = new WeakMap<Page, string[]>();
 
 test.beforeEach(({ page }) => {
-  const errors: string[] = [];
-  diagnostics.set(page, errors);
-  page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => {
-    if (/LazyMotion|lazy-strict-mode|tree shaking/i.test(message.text())) {
-      errors.push(message.text());
-    }
-  });
+  diagnostics.set(page, collectMotionErrors(page));
 });
 
 test.afterEach(({ page }) => {
@@ -152,90 +149,6 @@ for (const preference of ['no-preference', 'reduce'] as const) {
   });
 }
 
-const LATE_INBOX: GithubInboxResponse = {
-  state: 'ok',
-  cachedAt: 0,
-  items: [
-    {
-      number: 1,
-      title: 'Late motion card',
-      url: 'https://github.com/example/project/pull/1',
-      state: 'OPEN',
-      isDraft: false,
-      updatedAt: '2026-01-01T00:00:00Z',
-      author: null,
-      labels: [],
-      repository: { nameWithOwner: 'example/project' },
-    },
-  ],
-};
-
-test('a card arriving after the grid entrance finishes its own entrance', async ({ page }) => {
-  await installMotionReadModels(page, { emptyChatList: true });
-  let releaseInbox: () => void = () => undefined;
-  const inboxReady = new Promise<void>((resolve) => {
-    releaseInbox = resolve;
-  });
-  await page.route('**/api/github/inbox*', async function delayedInbox(route) {
-    await inboxReady;
-    await route.fulfill({ json: LATE_INBOX });
-  });
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.addInitScript(observeMotionNodes, { card: SELECTORS.card });
-  await page.goto('/home');
-  await expect.poll(() => page.locator(SELECTORS.card).count()).toBeGreaterThan(1);
-  await expect
-    .poll(() =>
-      page
-        .locator(SELECTORS.card)
-        .evaluateAll((cards) =>
-          cards.every(
-            (card) =>
-              getComputedStyle(card).opacity === '1' && getComputedStyle(card).transform === 'none'
-          )
-        )
-    )
-    .toBe(true);
-  // Completion, rather than a sleep: all first-paint card animations must settle.
-  await expect
-    .poll(() =>
-      page
-        .locator(SELECTORS.card)
-        .evaluateAll((cards) =>
-          cards.every((card) =>
-            card.getAnimations().every((animation) => animation.playState === 'finished')
-          )
-        )
-    )
-    .toBe(true);
-  await expect
-    .poll(async () =>
-      (await readMotionObservations(page))
-        .filter((entry) => entry.surface === 'card' && entry.removedAtMs === undefined)
-        .every((entry) => (entry.samples.at(-1)?.elapsedMs ?? 0) >= 800)
-    )
-    .toBe(true);
-  releaseInbox();
-  const card = page.locator(SELECTORS.card).filter({ hasText: 'Late motion card' });
-  await expect(card).toBeVisible();
-  const inserted = (await readMotionObservations(page)).find(
-    (entry) => entry.label === 'Reviews waiting'
-  );
-  expect(inserted, 'expected a recorded late GitHub card').toBeDefined();
-  await expect
-    .poll(() =>
-      card.evaluate((element) => ({
-        opacity: getComputedStyle(element).opacity,
-        transform: getComputedStyle(element).transform,
-      }))
-    )
-    .toEqual({ opacity: '1', transform: 'none' });
-  await expect(card.getByRole('link', { name: /Late motion card/ })).toHaveAttribute(
-    'href',
-    LATE_INBOX.items[0]?.url ?? ''
-  );
-});
-
 test('live reduced motion and restored motion reach the real dialog and preserve focus', async ({
   page,
 }) => {
@@ -281,12 +194,8 @@ test('a real transcript disclosure expands to auto height and finishes its exit'
 }) => {
   await installMotionReadModels(page);
   const title = `Motion disclosure ${Date.now()}`;
-  const created = await page.request.post('/api/chats', { data: { title } });
-  expect(created.ok()).toBe(true);
-  const { id: chatId } = (await created.json()) as { id: string };
+  const chatId = await createBoundChat(page, title);
   try {
-    const bound = await page.request.put(`/api/chats/${chatId}`, { data: { workdir: '/tmp' } });
-    expect(bound.ok()).toBe(true);
     const transcript: MessagesPage = {
       messages: [
         {

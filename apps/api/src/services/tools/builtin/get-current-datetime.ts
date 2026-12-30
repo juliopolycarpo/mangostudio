@@ -3,6 +3,8 @@
  * Returns the current date and time in the requested timezone and locale.
  */
 
+import { isValidToolParameterText } from '@mangostudio/shared/tool-settings';
+
 import { getOptionalString, getStringSetting } from '../arg-parsing';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
@@ -54,12 +56,10 @@ function execute(
     getStringSetting(context.parameters.locale) ??
     'en-US';
 
-  // Validate timezone by constructing a formatter — throws RangeError on invalid input
-  try {
-    new Intl.DateTimeFormat(locale, { timeZone: timezone });
-  } catch {
+  if (!isValidToolParameterText('timezone', timezone)) {
     throw new Error(`Invalid timezone: "${timezone}"`);
   }
+  if (!isValidToolParameterText('locale', locale)) throw new Error(`Invalid locale: "${locale}"`);
 
   const now = new Date();
   const unixMs = now.getTime();
@@ -107,6 +107,7 @@ export function register(): void {
           label: 'Default timezone',
           description: 'IANA timezone used when the model does not provide one.',
           type: 'string',
+          format: 'timezone',
           required: true,
           defaultValue: 'UTC',
         },
@@ -115,6 +116,7 @@ export function register(): void {
           label: 'Default locale',
           description: 'BCP 47 locale used when the model does not provide one.',
           type: 'string',
+          format: 'locale',
           required: true,
           defaultValue: 'en-US',
         },

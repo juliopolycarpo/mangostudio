@@ -1,10 +1,15 @@
 # Canary source qualification
 
-The source qualifier (`scripts/ci/qualify-canary-source.ts`) validates a frozen CI
-run before distribution promotion. Its inputs are `REPO`, `SOURCE_RUN_ID`,
-`SOURCE_RUN_ATTEMPT`, and the full `SOURCE_SHA`. It writes a JSON evidence receipt
-to `QUALIFICATION_RECEIPT` and the `qualified` and `builder_attempt` job outputs.
-This helper does not publish packages or releases.
+The source qualifier (`qualifyCanarySource` in `scripts/lib/canary-validation.ts`)
+validates a frozen CI run before distribution promotion. The three `canary.yml`
+jobs that approve or publish run it inside `scripts/ci/prepare-canary-approval.ts`,
+which also recovers an existing approval or resolves the run's distribution. Its
+evidence receipt is part of the approval and of the `qualification_json` output.
+Neither publishes packages or releases.
+
+When any step refuses, the job log has one line that starts with `Canary approval
+refused:` and holds the cause itself, with the recovery where there is one. URLs
+and credentials in it are redacted, and a very long text loses its middle.
 
 ## Required producers
 
@@ -50,14 +55,14 @@ response naming a different run or attempt than the frozen endpoint is rejected.
 Producer contracts are checked against the selected source. The CI, distribution,
 binary smoke, container smoke, Cargo Shim, Protocol CI and CodeQL workflow files
 must have the same bytes as the qualification revision. Matching job names do not
-prove matching coverage. An incompatible source fails with an explicit reason;
-select a successful source with the reviewed contracts or review and update this
-compatibility policy.
+prove matching coverage. An incompatible source fails with an explicit reason:
+wait for a successful main CI run at a commit with the current workflows, or
+review and update this compatibility policy.
 
 A missing path-filtered sibling is allowed only after a complete, nondivergent
 comparison from the exact push event's `before` SHA proves irrelevance. The caller
 must first verify an immutable, source-associated CI push-context receipt before
-supplying that SHA as `VERIFIED_PUSH_BEFORE_SHA` (or `pushBeforeSha` to the library).
+supplying that SHA as `pushBeforeSha`.
 This input is trusted evidence from the artifact verifier, never a user-selected
 workflow dispatch value. The helper does not establish artifact trust itself.
 Legacy runs without that receipt require both sibling runs. A preceding observed
@@ -90,8 +95,8 @@ this repository on `main` for that exact SHA (push, schedule or manual dispatch)
 whose latest attempt has `Analyze (rust)` and `Analyze (rust, windows)` both
 successful, from a workflow file with the qualification revision's bytes. A
 candidate covers the SHA when it is the SHA itself, or when the compare API shows
-a complete linear range (either direction, under 300 files, both sides of
-renames) with no path matching `CODEQL_RUST_PATTERN`. The comparison is against the last analyzed commit, never
+a complete linear range (either direction, both sides of
+renames, and in halves when it is over GitHub's 300-file limit) with no path matching `CODEQL_RUST_PATTERN`. The comparison is against the last analyzed commit, never
 the push's parent: a superseded main run can leave a Rust change without an
 analysis, and the next commit then differs from the last analyzed one by that
 change. A skipped, uncovered SHA is rejected, as is any lookup failure, a partial
@@ -119,7 +124,7 @@ qualification revision's bytes, whose latest attempt has `Cargo Shim Gate`
 successful (Cargo Shim), or `Protocol Gate`, `TypeScript`, `cargo-deny` and
 `Schema equality and round trip` successful (Protocol CI). It covers the SHA
 when it is the SHA itself, or when a complete linear compare in either
-direction (under 300 files, both sides of renames) matches no Cargo Shim
+direction (longer ranges read in halves, both sides of renames) matches no Cargo Shim
 relevance path (`QUALIFICATION_PATHS`) or compiled protocol path
 (`needsCompiledProtocolValidation`, the predicate `protocol-ci.yml` itself uses;
 the known prose guides are not compiled paths). A SHA whose lane has no covering

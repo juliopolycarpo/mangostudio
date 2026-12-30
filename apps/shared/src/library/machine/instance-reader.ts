@@ -3,7 +3,7 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, parse, relative, sep } from 'node:path';
 
 import { parseMarkdownFrontmatter } from '../../markdown';
-import { throwIfAborted } from '../../runtime-contract/cancellation';
+import { isRecord } from '../../utils/is-record';
 import type { LocationDefinition } from '../host';
 import {
   hashLibraryDirectory,
@@ -39,9 +39,9 @@ const NODE_HASH_PATH_STYLE: LibraryHashPathStyle = process.platform === 'win32' 
  * memory. Over-budget instances are reported `too-large` and never read.
  */
 export const MAX_LIBRARY_FILE_BYTES = 2 * 1024 * 1024;
-export const MAX_LIBRARY_INSTANCE_BYTES = 16 * 1024 * 1024;
+const MAX_LIBRARY_INSTANCE_BYTES = 16 * 1024 * 1024;
 /** Parity with the legacy skill scanner, which capped SKILL.md at this size. */
-export const MAX_SKILL_ENTRYPOINT_BYTES = 256 * 1024;
+const MAX_SKILL_ENTRYPOINT_BYTES = 256 * 1024;
 /** Entry count and depth caps so a hostile or huge tree fails before materializing. */
 const MAX_LIBRARY_INSTANCE_ENTRIES = 10_000;
 const MAX_LIBRARY_INSTANCE_DEPTH = 32;
@@ -99,11 +99,10 @@ const nodeFs: LibraryInstanceReaderFs = {
   },
 };
 
-export interface ReadLibraryInstancesOptions {
+interface ReadLibraryInstancesOptions {
   readonly cache: LibraryCache;
   readonly force: boolean;
   readonly fs?: LibraryInstanceReaderFs;
-  readonly signal?: AbortSignal;
 }
 
 export interface ReadLibraryInstance {
@@ -156,7 +155,6 @@ export async function readLocationInstances(
   options: ReadLibraryInstancesOptions
 ): Promise<ReadLocationInstancesResult> {
   const fs = options.fs ?? nodeFs;
-  throwIfAborted(options.signal);
   if (location.layout === 'single-file') {
     // The registry names the resource, so the vendor's filename never becomes
     // identity: CLAUDE.md and AGENTS.md are one `instruction:global` row, and
@@ -192,18 +190,18 @@ export async function readLocationInstances(
   );
 
   const described = await Promise.all(
-    matchingEntries.map((entry) => {
-      throwIfAborted(options.signal);
-      return readOneEntry(
+    matchingEntries.map((entry) =>
+      readOneEntry(
         location,
-        fileSlug(entry.name),
+        // A folder has no extension: `gh.bak` is not the skill `gh`.
+        expectedType === 'directory' ? entry.name : fileSlug(entry.name),
         join(locationPath, entry.name),
         expectedType,
         options,
         fs,
         canonicalLocationPath
-      );
-    })
+      )
+    )
   );
   return mergeResults(described);
 }
@@ -230,34 +228,6 @@ export function readResourceFile(
   fs: LibraryInstanceReaderFs = nodeFs
 ): Promise<Uint8Array> {
   return Promise.resolve(fs.readFile(path));
-}
-
-/**
- * Hashes what is on disk at `path` the way a scan would, for verifying a write
- * landed. Propagation re-hashes every destination it writes: "the call returned
- * without error" is not good enough on the one code path that replaces files a
- * user cares about, and a truncated write or a bad adapter output has to be
- * caught here rather than by the user noticing weeks later.
- */
-export async function hashResourceAt(
-  path: string,
-  expectedType: 'file' | 'directory',
-  fs: LibraryInstanceReaderFs = nodeFs
-): Promise<string> {
-  if (expectedType === 'file') {
-    const { contentHash } = await hashLibraryFile(path, { readFile: () => fs.readFile(path) });
-    return contentHash;
-  }
-
-  const leaves = await collectLeafFiles(path, fs);
-  const result = await hashLibraryDirectory(path, {
-    listFiles: () => leaves.map((leaf) => leaf.relativePath),
-    realPath: fs.realPath,
-    readFile: fs.readFile,
-    pathStyle: NODE_HASH_PATH_STYLE,
-  });
-  if (!result.valid) throw new LibraryHashInvalidError(result.invalidReason);
-  return result.contentHash;
 }
 
 async function readOneEntry(
@@ -357,6 +327,15 @@ interface HashedInstance {
   readonly value: CachedInstanceHash;
 }
 
+/**
+ * The memo key of an instance: its path, and everything {@link describeInstance}
+ * goes by. One file can be read under several slugs (a link beside its target,
+ * or Claude's hooks and settings) and each has its own title and validity.
+ */
+function memoKey({ kind, format }: LocationDefinition, slug: string, path: string): string {
+  return [kind, format, slug, path].join('\0');
+}
+
 async function hashFile(
   location: LocationDefinition,
   slug: string,
@@ -367,7 +346,7 @@ async function hashFile(
 ): Promise<HashedInstance> {
   const fingerprint = `${path}\0${metadata.size}\0${metadata.mtimeMs}`;
   const value = await options.cache.getOrComputeInstanceHash(
-    path,
+    memoKey(location, slug, path),
     fingerprint,
     options.force,
     async () => {
@@ -391,7 +370,7 @@ async function hashDirectory(
   options: ReadLibraryInstancesOptions,
   fs: LibraryInstanceReaderFs
 ): Promise<HashedInstance> {
-  const leaves = await collectLeafFiles(path, fs, options.signal);
+  const leaves = await collectLeafFiles(path, fs);
   assertWithinByteBudget(location, leaves);
   const fingerprint = [
     `.\0${rootMetadata.size}\0${rootMetadata.mtimeMs}\n`,
@@ -402,7 +381,7 @@ async function hashDirectory(
     rootMetadata.mtimeMs
   );
   const value = await options.cache.getOrComputeInstanceHash(
-    path,
+    memoKey(location, slug, path),
     fingerprint,
     options.force,
     async () => {
@@ -465,17 +444,14 @@ function assertWithinByteBudget(location: LocationDefinition, leaves: readonly L
 
 async function collectLeafFiles(
   rootPath: string,
-  fs: LibraryInstanceReaderFs,
-  signal?: AbortSignal
+  fs: LibraryInstanceReaderFs
 ): Promise<LeafFile[]> {
-  throwIfAborted(signal);
   const leaves: LeafFile[] = [];
   const visitedDirectories = new Set<string>();
   const canonicalRoot = await fs.realPath(rootPath);
   let totalBytes = 0;
 
   async function visit(directoryPath: string, depth: number): Promise<void> {
-    throwIfAborted(signal);
     if (depth > MAX_LIBRARY_INSTANCE_DEPTH) throw new InstanceTooLargeError();
     const canonicalDirectory = await fs.realPath(directoryPath);
     if (!isPathWithin(canonicalRoot, canonicalDirectory)) throw new PathEscapeError();
@@ -484,7 +460,6 @@ async function collectLeafFiles(
 
     const entries = await fs.readDirectory(directoryPath);
     for (const entry of entries) {
-      throwIfAborted(signal);
       const absolutePath = join(directoryPath, entry.name);
       const metadata = await fs.stat(absolutePath);
       if (metadata.isDirectory) {
@@ -531,7 +506,7 @@ function describeInstance(
     }
     if (location.format === 'json-settings') {
       const value = JSON.parse(text);
-      return isObject(value) ? { title: slug } : { title: slug, invalidReason: 'invalid-metadata' };
+      return isRecord(value) ? { title: slug } : { title: slug, invalidReason: 'invalid-metadata' };
     }
     if (location.format === 'toml-agent' || location.format === 'toml-settings') {
       const value = Bun.TOML.parse(text);
@@ -611,10 +586,6 @@ function scalarString(value: unknown): string | undefined {
   return undefined;
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 // A missing child path can also be the result of a dangling ancestor.
 // Find a reachable parent before treating the location as genuinely absent.
 async function confirmsMissingLocation(
@@ -652,15 +623,15 @@ function toPosixPath(path: string): string {
 }
 
 /** Containment over canonical paths, case-insensitive only on Windows drives. */
-export function isPathWithin(rootPath: string, candidatePath: string): boolean {
+function isPathWithin(rootPath: string, candidatePath: string): boolean {
   const caseInsensitive = /^[A-Za-z]:[\\/]/.test(rootPath);
   const root = caseInsensitive ? rootPath.toLowerCase() : rootPath;
   const candidate = caseInsensitive ? candidatePath.toLowerCase() : candidatePath;
   return candidate === root || candidate.startsWith(`${root}${sep}`);
 }
 
-export class PathEscapeError extends Error {}
-export class InstanceTooLargeError extends Error {}
+class PathEscapeError extends Error {}
+class InstanceTooLargeError extends Error {}
 
 /**
  * A directory hash pass failed for a reason `hashLibraryDirectory` already
@@ -668,7 +639,7 @@ export class InstanceTooLargeError extends Error {}
  * survive the throw/catch back to `readOneEntry` instead of collapsing to a
  * generic escape.
  */
-export class LibraryHashInvalidError extends Error {
+class LibraryHashInvalidError extends Error {
   constructor(readonly invalidReason: LibraryInvalidReason) {
     super(`Library directory hash invalid: ${invalidReason}`);
     this.name = 'LibraryHashInvalidError';

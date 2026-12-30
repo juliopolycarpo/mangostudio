@@ -20,6 +20,7 @@ use super::paths::ResourceKind;
 pub(crate) enum FsOp {
     Copy(CopyPurpose),
     Rename,
+    Link,
     Remove,
     WriteFile,
     WriteText,
@@ -156,6 +157,11 @@ impl MutationFs for ScriptedFs {
         NativeMutationFs.rename(source, destination)
     }
 
+    fn create_link(&self, target: &str, link: &Path, kind: ResourceKind) -> io::Result<()> {
+        self.enter(FsOp::Link, link)?;
+        NativeMutationFs.create_link(target, link, kind)
+    }
+
     fn remove_all(&self, path: &Path) -> io::Result<()> {
         self.enter(FsOp::Remove, path)?;
         NativeMutationFs.remove_all(path)
@@ -164,6 +170,10 @@ impl MutationFs for ScriptedFs {
     fn write_file_atomic(&self, path: &str, contents: &[u8]) -> io::Result<()> {
         self.enter(FsOp::WriteFile, Path::new(path))?;
         NativeMutationFs.write_file_atomic(path, contents)
+    }
+
+    fn make_executable(&self, path: &Path) -> io::Result<()> {
+        NativeMutationFs.make_executable(path)
     }
 
     fn write_text(&self, path: &Path, contents: &str) -> io::Result<()> {
@@ -224,6 +234,27 @@ impl ResourceHasher for ScriptedHasher {
             }
         }
     }
+}
+
+/// A file link; answers its text, `text` with the separators of this system.
+/// Windows cannot open a link written with `/`.
+pub(crate) fn link_file(text: &str, link: &Path) -> String {
+    let text = text.replace('/', std::path::MAIN_SEPARATOR_STR);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&text, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&text, link).unwrap();
+    text
+}
+
+/// A folder link; see [`link_file`].
+pub(crate) fn link_directory(text: &str, link: &Path) -> String {
+    let text = text.replace('/', std::path::MAIN_SEPARATOR_STR);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&text, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&text, link).unwrap();
+    text
 }
 
 /// A scratch home with the directories a mutation test writes into, a
@@ -298,6 +329,18 @@ impl Home {
         )
         .unwrap();
         at.to_path_buf()
+    }
+
+    /// Links a folder the way each system lets any user do it: a symlink, or a
+    /// junction on Windows.
+    pub(crate) fn link_folder(&self, target: &[&str], at: &[&str]) -> PathBuf {
+        let (target, at) = (self.path(target), self.path(at));
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &at).unwrap();
+        #[cfg(windows)]
+        junction::create(&target, &at).unwrap();
+        at
     }
 
     /// The digest `hashResourceAt` gives `path`.

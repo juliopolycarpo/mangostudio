@@ -7,7 +7,6 @@ import {
   countIdentityChanges,
   createPlainStore,
   legacyPatchMessageInCache,
-  median,
   runStream,
   seedCache,
   STREAM_KINDS,
@@ -120,13 +119,6 @@ describe('countIdentityChanges', () => {
     };
 
     expect(countIdentityChanges(cache, replaced).siblingMessages).toBe(1);
-  });
-});
-
-describe('median', () => {
-  it('takes the middle sample, or the mean of the two middle ones', () => {
-    expect(median([5, 1, 3])).toBe(3);
-    expect(median([4, 1, 3, 2])).toBe(2.5);
   });
 });
 

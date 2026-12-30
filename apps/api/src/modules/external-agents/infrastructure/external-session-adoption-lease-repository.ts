@@ -45,17 +45,15 @@ export interface ExternalAdoptionLease extends ExternalAdoptionLeaseKey {
 export interface AcquireAdoptionLeaseInput extends ExternalAdoptionLease {}
 
 /**
- * Takes the lease, or reports who holds it.
+ * Takes the lease. Answers `false` when another chat holds one that is still current.
  *
  * The expired-row delete and the insert are one statement each rather than a
- * read-then-write: the primary key is what actually decides the race, and a
- * conflict is answered by reading the winner back instead of by trusting a row
- * that was read before the insert was attempted.
+ * read-then-write: the primary key is what actually decides the race.
  */
 export async function acquireAdoptionLease(
   input: AcquireAdoptionLeaseInput,
   db: Kysely<Database>
-): Promise<{ readonly acquired: true } | { readonly acquired: false; readonly heldBy: string }> {
+): Promise<boolean> {
   await db
     .deleteFrom('external_session_adoption_leases')
     .where('environmentId', '=', input.environmentId)
@@ -78,13 +76,7 @@ export async function acquireAdoptionLease(
     .onConflict((conflict) => conflict.doNothing())
     .executeTakeFirst();
 
-  if ((inserted.numInsertedOrUpdatedRows ?? 0n) > 0n) return { acquired: true };
-
-  const holder = await readAdoptionLease(input, db);
-  // The holder vanished between the failed insert and this read — its chat was
-  // deleted, or another request released it. Nothing is holding the session, so
-  // the caller may try again rather than being told about a lease that is gone.
-  return { acquired: false, heldBy: holder?.chatId ?? '' };
+  return (inserted.numInsertedOrUpdatedRows ?? 0n) > 0n;
 }
 
 export async function readAdoptionLease(

@@ -1,7 +1,7 @@
 /**
  * Every database column that can hold an `/images/<name>` URL of a generated
- * image. The delete path and the unreferenced-file sweep both read this list,
- * so a column missing from it makes the sweep delete a file a row still shows.
+ * image. Deleting a chat or an account reads this list, so a column missing from it
+ * makes that delete a file another row still shows.
  *
  * A new writer of image URLs (a new table, or a new column on one of these)
  * must be added here. `image-reference-sources.test.ts` walks the live schema

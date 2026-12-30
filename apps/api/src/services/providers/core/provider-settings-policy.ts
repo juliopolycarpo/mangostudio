@@ -4,31 +4,37 @@ import {
   MAX_TOOL_ITERATIONS_MIN,
 } from '@mangostudio/shared/app-settings';
 import type {
+  PromptCachePreference,
   ProviderRuntimeSettings,
   ProviderSettingsDescriptor,
   ReasoningPolicy,
 } from '@mangostudio/shared/provider-settings';
-import { isDeprecatedProvider } from '@mangostudio/shared/provider-settings';
+import { clampReasoningEffort, isDeprecatedProvider } from '@mangostudio/shared/provider-settings';
 import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 
-const PROVIDER_TYPES: ReadonlyArray<ProviderType> = [
-  'gemini',
-  'openai',
-  'openai-compatible',
-  'anthropic',
-  'deepseek',
-  'cursor',
-  'chatgpt',
-];
+import type { GenerationConfig } from '../types';
 
 interface ProviderSettingsPolicy {
   displayName: string;
   reasoning: ReasoningPolicy;
   promptCachingSupported: boolean;
+  /**
+   * The cache preferences a request can carry out, empty when the vendor leaves
+   * no choice. Gemini is empty although it has an opt-out: the vendor says it
+   * has no effect before 2027-01-12.
+   */
+  promptCachePreferences: ReadonlyArray<PromptCachePreference>;
+  promptCacheAlwaysOnForSomeModels?: boolean;
   toolUseSupported: boolean;
+  // The next three say what the provider's requests really carry, so the settings page
+  // offers no switch that changes nothing. A request builder that starts or stops sending
+  // one of these fields changes its flag here.
+  reasoningEffortSupported: boolean;
+  parallelToolCallsSupported: boolean;
+  providerCompactionSupported: boolean;
   structuredOutputSupported: boolean;
-  maxOutputTokensLimit: number;
-  defaults: Omit<ProviderRuntimeSettings, 'provider'>;
+  /** Highest limit a user may set, or null when the provider takes none. */
+  maxOutputTokensLimit: number | null;
 }
 
 const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
@@ -36,66 +42,66 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     displayName: 'Gemini',
     reasoning: buildReasoningPolicy(['low', 'medium', 'high'], true, true),
     promptCachingSupported: true,
+    promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 65_536,
-    defaults: {
-      thinkingEnabled: true,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   openai: {
     displayName: 'OpenAI',
     reasoning: buildReasoningPolicy(['low', 'medium', 'high', 'xhigh'], true, true),
     promptCachingSupported: true,
+    promptCachePreferences: ['auto', 'off'],
+    promptCacheAlwaysOnForSomeModels: true,
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: true,
+    providerCompactionSupported: true,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 128_000,
-    defaults: {
-      thinkingEnabled: true,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   'openai-compatible': {
     displayName: 'OpenAI compatible',
     reasoning: buildReasoningPolicy(['low', 'medium', 'high'], false, false),
     promptCachingSupported: false,
+    promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: false,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 65_536,
-    defaults: {
-      thinkingEnabled: false,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   anthropic: {
     displayName: 'Anthropic',
-    reasoning: buildReasoningPolicy(['low', 'medium', 'high'], true, true),
+    reasoning: {
+      ...buildReasoningPolicy(['low', 'medium', 'high'], true, true),
+      thinkingAlwaysOnForSomeModels: true,
+    },
     promptCachingSupported: true,
+    promptCachePreferences: ['auto', 'stable-prefix', 'off'],
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
-    defaults: {
-      thinkingEnabled: true,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   deepseek: {
     displayName: 'DeepSeek',
-    reasoning: buildReasoningPolicy(['high', 'max'], true, true, 'high'),
-    promptCachingSupported: false,
+    reasoning: buildReasoningPolicy(['low', 'high', 'max'], true, true, 'high'),
+    // The vendor caches every request by itself and takes no option to change that.
+    promptCachingSupported: true,
+    promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
-    defaults: {
-      thinkingEnabled: true,
-      reasoningEffort: 'high',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   cursor: {
     // Deprecated, and kept only so an existing connector and the settings it
@@ -103,29 +109,27 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     displayName: 'Cursor',
     reasoning: buildReasoningPolicy(['low', 'medium', 'high'], true, false),
     promptCachingSupported: false,
+    promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: false,
+    parallelToolCallsSupported: false,
+    providerCompactionSupported: false,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 128_000,
-    defaults: {
-      thinkingEnabled: true,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   chatgpt: {
     displayName: 'ChatGPT',
     // xhigh is offered in the UI and clamped to the backend's high on the wire.
     reasoning: buildReasoningPolicy(['low', 'medium', 'high', 'xhigh'], true, true),
     promptCachingSupported: false,
+    promptCachePreferences: [],
     toolUseSupported: true,
+    reasoningEffortSupported: true,
+    parallelToolCallsSupported: true,
+    providerCompactionSupported: false,
     structuredOutputSupported: false,
-    // UI cap only — the adapter never sends max_output_tokens on the wire.
-    maxOutputTokensLimit: 128_000,
-    defaults: {
-      thinkingEnabled: true,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
+    // The backend takes no max_output_tokens, so the adapter never sends one.
+    maxOutputTokensLimit: null,
   },
 };
 
@@ -145,7 +149,7 @@ function buildReasoningPolicy(
 }
 
 export function isProviderType(value: string): value is ProviderType {
-  return PROVIDER_TYPES.includes(value as ProviderType);
+  return Object.hasOwn(PROVIDER_POLICIES, value);
 }
 
 function getProviderSettingsPolicy(provider: ProviderType): ProviderSettingsPolicy {
@@ -163,7 +167,12 @@ export function buildProviderSettingsDescriptor(
     scope: 'provider',
     reasoning: policy.reasoning,
     promptCachingSupported: policy.promptCachingSupported,
+    promptCachePreferences: policy.promptCachePreferences,
+    ...(policy.promptCacheAlwaysOnForSomeModels ? { promptCacheAlwaysOnForSomeModels: true } : {}),
     toolUseSupported: policy.toolUseSupported,
+    reasoningEffortSupported: policy.reasoningEffortSupported,
+    parallelToolCallsSupported: policy.parallelToolCallsSupported,
+    providerCompactionSupported: policy.providerCompactionSupported,
     structuredOutputSupported: policy.structuredOutputSupported,
     maxOutputTokensLimit: policy.maxOutputTokensLimit,
     settings: normalizeProviderRuntimeSettings(provider, savedSettings),
@@ -176,24 +185,23 @@ export function normalizeProviderRuntimeSettings(
   rawSettings: Partial<ProviderRuntimeSettings> | undefined
 ): ProviderRuntimeSettings {
   const policy = getProviderSettingsPolicy(provider);
-  const defaults = policy.defaults;
   const reasoningEffort = normalizeReasoningEffort(provider, rawSettings?.reasoningEffort);
-  const maxOutputTokens = normalizePositiveInteger(
-    rawSettings?.maxOutputTokens,
-    policy.maxOutputTokensLimit
-  );
+  const maxOutputTokens =
+    policy.maxOutputTokensLimit === null
+      ? undefined
+      : normalizePositiveInteger(rawSettings?.maxOutputTokens, policy.maxOutputTokensLimit);
 
   return {
     provider,
     thinkingEnabled: policy.reasoning.thinkingToggleSupported
-      ? (rawSettings?.thinkingEnabled ?? defaults.thinkingEnabled)
+      ? (rawSettings?.thinkingEnabled ?? false)
       : false,
     reasoningEffort,
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
     maxToolIterations: normalizeToolIterations(rawSettings?.maxToolIterations),
-    providerCompactionEnabled:
-      rawSettings?.providerCompactionEnabled ?? defaults.providerCompactionEnabled ?? true,
-    ...(policy.promptCachingSupported && rawSettings?.promptCachePreference
+    providerCompactionEnabled: rawSettings?.providerCompactionEnabled ?? true,
+    ...(rawSettings?.promptCachePreference &&
+    policy.promptCachePreferences.includes(rawSettings.promptCachePreference)
       ? { promptCachePreference: rawSettings.promptCachePreference }
       : {}),
     ...(rawSettings?.parallelToolCallsEnabled !== undefined && policy.toolUseSupported
@@ -213,21 +221,39 @@ export function mergeProviderRuntimeSettings(
   });
 }
 
+/**
+ * The provider call options these settings ask for. Every turn builds its
+ * config here, so a setting added below reaches the main loop, the non-streamed
+ * reply and the subagents alike.
+ *
+ * @example
+ * buildGenerationConfig(runtimeSettings, { parallelToolCallsEnabled: false });
+ */
+export function buildGenerationConfig(
+  settings: ProviderRuntimeSettings,
+  overrides: Partial<GenerationConfig> = {}
+): GenerationConfig {
+  return {
+    thinkingEnabled: settings.thinkingEnabled,
+    reasoningEffort: settings.reasoningEffort,
+    maxOutputTokens: settings.maxOutputTokens,
+    promptCachePreference: settings.promptCachePreference,
+    parallelToolCallsEnabled: settings.parallelToolCallsEnabled,
+    enableProviderCompaction: settings.providerCompactionEnabled,
+    ...overrides,
+  };
+}
+
 function normalizeReasoningEffort(
   provider: ProviderType,
   effort: ReasoningEffort | undefined
 ): ReasoningEffort {
-  const policy = getProviderSettingsPolicy(provider);
-  const requested = effort ?? policy.reasoning.defaultEffort;
-  if (policy.reasoning.supportedEfforts.includes(requested)) return requested;
-
-  if (provider === 'deepseek') return requested === 'max' || requested === 'xhigh' ? 'max' : 'high';
+  const { reasoning } = getProviderSettingsPolicy(provider);
+  const requested = effort ?? reasoning.defaultEffort;
   if (provider === 'cursor' && (requested === 'max' || requested === 'xhigh')) {
-    return policy.reasoning.defaultEffort;
+    return reasoning.defaultEffort;
   }
-  if (requested === 'max') return policy.reasoning.maxEffort ?? policy.reasoning.defaultEffort;
-  if (requested === 'xhigh') return policy.reasoning.maxEffort ?? 'high';
-  return policy.reasoning.defaultEffort;
+  return clampReasoningEffort(requested, reasoning);
 }
 
 function normalizeToolIterations(value: number | undefined): number {

@@ -148,11 +148,13 @@ export const foldLane = (
   const count = (outcome: JunitCase['outcome']): number =>
     merged.filter((entry) => entry.outcome === outcome).length;
   const failed = merged.filter((entry) => entry.outcome === 'failed');
+  const errored = merged.filter((entry) => entry.outcome === 'errored');
   const recovered = merged.filter((entry) => entry.outcome !== 'failed' && entry.recoveredFrom);
 
   const result: LaneResult = {
     passed: count('passed'),
     failed: failed.length,
+    ...(errored.length > 0 ? { errors: errored.length } : {}),
     skipped: count('skipped'),
     todo: count('todo'),
     recovered: recovered.length,
@@ -165,7 +167,8 @@ export const foldLane = (
       .length,
     timedOut: verdicts.filter((verdict) => verdict.exitCode === WATCHDOG_TIMEOUT_EXIT).length,
     retriedJobs: verdicts.filter((verdict) => verdict.retried).length,
-    headlines: uniqueHeadlines(failed.map((entry) => entry.headline)),
+    // Errors first: they fail the run even when every test passed.
+    headlines: uniqueHeadlines([...errored, ...failed].map((entry) => entry.headline)),
     recoveredFailures: uniqueHeadlines(recovered.map((entry) => entry.recoveredFrom)),
   };
 

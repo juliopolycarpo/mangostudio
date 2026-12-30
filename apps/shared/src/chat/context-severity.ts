@@ -26,7 +26,7 @@ export type ContextSeverity = Static<typeof ContextSeveritySchema>;
  *   70-84%  → info     (continue, maybe log)
  *   85-91%  → warning  (continue but warn)
  *   92-96%  → danger   (consider compaction)
- *   97%+    → critical (stop or compact)
+ *   97%+    → critical (compact or continue in a new chat)
  */
 export function getContextSeverity(ratio: number): ContextSeverity {
   if (ratio < 0.7) return 'normal';

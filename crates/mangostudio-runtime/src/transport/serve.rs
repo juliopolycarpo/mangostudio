@@ -1,5 +1,5 @@
 //! The `serve` transport: the hub dials in over WebSocket, authenticated by
-//! a bearer token this process holds. Mirrors `serve.ts`.
+//! a bearer token this process holds.
 //!
 //! One hub connection at a time. A new upgrade supersedes the previous one —
 //! unless the previous one is live and bound to a different environment
@@ -14,7 +14,7 @@
 //! same synchronisation point (see [`crate::supervisor`]'s module docs for
 //! why that matters).
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mango_protocol::close::close_codes;
@@ -30,11 +30,13 @@ use mango_protocol::transports::websocket::server::{
 use mangostudio_runtime_contract::strings::binding;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, oneshot};
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::ports::audit::lock;
 use crate::registry::Registry;
 use crate::runtime_home::RuntimeSlot;
-use crate::supervisor::{OwnedTasks, join_owned};
+use crate::supervisor::join_owned;
 use crate::transport::upgrade_head::{BindingHeader, RecordingStream};
 use crate::transport::{UpdateRestart, build_host_with_restart, runtime_peer, tokens_equal};
 
@@ -53,7 +55,7 @@ const SHUTDOWN_DRAIN_GRACE: Duration = Duration::from_secs(5);
 /// upgrade has no read timeout of its own (a peer that opens the TCP
 /// connection and never sends a byte otherwise never reaches the `authorize`
 /// callback at all), so without this a single silent peer holds its
-/// [`MAX_PENDING_HANDSHAKES`] permit — and its `OwnedTasks` slot — forever.
+/// [`MAX_PENDING_HANDSHAKES`] permit — and its connection task — forever.
 const UPGRADE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long an accepted peer may stay completely silent before its
@@ -89,8 +91,8 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 /// WebSocket upgrade (bounded by [`UPGRADE_TIMEOUT`]) settles one way
 /// or the other. Enforced by acquiring a permit atomically in the accept
 /// loop itself, before a connection task is ever spawned — a peer beyond
-/// this bound is refused (its raw socket dropped) before `OwnedTasks` grows
-/// at all, which is what keeps an unauthenticated flood from costing this
+/// this bound is refused (its raw socket dropped) before a task is
+/// spawned at all, which is what keeps an unauthenticated flood from costing this
 /// process a task and a file descriptor per connection.
 ///
 /// The permit is released the instant the upgrade settles, successfully or
@@ -177,7 +179,7 @@ pub(crate) async fn run_with_restart(
         seams: TestSeams::default(),
     });
     let pending_handshakes = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
-    let mut owned = OwnedTasks::new();
+    let mut connections: JoinSet<()> = JoinSet::new();
 
     loop {
         tokio::select! {
@@ -191,18 +193,11 @@ pub(crate) async fn run_with_restart(
             // is precisely the unauthenticated flood this reap exists to
             // survive. A reap listed after `accept` is starved on exactly
             // that path, so completed tasks would only ever be reaped at
-            // shutdown under the load that motivated adding this at all —
-            // measured directly (see this crate's own tests) by racing
-            // `reap_one` against a branch that never once returns Pending,
-            // which is the abstract shape of a saturated accept loop.
+            // shutdown under the load that motivated adding this at all.
             //
-            // Reordering is safe on the *idle* path too: `reap_one` on an
-            // empty `OwnedTasks` awaits `std::future::pending()`, which
-            // never resolves, so `biased` still falls through to `accept`
-            // on every poll where nothing is finished — this only changes
-            // which branch wins when *both* are ready, never which one is
-            // considered first.
-            _ = owned.reap_one() => {}
+            // On an empty set `join_next` answers `None`, which does not match,
+            // so `select!` disables this branch and still waits on `accept`.
+            Some(_) = connections.join_next() => {}
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, _peer_addr)) => {
@@ -212,14 +207,14 @@ pub(crate) async fn run_with_restart(
                         // window between "may I admit another mid-upgrade
                         // peer" and actually counting this one against the
                         // bound — a flood past `MAX_PENDING_HANDSHAKES`
-                        // never grows `OwnedTasks` at all.
+                        // never spawns a task at all.
                         match Arc::clone(&pending_handshakes).try_acquire_owned() {
                             Ok(permit) => {
                                 let state = Arc::clone(&state);
                                 let context = Arc::clone(&context);
-                                owned.spawn(async move {
-                                    handle_connection(stream, permit, state, context).await;
-                                });
+                                connections.spawn(handle_connection(
+                                    stream, permit, state, context,
+                                ));
                             }
                             Err(_) => drop(stream),
                         }
@@ -241,7 +236,7 @@ pub(crate) async fn run_with_restart(
     if let Some(previous) = state.begin_shutdown() {
         release_active(previous, close_codes::RELEASED, reason).await;
     }
-    let aborted = owned.join_all_or_abort(SHUTDOWN_DRAIN_GRACE).await;
+    let aborted = join_or_abort(&mut connections, SHUTDOWN_DRAIN_GRACE).await;
     if aborted > 0 {
         // Reachable from the network (a peer that never completes its own
         // teardown), not a programmer error — log it rather than assert.
@@ -250,6 +245,22 @@ pub(crate) async fn run_with_restart(
         ));
     }
     Ok(())
+}
+
+/// Waits up to `grace` for every connection task to finish on its own, then
+/// aborts what is left and returns how many that was: a bounded last resort
+/// for a task that ignored its cancellation, never the normal path.
+///
+/// Usage: `let aborted = join_or_abort(&mut connections, SHUTDOWN_DRAIN_GRACE).await;`
+async fn join_or_abort(tasks: &mut JoinSet<()>, grace: Duration) -> usize {
+    let drained =
+        tokio::time::timeout(grace, async { while tasks.join_next().await.is_some() {} }).await;
+    if drained.is_ok() {
+        return 0;
+    }
+    let aborted = tasks.len();
+    tasks.shutdown().await;
+    aborted
 }
 
 /// What every accepted connection needs, shared read-only across them.
@@ -361,8 +372,7 @@ impl ServeState {
 
     /// Claims the next generation for a hub announcing `binding`, unless
     /// shutdown has already started or a live generation is bound to a
-    /// different key. Mirrors `serve.ts`'s synchronous `active = entry` —
-    /// the slot is claimed by a placeholder immediately, before any session
+    /// different key. The slot is claimed by a placeholder immediately, before any session
     /// exists, so a *third* connection racing in behind this one already
     /// sees this generation as current rather than the one it is about to
     /// supersede.
@@ -447,7 +457,7 @@ impl ServeState {
     /// Tolerates a poisoned lock: [`AdmittedGeneration`] calls this from
     /// `Drop`, possibly while unwinding, where a second panic would abort.
     fn clear_if_current(&self, generation: u64) {
-        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         if inner.active.as_ref().map(|active| active.generation) == Some(generation) {
             inner.active = None;
         }
@@ -510,7 +520,7 @@ async fn release_active(previous: ActiveGeneration, code: u16, reason: &str) {
 /// exactly the upgrade below — bounded by [`UPGRADE_TIMEOUT`], since
 /// the WebSocket upgrade has no read timeout of its own and a peer that opens
 /// the socket and never speaks would otherwise hold it, and this task's
-/// `OwnedTasks` slot, forever. A peer that sends no first byte at all loses
+/// slot in the accept loop's `JoinSet`, forever. A peer that sends no first byte at all loses
 /// both after [`FIRST_BYTE_TIMEOUT`] instead.
 async fn handle_connection(
     stream: TcpStream,
@@ -549,8 +559,7 @@ async fn handle_connection(
             // A hub built before `mango.v1` was mandatory still gets
             // its socket: letting it through unlabelled is what lets
             // its session answer `hello` with a real close code
-            // instead of a bare HTTP refusal it has no vocabulary for
-            // — mirrors `serve.ts`'s own compatibility policy exactly.
+            // instead of a bare HTTP refusal it has no vocabulary for.
             WebSocketOptions::default(),
             |upgrade| match upgrade.bearer() {
                 Some(presented) if tokens_equal(presented.as_bytes(), token.as_bytes()) => Ok(()),
@@ -564,8 +573,7 @@ async fn handle_connection(
     let (port, binding_header) = match classified {
         // A health check was answered, or the peer sent no first byte within
         // `FIRST_BYTE_TIMEOUT`; nothing to upgrade either way. `permit`
-        // drops here — a health check never counted against
-        // `MAX_PENDING_HANDSHAKES` in `serve.ts` either.
+        // drops here.
         Ok(None) => return,
         Ok(Some(Ok(accepted))) => accepted,
         // The WebSocket acceptor may refuse an origin or credential, or the
@@ -680,9 +688,9 @@ async fn serve_upgraded<P: Port>(
         return;
     }
 
-    // `SessionOptions::new`'s defaults already match `serve.ts`'s own
-    // `HANDSHAKE_TIMEOUT_MS`/`LIVENESS_INTERVAL_MS` (15s/20s), so nothing is
-    // overridden here — see `mango_protocol::session::{DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_LIVENESS_INTERVAL}`.
+    // `SessionOptions::new`'s defaults (a 15s handshake, a 20s liveness
+    // interval) are the ones `serve` wants, so nothing is overridden here — see
+    // `mango_protocol::session::{DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_LIVENESS_INTERVAL}`.
     let options =
         SessionOptions::new(runtime_peer(&context.runtime_version)).with_capabilities(capabilities);
     debug_assert_eq!(options.handshake_timeout, DEFAULT_HANDSHAKE_TIMEOUT);
@@ -852,11 +860,10 @@ const HEALTH_CHECK_PREFIX: &[u8] = b"GET /health ";
 
 /// True when `stream`'s first bytes are a `GET /health` request line.
 ///
-/// `serve.ts` serves this over the same listener a hub upgrades on; the
-/// Rust accept loop had no equivalent, so a plain health check (or a
-/// Direct URL user opening the address in a browser) fell straight into
-/// the WebSocket acceptor, which has no vocabulary for anything but a
-/// WebSocket upgrade and would reject it as a failed handshake.
+/// Health checks share the listener a hub upgrades on, so they must be told
+/// apart before the WebSocket acceptor, which has no vocabulary for anything
+/// but an upgrade and would reject a plain health check (or a Direct URL
+/// user opening the address in a browser) as a failed handshake.
 async fn is_health_check(stream: &TcpStream) -> bool {
     let mut buffer = [0u8; HEALTH_CHECK_PREFIX.len()];
     matches!(
@@ -906,9 +913,8 @@ async fn drain_request_headers(stream: &mut TcpStream) {
     }
 }
 
-/// Answers a health check with the same shape `serve.ts` does
-/// (`Response.json({ status: 'ok', version })`), then closes the
-/// connection — this is a one-shot HTTP response, never a kept-alive
+/// Answers a health check with `{ "status": "ok", "version" }`, then closes
+/// the connection — this is a one-shot HTTP response, never a kept-alive
 /// socket, since nothing here speaks HTTP beyond this one reply.
 async fn respond_health(mut stream: TcpStream, runtime_version: &str) {
     drain_request_headers(&mut stream).await;
@@ -933,6 +939,48 @@ mod tests {
     use mango_protocol::session::{Session, SessionOptions, SessionState};
 
     use super::{ActiveGeneration, Admission, AdmittedGeneration, ServeState};
+
+    /// The case the bound exists for: a task that never ends on its own is
+    /// aborted and counted, and one that finished in time is not.
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_aborts_only_a_task_that_outlives_the_grace() {
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async {});
+        tasks.spawn(std::future::pending());
+        let aborted = super::join_or_abort(&mut tasks, super::SHUTDOWN_DRAIN_GRACE).await;
+        assert_eq!(
+            aborted, 1,
+            "expected only the stuck task aborted: 1 | received: {aborted}"
+        );
+        assert!(
+            tasks.is_empty(),
+            "expected no task left after shutdown | received: {}",
+            tasks.len()
+        );
+    }
+
+    /// A task that reacts to cancellation is joined and runs its own cleanup.
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_joins_a_cooperating_task_without_aborting_it() {
+        let mut tasks = tokio::task::JoinSet::new();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let cleaned_up = Arc::new(AtomicUsize::new(0));
+        tasks.spawn({
+            let cancel = cancel.clone();
+            let cleaned_up = Arc::clone(&cleaned_up);
+            async move {
+                cancel.cancelled().await;
+                cleaned_up.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        cancel.cancel();
+        let aborted = super::join_or_abort(&mut tasks, super::SHUTDOWN_DRAIN_GRACE).await;
+        assert_eq!(
+            (aborted, cleaned_up.load(Ordering::SeqCst)),
+            (0, 1),
+            "expected (aborted, cleaned up): (0, 1) | received the pair above"
+        );
+    }
 
     /// A named fake for the connection log: every line, in order.
     #[derive(Clone, Default)]

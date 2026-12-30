@@ -7,8 +7,7 @@
  * {@link SshEnvironmentConfigSchema}.
  */
 
-import { type ChildProcessByStdio, spawn } from 'node:child_process';
-import type { Readable, Writable } from 'node:stream';
+import { spawn } from 'node:child_process';
 
 import {
   quoteForRemoteShell,
@@ -23,23 +22,19 @@ import type {
   RuntimeCommandResult,
   RuntimeCommandRunner,
 } from '../domain/runtime-push';
+import { type PipedChild, runPipedCommand } from './piped-command';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
-const MAX_OUTPUT_BYTES = 64 * 1024;
-const STDIN_CHUNK_BYTES = 64 * 1024;
-
-/** The piped child a runner drives: stdin to feed, stdout and stderr to collect. */
-export type SshChild = ChildProcessByStdio<Writable, Readable, Readable>;
 
 export interface SshCommandRunnerDeps {
   /**
    * Starts `ssh` with the argv the runner built. Defaults to a plain `ssh`
    * spawn; a test that must trust a throwaway host key supplies its own.
    */
-  readonly spawnSsh?: (args: readonly string[]) => SshChild;
+  readonly spawnSsh?: (args: readonly string[]) => PipedChild;
 }
 
-function spawnPlainSsh(args: readonly string[]): SshChild {
+function spawnPlainSsh(args: readonly string[]): PipedChild {
   return spawn('ssh', [...args], { stdio: ['pipe', 'pipe', 'pipe'], ...HIDDEN_WINDOW });
 }
 
@@ -69,7 +64,7 @@ export function buildSshRemoteCommand(script: string, args: readonly string[] = 
 
 function runOverSsh(
   config: SshEnvironmentConfig,
-  spawnSsh: (args: readonly string[]) => SshChild,
+  spawnSsh: (args: readonly string[]) => PipedChild,
   script: string,
   options: RuntimeCommandOptions = {}
 ): Promise<RuntimeCommandResult> {
@@ -85,155 +80,8 @@ function runOverSsh(
     buildSshRemoteCommand(script, options.args ?? []),
   ];
 
-  return new Promise((resolve, reject) => {
-    if (options.signal?.aborted) {
-      resolve({ stdout: '', stderr: '', exitCode: 1, signal: 'SIGKILL' });
-      return;
-    }
-
-    const child = spawnSsh(args);
-
-    let stdout = '';
-    let stderr = '';
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    let settled = false;
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-    }, timeoutMs);
-
-    const onAbort = () => {
-      child.kill('SIGKILL');
-    };
-    options.signal?.addEventListener('abort', onAbort, { once: true });
-
-    const finish = (result: RuntimeCommandResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      options.signal?.removeEventListener('abort', onAbort);
-      resolve(result);
-    };
-
-    child.stdout?.on('data', (chunk: Buffer) => {
-      if (stdoutBytes >= MAX_OUTPUT_BYTES) return;
-      const slice = chunk.subarray(0, Math.max(0, MAX_OUTPUT_BYTES - stdoutBytes));
-      stdoutBytes += slice.length;
-      stdout += slice.toString('utf8');
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      if (stderrBytes >= MAX_OUTPUT_BYTES) return;
-      const slice = chunk.subarray(0, Math.max(0, MAX_OUTPUT_BYTES - stderrBytes));
-      stderrBytes += slice.length;
-      stderr += slice.toString('utf8');
-    });
-    child.on('error', (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      options.signal?.removeEventListener('abort', onAbort);
-      reject(error);
-    });
-    child.on('close', (code, signal) => {
-      finish({
-        stdout,
-        stderr,
-        exitCode: code ?? 1,
-        ...(signal ? { signal } : {}),
-      });
-    });
-
-    void writeStdin(child, options).catch((error) => {
-      child.kill('SIGKILL');
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        options.signal?.removeEventListener('abort', onAbort);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
-  });
-}
-
-async function writeStdin(
-  child: ReturnType<typeof spawn>,
-  options: RuntimeCommandOptions
-): Promise<void> {
-  const stdin = child.stdin;
-  if (!stdin) return;
-  const bytes = options.stdin;
-  if (!bytes || bytes.byteLength === 0) {
-    stdin.end();
-    return;
-  }
-
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    // One `error` listener for the whole write, held in a promise the drain
-    // waits race against. Registering a fresh `once('error')` inside each drain
-    // wait would leak one listener per wait — a 95 MB push drains hundreds of
-    // times, which is a MaxListenersExceededWarning and a pile of retained
-    // closures, not a theoretical concern.
-    let failed: Error | null = null;
-    let raiseFailure: ((error: Error) => void) | undefined;
-    const failure = new Promise<never>((_, rejectFailure) => {
-      raiseFailure = (error: Error) => {
-        failed ??= error;
-        rejectFailure(error);
-      };
-    });
-    // Nothing else awaits `failure` when the write finishes cleanly.
-    failure.catch(() => undefined);
-
-    const finish = (error?: Error) => {
-      if (settled) return;
-      settled = true;
-      // `onError` stays attached on purpose. A chunk written just before the
-      // child dies (an abort from `onStdinProgress`, a dropped connection)
-      // reports EPIPE after this point, and an `error` event with no listener
-      // is an uncaught exception. The handler is idempotent and the stream is
-      // one write's, so it does not accumulate.
-      if (error) reject(error);
-      else resolve();
-    };
-    const onError = (error: Error) => {
-      raiseFailure?.(error);
-      finish(error);
-    };
-    // Persistent for the stream's life — EPIPE after a successful write()
-    // would otherwise become an uncaught exception when only drain had a listener.
-    stdin.on('error', onError);
-
-    void (async () => {
-      try {
-        let offset = 0;
-        while (offset < bytes.byteLength) {
-          if (options.signal?.aborted) {
-            finish(new Error('SSH stdin write cancelled.'));
-            return;
-          }
-          const end = Math.min(offset + STDIN_CHUNK_BYTES, bytes.byteLength);
-          const chunk = bytes.subarray(offset, end);
-          offset = end;
-          const canContinue = stdin.write(chunk);
-          options.onStdinProgress?.(offset);
-          if (!canContinue) {
-            // Racing the shared failure promise keeps the loop from hanging if
-            // `drain` never arrives after EPIPE, without a per-wait listener.
-            await Promise.race([
-              new Promise<void>((drainResolve) => stdin.once('drain', drainResolve)),
-              failure,
-            ]);
-          }
-          if (failed) return;
-        }
-        if (settled) return;
-        stdin.end();
-        finish();
-      } catch (error) {
-        finish(error instanceof Error ? error : new Error(String(error)));
-      }
-    })();
+  return runPipedCommand(() => spawnSsh(args), {
+    ...options,
+    defaultTimeoutMs: DEFAULT_TIMEOUT_MS,
   });
 }

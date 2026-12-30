@@ -68,8 +68,6 @@ pub(super) struct Launch<'a> {
     pub scratch_parent: &'a Path,
 }
 
-/// Plans the launch that re-pins the toolchain after profile init, or `None` when there is
-/// nothing to pin or the shim cannot be written (the terminal then starts the plain way).
 /// Where zsh looks for a global `zshenv` (`/etc/zshenv`, or `/etc/zsh/zshenv` on Debian builds).
 pub(super) fn default_global_zshenv_files() -> Vec<PathBuf> {
     vec![
@@ -78,6 +76,8 @@ pub(super) fn default_global_zshenv_files() -> Vec<PathBuf> {
     ]
 }
 
+/// Plans the launch that re-pins the toolchain after profile init, or `None` when there is
+/// nothing to pin or the shim cannot be written (the terminal then starts the plain way).
 pub(super) fn plan(launch: &Launch<'_>) -> Option<ShellInit> {
     if launch.pinned.is_empty() {
         return None;

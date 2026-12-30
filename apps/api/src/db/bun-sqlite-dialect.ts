@@ -1,6 +1,14 @@
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
 
-import { type DialectAdapter, SqliteAdapter, SqliteDialect } from 'kysely';
+import {
+  type DatabaseConnection,
+  type DialectAdapter,
+  type Driver,
+  SqliteAdapter,
+  SqliteDialect,
+  type SqliteDialectConfig,
+  SqliteDriver,
+} from 'kysely';
 
 /**
  * Kysely's stock SQLite adapter reports `supportsTransactionalDdl = false`, so its
@@ -22,8 +30,42 @@ class TransactionalDdlSqliteAdapter extends SqliteAdapter {
   }
 }
 
-/** The stock SQLite dialect with {@link TransactionalDdlSqliteAdapter} swapped in. */
+/**
+ * SQLite ends a transaction itself on some errors (`SQLITE_FULL`, `SQLITE_IOERR`,
+ * `SQLITE_NOMEM`). Kysely's `ROLLBACK` would then fail with "no transaction is active" and
+ * replace the error that says what went wrong.
+ */
+class BunSqliteDriver extends SqliteDriver {
+  readonly #sqlite: Database;
+
+  constructor(config: SqliteDialectConfig, sqlite: Database) {
+    super(config);
+    this.#sqlite = sqlite;
+  }
+
+  override async rollbackTransaction(connection: DatabaseConnection): Promise<void> {
+    if (this.#sqlite.inTransaction) await super.rollbackTransaction(connection);
+  }
+}
+
+/**
+ * The stock SQLite dialect with {@link TransactionalDdlSqliteAdapter} and
+ * {@link BunSqliteDriver} swapped in.
+ */
 class BunSqliteDialect extends SqliteDialect {
+  readonly #config: SqliteDialectConfig;
+  readonly #sqlite: Database;
+
+  constructor(config: SqliteDialectConfig, sqlite: Database) {
+    super(config);
+    this.#config = config;
+    this.#sqlite = sqlite;
+  }
+
+  override createDriver(): Driver {
+    return new BunSqliteDriver(this.#config, this.#sqlite);
+  }
+
   override createAdapter(): DialectAdapter {
     return new TransactionalDdlSqliteAdapter();
   }
@@ -38,20 +80,23 @@ class BunSqliteDialect extends SqliteDialect {
  * const db = new Kysely<AppDatabase>({ dialect: createBunSqliteDialect(sqlite) });
  */
 export function createBunSqliteDialect(sqlite: Database): SqliteDialect {
-  return new BunSqliteDialect({
-    database: {
-      // Finalize prepared statements so the database file is released on destroy.
-      close: () => sqlite.close(true),
-      prepare(sql) {
-        const statement = sqlite.prepare(sql);
-        return {
-          reader: statement.columnNames.length > 0,
-          // Kysely exposes bindings as unknown; Bun validates their SQLite types.
-          all: (parameters) => statement.all(...(parameters as SQLQueryBindings[])),
-          run: (parameters) => statement.run(...(parameters as SQLQueryBindings[])),
-          iterate: (parameters) => statement.iterate(...(parameters as SQLQueryBindings[])),
-        };
+  return new BunSqliteDialect(
+    {
+      database: {
+        // Finalize prepared statements so the database file is released on destroy.
+        close: () => sqlite.close(true),
+        prepare(sql) {
+          const statement = sqlite.prepare(sql);
+          return {
+            reader: statement.columnNames.length > 0,
+            // Kysely exposes bindings as unknown; Bun validates their SQLite types.
+            all: (parameters) => statement.all(...(parameters as SQLQueryBindings[])),
+            run: (parameters) => statement.run(...(parameters as SQLQueryBindings[])),
+            iterate: (parameters) => statement.iterate(...(parameters as SQLQueryBindings[])),
+          };
+        },
       },
     },
-  });
+    sqlite
+  );
 }

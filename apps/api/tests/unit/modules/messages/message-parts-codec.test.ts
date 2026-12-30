@@ -4,6 +4,7 @@ import type { MessagePart } from '@mangostudio/shared/types';
 
 import {
   decodeMessageParts,
+  messagePartsOrEmpty,
   readMessageParts,
 } from '../../../../src/modules/messages/infrastructure/message-parts-codec';
 import { DiagnosticWarnCapture } from '../../../support/diagnostic-warn-capture';
@@ -118,4 +119,19 @@ describe('readMessageParts', () => {
     expect(parts).toEqual([{ type: 'text', text: 'a' }]);
     expect(capture.lines).toEqual([]);
   });
+});
+
+describe('messagePartsOrEmpty', () => {
+  it('returns the parts of a sound cell', () => {
+    expect(messagePartsOrEmpty('[{"type":"text","text":"hi"}]')).toEqual([
+      { type: 'text', text: 'hi' },
+    ]);
+  });
+
+  it.each([null, undefined, '', '{', '{}', '[null]', '[{"type":"text"},1]'])(
+    'returns nothing for %p',
+    (raw) => {
+      expect(messagePartsOrEmpty(raw)).toEqual([]);
+    }
+  );
 });

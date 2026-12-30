@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { dryRunTargetArtifacts } from '../ci/dry-run-artifacts';
@@ -8,13 +7,16 @@ import { evaluateGate } from '../ci/evaluate-gate';
 import { ROOT_DIR } from '../lib/config';
 import { distributionArtifactName } from '../lib/distribution-manifest';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   extractJobBlock,
   extractJobBlocks,
   extractStepBlocks,
   parseNeedsList,
-  runScriptLines,
+  runScripts,
 } from './support/workflow-blocks';
+
+const makeDir = useScratchDirs();
 
 const EXPR = '$' + '{{';
 const WORKFLOW = readText('.github/workflows/release-dry-run.yml');
@@ -117,6 +119,13 @@ function jobRuns(workflow: string, job: string, scenario: JobScenario, override?
     jobAncestors(workflow, job).every((ancestor) => scenario.results[ancestor] === 'success');
   return values.every(Boolean) && (condition.includes('cancelled()') || implicitSuccess);
 }
+
+/** A script without its blank lines, which change no command. */
+const withoutBlankLines = (script: string): string =>
+  script
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .join('\n');
 
 describe('PR dry-run caller after a skipped distribution', () => {
   const docsOnly: JobScenario = {
@@ -354,14 +363,7 @@ describe('same-run release dry-run runtime reuse', () => {
       expect(block).toContain(`runs-on: ${baseline.runner}`);
       const commands = extractStepBlocks(block)
         .map((step) => {
-          const lines = runScriptLines(step);
-          const inline = /^\s*(?:- )?run: (?!\|)(.+)$/m.exec(step)?.[1];
-          const run =
-            inline ??
-            lines
-              .map((line) => line.text.slice(10))
-              .join('\n')
-              .trimEnd();
+          const run = withoutBlankLines(runScripts(step)[0]?.script ?? '');
           const name = /^ {6}- name: (.+)$/m.exec(step)?.[1] ?? run;
           return { name, run };
         })
@@ -369,12 +371,7 @@ describe('same-run release dry-run runtime reuse', () => {
       expect(commands, `${job} original assertion inventory`).toEqual(
         baseline.commands.map((command) => ({
           ...command,
-          // The shared workflow walker omits blank lines, which do not change
-          // the command/argument or shell assertion inventory.
-          run: command.run
-            .split('\n')
-            .filter((line) => line.trim() !== '')
-            .join('\n'),
+          run: withoutBlankLines(command.run),
         }))
       );
     }
@@ -461,30 +458,26 @@ describe('same-run release dry-run runtime reuse', () => {
         `runtime-profile: ${EXPR} github.event_name == 'pull_request' && 'light' || 'shipping' }}`
       );
       expect(block.indexOf(name)).toBeLessThan(block.indexOf('Stage verified standalone README'));
-      const cwd = await mkdtemp(join(tmpdir(), 'dry-run-pair-stage-'));
-      try {
-        const fixtures = [
-          ['mangostudio', 'hub bytes'],
-          ['mangostudio-runtime', 'runtime bytes'],
-          ['README.md', 'standalone instructions'],
-        ];
-        for (const [file, content] of fixtures)
-          await Bun.write(join(cwd, '.mango/out', target, file), content);
-        const step = stepNamed(job, 'Stage verified standalone README');
-        const script = step.split('        run: ')[1].trim();
-        expect((await runScript(script, cwd)).exitCode).toBe(0);
-        expect(await Bun.file(join(cwd, '.mango/out/README.md')).text()).toBe(
-          'standalone instructions'
-        );
-        for (const [file, content] of fixtures)
-          expect(await Bun.file(join(cwd, '.mango/out', target, file)).text()).toBe(content);
-        await rm(join(cwd, '.mango/out', target, 'README.md'));
-        const missing = await runScript(script, cwd);
-        expect(missing.exitCode).not.toBe(0);
-        expect(missing.stderr).toContain(`${target}/README.md`);
-      } finally {
-        await rm(cwd, { recursive: true, force: true });
-      }
+      const cwd = makeDir('dry-run-pair-stage-');
+      const fixtures = [
+        ['mangostudio', 'hub bytes'],
+        ['mangostudio-runtime', 'runtime bytes'],
+        ['README.md', 'standalone instructions'],
+      ];
+      for (const [file, content] of fixtures)
+        await Bun.write(join(cwd, '.mango/out', target, file), content);
+      const step = stepNamed(job, 'Stage verified standalone README');
+      const script = step.split('        run: ')[1].trim();
+      expect((await runScript(script, cwd)).exitCode).toBe(0);
+      expect(await Bun.file(join(cwd, '.mango/out/README.md')).text()).toBe(
+        'standalone instructions'
+      );
+      for (const [file, content] of fixtures)
+        expect(await Bun.file(join(cwd, '.mango/out', target, file)).text()).toBe(content);
+      await rm(join(cwd, '.mango/out', target, 'README.md'));
+      const missing = await runScript(script, cwd);
+      expect(missing.exitCode).not.toBe(0);
+      expect(missing.stderr).toContain(`${target}/README.md`);
     }
   });
 });

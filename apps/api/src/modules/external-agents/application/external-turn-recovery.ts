@@ -24,7 +24,16 @@ import type { ExternalTurnPart, MessagePart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database, ExternalTurnAttemptSelect } from '../../../db/types';
+import {
+  foldCheckpointDeltasIntoRows,
+  withCheckpointSnapshot,
+} from '../../messages/infrastructure/message-checkpoint-deltas';
+import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
 import { endLeavesConversationUnresumable } from '../domain/external-resume-policy';
+import {
+  settleExternalTurnParts,
+  settleUnansweredApprovals,
+} from '../domain/external-turn-settlement';
 import { setContinuationUnresumable } from '../infrastructure/external-session-continuation-repository';
 import {
   listAttemptsForMessage,
@@ -41,26 +50,31 @@ export interface ReconcileExternalTurnsInput {
   readonly now?: () => number;
 }
 
-/** Number of external turns reconciled. */
+/**
+ * Settles every external turn still marked generating and returns how many. Clearing
+ * `isGenerating` deletes the turn's checkpoint deltas, so what they hold is folded into the
+ * row by the same update.
+ */
 export async function reconcileExternalTurns(
   input: ReconcileExternalTurnsInput,
   db: Kysely<Database>
 ): Promise<number> {
   const at = (input.now ?? Date.now)();
-  let query = db
-    .selectFrom('messages')
-    .select(['id', 'chatId', 'parts'])
-    .where('role', '=', 'ai')
-    .where('isGenerating', '=', 1);
-  if (input.chatId) query = query.where('chatId', '=', input.chatId);
-  if (input.messageId) query = query.where('id', '=', input.messageId);
-
-  const rows = await query.execute();
+  const rows = await withCheckpointSnapshot(db, async (snapshot) => {
+    let query = snapshot
+      .selectFrom('messages')
+      .select(['id', 'chatId', 'text', 'parts', 'providerState', 'isGenerating'])
+      .where('role', '=', 'ai')
+      .where('isGenerating', '=', 1);
+    if (input.chatId) query = query.where('chatId', '=', input.chatId);
+    if (input.messageId) query = query.where('id', '=', input.messageId);
+    return foldCheckpointDeltasIntoRows(await query.execute(), snapshot);
+  });
   let reconciled = 0;
 
   for (const row of rows) {
     if (input.isActive?.(row.id)) continue;
-    const parts = parseParts(row.parts);
+    const parts = messagePartsOrEmpty(row.parts);
     const turnPart = parts.find(isExternalTurnPart);
     // Not an external turn: the generic sweep owns it, and clearing it here
     // would take away the reason it records.
@@ -72,25 +86,23 @@ export async function reconcileExternalTurns(
     // the turn actually ended for.
     if (turnPart.status !== 'terminal') {
       const attempts = await listAttemptsForMessage(row.id, db);
-      turnPart.status = 'terminal';
-      turnPart.terminalReason = reasonFromAttempts(input.reason, attempts);
-      turnPart.updatedAt = at;
+      const reason = reasonFromAttempts(input.reason, attempts);
+      settleExternalTurnParts(parts, turnPart, reason, at);
       // A turn the hub stopped watching may have been running when the runtime or the hub went
       // away, so the child may have been killed under it: its conversation is not safe to resume.
       // A turn that was already terminal decided this when it ended. Marked by chat, not by the
       // stored session id: a reopen inside the send re-points the turn at a new session in memory
       // before any event is written, and a generating turn is the chat's latest.
-      if (
-        endLeavesConversationUnresumable(turnPart.targetId, turnPart.terminalReason ?? input.reason)
-      ) {
+      if (endLeavesConversationUnresumable(turnPart.targetId, reason)) {
         await setContinuationUnresumable(row.chatId, undefined, true, db);
       }
     }
-    sealPendingApprovals(parts, at);
+    // A hub from before approvals were settled with their turn could die between the two.
+    settleUnansweredApprovals(parts, turnPart.terminalReason ?? input.reason, at);
 
     const result = await db
       .updateTable('messages')
-      .set({ parts: JSON.stringify(parts), isGenerating: 0 })
+      .set({ text: row.text, parts: JSON.stringify(parts), isGenerating: 0 })
       .where('id', '=', row.id)
       .where('isGenerating', '=', 1)
       .executeTakeFirst();
@@ -129,7 +141,7 @@ export async function sealOrphanedExternalTurnAttempts(
     .execute();
   const at = now();
   for (const row of rows) {
-    const recorded = parseParts(row.parts).find(isExternalTurnPart)?.terminalReason;
+    const recorded = messagePartsOrEmpty(row.parts).find(isExternalTurnPart)?.terminalReason;
     await sealAttemptsForMessage(row.messageId, recorded ?? 'hub-restarted', at, db);
   }
   return rows.length;
@@ -160,22 +172,4 @@ function reasonFromAttempts(
 
 function isExternalTurnPart(part: MessagePart): part is ExternalTurnPart {
   return part.type === 'external_turn';
-}
-
-function sealPendingApprovals(parts: MessagePart[], at: number): void {
-  for (const part of parts) {
-    if (part.type !== 'external_approval' || part.decisionSource !== undefined) continue;
-    part.decisionSource = 'expired';
-    part.resolvedAt = at;
-  }
-}
-
-function parseParts(raw: string | null): MessagePart[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as MessagePart[]) : [];
-  } catch {
-    return [];
-  }
 }

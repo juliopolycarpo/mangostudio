@@ -16,6 +16,18 @@ function git(args: string[], cwd?: string): string {
   return result.stdout.toString();
 }
 
+/** Run a git command that prints NUL-terminated paths (`-z`). Without `-z` git quotes non-ASCII names. */
+function gitPaths(args: string[], cwd?: string): string[] {
+  return git(args, cwd).split('\0').filter(Boolean);
+}
+
+/**
+ * `git diff` arguments that list every changed path. `--no-renames` reports a
+ * rename as its deletion and its addition: with rename detection only the
+ * destination is listed, and the workspace that lost the file is not checked.
+ */
+const DIFF_PATHS = ['diff', '--no-renames', '--name-only', '-z'];
+
 /**
  * Files staged for commit, deletions included.
  *
@@ -30,14 +42,12 @@ function git(args: string[], cwd?: string): string {
  * getStagedFiles(); // ['apps/api/src/routes/chats.ts']
  */
 export function getStagedFiles(cwd?: string): string[] {
-  const out = git(['diff', '--name-only', '--cached', '--diff-filter=ACMRD'], cwd);
-  return out.split('\n').filter(Boolean);
+  return gitPaths([...DIFF_PATHS, '--cached', '--diff-filter=ACMD'], cwd);
 }
 
 /** Files changed between baseRef and HEAD. */
-export function getChangedFiles(baseRef: string): string[] {
-  const out = git(['diff', '--name-only', `${baseRef}...HEAD`]);
-  return out.split('\n').filter(Boolean);
+export function getChangedFiles(baseRef: string, cwd?: string): string[] {
+  return gitPaths([...DIFF_PATHS, `${baseRef}...HEAD`], cwd);
 }
 
 /**
@@ -50,9 +60,12 @@ export function getChangedFiles(baseRef: string): string[] {
  * getWorkingTreeChanges('origin/main'); // ['apps/api/src/app.ts', 'notes.md']
  */
 export function getWorkingTreeChanges(baseRef: string, cwd?: string): string[] {
-  const tracked = git(['diff', '--name-only', baseRef], cwd);
-  const untracked = git(['ls-files', '--others', '--exclude-standard', '--full-name', ':/'], cwd);
-  return [...new Set(`${tracked}\n${untracked}`.split('\n').filter(Boolean))];
+  const tracked = gitPaths([...DIFF_PATHS, baseRef], cwd);
+  const untracked = gitPaths(
+    ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', ':/'],
+    cwd
+  );
+  return [...new Set([...tracked, ...untracked])];
 }
 
 /**
@@ -64,8 +77,9 @@ export function getWorkingTreeChanges(baseRef: string, cwd?: string): string[] {
  * listCheckoutFiles(); // ['AGENTS.md', 'apps/api/src/app.ts', ...]
  */
 export function listCheckoutFiles(cwd?: string): string[] {
-  const out = git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd);
-  return [...new Set(out.split('\0').filter(Boolean))];
+  return [
+    ...new Set(gitPaths(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd)),
+  ];
 }
 
 /**
@@ -98,10 +112,37 @@ export function mapFilesToWorkspaces(files: string[]): {
 }
 
 /** Merge-base with origin/main, falling back to HEAD~1 outside a tracked branch. */
-export function resolveDefaultBase(): string {
+export function resolveDefaultBase(cwd?: string): string {
   try {
-    return git(['merge-base', 'HEAD', 'origin/main']).trim();
+    return git(['merge-base', 'HEAD', 'origin/main'], cwd).trim();
   } catch {
     return 'HEAD~1';
   }
+}
+
+/** The files a `--staged` or `--changed` run is scoped to. */
+export interface ScopedFiles {
+  readonly files: string[];
+  /** Names the selection in messages: "No staged files". */
+  readonly label: 'staged' | 'changed';
+}
+
+/**
+ * The files a run is scoped to by its flags, or null when it is not scoped.
+ * `--staged` wins over `--changed`, whose base is `--base` or the default one.
+ *
+ * @example
+ * selectScopedFiles({ '--staged': true }, {}); // { files: ['apps/api/src/app.ts'], label: 'staged' }
+ */
+export function selectScopedFiles(
+  flags: Readonly<Record<string, boolean>>,
+  values: Readonly<Record<string, string>>,
+  cwd?: string
+): ScopedFiles | null {
+  if (flags['--staged']) return { files: getStagedFiles(cwd), label: 'staged' };
+  if (flags['--changed']) {
+    const base = values['--base'] ?? resolveDefaultBase(cwd);
+    return { files: getChangedFiles(base, cwd), label: 'changed' };
+  }
+  return null;
 }

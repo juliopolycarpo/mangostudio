@@ -151,8 +151,11 @@ describe('incomplete highlighting', () => {
     const grammar = highlighter.getLanguage('typescript');
     const tokenizer = spyOn(grammar, 'tokenizeLine2').mockImplementationOnce(failTokenization);
     restoreTokenizer = () => tokenizer.mockRestore();
-    expect(highlightCode('const value = 42;', 'ts', 'one-dark-pro')).toBeNull();
-    expect(completeRender('const value = 42;', 'ts')).toContain('shiki');
+    // A source no other case draws: a finished render is cached for the whole module, and a case
+    // that expects `null` for the same text would read that HTML instead.
+    const source = 'const recovered = 42;';
+    expect(highlightCode(source, 'ts', 'one-dark-pro')).toBeNull();
+    expect(completeRender(source, 'ts')).toContain('shiki');
   });
 
   for (const language of ['typescript', 'cpp'] as const) {

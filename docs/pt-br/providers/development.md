@@ -4,7 +4,7 @@
 
 1. Registre o tipo de provedor em `apps/shared/src/types/provider.ts`
 2. Adicione a classe do provedor implementando `AIProvider` em `apps/api/src/services/providers/`
-3. Registre o provedor em `apps/api/src/services/providers/core/provider-registry.ts`
+3. Registre o provedor em `apps/api/src/services/providers/register-providers.ts`
 4. Implemente `generateAgentTurnStream` para fluxos agentic com tool calling
 5. Adicione capability flags em `ModelInfo`, especialmente `statefulContinuation`
 6. Adicione a estratégia de continuação em `CONTINUATION_STRATEGIES` dentro de `continuation-runtime.ts`
@@ -23,12 +23,11 @@ Todo provedor precisa implementar a interface `AIProvider` em `apps/api/src/serv
 | `generateText`            | sim         | Geração de texto em turno único             |
 | `generateTextStream`      | não         | Streaming simples de texto, sem tool loop   |
 | `generateImage`           | não         | Geração de imagem                           |
-| `generateAgentTurnStream` | não         | **Turno agentic completo** com tool calling |
+| `generateAgentTurnStream` | sim         | **Turno agentic completo** com tool calling |
 | `listModels`              | sim         | Catálogo de modelos                         |
-| `validateApiKey`          | sim         | Validação da chave                          |
-| `resolveApiKey`           | sim         | Resolução da chave                          |
+| `healthcheck`             | sim         | Verifica as credenciais de um connector     |
 
-As capability flags em `ModelInfo.capabilities` determinam como o orquestrador escolhe o caminho do provedor em `stream-text-turn.ts`:
+Todo turno de chat passa por `generateAgentTurnStream`, chamado por `streamAgentTurn` (`core/tool-wire-names.ts`). Os nomes de ferramentas que o adapter recebe já estão em uma forma aceita pelos fornecedores, então ele os repassa como estão. As capability flags em `ModelInfo.capabilities` informam ao catálogo e aos adapters o que um modelo aceita:
 
 ```typescript
 capabilities: {

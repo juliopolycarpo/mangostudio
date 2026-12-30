@@ -12,14 +12,24 @@ import {
   compactChatUseCase,
   summarizeToNewChatUseCase,
 } from '../../../../src/modules/chats/application/context-compaction';
+import {
+  resetReplyShutdownForTest,
+  stopRunningReplies,
+} from '../../../../src/modules/generation/application/reply-shutdown';
 import { GenerationDeadlineError } from '../../../../src/services/providers/core/generation-deadline';
 import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AIProvider } from '../../../../src/services/providers/types';
-import { insertTestChat, insertTestConnector, insertTestUser } from '../../../support/factories';
-import { advanceFakeClock } from '../../../support/fake-clock';
+  insertTestChat,
+  insertTestConnector,
+  insertTestMessage,
+  insertTestUser,
+} from '../../../support/factories';
+import {
+  advanceFakeClock,
+  describeFakeClockOutcome,
+  FAKE_CLOCK_STEP_MS,
+  runOnFakeClock,
+} from '../../../support/fake-clock';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import {
   createFakeLongTextProvider,
   type FakeLongTextProviderOptions,
@@ -28,10 +38,8 @@ import {
 /** Longer than the shared 120 s whole-response deadline, shorter than Bun's 255 s handler limit. */
 const CHUNK_COUNT = 20;
 const CHUNK_INTERVAL_MS = 10_000;
-const FAKE_CLOCK_STEP_MS = 1_000;
-const FAKE_CLOCK_LIMIT_MS = 600_000;
 
-let previousProvider: AIProvider | null = null;
+const installProvider = useProviderOverride();
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -39,62 +47,20 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
 });
-
-type Outcome =
-  | { readonly status: 'resolved' }
-  | { readonly status: 'rejected'; readonly error: unknown }
-  | { readonly status: 'pending'; readonly elapsedMs: number };
-
-/** Advances the fake clock until `call` settles or the limit passes. */
-async function runOnFakeClock(call: Promise<unknown>): Promise<Outcome> {
-  let outcome: Outcome | undefined;
-  call.then(
-    () => (outcome = { status: 'resolved' }),
-    (error: unknown) => (outcome = { status: 'rejected', error })
-  );
-  let elapsedMs = 0;
-  while (!outcome && elapsedMs < FAKE_CLOCK_LIMIT_MS) {
-    await advanceFakeClock(FAKE_CLOCK_STEP_MS);
-    elapsedMs += FAKE_CLOCK_STEP_MS;
-  }
-  return outcome ?? { status: 'pending', elapsedMs };
-}
-
-function describeOutcome(outcome: Outcome): string {
-  if (outcome.status === 'resolved') return 'resolved';
-  if (outcome.status === 'pending') return `still pending after ${outcome.elapsedMs} ms`;
-  return outcome.error instanceof Error
-    ? `${outcome.error.name}: ${outcome.error.message}`
-    : String(outcome.error);
-}
 
 async function seedCompactableChat(options: FakeLongTextProviderOptions) {
   const user = await insertTestUser();
   const chat = await insertTestChat(user.id);
   const modelId = `compaction-deadline-model-${chat.id}`;
   await insertTestConnector(user.id, { enabledModels: [modelId] });
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: `compaction-deadline-seed-${chat.id}`,
-      chatId: chat.id,
-      role: 'user',
-      text: 'Where did we leave off?',
-      timestamp: Date.now() - 1000,
-      isGenerating: 0,
-      interactionMode: 'chat',
-    })
-    .execute();
+  await insertTestMessage(chat.id, {
+    id: `compaction-deadline-seed-${chat.id}`,
+    text: 'Where did we leave off?',
+    timestamp: Date.now() - 1000,
+  });
   const fake = createFakeLongTextProvider(options);
-  try {
-    previousProvider = getProvider('openai-compatible');
-  } catch {
-    previousProvider = null;
-  }
-  registerProvider(fake.provider);
+  installProvider(fake.provider);
   return { userId: user.id, chatId: chat.id, modelId, fake };
 }
 
@@ -113,7 +79,7 @@ describe('compaction deadline', () => {
 
     expect(
       outcome.status,
-      `expected the ${CHUNK_COUNT * CHUNK_INTERVAL_MS} ms summary to be persisted | received ${describeOutcome(outcome)}`
+      `expected the ${CHUNK_COUNT * CHUNK_INTERVAL_MS} ms summary to be persisted | received ${describeFakeClockOutcome(outcome)}`
     ).toBe('resolved');
   });
 
@@ -126,7 +92,7 @@ describe('compaction deadline', () => {
 
     expect(
       outcome.status,
-      `expected the ${CHUNK_COUNT * CHUNK_INTERVAL_MS} ms summary to be persisted | received ${describeOutcome(outcome)}`
+      `expected the ${CHUNK_COUNT * CHUNK_INTERVAL_MS} ms summary to be persisted | received ${describeFakeClockOutcome(outcome)}`
     ).toBe('resolved');
   });
 
@@ -143,8 +109,25 @@ describe('compaction deadline', () => {
 
     expect(
       outcome.status === 'rejected' && outcome.error instanceof GenerationDeadlineError,
-      `expected GenerationDeadlineError after the vendor went silent | received ${describeOutcome(outcome)}`
+      `expected GenerationDeadlineError after the vendor went silent | received ${describeFakeClockOutcome(outcome)}`
     ).toBe(true);
+  });
+
+  it('ends when the hub stops', async () => {
+    const { userId, chatId, modelId, fake } = await seedCompactableChat(progressingReply);
+    const running = runOnFakeClock(compactChatUseCase({ chatId, userId, model: modelId }, getDb()));
+    await advanceFakeClock(CHUNK_INTERVAL_MS);
+
+    try {
+      const stopped = stopRunningReplies({ graceMs: FAKE_CLOCK_STEP_MS });
+      const outcome = await running;
+      await stopped;
+
+      expect(outcome.status, `received ${describeFakeClockOutcome(outcome)}`).toBe('rejected');
+      expect(fake.generateTextStreamRequests[0]?.signal?.reason).toBe('server_restart');
+    } finally {
+      resetReplyShutdownForTest();
+    }
   });
 
   it('cancels the vendor call when the client disconnects during a compaction', async () => {
@@ -168,7 +151,7 @@ describe('compaction deadline', () => {
     ).toBe(true);
     expect(
       outcome.status,
-      `expected the compaction to reject after the client disconnect | received ${describeOutcome(outcome)}`
+      `expected the compaction to reject after the client disconnect | received ${describeFakeClockOutcome(outcome)}`
     ).toBe('rejected');
   });
 });

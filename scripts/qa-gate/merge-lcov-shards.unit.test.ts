@@ -1,8 +1,7 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../tests/support/scratch-dirs';
 import {
   findLcovProblem,
   formatLcov,
@@ -12,6 +11,8 @@ import {
   parseLcovRecords,
 } from './merge-lcov-shards';
 import { parseLcovSummary } from './parse-lcov';
+
+const makeDir = useScratchDirs();
 
 const record = (
   sourcePath: string,
@@ -240,97 +241,33 @@ describe('formatLcov', () => {
   });
 });
 
-/** A record that carries `FN:`/`FNDA:` identities, as gcov-style producers emit them. */
-const fnRecord = (
-  sourcePath: string,
-  functions: ReadonlyArray<[line: number, name: string, hits: number]>,
-  lines: ReadonlyArray<[line: number, hits: number]> = [[1, 1]]
-): string =>
-  [
-    'TN:',
-    `SF:${sourcePath}`,
-    ...functions.map(([line, name]) => `FN:${line},${name}`),
-    ...functions.map(([, name, hits]) => `FNDA:${hits},${name}`),
-    `FNF:${functions.length}`,
-    `FNH:${functions.filter(([, , hits]) => hits > 0).length}`,
-    ...lines.map(([line, hits]) => `DA:${line},${hits}`),
-    `LF:${lines.length}`,
-    `LH:${lines.filter(([, hits]) => hits > 0).length}`,
-    'end_of_record',
-  ].join('\n');
+// Bun emits FNF/FNH only, so the merge cannot tell which functions two shards
+// have in common: it reports the best shard, a lower bound.
+describe('function coverage', () => {
+  const mergedFunctions = (...reports: string[]) => {
+    const [merged] = mergeLcovRecords(reports.map((report) => parseLcovRecords(report)));
+    return { found: merged?.functionsFound, hit: merged?.functionsHit };
+  };
 
-const mergedFunctions = (...reports: string[]) => {
-  const [merged] = mergeLcovRecords(reports.map((report) => parseLcovRecords(report)));
-  return { found: merged?.functionsFound, hit: merged?.functionsHit };
-};
-
-describe('function coverage per function identity', () => {
-  it('counts a function hit in two shards once', () => {
-    const merged = mergedFunctions(
-      fnRecord('src/a.ts', [[1, 'parse', 3]]),
-      fnRecord('src/a.ts', [[1, 'parse', 2]])
-    );
-    expect(merged).toEqual({ found: 1, hit: 1 });
-  });
-
-  it('unions the functions different shards hit instead of keeping the best shard', () => {
-    const merged = mergedFunctions(
-      fnRecord('src/a.ts', [
-        [1, 'parse', 4],
-        [5, 'render', 0],
-      ]),
-      fnRecord('src/a.ts', [
-        [1, 'parse', 0],
-        [5, 'render', 2],
-      ])
-    );
-    // A shard-max lower bound would report 1 of 2 here.
-    expect(merged).toEqual({ found: 2, hit: 2 });
-  });
-
-  it('keeps a function only a non-shape shard exercised, and drops its zero-hit padding', () => {
-    const shape = fnRecord(
-      'src/a.ts',
-      [[1, 'parse', 1]],
-      [
-        [1, 1],
-        [2, 1],
-      ]
-    );
-    const other = fnRecord('src/a.ts', [
-      [1, 'parse', 0],
-      [9, 'lazy', 2],
-      [12, 'never', 0],
-    ]);
-    expect(mergedFunctions(shape, other)).toEqual({ found: 2, hit: 2 });
-  });
-
-  it('writes FN/FNDA back so a second merge hop keeps the identities', () => {
-    const once = mergeLcovRecords([
-      parseLcovRecords(fnRecord('src/a.ts', [[1, 'parse', 1]])),
-      parseLcovRecords(fnRecord('src/a.ts', [[1, 'parse', 0]])),
-    ]);
-    const lcov = formatLcov(once);
-    expect(lcov).toContain('FN:1,parse');
-    expect(lcov).toContain('FNDA:1,parse');
-    expect(parseLcovRecords(lcov)).toEqual(once);
-  });
-
-  it('reads the FN:<start>,<end>,<name> form under the same identity', () => {
-    const [parsed] = parseLcovRecords(
-      'SF:src/a.ts\nFN:1,4,parse\nFNDA:2,parse\nFNF:1\nFNH:1\nDA:1,2\nend_of_record\n'
-    );
-    expect([...(parsed?.functionHits ?? [])]).toEqual([['1,parse', 2]]);
-  });
-
-  // Bun emits FNF/FNH only. There is no identity to union, so the merge stays
-  // the documented lower bound rather than inventing one.
-  it('falls back to the best shard, clamped, for records that carry only totals', () => {
+  it('reports the best shard, not the sum', () => {
     const merged = mergedFunctions(
       record('src/a.ts', [4, 3], [[1, 1]]),
       record('src/a.ts', [4, 2], [[1, 1]])
     );
     expect(merged).toEqual({ found: 4, hit: 3 });
+  });
+
+  it('clamps the best shard to the total of the record that supplies the shape', () => {
+    const shape = record(
+      'src/a.ts',
+      [3, 2],
+      [
+        [1, 1],
+        [2, 1],
+      ]
+    );
+    const merged = mergedFunctions(shape, record('src/a.ts', [5, 5], [[1, 1]]));
+    expect(merged).toEqual({ found: 3, hit: 3 });
   });
 });
 
@@ -416,16 +353,7 @@ describe('findLcovProblem', () => {
 });
 
 describe('mergeLcovFiles', () => {
-  const dirs: string[] = [];
-  afterEach(async () => {
-    await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-  });
-
-  const workspace = async (): Promise<string> => {
-    const dir = await mkdtemp(join(tmpdir(), 'mango-lcov-merge-'));
-    dirs.push(dir);
-    return dir;
-  };
+  const workspace = (): string => makeDir('mango-lcov-merge-');
 
   const report = async (dir: string, name: string, text: string) => {
     const path = join(dir, name, 'lcov.info');
@@ -447,7 +375,7 @@ describe('mergeLcovFiles', () => {
   };
 
   it('fails on a missing shard report naming the shard, and writes nothing', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const out = join(dir, 'out.lcov');
     const present = await report(dir, 'test-shard-1', complete(1));
 
@@ -461,7 +389,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('removes a previous output so a failed merge cannot leave last run coverage behind', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const out = join(dir, 'out.lcov');
     await Bun.write(out, complete(1));
 
@@ -471,7 +399,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('fails on a truncated shard report naming the shard', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const good = await report(dir, 'test-shard-1', complete(1));
     const cut = await report(dir, 'test-shard-2', complete(1).replace('end_of_record\n', ''));
 
@@ -486,7 +414,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('fails on an empty shard report rather than merging it as zero coverage', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const good = await report(dir, 'test-shard-1', complete(1));
     const empty = await report(dir, 'test-shard-2', '');
 
@@ -496,7 +424,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('names every unusable shard, not only the first', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const empty = await report(dir, 'test-shard-1', '');
     const missing = { shard: 'test-shard-2', path: join(dir, 'gone.lcov') };
 
@@ -509,7 +437,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('writes byte-identical output for every shard order', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const first = await report(dir, 'test-shard-1', complete(0));
     const second = await report(dir, 'test-shard-2', complete(3));
     const third = await report(dir, 'test-shard-3', complete(1));
@@ -527,7 +455,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('accepts plain paths and reports them as the shard name', async () => {
-    const dir = await workspace();
+    const dir = workspace();
 
     const error = await failure(mergeLcovFiles(join(dir, 'out.lcov'), [join(dir, 'nope.lcov')]));
 
@@ -535,7 +463,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('refuses an empty input set', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     await expect(mergeLcovFiles(join(dir, 'out.lcov'), [])).rejects.toThrow(
       /No shard LCOV inputs were given/
     );

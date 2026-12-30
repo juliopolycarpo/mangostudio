@@ -15,7 +15,7 @@
 
 import { sshArgv, type SshArgvOptions } from '@mangostudio/protocol/spawn';
 
-const OUTPUT = new URL('../../../spec/fixtures/1/ssh-argv.json', import.meta.url);
+import { writeOrCheckFixture } from './write-or-check';
 
 /** The field a refusal is about; the Rust error carries the same name. */
 type Reason = 'host' | 'user' | 'port' | 'connectTimeoutSeconds' | 'command';
@@ -147,21 +147,8 @@ const document = {
   cases: [...ACCEPTED.map(accepted), ...REJECTED.map(rejected)],
 };
 
-const text = `${JSON.stringify(document, null, 2)}\n`;
-const check = process.argv.includes('--check');
-const current = await Bun.file(OUTPUT)
-  .text()
-  .catch(() => '');
-
-if (check) {
-  if (current !== text) {
-    console.error(
-      'spec/fixtures/1/ssh-argv.json is stale; run bun ./scripts/protocol/fixtures/generate-ssh-argv.ts'
-    );
-    process.exit(1);
-  }
-  console.warn('ssh-argv.json is up to date');
-} else {
-  await Bun.write(OUTPUT, text);
-  console.warn(`wrote ${document.cases.length} cases to spec/fixtures/1/ssh-argv.json`);
-}
+process.exitCode = await writeOrCheckFixture(
+  'ssh-argv',
+  document,
+  `${document.cases.length} cases`
+);

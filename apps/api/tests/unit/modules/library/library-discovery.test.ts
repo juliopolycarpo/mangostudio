@@ -3,16 +3,17 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { DEFAULT_APP_SETTINGS, withLibraryLocations } from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import { enabledLibraryLocations } from '@mangostudio/shared/library';
+import { MAX_LIBRARY_FILE_BYTES } from '@mangostudio/shared/library/machine';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
 import {
   discoverLibraryResources,
   resetLibraryDiscoveryCache,
 } from '../../../../src/modules/library/application/library-discovery';
-import { MAX_LIBRARY_FILE_BYTES } from '../../../../src/modules/library/infrastructure/instance-reader';
 import { LibraryCache } from '../../../../src/modules/library/infrastructure/library-cache';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
@@ -62,6 +63,34 @@ describe('discoverLibraryResources', () => {
     });
 
     expect(resources.map(({ key }) => key)).toEqual(['skill:gh', 'subagent:gh']);
+  });
+
+  it('counts a rule under the generated header as the version of its source', async () => {
+    const text = '# Rules';
+    const source = join(root, 'AGENTS.md');
+    const rules = join(root, 'rules');
+    mkdirSync(rules);
+    writeFileSync(source, text);
+    writeFileSync(
+      join(rules, 'global.mdc'),
+      `---\ndescription: "Rules"\nalwaysApply: true\n---\n\n${text}`
+    );
+
+    const { resources } = await discoverLibraryResources(getDb(), 'library-user', {
+      cache: new LibraryCache(),
+      // Cursor's rules location resolves on Linux alone, so the answer is the
+      // same on every host that runs this.
+      pathEnv: { ...fixturePathEnv(), platform: 'linux' },
+      settings: withLibraryLocations(DEFAULT_APP_SETTINGS, DEFAULT_PROFILE_ID, {
+        home: { 'mango-instructions': true, 'cursor-rules': true },
+        workspace: {},
+      }),
+      locationPathOverrides: { 'mango-instructions': source, 'cursor-rules': rules },
+    });
+
+    const instruction = resources.find(({ key }) => key === 'instruction:global');
+    expect(instruction?.instances).toHaveLength(2);
+    expect(instruction?.divergence).toBe('uniform');
   });
 
   it('always enables MangoStudio native locations even when a malformed map disables them', () => {

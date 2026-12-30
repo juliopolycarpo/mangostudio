@@ -23,6 +23,7 @@ import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Select } from '@/components/ui/Select';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { workdirLabel } from '@/lib/paths';
 import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
@@ -34,9 +35,10 @@ export interface WorkdirPickerDialogProps {
   open: boolean;
   chatId?: string;
   /**
-   * The machine to browse when no chat exists yet — first-run setup picks a
-   * folder before it creates one. Ignored when `chatId` is given, which already
-   * names a machine through the chat's own environment.
+   * The machine to browse. With a `chatId` this is that chat's environment, and
+   * keeps the folders of one machine from showing after a switch to another;
+   * without one it names the machine itself — first-run setup picks a folder
+   * before it creates a chat.
    */
   environmentId?: string;
   initialPath?: string | null;
@@ -51,7 +53,7 @@ export interface WorkdirPickerDialogProps {
   onClose: () => void;
 }
 
-function validationMessage(
+export function validationMessage(
   reason: WorkdirValidationReason | undefined,
   messages: {
     notFound: string;
@@ -123,10 +125,7 @@ export function WorkdirPickerDialog({
   const [actionError, setActionError] = useState<string | null>(null);
   const manualPathId = useId();
   const restrictToolsId = useId();
-  const scope = useMemo(
-    () => (chatId ? { chatId } : environmentId ? { environmentId } : undefined),
-    [chatId, environmentId]
-  );
+  const scope = { chatId, environmentId };
   const listing = useDirectoryListing(requestedPath, open, scope);
   const visibleEntries = useMemo(
     () => listing.data?.entries.filter((entry) => showHidden || !entry.hidden) ?? [],
@@ -142,41 +141,46 @@ export function WorkdirPickerDialog({
   }, [initialPath, open]);
 
   useEffect(() => {
-    if (!listing.data?.path) return;
-    setManualPath(listing.data.path);
-  }, [listing.data?.path]);
+    const listedPath = listing.data?.path;
+    if (!listedPath) return;
+    // Only over the path that was asked for: one typed while the folder loaded stays.
+    setManualPath((current) => (current === (requestedPath ?? '') ? listedPath : current));
+  }, [listing.data?.path, open, requestedPath]);
 
   if (!open) return null;
 
   const browse = (path: string) => {
     setActionError(null);
+    setManualPath(path);
     setRequestedPath(path);
   };
 
-  const handleManualBrowse = async (event: FormEvent) => {
-    event.preventDefault();
+  /** The folder the path field names, as its machine resolves it. Null once the reason is shown. */
+  const resolveTypedPath = async (): Promise<string | null> => {
     const candidate = manualPath.trim();
     if (!candidate) {
       setActionError(s.validationError);
-      return;
+      return null;
     }
 
     setIsValidating(true);
     setActionError(null);
     try {
       const validation = await validateWorkspacePath(candidate, scope);
-      if (!validation.ok || !validation.resolvedPath) {
-        setActionError(
-          validationMessage(validation.reason, s.validationReasons, s.validationError)
-        );
-        return;
-      }
-      browse(validation.resolvedPath);
+      if (validation.ok && validation.resolvedPath) return validation.resolvedPath;
+      setActionError(validationMessage(validation.reason, s.validationReasons, s.validationError));
     } catch (error) {
       setActionError(resolveApiErrorMessage(error, s.validationError));
     } finally {
       setIsValidating(false);
     }
+    return null;
+  };
+
+  const handleManualBrowse = async (event: FormEvent) => {
+    event.preventDefault();
+    const path = await resolveTypedPath();
+    if (path) browse(path);
   };
 
   const handleSelect = async (path: string) => {
@@ -189,6 +193,14 @@ export function WorkdirPickerDialog({
     } finally {
       setIsSelecting(false);
     }
+  };
+
+  // The field is where the current folder is written, so it is what "this folder" means: a path
+  // typed there and not opened is checked and used, never the folder listed under it.
+  const handleSelectCurrent = async () => {
+    const listedPath = listing.data?.path;
+    const path = manualPath.trim() === listedPath ? listedPath : await resolveTypedPath();
+    if (path) await handleSelect(path);
   };
 
   return (
@@ -207,11 +219,12 @@ export function WorkdirPickerDialog({
       title={s.title}
       description={s.description}
       headerAction={
-        <IconButton label={s.close} onClick={onClose}>
+        <IconButton label={s.close} onClick={onClose} disabled={isSelecting}>
           <X size={ICON_MD} />
         </IconButton>
       }
       onClose={onClose}
+      closeDisabled={isSelecting}
       footer={
         <>
           <div
@@ -238,9 +251,9 @@ export function WorkdirPickerDialog({
             ) : null}
             <Button
               type="button"
-              disabled={!listing.data?.path}
+              disabled={!manualPath.trim() || isValidating}
               loading={isSelecting}
-              onClick={() => listing.data?.path && void handleSelect(listing.data.path)}
+              onClick={() => void handleSelectCurrent()}
             >
               <FolderOpen size={ICON_MD} />
               {s.selectFolder}
@@ -348,7 +361,7 @@ export function WorkdirPickerDialog({
                 // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
                 role="status"
               >
-                {s.truncatedNotice.replace('{count}', String(listing.data.entries.length))}
+                {formatMessage(s.truncatedNotice, { count: String(listing.data.entries.length) })}
               </Callout>
             ) : null}
             {listing.isLoading ? (
@@ -399,10 +412,11 @@ export function WorkdirPickerDialog({
             options={[
               {
                 value: 'inherit',
-                label: s.restrictToolsInherit.replace(
-                  '{state}',
-                  globalRestrictToolsToWorkdir ? s.restrictToolsGlobalOn : s.restrictToolsGlobalOff
-                ),
+                label: formatMessage(s.restrictToolsInherit, {
+                  state: globalRestrictToolsToWorkdir
+                    ? s.restrictToolsGlobalOn
+                    : s.restrictToolsGlobalOff,
+                }),
               },
               { value: 'on', label: s.restrictToolsOn },
               { value: 'off', label: s.restrictToolsOff },

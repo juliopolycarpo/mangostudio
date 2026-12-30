@@ -79,7 +79,8 @@ reports it as `deprecatedAttempts` on the `cursor` provider entry:
 { "refusedTurns": 3, "lastAttemptedAt": 1770000000000, "lastModelId": "cursor/composer-2.5" }
 ```
 
-Absent until the first refusal. This is what makes "the deprecation window has elapsed for
+Absent until the first refusal, and counted per account: the route reports the refusals of the
+account that asks. This is what makes "the deprecation window has elapsed for
 everyone" checkable instead of asserted — and, with the doctor warning above, it answers both
 questions the removal of the connector and its secret depends on: is anything still attempting a
 `cursor/*` turn, and is a Cursor connector still configured.

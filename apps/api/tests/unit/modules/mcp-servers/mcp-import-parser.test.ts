@@ -11,11 +11,25 @@ function parseOne(entry: unknown, key = 'server') {
   return first;
 }
 
+/* eslint-disable no-template-curly-in-string -- literal placeholders under test */
+const PLACEHOLDER_SERVER = {
+  command: '${HOME}/bin/bridge',
+  args: ['--header', 'Authorization: Bearer ${TOKEN}'],
+  env: { CACHE: '${HOME}/.cache' },
+};
+/* eslint-enable no-template-curly-in-string */
+
 describe('parseMcpImportSource', () => {
   it('rejects sources that are not JSON objects', () => {
     expect(() => parseMcpImportSource('not json')).toThrow(McpServerError);
     expect(() => parseMcpImportSource('[1, 2]')).toThrow(McpServerError);
     expect(() => parseMcpImportSource('{"mcpServers": []}')).toThrow(McpServerError);
+  });
+
+  it('reads a file that starts with the byte-order mark Windows PowerShell 5.1 writes', () => {
+    const entries = parseMcpImportSource('\uFEFF{"mcpServers":{"github":{"command":"bunx"}}}');
+
+    expect(entries.map((entry) => entry.preview.key)).toEqual(['github']);
   });
 
   it('rejects unsupported or malformed portable document versions', () => {
@@ -165,17 +179,27 @@ describe('parseMcpImportSource', () => {
     expect(preview.action).toBe('create');
   });
 
-  it('flags sse and websocket transports as unsupported, never guessing a fallback', () => {
-    const sse = parseOne({ type: 'sse', url: 'https://mcp.example.com/sse' });
+  it('imports an sse entry as http, which falls back to sse when it connects', () => {
+    const { preview, body } = parseOne({ type: 'sse', url: 'https://mcp.example.com/sse' });
+
+    expect(preview).toMatchObject({ action: 'create', transport: 'http' });
+    expect(body).toMatchObject({ transport: 'http', url: 'https://mcp.example.com/sse' });
+  });
+
+  it('flags a websocket transport as unsupported, never guessing a fallback', () => {
     const ws = parseOne({ type: 'websocket', url: 'wss://mcp.example.com/' });
 
-    expect(sse.preview).toMatchObject({
-      action: 'unsupported',
-      reason: 'unsupported-transport',
-      detail: 'sse',
-    });
-    expect(sse.body).toBeUndefined();
     expect(ws.preview).toMatchObject({ action: 'unsupported', reason: 'unsupported-transport' });
+    expect(ws.body).toBeUndefined();
+  });
+
+  it.each([
+    [{ command: 'bun', disabled: true }, false],
+    [{ url: 'https://mcp.example.com/', disabled: true }, false],
+    [{ command: 'bun', disabled: false }, true],
+    [{ command: 'bun' }, undefined],
+  ])('reads the on or off state of %j', (entry, enabled) => {
+    expect(parseOne(entry).body?.enabled).toBe(enabled);
   });
 
   it('flags placeholder expansions in any string field', () => {
@@ -194,6 +218,32 @@ describe('parseMcpImportSource', () => {
       detail: '${GITHUB_TOKEN}',
     });
     expect(header.preview).toMatchObject({ action: 'unsupported', reason: 'placeholder-value' });
+  });
+
+  it('takes the placeholders of a document MangoStudio exported as the stored text', () => {
+    const [entry] = parseMcpImportSource(
+      JSON.stringify({
+        version: 1,
+        mcpServers: { bridge: { type: 'stdio', ...PLACEHOLDER_SERVER } },
+        'x-mangostudio': {
+          servers: {
+            bridge: {
+              name: 'Bridge',
+              enabled: true,
+              timeoutMs: null,
+              secretEnvNames: ['TOKEN'],
+              headerNames: [],
+            },
+          },
+        },
+      })
+    );
+
+    expect(entry?.preview.reason).toBeUndefined();
+    expect(entry?.body).toMatchObject(PLACEHOLDER_SERVER);
+    expect(entry?.secrets.references).toEqual([
+      { kind: 'env', name: 'TOKEN', source: 'reference', required: true },
+    ]);
   });
 
   it('flags malformed entries instead of coercing them', () => {

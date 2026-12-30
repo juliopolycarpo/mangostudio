@@ -33,7 +33,7 @@ export async function readExternalAccountLimitsCache(
 ): Promise<ExternalAccountLimits | undefined> {
   const row = await db
     .selectFrom('external_account_limits_cache')
-    .select(['limitsJson', 'observedAtMs'])
+    .select('limitsJson')
     .where('userId', '=', key.userId)
     .where('environmentId', '=', key.environmentId)
     .where('targetId', '=', key.targetId)

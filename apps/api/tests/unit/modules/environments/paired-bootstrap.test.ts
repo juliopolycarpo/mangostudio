@@ -88,17 +88,7 @@ function fakeManager(state: 'connected' | 'disconnected'): RuntimeConnectionMana
 }
 
 function fakeStream(lines: string[]) {
-  return {
-    events: [],
-    closed: false,
-    publish: (event: { type: string; line?: string }) => {
-      if (event.type === 'log' && event.line) lines.push(event.line);
-    },
-    close: () => undefined,
-    subscribe: () => {
-      throw new Error('not used in this test');
-    },
-  } as unknown as Parameters<typeof runPairedBootstrap>[0]['stream'];
+  return { log: (line: string) => void lines.push(line) };
 }
 
 function input(overrides: Partial<Parameters<typeof runPairedBootstrap>[0]>) {

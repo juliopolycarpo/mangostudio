@@ -12,6 +12,7 @@ import {
   normalizeAppSettings,
   preserveServerOwnedSettings,
 } from '@mangostudio/shared/app-settings';
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 import type { Kysely } from 'kysely';
 
 import type { Database, UserAppSettingsSelect } from '../../../db/types';
@@ -67,7 +68,7 @@ export async function getSavedAppSettingsSnapshot(
  * Internal callers (the trust and revoke endpoints) leave it unset.
  *
  * @example
- * await patchAppSettingsSnapshot(db, user.id, { thinkingEnabled: false }, undefined, revision);
+ * await patchAppSettingsSnapshot(db, user.id, { gitSettings }, undefined, revision);
  */
 export async function patchAppSettingsSnapshot(
   db: Kysely<Database>,
@@ -143,18 +144,6 @@ export async function patchAppSettingsSnapshot(
   return { settings: normalized, revision };
 }
 
-/** Apply a patch for an internal caller without a client revision precondition.
- * @example await patchAppSettings(db, user.id, { thinkingEnabled: false });
- */
-export async function patchAppSettings(
-  db: Kysely<Database>,
-  userId: string,
-  patch: AppSettingsPutBody,
-  libraryLocationDefaults?: LibraryLocationSettings
-): Promise<AppSettings> {
-  return (await patchAppSettingsSnapshot(db, userId, patch, libraryLocationDefaults)).settings;
-}
-
 function readAppSettingsRow(db: Kysely<Database>, userId: string) {
   return db
     .selectFrom('user_app_settings')
@@ -182,8 +171,4 @@ function parseAppSettingsRow(
 ): AppSettings {
   const parsed = safeJsonParse(row?.settingsJson);
   return normalizeAppSettings(parsed ?? undefined, libraryLocationDefaults);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

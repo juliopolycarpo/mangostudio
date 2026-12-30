@@ -12,6 +12,7 @@ import {
   type RuntimeHealthReport,
 } from '@mangostudio/shared/runtime-home';
 
+import { EnvironmentUnavailableError } from '../../../../src/lib/environment-unavailable';
 import {
   canMutateGh,
   createGhCli,
@@ -362,7 +363,7 @@ describe('hub gh CLI facade', () => {
     expect(runtime.calls.map((call) => call.method)).toEqual(['mutate', 'exec']);
   });
 
-  it('treats an unreachable runtime as not having gh', async () => {
+  it('rejects with the connect refusal when the runtime is unreachable, never "not installed"', async () => {
     setRuntimeConnectionManagerForTests(
       new RuntimeConnectionManager({
         resolveEnvironment: () => Promise.reject(new Error('environment is gone')),
@@ -370,7 +371,13 @@ describe('hub gh CLI facade', () => {
       })
     );
 
-    expect(await isGhAvailable({ userId: 'user-1', environmentId: 'devbox' })).toBe(false);
+    const outcome = await isGhAvailable({ userId: 'user-1', environmentId: 'devbox' }).catch(
+      (error: unknown) => error
+    );
+    expect(
+      outcome,
+      `(isGhAvailable): expected an EnvironmentUnavailableError | received: ${String(outcome)}`
+    ).toBeInstanceOf(EnvironmentUnavailableError);
   });
 });
 
@@ -569,7 +576,7 @@ describe('gh command facade', () => {
 
     await cli.run('pr.list', { filter: 'open', limit: 20 }, target);
     await cli.run('pr.checks', { number: 42 }, target);
-    await cli.run('pr.create', { title: 'T', body: '', head: 'feat/x', draft: false }, target);
+    await cli.run('pr.create', { title: 'T', body: '', draft: false }, target);
 
     expect(options).toEqual([
       { mutation: false, acceptedExitCodes: undefined },
@@ -698,7 +705,7 @@ describe('gh command facade', () => {
     expect(probes).toBe(2);
   });
 
-  it('re-probes authentication after the TTL so gh auth login needs no restart', async () => {
+  it('sees a sign-in on the next ask, and a sign-out once the TTL is over', async () => {
     let now = 1_000;
     let authenticated = false;
     let probes = 0;
@@ -719,13 +726,16 @@ describe('gh command facade', () => {
 
     expect(await cli.isAuthenticated(selection)).toBe(false);
     authenticated = true;
-    now += 59_999;
-    expect(await cli.isAuthenticated(selection)).toBe(false);
-    expect(probes).toBe(1);
-
-    now += 1;
     expect(await cli.isAuthenticated(selection)).toBe(true);
     expect(probes).toBe(2);
+
+    authenticated = false;
+    now += 59_999;
+    expect(await cli.isAuthenticated(selection)).toBe(true);
+    expect(probes).toBe(2);
+    now += 1;
+    expect(await cli.isAuthenticated(selection)).toBe(false);
+    expect(probes).toBe(3);
   });
 
   /**

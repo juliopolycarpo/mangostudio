@@ -12,17 +12,25 @@ Open these first:
 - `apps/api/src/auth.ts`
 - `apps/api/src/routes/auth.ts`
 - `apps/api/src/plugins/auth-middleware.ts`
+- `apps/api/src/lib/account-gate.ts` (nothing starts for an account being deleted)
 - `apps/api/src/plugins/api-key-guard.ts`
 - `apps/api/src/plugins/rate-limit-policy.ts`
 - `apps/api/src/modules/api-keys/application/api-key-service.ts`
 - `apps/api/src/modules/api-keys/http/api-key-routes.ts`
+- `apps/api/src/modules/accounts/` (sessions, password reset, deletion)
+- `apps/api/src/modules/removals/` (files a chat or account deletion still has to remove)
+- `apps/api/src/cli/commands/reset-password.ts`
+- `apps/shared/src/auth/schemas.ts`
 - `apps/shared/src/api-keys/schemas.ts`
 - `apps/frontend/src/features/settings/external-api/` (Settings → External API UI)
 - `apps/frontend/src/routes/_authenticated/settings/external-api.tsx`
+- `apps/frontend/src/features/settings/account/` (Settings → Account UI)
 - `apps/frontend/src/lib/auth-client.ts`
+- `apps/frontend/src/lib/auth-navigate.ts` (what a rejected session does to the tab)
 - `apps/frontend/src/routes/login.tsx`
 - `apps/frontend/src/routes/signup.tsx`
 - `apps/frontend/src/routes/_authenticated.tsx` (client-side route guard)
+- `apps/frontend/src/lib/tab-account.ts` (keeps one account's tab data from the next account)
 - `docs/reference/external-api.md` (automation-facing HTTP API keys)
 - `tests/browser-smoke/auth-flow.spec.ts`
 
@@ -32,7 +40,7 @@ Open these first:
 
 - `apps/api/src/app.ts`
 - the target file under `apps/api/src/modules/*/http/`
-- `apps/shared/src/contracts/index.ts`
+- the module's `apps/shared/src/<module>/schemas.ts`
 - the matching frontend hook, service, or route
 - the relevant API and frontend tests
 
@@ -68,13 +76,15 @@ Open these first:
 - `apps/api/src/modules/messages/` (message repository, persistence)
 - `apps/api/src/modules/generation/application/turn-checkpoint.ts` (a streaming turn's checkpoints:
   one full row write, then deltas in `message_checkpoint_deltas`; every reader of a generating row
-  folds them through `foldCheckpointDeltasIntoRows`)
+  folds them through `foldCheckpointDeltasIntoRows`). External turns store theirs the same way, from
+  `apps/api/src/modules/external-agents/application/external-transcript-writer.ts`
 - `apps/api/src/services/providers/core/continuation-envelope.ts`
 - `apps/api/src/services/providers/core/continuation-runtime.ts`
 - `apps/api/src/services/providers/core/context-policy.ts`
 - `apps/api/src/services/providers/core/replay-builder.ts`
 - `apps/api/src/services/providers/gemini/interactions-stream.ts`
 - `apps/api/src/services/providers/openai/responses-stream.ts`
+- `apps/api/src/services/providers/openai/stateless-chat-turn.ts`
 - `apps/api/src/services/providers/openai-compatible/chat-completions-stream.ts`
 - `apps/api/src/services/providers/anthropic/stream.ts`
 - `apps/api/src/services/providers/deepseek/agent-stream.ts`
@@ -83,7 +93,6 @@ Open these first:
 - `apps/api/src/modules/generation/http/respond-routes.ts` (non-streaming fallback)
 - `apps/api/src/modules/chats/http/chat-routes.ts`
 - `apps/api/src/modules/messages/http/message-routes.ts`
-- `apps/shared/src/streaming/events.ts`
 - `apps/shared/src/streaming/schemas.ts`
 - `apps/frontend/src/features/chat/ChatPage.tsx`
 - `apps/frontend/src/features/chat/lib/chat-column.ts` (the one column and gutter the transcript,
@@ -98,7 +107,7 @@ Open these first:
 - `apps/frontend/src/features/generation/hooks/use-text-generation.ts`
 - `apps/frontend/src/features/chat/hooks/use-chat-stream.ts`
 - `apps/frontend/src/services/generation-service.ts`
-- `apps/shared/src/contracts/index.ts`
+- `apps/shared/src/chat/schemas.ts`
 
 ## Connectors, Providers, And Secret Storage
 
@@ -106,7 +115,6 @@ Open these first:
 
 - `apps/api/src/modules/connectors/http/connectors-routes.ts`
 - `apps/api/src/modules/connectors/http/chatgpt-oauth-routes.ts`
-- `apps/api/src/modules/connectors/http/gemini-aliases-routes.ts`
 - `apps/api/src/modules/connectors/application/`
 - `apps/api/src/modules/connectors/infrastructure/chatgpt/`
 - `apps/api/src/services/providers/`
@@ -164,7 +172,11 @@ Two conventions every tool definition follows, both enforced by
 
 Per-message **file checkpoints** cover the built-in filesystem mutation tools above, including the ones a subagent (`delegate_to_agent`) runs — those inherit the delegating turn's `assistantMessageId`, so their mutations join the same manifest. Revert is whole-turn (`POST /api/chats/:id/checkpoints/:messageId/revert`) and compares on-disk hashes before restoring. **Not checkpointed by default:** shell tools and MCP file writes — only explicit builtin mutators participate, plus shell commands when `checkpointWorkspaceWrites` is on (below).
 
+Repeated changes of one path share one row, unless something else saved the file in between (the user, a formatter, a shell command): the next change then finds content that is neither what the row left (`afterHash`) nor what it would restore (`beforeHash`), and opens a row of its own (`replacesOutsideContent` in `file-mutation-snapshot.ts`). A revert still goes back to before the turn, because a formatter between two edits looks the same as the user and must not block it. `GET /api/chats/:id/checkpoints` lists these files as `pathsChangedByOthers` and the confirmation dialog names them. The replaced content stays in the checkpoint store under the usual retention, reverted or not; the product has no button to get it back. Rows from before this distinction name nothing and revert as they did.
+
 That boundary is now reported rather than left implicit. A tool declares `uncheckpointedWriteSource` in its settings metadata (`buildShellTool` sets `'shell'`), and `executeTool` records it against the turn's message in `message_uncheckpointed_sources` before running the executor. That is the only place a builtin runs, so declaring the field is all a tool has to do — no dispatcher has to remember it, and the subagent loop is covered by the same seam as the main turn. MCP tools never become a `RegisteredTool`, so the two dispatchers name `'mcp'` themselves, and every MCP call counts because the hub cannot know whether a foreign tool writes. Both `GET /api/chats/:id/checkpoints` and the revert response carry `uncheckpointedSources`, and the confirmation dialog and result toast name the classes the revert will not undo.
+
+Builtin file mutators have a gap of their own: the runtime writes first and the hub stores the old contents after. `withMutationPersistence` therefore puts each call in `message_pending_writes` before the request and removes it once its rows are stored, or once `provesNothingChanged` says the runtime refused it. A row that stays (hub died, runtime lost, deadline, cancel, failed persist) reads as the `file` source with `unrecordedPaths`, and a message with only such rows is listed with `fileCount: 0`. Nothing has to seal these rows at start. The shell workspace capture records its own `shell` row around the command for the same reason.
 
 Shell coverage is opt-in (`checkpointWorkspaceWrites`, off by default), and MCP stays disclosure-only. With the option on, `runWithWorkspaceCheckpoint` (`apps/api/src/services/tools/shell-workspace-checkpoint.ts`) captures the regular files `git ls-files -s -o --exclude-standard` lists under the chat workdir, runs the command, hashes that set again, and persists an `edit`/`create`/`delete` row per changed file through `withMutationPersistence`. A post-hoc diff cannot hold the path lock across the command, so the rows are written under the changed paths' locks afterwards, and a later builtin mutation of the same path collapses onto the shell row like any other. The `checkpointsOwnWrites` tool setting makes the registry skip its up-front `shell` note; the executor notes it only for a call that was not fully covered. Boundaries:
 
@@ -183,7 +195,7 @@ MCP is not extended. The spec (2025-06-18 `tools/list`) gives a tool `annotation
 Two invariants the checkpoint path depends on:
 
 - A mutation and its manifest row run under one per-path lock (`withMutationPersistence` in `apps/api/src/services/tools/file-mutation-snapshot.ts`). Every executor passes it the full set of paths its call can touch, so nothing on those paths can start a second mutation before the row exists. The lock does not roll the filesystem back if blob or database I/O then fails: the file stays changed, no row is written, and the tool reports failure. That is accepted. Closing it needs a two-phase capture-then-mutate protocol or a runtime rollback, neither of which this path does.
-- Revert sends both the state the turn left behind (`afterHash`) and the state a completed revert produces (`revertedHash`). A retry after a revert whose bookkeeping write failed therefore recognises its own finished work instead of reporting the file as changed by someone else. A set that is half in each state is still a conflict — `already_reverted` in `crates/mangostudio-runtime/src/filesystem/snapshot.rs` refuses it, because resuming it is unsafe.
+- Revert sends both the state the turn left behind (`afterHash`) and the state a completed revert produces (`revertedHash`). The runtime also works out the state after every step in between (`plan_replay` in `crates/mangostudio-runtime/src/filesystem/snapshot.rs`), so a retry goes on from wherever the last attempt stopped, including one whose bookkeeping write failed. Files in none of those states are a conflict.
 - A checkpoint holds a file of any size up to `checkpoints.max_file_bytes` (128 MiB by default) without holding it in memory: past 1 MiB the runtime stages the bytes and the hub moves them through `snapshot.read-chunk` and `snapshot.stage-chunk` (`file-mutation-snapshot.ts` on capture, `revert-message-checkpoints.ts` on revert; `checkpoint-blob-store.ts` does the streaming). The hub sends the limit and uses the staging methods only when the runtime advertises them (`runtime-client/staged-snapshot-support.ts`), and `staged-capture-limit.ts` shrinks the limit as one message fills its staged budget. Above the limit the runtime refuses the mutation before it changes anything. [hub-runtime.md](../architecture/hub-runtime.md#checkpoints-of-large-files) has the protocol.
 - Cancelling a turn never abandons a mutation that has started. Every runtime method takes the call's cancellation token and refuses only where there is nothing to undo — each handler in `crates/mangostudio-runtime/src/filesystem/` places its own last cancellation point and [hub-runtime.md](../architecture/hub-runtime.md) explains the rule. Adding a mutation means choosing its cancellation point, not threading a parameter.
 
@@ -248,6 +260,8 @@ Open these first:
 - `apps/api/src/modules/library/application/removal-apply.ts` (token, planning,
   last-copy acknowledgement — FS removals go through `library.remove`, one batch
   per machine, one backup handle each)
+- `apps/api/src/modules/library/application/shared-copies.ts` (presents what the
+  runtime reports about copies that share a file)
 - `apps/api/src/modules/library/application/adapters/` (format conversion
   strategies)
 - `apps/api/src/modules/library/application/settings-inspection.ts` (pure: turns
@@ -333,7 +347,14 @@ backup data under a hub-supplied `backupRoot` — the exception to "runtime hold
 no durable user data". Retention policy is hub config; the path is a method
 parameter, never hardcoded on the runtime.
 
-Four rules hold the write boundary, and each exists because the alternative
+**Versions are compared by text, files by hash.** A Cursor rule is the
+instruction under a generated header. The hub gives a `.mdc` whose header is
+exactly what `markdownToMdc` writes a `comparableHash`, the hash of the text
+under it (`comparable-content.ts`), and groups versions by it. An edited header
+is a difference. `contentHash` stays the hash of the file: writes, backups and
+expected-hash checks use nothing else.
+
+Five rules hold the write boundary, and each exists because the alternative
 fails silently:
 
 - **The runtime refuses a destination the preview did not describe.** Both
@@ -348,6 +369,20 @@ fails silently:
   resolves its own. `MANGOSTUDIO_CONFIG_HOME` is the directory of the loaded
   config file and the one root of the `mangostudio` target: `configHome`, and
   every `mango-*` location unless `SKILLS_DIR`/`AGENTS_DIR` moves it on purpose.
+- **Copies that share a file are one copy.** `~/.claude/skills` can link to
+  `~/.agents/skills`, and `~/.claude/skills/gh` to `~/.agents/skills/gh`. The
+  runtime alone decides what is shared (`shared_copies.rs`), over every
+  registered location, switched off or not, and a preview's scan reports it as
+  `sharing`; a plain scan never asks. The hub presents it: a write names what
+  `alsoChanges`, before and after, and a removal lists what it `removesWith`. A removal takes the
+  location's own entry. For a link only the link goes; a file that another copy
+  needs goes with that copy or not at all, and the runtime checks this again. A
+  runtime that does not report `sharing` deletes the target of a link, so
+  the hub removes and overwrites nothing there (`runtime-outdated`). The backup
+  set records which copies shared a written file (`sharedWith`), and undo leaves
+  a file alone when any other copy has come to use it. A location that cannot be
+  read in 5 seconds blocks removal and undo for copies of its own kind, with its
+  path. Hard links are separate copies.
 - **The manifest is untrusted input.** `library.undo` drives `rm -rf` and
   overwriting copies from a JSON file under a caller-supplied root, so every
   entry has to resolve inside the registry location it names and every backup
@@ -373,8 +408,8 @@ fails silently:
 Propagated file bytes travel once per distinct payload in a `contents` map
 keyed by content hash, because fanning one resource across destinations used to
 put one base64 copy per destination in a single frame. An apply whose content
-still will not fit is refused hub-side with a 422 rather than left to throw in
-the codec, which only validates outside production.
+still will not fit is refused hub-side with a 422 rather than left to fail when
+the session measures the frame against the limit both ends announced.
 
 Two discovery caches coexist: the matrix reads through
 `environmentLibraryService`, while `discoverLibraryResourcesFromSettings` still
@@ -393,11 +428,11 @@ resolver.
 
 Open these first:
 
-- `apps/shared/src/environments/detection/` (the pure domain: PATH scan, duplicate
-  analysis, runtime and agent definitions, auth signals, nvm, the Node release policy)
-- `crates/mangostudio-runtime-cold/src/probing/` (the same domain bound to a real host —
-  `methods.rs` is the three `probing.*` methods, `host.rs` the environment snapshot,
-  `detection/` the ported domain)
+- `crates/mangostudio-runtime-cold/src/probing/` (`detection/` is the pure domain: PATH scan,
+  duplicate analysis, runtime and agent definitions, auth signals, nvm, fnm, the Node release
+  policy; `methods.rs` is the three `probing.*` methods, `host.rs` the environment snapshot)
+- `apps/shared/src/environments/detection/` (the hub's half: agent CLI ids with their auth kind,
+  and Node release version parsing)
 - `apps/api/src/modules/environments/application/probing-service.ts` (per-environment
   cache, force/dedupe, and the policy the hub sends down)
 - `apps/api/src/modules/environments/application/install-service.ts` (guards, prepare, run)
@@ -554,7 +589,8 @@ Open these first:
   "Review my changes", kept away from the permissions dropdown's differently-scoped "Auto-review")
 - `apps/frontend/src/features/external-agents/command-catalog.ts` (the per-chat slash-command
   catalog the stream files; live-only, with no route behind the key)
-- `apps/shared/src/environments/detection/agent-cli-definitions.ts` (what the scanner looks for)
+- `crates/mangostudio-runtime-cold/src/probing/detection/agent_cli_definitions.rs` (what the
+  scanner looks for)
 - `apps/api/tests/unit/modules/external-agents/`, `apps/shared/tests/unit/external-agents.test.ts`
 
 Adding another ACP target (the Antigravity CLI is the worked example) touches one row in each of
@@ -563,8 +599,8 @@ these, and a missing row fails a typecheck or a parity test rather than a user's
 - Runtime: `TargetId` in `external_agents/wire.rs`, `acp_profile` and `harness_for` in
   `adapter/map.rs` (the SDK profile id, and the per-target refusal keys), `ExternalAgentTarget` in
   `crates/mangostudio-runtime-contract/src/manifest.rs`, then `bun run contracts:emit`.
-- Detection, twice: `probing/detection/agent_cli_definitions.rs` and
-  `apps/shared/src/environments/detection/agent-cli-definitions.ts`. A CLI whose sign-in cannot be
+- Detection: the scan definition in `probing/detection/agent_cli_definitions.rs`, and the id with
+  its auth kind in `apps/shared/src/environments/detection/agent-cli-definitions.ts`. A CLI whose sign-in cannot be
   read declares `NotProbed` / `auth.kind: 'not-probed'`. The config home lives in
   `probing/locations.rs` and `apps/shared/src/library/registry.ts`.
 - Shared: `external-agents/{choices,vendors,disclosure,login}`, `library/choices.ts`, the i18n
@@ -608,7 +644,7 @@ Open these first:
 - `apps/api/src/services/mcp/connection-manager.ts` (per-user sessions, reconnect)
 - `apps/api/src/services/mcp/tool-bridge.ts` (namespacing + per-turn resolution,
   scoped to the chat's environment)
-- `apps/api/src/services/mcp/tool-naming.ts`, `header-secrets.ts`,
+- `apps/shared/src/mcp/tool-naming.ts`, `apps/api/src/services/mcp/mcp-secret-bundle.ts`,
   `secret-transport-guard.ts`
 - `apps/api/src/modules/mcp-servers/http/mcp-server-routes.ts`
 - `apps/shared/src/mcp/`
@@ -623,6 +659,7 @@ the user set one — see the Environments playbook. Tool namespacing is unaffect
 
 Open these first:
 
+- `apps/api/src/modules/attachments/application/attachment-facts.ts`
 - `apps/api/src/modules/attachments/application/attachment-storage.ts`
 - `apps/api/src/modules/attachments/application/attachment-validation.ts`
 - `apps/api/src/modules/attachments/application/runtime-attachment-resolver.ts`
@@ -665,11 +702,37 @@ plus workdir resolution) and `gitWriteError()` (typed failures), and declares th
   `infrastructure/git-cli.ts` is a thin RuntimeClient facade that maps
   `git_execution` failures to `GitCliError`. Parsers, mutation locks, and routes stay
   in the hub.
-- Failure mapping is per operation: `mapCommitFailure`, `mapBranchSwitchFailure`,
-  `mapBranchDeleteFailure` (`not fully merged` → `BRANCH_NOT_MERGED`) and
+- `github/application/pull-request-head.ts` rules out a pull request from the branch it would
+  merge into, or without commits of its own. `POST /github/pr` asks it before the push that
+  `push: true` requests, so nothing is pushed when no pull request can follow. That push sends
+  only the checked-out branch (`branchOnly`), whatever `push.default` says.
+  `github/application/github-remotes.ts` finds the remote `gh` answered about, in `gh`'s own order;
+  when the clone does not say which one it is, a push to a branch of the base's name is refused.
+- Failure mapping is per operation: `mapCommitFailure`, `mapBranchSwitchFailure` and
   `mapRemoteFailure` (auth, non-fast-forward, diverged history).
-- `/push` takes `GitPushBodySchema`, whose `force` is the literal `'with-lease'`. A plain
-  `--force` is not expressible on the wire and is never constructed.
+- A step that moves a detached HEAD away or removes its worktree calls `refuseToLoseCommit` (or
+  `refuseToLoseDetachedHead`, as `gh pr checkout` does) first. When no branch, remote branch or
+  tag has the commit it answers `DETACHED_COMMITS` with `details.tip`, and `KeepCommitsDialog`
+  creates a branch there or repeats the step with `abandonCommit`.
+- A write that discards something names what the user was shown: a stash or amend its commit, a
+  forced branch delete the `details.tip` of the `BRANCH_NOT_MERGED` refusal, a worktree removal
+  the listed `head`. A mismatch is a 409, never a silent overwrite.
+- Staging tells Git that a conflict is resolved, so `/stage` answers `CONFLICT_MARKERS` for a
+  conflicted file that still has markers unless the body says `withConflictMarkers`.
+- `application/git-operation.ts` reports the merge, cherry-pick, revert, rebase or `git am` in
+  progress (`status.operation`), from the files in the worktree's own git directory, in one
+  `git grep`. `replaying` marks a rebase or `git am` stopped on a commit it has not made. With
+  `GIT_OPERATION_UNFINISHED`: a commit is refused while replaying (only `--continue` keeps the
+  author); a stash is refused while replaying and during a merge, cherry-pick or revert; a switch,
+  a remote checkout, `gh pr checkout` and a new branch that would be switched to are refused during
+  any of them. A stash with conflicted files answers `GIT_CONFLICTS_UNRESOLVED`.
+- `/push` takes `GitPushBodySchema`, whose `force` is the remote commit the user agreed to
+  replace, reported by the refused push. It becomes `--force-with-lease=<ref>:<commit>`; a
+  plain `--force` is not expressible on the wire and is never constructed.
+- `application/git-push-target.ts` decides where a push goes: where Git's own settings send it
+  (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, which may be a URL).
+  Only a branch that tracks nothing gets `--set-upstream`. `status.branch.pushTarget` and
+  `pushedTo` in the push response name the remote when it is not the obvious one.
 
 ### Frontend panel
 
@@ -678,7 +741,8 @@ change groups, with the GitHub card collapsed at the bottom.
 
 - `CommitForm.tsx` owns the message state and amend mode; `CommitActions.tsx` owns
   `useCommitActions`, which chains the mutations behind each menu entry and aborts on the
-  first failure. Add a new commit variant there, not in the form.
+  first failure. "Commit and sync" pulls first, so a new remote commit does not make the branch
+  diverge; only an unfinished merge is committed before the pull. Add a new commit variant there, not in the form.
 - Unstaged and untracked changes render as one group. `GitDiscardSelection[]` is the unit
   of a discard because a mixed bulk discard needs one call per mode.
 - Secondary controls live in menus: the panel header overflow (stash sheet, prune
@@ -688,8 +752,9 @@ change groups, with the GitHub card collapsed at the bottom.
 - `git-panel-prefs.ts` persists panel preferences in localStorage, mirroring
   `rail/rail-state.ts`.
 - `hooks/use-git-state.ts` is the only place that talks to the API. Every write must add
-  an entry to `gitWriteScopes`; the guard test in
-  `apps/frontend/tests/unit/hooks/use-git-state.test.ts` fails otherwise.
+  an entry to `gitWriteScopes` in `apps/shared/src/realtime/git-write-scopes.ts`, which the
+  API publishes from and this file invalidates with; `git-write.integration.test.ts` pins
+  the table.
 
 ### Tests
 
@@ -739,7 +804,11 @@ Open these first:
 - `apps/api/src/modules/prompt-rules/application/rule-file-resolver.ts`
 - `apps/api/src/modules/prompt-rules/http/rule-file-routes.ts`
 - `apps/frontend/src/components/settings/PromptSettings.tsx`
-- `apps/frontend/src/components/settings/RuleFileCard.tsx`
+- `apps/frontend/src/components/settings/RuleFileRows.tsx`
+
+Text turns compose the rules in `apps/api/src/modules/generation/application/resolve-turn-context.ts`
+(`composeTextTurnRules`), images in `generate-image.ts` (`composePrompt`). What a rule does to provider
+continuation is in [continuation.md](../architecture/continuation.md#what-the-system-prompt-hash-covers).
 
 Prompt rules keep no table of paths. The built-in `agents` and `claude` files are the library registry's
 `mango-instructions` and `claude-instructions` locations (`FIXED_RULE_FILE_LOCATIONS` holds ids only), so
@@ -790,12 +859,11 @@ Open these first:
 - `apps/api/src/services/providers/gemini/image-generation.ts`
 - `apps/api/src/services/providers/openai/image-generation.ts`
 - `apps/frontend/src/features/gallery/GalleryPage.tsx`
-- `apps/frontend/src/features/generation/hooks/use-image-generation.ts`
 
 ## Activity Feed
 
 The account-wide "what changed since your last session" log. Emission is
-fan-in: seven modules append, one module reads.
+fan-in: several modules append, one module reads.
 
 Open these first:
 
@@ -909,7 +977,7 @@ for the test harness. Read both before editing anything here.
 
 Open these first:
 
-- `apps/shared/src/contracts/index.ts`
+- the module's `apps/shared/src/<module>/schemas.ts`
 - `apps/shared/src/errors/contracts.ts`
 - `apps/shared/src/types/index.ts`
 - `apps/shared/src/i18n/pt-BR.ts`
@@ -954,7 +1022,7 @@ a fixed order and is reviewed as one.
 - Conformance corpus both SDKs read: `spec/fixtures/1/`
 - TypeScript SDK: `packages/protocol/src/` (entries `index`, `stdio`, `ipc`, `in-process`, `ws`, `spawn`, `testing`)
 - Rust crate: `crates/mango-protocol/src/`; fuzz targets in `crates/mango-protocol/fuzz/`
-- Lanes: `scripts/protocol/{check,test,fix}.ts`, driven by `bun run protocol:check` / `protocol:test`; which tasks run is `tasks.ts`, and `run-tasks.ts` fails the check unless every feature-powerset partition ran and passed
+- Lanes: `scripts/protocol/{check,test,fix}.ts`, driven by `bun run protocol:check` / `protocol:test`; which tasks run is `tasks.ts`, and `run-tasks.ts` runs them at once, the feature powerset last and alone
 - Packing and publishing: `scripts/protocol/{pack,verify-package,release-prepare}.ts`
 - CI: `.github/workflows/protocol-{ci,release,fuzz}.yml`, path-filtered on the directories above
 - Where the repository records all of this once: `scripts/lib/protocol.ts`
@@ -1038,7 +1106,9 @@ with WSL. Everything that puts runtime bytes on another machine goes through it:
   spawns for push/probe/setup — never multiplexed onto the live protocol connection)
 - `apps/api/src/modules/environments/domain/runtime-push.ts` (**the only place that writes a
   runtime into a slot**: stage-verify-publish, slot GC, removal, byte size. Every script is a
-  constant; versions and paths travel as argv)
+  constant; versions and paths travel as argv. Removal keeps the consent files and `audit.log`)
+- `apps/api/src/modules/environments/domain/runtime-removal.ts` (whether removing an environment may
+  delete that runtime: not while another one starts it, and not with a custom runtime path)
 - `apps/api/src/modules/environments/domain/runtime-release-fetch.ts` (raw asset preferred,
   archive fallback, checksum verified before any remote write, hub cache prune)
 - `apps/frontend/src/features/environments/components/SshPanel.tsx`
@@ -1053,8 +1123,8 @@ touches push, setup, service or probing internals belongs in one of the files ab
   `runPairedBootstrap` (push → setup → credential → service, over one channel; the ssh
   config is request-scoped and never stored, and the pairing token leaves the hub only over
   that ssh channel's stdin, never as a response or a command argument)
-- `apps/frontend/src/features/environments/onboarding/` (`steps.ts` is the flow shape and
-  the whole of resume — read it before any step component)
+- `apps/frontend/src/features/environments/onboarding/` (`steps.ts` is the flow shape:
+  read it before any step component)
 - Reference: `docs/operations/remote-runtimes.md` — Onboard a new machine
 
 Containers are the third launcher, and the only one whose point is what the agent _cannot_
@@ -1166,7 +1236,8 @@ render what it decides:
   opt-outs, `upgrade-service.ts` stage → verify → run the embedded script → restart)
 - `apps/api/src/cli/commands/upgrade.ts`, `apps/api/src/cli/commands/installer.ts`
 - `GET /api/machine/update`, `POST /api/machine/upgrade` in `machine-routes.ts`;
-  `apps/frontend/src/features/environments/machine/components/UpdateBanner.tsx`
+  `apps/frontend/src/features/environments/machine/components/UpdateBanner.tsx` (whether to show it) and
+  `UpdateNotice.tsx` beside it (what it shows, a lazy chunk)
 - `apps/shared/src/updates/schemas.ts` (single source of truth for every shape)
 - Reference: `docs/reference/cli.md` (the `upgrade` command and origin table),
   `docs/reference/releasing.md` ("How the binary upgrades itself")

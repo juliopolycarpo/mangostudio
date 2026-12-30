@@ -1,15 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { removePaths, withTempDir } from '../lib/fs';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 // Exercises the helper against a real isolated temp directory (no mocking of the
 // filesystem, which would test nothing) and cleans it up so no data leaks.
 describe('removePaths', () => {
   test('removes files and directories relative to the base dir', async () => {
-    const base = await mkdtemp(join(tmpdir(), 'mango-clean-'));
+    const base = makeDir('mango-clean-');
     await mkdir(join(base, 'dist', 'nested'), { recursive: true });
     await writeFile(join(base, 'dist', 'nested', 'app.js'), 'build');
     await writeFile(join(base, 'leftover.txt'), 'stale');
@@ -23,7 +25,7 @@ describe('removePaths', () => {
   });
 
   test('ignores paths that do not exist', async () => {
-    const base = await mkdtemp(join(tmpdir(), 'mango-clean-'));
+    const base = makeDir('mango-clean-');
 
     await expect(removePaths(['does-not-exist'], base)).resolves.toBeUndefined();
 

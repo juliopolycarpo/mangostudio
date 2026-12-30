@@ -73,6 +73,19 @@ describe('persistSecret config-file source', () => {
     }
   });
 
+  it('keeps the comments of config.toml when a key is stored and removed', async () => {
+    const handWritten = '# my notes\n[gemini_api_keys]\nwork = "k" # billing\n# old = "x"\n';
+    writeFileSync(CONFIG_PATH, handWritten);
+
+    await persistSecret('config-id', 'Default', 'gemini', 'config-file', SECRET_VALUE);
+    expect(readFileSync(CONFIG_PATH, 'utf8')).toBe(
+      `# my notes\n[gemini_api_keys]\nwork = "k" # billing\nDefault = "${SECRET_VALUE}"\n# old = "x"\n\n[gemini_api_keys_private]\nDefault = "config-id"\n`
+    );
+
+    await removeSecret('config-id', 'Default', 'gemini', 'config-file');
+    expect(readFileSync(CONFIG_PATH, 'utf8')).toBe(`${handWritten}\n[gemini_api_keys_private]\n`);
+  });
+
   it('removes only the named key and leaves the file when it is absent', async () => {
     await persistSecret('config-id', 'Default', 'gemini', 'config-file', SECRET_VALUE);
 

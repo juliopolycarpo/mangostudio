@@ -32,6 +32,13 @@ export interface ContainerCommand {
  */
 export const CONTAINER_RUNTIME_MOUNT_PATH = '/opt/mangostudio-runtime';
 
+/**
+ * `HOME` of a container that runs as a chosen user. The image has no home for
+ * an arbitrary id, so the engine would set `/`, which that user cannot write.
+ * `/tmp` is writable by every id in every common base image.
+ */
+export const CONTAINER_RUN_AS_HOME = '/tmp';
+
 /** Prefix for every container this hub starts, so its own are recognisable. */
 export const CONTAINER_NAME_PREFIX = 'mango-rt';
 
@@ -403,6 +410,9 @@ export function containerLaunchCommand(params: ContainerLaunchParams): Container
       ...(config.network === false ? ['--network', 'none'] : []),
       ...(config.cpus === undefined ? [] : ['--cpus', String(config.cpus)]),
       ...(config.memoryMib === undefined ? [] : ['--memory', `${config.memoryMib}m`]),
+      ...(config.runAs === undefined
+        ? []
+        : ['--user', config.runAs, '-e', `HOME=${CONTAINER_RUN_AS_HOME}`]),
       ...mounts.flatMap((mount) => ['-v', mountSpecification(mount)]),
       '-v',
       `${params.runtimeBinaryPath}:${CONTAINER_RUNTIME_MOUNT_PATH}:ro`,

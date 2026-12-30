@@ -25,22 +25,11 @@ export const CANARY_MANIFEST_ASSET = 'canary-manifest.json';
  */
 const CANARY_MANIFEST_SCHEMA_VERSION = 1;
 
-interface CanaryManifestPair {
-  readonly platform: string;
-  readonly hub: { readonly asset: string; readonly digest: string };
-  readonly runtime: { readonly asset: string; readonly digest: string };
-}
-
+/** What the hub reads of the manifest; it also names the published binaries and their digests. */
 export interface CanaryManifest {
-  readonly schemaVersion: number;
-  readonly channel: 'canary';
   /** The version the binaries report about themselves, source sha included. */
   readonly version: string;
-  /** The version their filenames and tag carry. */
-  readonly assetVersion: string;
   readonly sourceSha: string;
-  readonly builtAt: string;
-  readonly pairs: readonly CanaryManifestPair[];
 }
 
 /**
@@ -65,7 +54,6 @@ export function parseCanaryManifest(text: string): CanaryManifest | null {
   const candidate = parsed as Record<string, unknown>;
   if (candidate.channel !== 'canary') return null;
   if (typeof candidate.version !== 'string' || candidate.version.length === 0) return null;
-  if (typeof candidate.assetVersion !== 'string') return null;
   // Shape-checked, not merely typed: this value does not stop at a message. It
   // reaches `runtime.json` through an upgrade target, where
   // `RuntimeSlotConfigSchema` bounds it at 64 characters — and a config that
@@ -74,37 +62,7 @@ export function parseCanaryManifest(text: string): CanaryManifest | null {
   if (typeof candidate.sourceSha !== 'string' || !SOURCE_SHA_PATTERN.test(candidate.sourceSha)) {
     return null;
   }
-  if (typeof candidate.builtAt !== 'string') return null;
   if (candidate.schemaVersion !== CANARY_MANIFEST_SCHEMA_VERSION) return null;
-  if (!Array.isArray(candidate.pairs)) return null;
 
-  const pairs = candidate.pairs.map(parsePair);
-  if (pairs.some((pair) => pair === null)) return null;
-
-  return {
-    schemaVersion: CANARY_MANIFEST_SCHEMA_VERSION,
-    channel: 'canary',
-    version: candidate.version,
-    assetVersion: candidate.assetVersion,
-    sourceSha: candidate.sourceSha,
-    builtAt: candidate.builtAt,
-    pairs: pairs as CanaryManifestPair[],
-  };
-}
-
-function parsePair(value: unknown): CanaryManifestPair | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const pair = value as Record<string, unknown>;
-  if (typeof pair.platform !== 'string') return null;
-  const hub = parsePairAsset(pair.hub);
-  const runtime = parsePairAsset(pair.runtime);
-  if (!hub || !runtime) return null;
-  return { platform: pair.platform, hub, runtime };
-}
-
-function parsePairAsset(value: unknown): { asset: string; digest: string } | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const asset = value as Record<string, unknown>;
-  if (typeof asset.asset !== 'string' || typeof asset.digest !== 'string') return null;
-  return { asset: asset.asset, digest: asset.digest };
+  return { version: candidate.version, sourceSha: candidate.sourceSha };
 }

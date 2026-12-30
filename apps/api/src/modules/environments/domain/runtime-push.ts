@@ -12,7 +12,11 @@
 
 import {
   mangoHomeDir,
+  RUNTIME_AUDIT_LOG_FILE_NAME,
   RUNTIME_BINARY_BASENAME,
+  RUNTIME_CONFIG_FILE_NAME,
+  RUNTIME_CONFIG_LOCK_FILE_NAME,
+  RUNTIME_CREDENTIALS_FILE_NAME,
   RUNTIME_CURRENT_LINK_NAME,
   type RuntimeSlot,
   runtimeSlotDir,
@@ -65,8 +69,10 @@ function installScript(slot: RuntimeSlot, stage: string): string {
   const slotDir = runtimeSlotShellPath(slot);
 
   // Capture the previous `current` target before the swap so prune can keep it.
-  // `$1` is the version being published; everything else under the slot that
-  // looks like a version directory is dropped — current + previous only.
+  // `$1` is the version being published; every other version directory under the
+  // slot is dropped — current + previous only. A version directory is one that
+  // holds a runtime, or the stage of a push that was cut off: a serving runtime
+  // keeps others here, such as `external-agents` (`prune_slot_versions` in Rust).
   // Skip symlinks (`current`) so we never follow them into the live version.
   // Compare with path prefixes so a version string that happens to contain `/`
   // still keeps the directories mkdir created for it.
@@ -83,6 +89,7 @@ function installScript(slot: RuntimeSlot, stage: string): string {
     `for d in ${slotDir}/*; do ` +
     '[ -d "$d" ] || continue; ' +
     '[ -L "$d" ] && continue; ' +
+    `[ -e "$d/${RUNTIME_BINARY_BASENAME}" ] || [ -e "$d/${RUNTIME_BINARY_BASENAME}.incoming" ] || continue; ` +
     'case "$keep" in "$d"|"$d"/*) continue ;; esac; ' +
     'if [ -n "$prev" ]; then case "$keep_prev" in "$d"|"$d"/*) continue ;; esac; fi; ' +
     'rm -rf "$d"; ' +
@@ -119,8 +126,32 @@ export function runtimeVersionScript(slot: RuntimeSlot): string {
 }
 
 /**
+ * What stays in a slot when its runtime is removed: the consent the machine gave, and the
+ * record of what hubs did there (`audit.log` with its rotated files).
+ */
+const KEPT_SLOT_ENTRIES = [
+  RUNTIME_CONFIG_FILE_NAME,
+  RUNTIME_CONFIG_LOCK_FILE_NAME,
+  RUNTIME_CREDENTIALS_FILE_NAME,
+  RUNTIME_AUDIT_LOG_FILE_NAME,
+  `${RUNTIME_AUDIT_LOG_FILE_NAME}.*`,
+].join('|');
+
+/** Runs `body` for every entry `$d` a removal deletes. */
+function forEachRemovedSlotEntry(slot: RuntimeSlot, body: string): string {
+  return (
+    `for d in ${runtimeSlotShellPath(slot)}/*; do ` +
+    '[ -e "$d" ] || [ -L "$d" ] || continue; ' +
+    'base=$(basename "$d"); ' +
+    `case "$base" in ${KEPT_SLOT_ENTRIES}) continue ;; esac; ` +
+    `${body}; ` +
+    'done'
+  );
+}
+
+/**
  * Removes version directories and the `current` link from a slot, leaving
- * `runtime.json` (and lock/credentials) so consent survives reinstall.
+ * {@link KEPT_SLOT_ENTRIES}.
  *
  * The `-L` test is why `current` actually goes: glob order reaches the version
  * directories first (digits sort before letters), so by the time the loop sees
@@ -128,30 +159,22 @@ export function runtimeVersionScript(slot: RuntimeSlot): string {
  * slot that `doctor` reads as installed-but-broken rather than absent.
  */
 export function runtimeRemoveSlotBytesScript(slot: RuntimeSlot): string {
-  const slotDir = runtimeSlotShellPath(slot);
-  return (
-    'set -e; ' +
-    `for d in ${slotDir}/*; do ` +
-    '[ -e "$d" ] || [ -L "$d" ] || continue; ' +
-    'base=$(basename "$d"); ' +
-    'case "$base" in runtime.json|runtime.lock|credentials.json) continue ;; esac; ' +
-    'rm -rf "$d"; ' +
-    'done'
-  );
+  return `set -e; ${forEachRemovedSlotEntry(slot, 'rm -rf "$d"')}`;
 }
 
 /**
- * Reports approximate byte size of version dirs in the slot (excludes config).
+ * Reports the approximate byte size of what {@link runtimeRemoveSlotBytesScript} deletes.
  *
  * GNU `du -sb` is preferred; the `-sk` fallback must run when `-b` fails.
  * Piping `du | awk` alone cannot fall through — awk exits 0 on empty stdin —
  * so each attempt captures `du`'s status in a command substitution first.
  */
 export function runtimeSlotBytesScript(slot: RuntimeSlot): string {
-  const slotDir = runtimeSlotShellPath(slot);
   return (
-    `if out=$(du -sb ${slotDir} 2>/dev/null); then echo "$out" | awk '{print $1}'; ` +
-    `elif out=$(du -sk ${slotDir} 2>/dev/null); then echo "$out" | awk '{print $1*1024}'; ` +
+    `set --; ${forEachRemovedSlotEntry(slot, 'set -- "$@" "$d"')}; ` +
+    '[ $# -gt 0 ] || { echo 0; exit 0; }; ' +
+    `if out=$(du -sb "$@" 2>/dev/null); then echo "$out" | awk '{s+=$1} END {print s}'; ` +
+    `elif out=$(du -sk "$@" 2>/dev/null); then echo "$out" | awk '{s+=$1} END {print s*1024}'; ` +
     `else echo 0; fi`
   );
 }
@@ -224,7 +247,8 @@ export async function pushRuntimeBinary(params: PushRuntimeBinaryParams): Promis
     onStdinProgress: params.onStdinProgress,
     signal: params.signal,
   });
-  if (params.signal?.aborted || result.signal) {
+  // Only the caller's own abort is a cancel; a killed command is described below.
+  if (params.signal?.aborted) {
     throw new RuntimePushError(`Runtime push into the ${params.slot} slot was cancelled.`);
   }
   if (result.exitCode !== 0) {
@@ -238,7 +262,7 @@ export async function pushRuntimeBinary(params: PushRuntimeBinaryParams): Promis
     timeoutMs: params.timeoutMs,
     signal: params.signal,
   });
-  if (params.signal?.aborted || check.signal) {
+  if (params.signal?.aborted) {
     throw new RuntimePushError(`Runtime push into the ${params.slot} slot was cancelled.`);
   }
   if (check.exitCode !== 0) {
@@ -254,7 +278,8 @@ export async function pushRuntimeBinary(params: PushRuntimeBinaryParams): Promis
   }
 }
 
-function describeResult(result: RuntimeCommandResult): string {
+/** Why a command did not succeed, in the operator's words: its output, its signal or its exit code. */
+export function describeResult(result: RuntimeCommandResult): string {
   const detail = result.stderr.trim() || result.stdout.trim();
   if (result.signal) {
     const cause = `it was stopped by ${result.signal}`;

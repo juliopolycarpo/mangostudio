@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'bun:test';
+import { Writable } from 'node:stream';
 
-import {
-  assertMachineStdoutLimit,
-  createMachineStdoutCapture,
-  createTextLineTee,
-  MAX_MACHINE_STDOUT_LINE_BYTES,
-} from '../lib/native-command-output';
+import { runNativeCommand } from '../lib/native-bun-qualification-process';
+import { createTextLineTee } from '../lib/native-command-output';
 import { countScanWork } from './support/scan-work';
+import { useScratchDirs } from './support/scratch-dirs';
 
-class FakeMachineOutputSink {
+const makeScratchDir = useScratchDirs();
+
+class FakeLineSink {
   readonly chunks: string[] = [];
   readonly errors: string[] = [];
   readonly write = (text: string): void => {
@@ -18,47 +18,6 @@ class FakeMachineOutputSink {
     this.errors.push(message);
   };
 }
-describe('bounded machine stdout', () => {
-  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX_MACHINE_STDOUT_LINE_BYTES + 1])(
-    'rejects invalid byte budget %s',
-    (value) => {
-      expect(() => assertMachineStdoutLimit(value)).toThrow('expected a positive safe integer');
-    }
-  );
-  it('accepts a finite budget through the hard ceiling', () => {
-    expect(() => assertMachineStdoutLimit(1)).not.toThrow();
-    expect(() => assertMachineStdoutLimit(MAX_MACHINE_STDOUT_LINE_BYTES)).not.toThrow();
-  });
-  it('counts UTF-8 bytes across split code points and preserves original decoded text', () => {
-    const sink = new FakeMachineOutputSink();
-    const capture = createMachineStdoutCapture(2, sink.write, sink.report);
-    capture.write(Buffer.from([0xc3]));
-    capture.write(Buffer.from([0xa9, 0x0a]));
-    capture.end();
-    expect(sink.chunks.join('')).toBe('é\n');
-    expect(sink.errors).toEqual([]);
-  });
-  it('enforces complete single-chunk lines and resets the budget for each newline', () => {
-    const sink = new FakeMachineOutputSink();
-    const capture = createMachineStdoutCapture(2, sink.write, sink.report);
-    capture.write(Buffer.from('abc\nx\nxyz\n'));
-    capture.end();
-    expect(sink.chunks.join('')).toBe('abc\nx\nxyz\n');
-    expect(sink.errors).toHaveLength(2);
-    expect(sink.errors[0]).toContain('expected <= 2 UTF-8 bytes | received: 3');
-  });
-  it('reports a chunked oversized line once and preserves a final line without LF', () => {
-    const sink = new FakeMachineOutputSink();
-    const capture = createMachineStdoutCapture(2, sink.write, sink.report);
-    capture.write(Buffer.from('ab'));
-    capture.write(Buffer.from('cd'));
-    capture.write(Buffer.from('ef'));
-    capture.end();
-    expect(sink.chunks.join('')).toBe('abcdef');
-    expect(sink.errors).toHaveLength(1);
-  });
-});
-
 /**
  * The loop `runNativeCommand` used before `createTextLineTee`, kept as the
  * reference: it rescans the pending text on every write, which is the cost the
@@ -93,7 +52,7 @@ function runTextLineTee(
   chunks: readonly string[],
   maxLineChars: number
 ): { readonly output: string; readonly errors: string[] } {
-  const sink = new FakeMachineOutputSink();
+  const sink = new FakeLineSink();
   const tee = createTextLineTee(sink.write, sink.report, maxLineChars);
   for (const chunk of chunks) tee.write(chunk);
   tee.end();
@@ -102,7 +61,7 @@ function runTextLineTee(
 
 describe('text line tee', () => {
   it('writes complete lines whole and ends a final partial line with a newline', () => {
-    const sink = new FakeMachineOutputSink();
+    const sink = new FakeLineSink();
     const tee = createTextLineTee(sink.write, sink.report);
 
     tee.write('one\ntw');
@@ -115,7 +74,7 @@ describe('text line tee', () => {
   });
 
   it('writes nothing for a stream that never wrote', () => {
-    const sink = new FakeMachineOutputSink();
+    const sink = new FakeLineSink();
     const tee = createTextLineTee(sink.write, sink.report);
 
     tee.write('');
@@ -184,7 +143,7 @@ describe('text line tee', () => {
   // Counted, not timed.
   it('passes a 1 MiB line written in 16-character pieces by searching it once', () => {
     const text = `${'a'.repeat(1_048_576)}\n`;
-    const sink = new FakeMachineOutputSink();
+    const sink = new FakeLineSink();
     const tee = createTextLineTee(sink.write, sink.report);
 
     const units = countScanWork(() => {
@@ -197,5 +156,34 @@ describe('text line tee', () => {
     expect(sink.chunks.map((chunk) => chunk.length)).toEqual([1_048_577]);
     expect(sink.errors).toEqual([]);
     expect(units).toBeLessThanOrEqual(3 * text.length);
+  });
+});
+
+class DiscardedOutput extends Writable {
+  override _write(_chunk: Buffer, _encoding: BufferEncoding, done: () => void): void {
+    done();
+  }
+}
+
+describe('runNativeCommand', () => {
+  it('reports a line over the text limit as an error of a command that exited 0', async () => {
+    const root = makeScratchDir('native-default-output-');
+    const result = await runNativeCommand({
+      label: 'long-line',
+      command: [process.execPath, '-e', "console.log('x'.repeat(2 * 2 ** 20))"],
+      root,
+      out: root,
+      env: { ...process.env },
+      timeoutSeconds: 10,
+      pollIntervalMs: 20,
+      stream: new DiscardedOutput(),
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.settlement.empty).toBe(true);
+    expect(result.errors).toEqual([
+      expect.stringMatching(
+        /^Output line of \d{7,} characters exceeds the 1048576-character limit; expected bounded text reporter lines$/
+      ),
+    ]);
   });
 });

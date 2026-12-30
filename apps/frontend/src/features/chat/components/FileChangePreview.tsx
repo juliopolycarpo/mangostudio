@@ -3,6 +3,8 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { Badge } from '@/components/ui/Badge';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
@@ -102,7 +104,7 @@ export function FileChangePreviewBody({ preview, action }: FileChangePreviewBody
     <div className="font-mono">
       {hasRepeatLine && (
         <p className="flex h-8 items-center px-3 text-micro text-fg-muted">
-          {d.appliedCount.replace('{count}', String(preview.repeatCount))}
+          {formatMessage(d.appliedCount, { count: String(preview.repeatCount) })}
         </p>
       )}
       {preview.files.map((file, index) => {
@@ -141,6 +143,7 @@ function FileSection({
   divided: boolean;
 }) {
   const { t } = useI18n();
+  const plural = usePlural();
   const d = t.tools.diff;
   const opLabels: Record<FileChangeFilePreview['op'], string> = {
     create: d.opCreate,
@@ -201,7 +204,7 @@ function FileSection({
       )}
       {hiddenCount > 0 && (
         <p className="border-t border-stroke px-3 py-2 text-micro text-fg-subtle">
-          {d.truncated.replace('{count}', String(hiddenCount))}
+          {plural({ one: d.truncatedOne, other: d.truncatedOther }, hiddenCount)}
         </p>
       )}
     </div>

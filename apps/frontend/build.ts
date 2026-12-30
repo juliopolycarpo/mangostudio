@@ -134,15 +134,18 @@ export function removeTempPaths(): void {
  * Clean up when the build is interrupted.
  *
  * Installed from the CLI entrypoint only, so importing this module for a test
- * does not take over the test runner's signal handling. `once`, and the exit
- * code is the conventional 128 + signal so a shell still sees an interrupt.
+ * does not take over the test runner's signal handling. The exit code is the
+ * conventional 128 + signal so a shell still sees an interrupt. `on`, not
+ * `once`: a listener that has removed itself leaves a repeated signal free to
+ * end the process halfway through the cleanup, before `dist/` is put back.
  */
-function removeTempPathsOnSignal(): void {
+export function removeTempPathsOnSignal(): void {
   for (const [signal, code] of [
+    ['SIGHUP', 129],
     ['SIGINT', 130],
     ['SIGTERM', 143],
   ] as const) {
-    process.once(signal, () => {
+    process.on(signal, () => {
       removeTempPaths();
       process.exit(code);
     });
@@ -228,6 +231,33 @@ export function resolveApiUrlOverride(
   return '';
 }
 
+/** An import of TypeBox by name, or one of its modules importing a sibling. */
+const TYPEBOX_IMPORT = /^typebox(?:\/|$)|^\.{1,2}\/.*\.mjs$/;
+const TYPEBOX_MODULE = /[\\/]node_modules[\\/]typebox[\\/]/;
+
+/**
+ * Tells the bundler that a TypeBox module nobody uses can be left out.
+ *
+ * TypeBox's `package.json` has no `sideEffects` field, so Bun keeps every module
+ * a TypeBox barrel re-exports: `Value.Check` alone brought the convert, clean,
+ * codec, repair and diff code into the entry, about 6 KB of Brotli. The one
+ * module that runs a statement at load fills its own format table, and it stays
+ * whenever something reads that table.
+ * `scripts/tests/typebox-side-effects.unit.test.ts` fails when a TypeBox release
+ * adds another. Drop this plugin when TypeBox declares `sideEffects` itself.
+ */
+export function createTypeBoxTreeShakingPlugin(): Bun.BunPlugin {
+  return {
+    name: 'typebox-tree-shaking',
+    setup(build) {
+      build.onResolve({ filter: TYPEBOX_IMPORT }, ({ path, importer, resolveDir }) => {
+        if (path.startsWith('.') && !TYPEBOX_MODULE.test(importer)) return undefined;
+        return { path: Bun.resolveSync(path, resolveDir), sideEffects: false };
+      });
+    },
+  };
+}
+
 /**
  * Build the app and write `dist/`.
  *
@@ -302,7 +332,7 @@ async function buildFrontend(options: BuildFrontendOptions = {}): Promise<void> 
       // behavior change rather than parity, and nothing in the test suite covers
       // the transform. Off in dev so the loop stays fast.
       reactCompiler: production,
-      plugins: [tailwind],
+      plugins: [tailwind, createTypeBoxTreeShakingPlugin()],
       naming: {
         // `entry` and `chunk` must not share a pattern. Bun names a dynamic-import
         // chunk after the entry that reaches it, so one pattern for both yields
@@ -500,7 +530,13 @@ export async function publishDist(
   }
 }
 
-/** Publish the production metafile without losing its previous valid version on failure. */
+/**
+ * Publish the production metafile without losing its previous valid version on failure.
+ *
+ * The backup step is not only for the rollback: on Windows, renaming over a file that another
+ * process has open fails with EPERM, while moving that file away first works when it was opened
+ * with FILE_SHARE_DELETE.
+ */
 async function publishMetafile(stagedMetafile: string, metafile: string): Promise<void> {
   const backupMetafile = trackTempPath(
     join(dirname(metafile), `.dist-metafile-backup-${Bun.randomUUIDv7()}`),

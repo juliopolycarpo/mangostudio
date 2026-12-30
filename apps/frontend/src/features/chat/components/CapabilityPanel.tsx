@@ -28,30 +28,16 @@ import { useEffect, useId, useState } from 'react';
 import { StatusDot, type StatusDotTone } from '@/components/ui/StatusDot';
 import { ToolAvatar } from '@/components/ui/ToolAvatar';
 import { useToolIdentities } from '@/features/environments/identity/use-tool-identities';
+import { settingsMessages } from '@/features/settings/settings-i18n';
+import { toolTitle } from '@/features/settings/tools/lib/tool-text';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
 
 import { DisclosureChevron } from './DisclosureChevron';
 
 type CapabilityLabels = Messages['chat']['capabilities'];
-
-const REASON_LABEL_KEY: Record<CapabilityReasonCode, keyof CapabilityLabels['reasons']> = {
-  'agent-tools-disabled': 'agent-tools-disabled',
-  'agent-allowlist': 'agent-allowlist',
-  'tool-setting-disabled': 'tool-setting-disabled',
-  'name-over-provider-limit': 'name-over-provider-limit',
-  'environment-unsupported': 'environment-unsupported',
-  'runtime-denied': 'runtime-denied',
-  'server-disabled': 'server-disabled',
-  'server-unavailable': 'server-unavailable',
-  'delegation-disabled': 'delegation-disabled',
-  'skill-invalid': 'skill-invalid',
-  'skill-disabled': 'skill-disabled',
-  'skill-shadowed': 'skill-shadowed',
-  'skill-precedence-unverified': 'skill-precedence-unverified',
-  'skill-tool-disabled': 'skill-tool-disabled',
-};
 
 /**
  * Only the states that need explaining get a dot. `enabled` is the normal case:
@@ -106,6 +92,8 @@ export interface CapabilityPanelProps {
 }
 
 export function CapabilityPanel({ capabilities, labels }: CapabilityPanelProps) {
+  const { t } = useI18n(settingsMessages);
+  const plural = usePlural();
   const builtinTools = capabilities.tools.filter((tool) => tool.source === 'builtin');
   const mcpToolsByServer = new Map<string, CapabilityToolEntry[]>();
   for (const tool of capabilities.tools) {
@@ -135,7 +123,7 @@ export function CapabilityPanel({ capabilities, labels }: CapabilityPanelProps) 
             <CapabilityRow
               key={tool.name}
               labels={labels}
-              title={tool.title}
+              title={toolTitle(tool, t.settings.tools)}
               state={tool.state}
               reasonText={reasonText(labels, tool.reason, {
                 name: tool.environmentName,
@@ -148,11 +136,9 @@ export function CapabilityPanel({ capabilities, labels }: CapabilityPanelProps) 
 
       <CapabilitySection
         heading={labels.mcpSection}
-        countLabel={labels.toolCount.replace(
-          '{count}',
-          String(
-            capabilities.mcpServers.reduce((total, server) => total + server.effectiveToolCount, 0)
-          )
+        countLabel={plural(
+          { one: labels.toolCountOne, other: labels.toolCountOther },
+          capabilities.mcpServers.reduce((total, server) => total + server.effectiveToolCount, 0)
         )}
         manageLabel={labels.manageMcp}
         manageTo="/settings/mcp"
@@ -441,7 +427,7 @@ function reasonText(
   environment?: { name?: string; id?: string }
 ): string | undefined {
   if (!reason) return undefined;
-  const template = labels.reasons[REASON_LABEL_KEY[reason]];
+  const template = labels.reasons[reason];
   // The hub reports its own machine under a fixed English name, the same way
   // it reports any environment's name. Printing it inside a translated
   // sentence would leave "recusada por Local" for a pt-BR reader, so the one

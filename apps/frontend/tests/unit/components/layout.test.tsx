@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from 'bun:test';
 
 import { mockChats } from '@mangostudio/shared/test-utils';
+import { fireEvent } from '@testing-library/react';
 
 import { Layout } from '../../../src/components/layout/Layout';
 import { render, screen } from '../../support/harness/render';
@@ -48,5 +49,25 @@ describe('Layout', () => {
     );
 
     expect(screen.getByRole('main')).toBeInTheDocument();
+  });
+
+  it('widens the sidebar and the space beside it together, and saves the result', () => {
+    const onWidthChange = jest.fn();
+    const { container } = render(
+      <Layout {...defaultProps} width={256} onWidthChange={onWidthChange}>
+        <div>Test</div>
+      </Layout>
+    );
+    const handle = screen.getByRole('separator', { name: /resize chat sidebar/i });
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+
+    const widths = [
+      container.querySelector('main')?.parentElement,
+      container.querySelector('aside'),
+    ].map((element) => element?.style.getPropertyValue('--chat-sidebar-width'));
+    expect(widths).toEqual(['272px', '272px']);
+    expect(onWidthChange).not.toHaveBeenCalled();
+    fireEvent.keyUp(handle, { key: 'ArrowRight' });
+    expect(onWidthChange).toHaveBeenCalledWith(272);
   });
 });

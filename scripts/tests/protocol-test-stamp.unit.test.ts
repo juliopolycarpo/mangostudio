@@ -21,7 +21,6 @@ describe('protocolTestInputFiles', () => {
     'docs/protocol/overview.md',
     'scripts/protocol/test.ts',
     'scripts/lib/exec.ts',
-    'scripts/tests/support/fake-cli-preload.ts',
     'package.json',
     'bun.lock',
     '.bun-version',
@@ -30,12 +29,13 @@ describe('protocolTestInputFiles', () => {
     'apps/api/src/app.ts',
     'apps/frontend/package.json',
     'scripts/test.ts',
+    'scripts/tests/support/fake-cli.ts',
     'scripts/tests/dev.unit.test.ts',
     'README.md',
   ];
 
   test('keeps the protocol directories and the files that resolve and run the suite', () => {
-    expect(protocolTestInputFiles(ROOT_DIR, checkout)).toEqual(checkout.slice(0, 13));
+    expect(protocolTestInputFiles(ROOT_DIR, checkout)).toEqual(checkout.slice(0, 12));
   });
 
   test('keys every file a protocol source or test imports from outside its package', () => {
@@ -60,11 +60,11 @@ describe('protocolTestInputFiles', () => {
     ).toEqual([]);
   });
 
+  // There is none today; one added later runs in this suite too.
   test('keys every module bunfig.toml preloads into the suite', () => {
     const preloads = [...readText('bunfig.toml').matchAll(/"\.\/([^"]+\.ts)"/g)].map(
       (match) => match[1]
     );
-    expect(preloads.length).toBeGreaterThan(0);
     expect(protocolTestInputFiles(ROOT_DIR, preloads)).toEqual(preloads);
   });
 

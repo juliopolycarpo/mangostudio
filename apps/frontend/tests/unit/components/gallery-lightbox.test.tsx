@@ -110,4 +110,15 @@ describe('GalleryLightbox', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  // Layout is not computed here; the classes are what keeps the footer on screen.
+  it('scrolls a long prompt in place, reachable by keyboard, instead of pushing the buttons off', () => {
+    const prompt = 'mango '.repeat(200).trim();
+    render(<GalleryLightbox item={{ ...ITEM, prompt }} onClose={jest.fn()} />);
+
+    const caption = screen.getByText(prompt);
+    expect(caption).toHaveClass('max-h-32', 'overflow-y-auto');
+    expect(caption).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('img')).toHaveClass('min-h-0');
+  });
 });

@@ -1,6 +1,7 @@
 import { ROOT_DIR } from './lib/config';
 import { runCommand, type RunResult } from './lib/exec';
 import { header } from './lib/log';
+import { isCommitSha } from './lib/script-guards';
 import { exitWithResults } from './lib/summary';
 
 /**
@@ -13,7 +14,7 @@ export async function runProductionBrowserSmoke(
   reuseFrontend = false,
   frontendBunRevision?: string
 ): Promise<RunResult[]> {
-  if (reuseFrontend && !/^[a-f0-9]{40}$/.test(frontendBunRevision ?? '')) {
+  if (reuseFrontend && !isCommitSha(frontendBunRevision)) {
     throw new Error('production frontend: expected explicit 40-character producer Bun revision');
   }
   const build = await execute(

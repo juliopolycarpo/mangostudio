@@ -14,6 +14,7 @@ import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
 import { ICON_MD } from '@/lib/icon-sizes';
 
+import { agentDescription } from '../agent-description';
 import type {
   AgentEditorLabels,
   EditableAgentProfile,
@@ -50,7 +51,13 @@ export function AgentRawMarkdownSection({
 }: AgentRawMarkdownSectionProps) {
   return (
     <div className="space-y-4">
-      <AgentMarkdownEditor label={labels.rawMarkdown} markdown={rawMarkdown} onChange={onChange} />
+      {/* The answer replaces this text, so nothing may be typed while it is on its way. */}
+      <AgentMarkdownEditor
+        label={labels.rawMarkdown}
+        markdown={rawMarkdown}
+        readOnly={isPreviewing}
+        onChange={onChange}
+      />
       <Button type="button" variant="secondary" loading={isPreviewing} onClick={onPreview}>
         <Eye size={ICON_MD} />
         {isPreviewing ? labels.previewing : labels.preview}
@@ -67,6 +74,8 @@ interface AgentFriendlyEditorProps {
   readonly labels: AgentEditorLabels;
   readonly isNew: boolean;
   readonly isUserAgent: boolean;
+  /** Whether the stored agent, not the draft, allows every tool. */
+  readonly storedAllTools: boolean;
   readonly onDraftChange: UpdateDraft;
 }
 
@@ -78,6 +87,7 @@ export function AgentFriendlyEditor({
   labels,
   isNew,
   isUserAgent,
+  storedAllTools,
   onDraftChange,
 }: AgentFriendlyEditorProps) {
   const sourceId = useId();
@@ -114,6 +124,7 @@ export function AgentFriendlyEditor({
         tools={tools}
         eligibleSubagents={eligibleSubagents}
         selectedSubagents={selectedSubagents}
+        storedAllTools={storedAllTools}
         onDraftChange={onDraftChange}
       />
       {isUserAgent && sourcePath && (
@@ -170,7 +181,7 @@ function AgentIdentitySection({ draft, labels, isNew, onDraftChange }: AgentIden
           <Input
             id={`${id}-description`}
             label={labels.agentDescription}
-            value={draft.description}
+            value={agentDescription(draft, labels)}
             onChange={(event) => onDraftChange({ description: event.target.value })}
           />
         </div>
@@ -193,6 +204,9 @@ function AgentBehaviorSection({
   onDraftChange,
 }: AgentBehaviorSectionProps) {
   const id = useId();
+  // Only the Default agent falls back to the text system prompt setting.
+  const emptyPromptHint =
+    draft.id === 'default' ? labels.systemPromptDefaultAgentHint : labels.systemPromptEmptyHint;
   return (
     <AgentEditorSection title={labels.sectionBehavior}>
       {/* An empty prompt is a real value (the built-in Default ships with one), so
@@ -200,7 +214,7 @@ function AgentBehaviorSection({
       <SettingsField
         label={labels.systemPrompt}
         htmlFor={`${id}-prompt`}
-        hint={draft.systemPrompt.trim() ? undefined : labels.systemPromptEmptyHint}
+        hint={draft.systemPrompt.trim() ? undefined : emptyPromptHint}
       >
         <Textarea
           id={`${id}-prompt`}
@@ -232,12 +246,24 @@ function AgentReasoningSection({ draft, labels, onDraftChange }: AgentReasoningS
   const id = useId();
   return (
     <AgentEditorSection title={labels.sectionReasoning}>
-      <CheckboxOption
-        label={labels.thinking}
-        checked={draft.thinkingEnabled ?? false}
-        onChange={(thinkingEnabled) => onDraftChange({ thinkingEnabled })}
-      />
       <div className="grid gap-4 sm:grid-cols-2">
+        {/* Three answers, not a checkbox: an agent that sets nothing follows the
+            provider, and an unticked box would have read as "off". */}
+        <SettingsField label={labels.thinking} htmlFor={`${id}-thinking`}>
+          <Select
+            id={`${id}-thinking`}
+            value={draft.thinkingEnabled === undefined ? '' : draft.thinkingEnabled ? 'on' : 'off'}
+            onChange={(value) =>
+              onDraftChange({ thinkingEnabled: value ? value === 'on' : undefined })
+            }
+            ariaLabel={labels.thinking}
+            options={[
+              { value: '', label: labels.thinkingDefaultOption },
+              { value: 'on', label: labels.thinkingOn },
+              { value: 'off', label: labels.thinkingOff },
+            ]}
+          />
+        </SettingsField>
         <SettingsField label={labels.reasoningEffort} htmlFor={`${id}-effort`}>
           <Select
             id={`${id}-effort`}
@@ -286,6 +312,7 @@ interface AgentToolsSectionProps {
   readonly tools: ReadonlyArray<ToolSettingsDescriptor>;
   readonly eligibleSubagents: ReadonlyArray<AgentProfile>;
   readonly selectedSubagents: ReadonlySet<string>;
+  readonly storedAllTools: boolean;
   readonly onDraftChange: UpdateDraft;
 }
 
@@ -295,6 +322,7 @@ function AgentToolsSection({
   tools,
   eligibleSubagents,
   selectedSubagents,
+  storedAllTools,
   onDraftChange,
 }: AgentToolsSectionProps) {
   return (
@@ -307,6 +335,8 @@ function AgentToolsSection({
 
       <AgentToolPicker
         label={labels.toolAllowlist}
+        allToolsLabel={labels.allTools}
+        storedAllTools={storedAllTools}
         disabledLabel={labels.noTools}
         tools={tools}
         selectedToolNames={draft.toolNames}

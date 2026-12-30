@@ -6,7 +6,6 @@ import { delimiter, join } from 'node:path';
 import { type GithubContext, GithubContextSchema } from '@mangostudio/shared/github';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { createGithubContextService } from '../../../src/modules/github/application/github-context-service';
 import { createGithubRoutes } from '../../../src/modules/github/http/github-routes';
 import { createGhCli } from '../../../src/modules/github/infrastructure/gh-cli';
@@ -74,10 +73,6 @@ async function createGithubPlugin(scenario: FakeGhScenario = { unusable: true })
   return createGithubRoutes({ resolveContext: createGithubContextService(createGhCli()) });
 }
 
-async function bindWorkdir(chatId: string, workdir: string): Promise<void> {
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chatId).execute();
-}
-
 function getContext(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], chatId: string) {
   const url = new URL('http://localhost/github/context');
   url.searchParams.set('chatId', chatId);
@@ -134,8 +129,7 @@ describe('GitHub context routes', () => {
   it('returns schema-valid repository and pull request context from a fake gh', async () => {
     const workdir = await createTempDir('workdir');
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, workdir);
+    const chat = await insertTestChat(user.id, { workdir });
     const plugin = await createGithubPlugin({});
     const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
     restoreAuth = restore;
@@ -159,8 +153,7 @@ describe('GitHub context routes', () => {
   it('treats a branch without a pull request as successful repository context', async () => {
     const workdir = await createTempDir('workdir');
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, workdir);
+    const chat = await insertTestChat(user.id, { workdir });
     const plugin = await createGithubPlugin({
       prStderr: 'no pull requests found for branch "feat/no-pr"',
     });
@@ -175,8 +168,7 @@ describe('GitHub context routes', () => {
   it('degrades cleanly when the runtime manifest reports no usable gh', async () => {
     const workdir = await createTempDir('workdir');
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, workdir);
+    const chat = await insertTestChat(user.id, { workdir });
     const plugin = await createGithubPlugin();
     const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
     restoreAuth = restore;
@@ -215,8 +207,7 @@ describe('GitHub context routes', () => {
     for (const { scenario, expected } of cases) {
       const workdir = await createTempDir('workdir');
       const user = await insertTestUser();
-      const chat = await insertTestChat(user.id);
-      await bindWorkdir(chat.id, workdir);
+      const chat = await insertTestChat(user.id, { workdir });
       const plugin = await createGithubPlugin(scenario);
       const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
       restoreAuth = restore;
@@ -272,8 +263,7 @@ describe('GitHub context routes', () => {
   it('returns a typed API error when gh emits invalid JSON', async () => {
     const workdir = await createTempDir('workdir');
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, workdir);
+    const chat = await insertTestChat(user.id, { workdir });
     const plugin = await createGithubPlugin({ repoStdout: '{not-json' });
     const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
     restoreAuth = restore;

@@ -1,12 +1,10 @@
-import type {
-  ChatRunnerConfiguration,
-  ChatRunnerModelSelection,
-  ChatRunnerPermissions,
-} from '@mangostudio/shared/chat';
-import { createTimestampChatTitle } from '@mangostudio/shared/chat';
-import { useCallback, useMemo, useState } from 'react';
+import { createTimestampChatTitle, type UpdateChatBody } from '@mangostudio/shared/chat';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
+  deletedChatIds,
   useChatDetailQuery,
   useChatSearch,
   useChatsQuery,
@@ -14,11 +12,16 @@ import {
   useDeleteChatMutation,
   useUpdateChatMutation,
 } from '@/features/chat/queries';
+import { ApiError } from '@/lib/utils';
 
 import { chatPagingOf } from '../chat-list-pages';
+import { readOpenChat, storeOpenChat } from '../lib/open-chat-store';
 
 export function useChats() {
-  const [currentChatId, setCurrentChatId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  // A reload starts on the chat this tab had open. One deleted since falls
+  // through to the newest, as one deleted elsewhere does below.
+  const [currentChatId, setCurrentChatId] = useState(readOpenChat);
   // What the sidebar's search box holds, searched on the hub rather than over
   // the pages that happen to be loaded; blank asks for nothing.
   const [chatSearchText, setChatSearchText] = useState('');
@@ -30,26 +33,41 @@ export function useChats() {
     error: queryError,
     refetch,
     hasNextPage,
+    isFetching,
     isFetchingNextPage,
     isFetchNextPageError,
     fetchNextPage,
   } = useChatsQuery();
-  const createMutation = useCreateChatMutation();
-  const updateMutation = useUpdateChatMutation();
-  const deleteMutation = useDeleteChatMutation();
+  // Only `mutateAsync` is stable; the mutation object around it is new each render.
+  const { mutateAsync: requestCreate } = useCreateChatMutation();
+  const { mutateAsync: requestUpdate } = useUpdateChatMutation();
+  const {
+    mutateAsync: requestDelete,
+    variables: deletedChatId,
+    isError: deleteFailed,
+  } = useDeleteChatMutation();
 
   const chats = useMemo(() => chatsData || [], [chatsData]);
   const error = queryError ? queryError.message : null;
 
   const chatPaging = chatPagingOf({
     hasNextPage: hasNextPage === true,
+    isFetching: isFetching === true,
     isFetchingNextPage: isFetchingNextPage === true,
     isFetchNextPageError: isFetchNextPageError === true,
     fetchNextPage: fetchNextPage ?? (() => Promise.resolve()),
   });
 
-  // Derive effective chat ID: explicit selection takes precedence, otherwise auto-select first.
-  const effectiveChatId = currentChatId ?? (chats.length > 0 ? chats[0].id : null);
+  // With no explicit selection the newest chat opens, and stays open while it is
+  // listed: the list reorders whenever a turn lands anywhere on the account, and
+  // following its head would move the user to another chat mid-sentence.
+  const [autoSelectedChatId, setAutoSelectedChatId] = useState<string | null>(null);
+  if (currentChatId === null && !chats.some((chat) => chat.id === autoSelectedChatId)) {
+    const newestChatId = chats.length > 0 ? chats[0].id : null;
+    if (newestChatId !== autoSelectedChatId) setAutoSelectedChatId(newestChatId);
+  }
+  const effectiveChatId = currentChatId ?? autoSelectedChatId;
+  useEffect(() => storeOpenChat(effectiveChatId), [effectiveChatId]);
 
   const loadChats = useCallback(async () => {
     await refetch();
@@ -57,118 +75,30 @@ export function useChats() {
 
   const createChat = useCallback(
     async (title?: string) => {
-      const chat = await createMutation.mutateAsync({ title: title || createTimestampChatTitle() });
+      const chat = await requestCreate({ title: title || createTimestampChatTitle() });
       setCurrentChatId(chat.id);
       return chat;
     },
-    [createMutation]
-  );
-
-  const updateChatModel = useCallback(
-    async (chatId: string, field: 'textModel' | 'imageModel', model: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { [field]: model },
-      });
-    },
-    [updateMutation]
-  );
-
-  const updateChatTitle = useCallback(
-    async (chatId: string, title: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { title },
-      });
-    },
-    [updateMutation]
-  );
-
-  const updateChatRunner = useCallback(
-    async (chatId: string, runner: ChatRunnerConfiguration) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { runner },
-      });
-    },
-    [updateMutation]
+    [requestCreate]
   );
 
   /**
-   * Machine and runner in one write.
+   * Writes any of a chat's own fields.
    *
-   * Two sequential updates would leave the chat briefly holding a remote
-   * vendor on the local machine — a pairing nothing validates, and the state a
-   * turn submitted in that window would dispatch on.
+   * Fields that only make sense together go in one call. Machine and runner, or
+   * machine and folder, as two writes would leave the chat briefly holding a
+   * remote vendor on the local machine, or a folder of the machine it is about
+   * to leave: a pairing nothing validates, and the state a turn submitted in
+   * that window would dispatch on.
+   *
+   * @example
+   * await updateChat(chat.id, { runner, environmentId });
    */
-  const updateChatRunnerOnEnvironment = useCallback(
-    async (chatId: string, runner: ChatRunnerConfiguration, environmentId: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { runner, environmentId },
-      });
+  const updateChat = useCallback(
+    async (chatId: string, updates: UpdateChatBody) => {
+      await requestUpdate({ id: chatId, updates });
     },
-    [updateMutation]
-  );
-
-  const updateChatRunnerPermissions = useCallback(
-    async (chatId: string, runnerPermissions: ChatRunnerPermissions) => {
-      await updateMutation.mutateAsync({ id: chatId, updates: { runnerPermissions } });
-    },
-    [updateMutation]
-  );
-
-  const updateChatRunnerModelSelection = useCallback(
-    async (chatId: string, runnerModelSelection: ChatRunnerModelSelection) => {
-      await updateMutation.mutateAsync({ id: chatId, updates: { runnerModelSelection } });
-    },
-    [updateMutation]
-  );
-
-  const updateChatWorkdir = useCallback(
-    async (chatId: string, workdir: string | null) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { workdir },
-      });
-    },
-    [updateMutation]
-  );
-
-  /**
-   * Machine and folder in one write, for the same reason
-   * `updateChatRunnerOnEnvironment` bundles machine and runner: two sequential
-   * updates would leave the chat briefly pointing at a folder on the machine
-   * it is about to leave, a pairing nothing validates.
-   */
-  const updateChatWorkdirOnEnvironment = useCallback(
-    async (chatId: string, workdir: string, environmentId: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { workdir, environmentId },
-      });
-    },
-    [updateMutation]
-  );
-
-  const updateChatEnvironment = useCallback(
-    async (chatId: string, environmentId: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { environmentId },
-      });
-    },
-    [updateMutation]
-  );
-
-  const updateChatRestrictToolsToWorkdir = useCallback(
-    async (chatId: string, restrictToolsToWorkdir: boolean | null) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { restrictToolsToWorkdir },
-      });
-    },
-    [updateMutation]
+    [requestUpdate]
   );
 
   /**
@@ -185,14 +115,15 @@ export function useChats() {
    */
   const deleteChat = useCallback(
     async (chatId: string) => {
-      await deleteMutation.mutateAsync(chatId);
+      await requestDelete(chatId);
       setCurrentChatId((selected) => {
         if (selected !== chatId) return selected;
-        const remainingChats = chats.filter((c) => c.id !== chatId);
-        return remainingChats.length > 0 ? remainingChats[0].id : null;
+        // `chats` is from before the request: another delete may have ended since.
+        const deleted = [chatId, ...deletedChatIds(queryClient)];
+        return chats.find((c) => !deleted.includes(c.id))?.id ?? null;
       });
     },
-    [deleteMutation, chats]
+    [requestDelete, chats, queryClient]
   );
 
   const selectChat = useCallback((chatId: string) => {
@@ -203,9 +134,24 @@ export function useChats() {
   // outside it: a search result, a link, a chat older than the pages read.
   // Navigation must not depend on the window, so that chat is read by id —
   // but only once the list has settled, because the list may be about to
-  // hold it. Once a later page does, the list's own row takes over.
+  // hold it. Once a later page does, the list's own row takes over. A chat
+  // deleted here leaves the list a moment before the selection moves.
   const listedChat = chats.find((c) => c.id === effectiveChatId) ?? null;
-  const unlistedChat = useChatDetailQuery(effectiveChatId, !isLoading && listedChat === null).data;
+  const { data: unlistedChat, error: unlistedChatError } = useChatDetailQuery(
+    effectiveChatId,
+    !isLoading && listedChat === null && (deletedChatId !== effectiveChatId || deleteFailed)
+  );
+  // Another device can delete the selected chat. Leaving the list does not say
+  // so, since the list is only a window; the hub answering that it has no such
+  // chat does. Moves on as deleting it here would.
+  if (
+    currentChatId !== null &&
+    listedChat === null &&
+    unlistedChatError instanceof ApiError &&
+    unlistedChatError.code === ERROR_CODES.NOT_FOUND
+  ) {
+    setCurrentChatId(chats.length > 0 ? chats[0].id : null);
+  }
   const currentChat = listedChat ?? unlistedChat ?? null;
   // The sidebar shows it pinned, so the open chat is never missing from the
   // list it is highlighted in.
@@ -223,16 +169,7 @@ export function useChats() {
     error,
     loadChats,
     createChat,
-    updateChatModel,
-    updateChatTitle,
-    updateChatRunner,
-    updateChatRunnerOnEnvironment,
-    updateChatRunnerPermissions,
-    updateChatRunnerModelSelection,
-    updateChatWorkdir,
-    updateChatWorkdirOnEnvironment,
-    updateChatEnvironment,
-    updateChatRestrictToolsToWorkdir,
+    updateChat,
     deleteChat,
     selectChat,
     setCurrentChatId,

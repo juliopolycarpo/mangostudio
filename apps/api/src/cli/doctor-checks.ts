@@ -81,6 +81,14 @@ export function keyedCheck(
   return { ...keys, status, label, detail };
 }
 
+/**
+ * How many rows ask to be looked at. A quiet one is detail, as on the Health page.
+ * // Usage: countDoctorWarnings(checks)
+ */
+export function countDoctorWarnings(checks: readonly CheckResult[]): number {
+  return checks.filter((check) => check.status === 'warn' && !check.quiet).length;
+}
+
 /** Directory exists+writable, or is creatable because its parent is writable. */
 export function checkDir(labelKey: MachineCheckKey, path: string, fs: FsProbe): CheckResult {
   const row = (status: CheckStatus, detailKey: MachineCheckKey) =>
@@ -95,8 +103,17 @@ export function checkDir(labelKey: MachineCheckKey, path: string, fs: FsProbe): 
     : row('fail', 'core.detail.directoryParentNotWritable');
 }
 
+/**
+ * The row for a configuration that loaded. One that did not load has no `MangoConfig` to pass
+ * here: the collector builds that row from the error.
+ */
 export function checkConfig(config: MangoConfig): CheckResult {
   const { host, port } = config.server;
+  if (config.configWarnings.length > 0) {
+    return keyedCheck('warn', 'core.label.config', 'core.detail.configWarnings', {
+      message: config.configWarnings.join(' '),
+    });
+  }
   return config.configFilePath
     ? keyedCheck('ok', 'core.label.config', 'core.detail.configFile', {
         host,

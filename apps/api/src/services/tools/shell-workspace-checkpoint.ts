@@ -44,8 +44,13 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 import { mapWithConcurrency } from '@mangostudio/shared/utils/concurrency';
 
+import { getDb } from '../../db/database';
 import { createDiagnosticLogger } from '../../lib/logger';
 import { noteUncheckpointedSource } from '../../modules/file-checkpoints/application/note-uncheckpointed-source';
+import {
+  openPendingWrite,
+  settlePendingWrite,
+} from '../../modules/file-checkpoints/infrastructure/uncheckpointed-source-repository';
 import type { RuntimeClient } from '../runtime-client/runtime-client';
 import type { TargetPaths } from '../runtime-client/target-paths';
 import { withMutationPersistence } from './file-mutation-snapshot';
@@ -87,6 +92,10 @@ export interface BaselineFile {
   readonly hash: string | null;
   /** Absent when the bytes could not be captured; the file is then hash-only. */
   readonly contentBase64?: string;
+  /** POSIX permission bits, when the runtime reports them. */
+  readonly mode?: number;
+  /** Owner, group and access list, when the runtime reports them. */
+  readonly owner?: string;
 }
 
 export interface WorkspaceListing {
@@ -294,6 +303,8 @@ export async function runWithWorkspaceCheckpoint<T>(
   // wrote while the baseline was being taken is in neither listing's "before"
   // and must not read as the command's.
   const window = { startedAt: Date.now(), endedAt: Date.now() };
+  // The rows are written after the command: a hub that dies first would leave none.
+  const settle = await recordPendingShellWrite(context);
   try {
     return await run();
   } finally {
@@ -310,6 +321,34 @@ export async function runWithWorkspaceCheckpoint<T>(
       });
     }
     if (!fullyCovered) await noteUncheckpointedSource(context, 'shell');
+    await settle?.();
+  }
+}
+
+/** Bookkeeping like the `shell` note itself, so neither half of it fails the command. */
+async function recordPendingShellWrite(
+  context: ToolContext
+): Promise<(() => Promise<void>) | undefined> {
+  const messageId = context.assistantMessageId;
+  if (!messageId) return undefined;
+  const db = context.db ?? getDb();
+  const warn = (error: unknown) =>
+    logger.warn('shell_pending_write_not_updated', {
+      chatId: context.chatId,
+      messageId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  try {
+    const id = await openPendingWrite(db, {
+      chatId: context.chatId,
+      messageId,
+      source: 'shell',
+      paths: [],
+    });
+    return () => settlePendingWrite(db, id).catch(warn);
+  } catch (error) {
+    warn(error);
+    return undefined;
   }
 }
 
@@ -432,7 +471,8 @@ async function captureBaseline(
       incomplete = true;
       return;
     }
-    files.set(path, { hash: snapshot.hash, contentBase64: snapshot.contentBase64 });
+    const { hash, contentBase64 } = snapshot;
+    files.set(path, { hash, contentBase64, ...accessOf(snapshot) });
   });
 
   if (abort) return { ok: false, reason: abort };
@@ -594,14 +634,26 @@ async function recordWorkspaceChanges(
   return complete;
 }
 
+/** The members that say who may use the file, as far as they are known. */
+function accessOf({ mode, owner }: { readonly mode?: number; readonly owner?: string }): {
+  readonly mode?: number;
+  readonly owner?: string;
+} {
+  return {
+    ...(mode === undefined ? {} : { mode }),
+    ...(owner === undefined ? {} : { owner }),
+  };
+}
+
 function toMutation(change: WorkspaceChange, afterHash: string | null): RuntimeMutationSnapshot {
-  const existed = change.before.hash !== null;
+  const { hash, contentBase64 } = change.before;
+  const existed = hash !== null;
   return {
     path: change.path,
     op: !existed ? 'create' : afterHash === null ? 'delete' : 'edit',
     before:
-      existed && change.before.contentBase64 !== undefined
-        ? { exists: true, contentBase64: change.before.contentBase64, hash: change.before.hash }
+      existed && contentBase64 !== undefined
+        ? { exists: true, contentBase64, hash, ...accessOf(change.before) }
         : { exists: false },
     afterHash: afterHash ?? RUNTIME_ABSENT_HASH,
   };

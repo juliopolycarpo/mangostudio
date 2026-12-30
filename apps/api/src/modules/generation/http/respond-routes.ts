@@ -12,8 +12,6 @@ import { getOwnedChat } from '../../chats/infrastructure/chat-repository';
 import {
   claimOperation,
   finishOperation,
-  OperationConflictError,
-  OperationExpiredError,
   operationReceipt,
   releaseOperation,
   settleOperation,
@@ -22,7 +20,10 @@ import { trackProductOperationWork } from '../../operations/application/product-
 import { NoModelAvailableError } from '../application/resolve-model';
 import { sendTextMessage, UnsupportedChatRunnerError } from '../application/send-text-message';
 import { EmptyTextTurnError } from '../application/text-turn-content';
+import { ProviderReplyError } from '../application/turn-failure';
 import { modelUnavailableResponse } from './model-unavailable-response';
+import { operationRefusalResponse } from './operation-refusal-response';
+import { providerReplyErrorResponse } from './provider-reply-error-response';
 
 /**
  * The request's abort signal, aborted with the reason the streaming route uses for
@@ -100,13 +101,8 @@ export const respondRoutes = (app: Elysia) =>
             );
             return operationReceipt({ ...row, state: 'running' });
           } catch (error) {
-            if (error instanceof OperationConflictError || error instanceof OperationExpiredError) {
-              const expired = error instanceof OperationExpiredError;
-              return apiErrorStatus(expired ? 410 : 409, {
-                error: error.message,
-                code: expired ? ERROR_CODES.OPERATION_EXPIRED : ERROR_CODES.CONFLICT,
-              });
-            }
+            const refusal = operationRefusalResponse(error);
+            if (refusal) return refusal;
             throw error;
           }
         }
@@ -138,6 +134,12 @@ export const respondRoutes = (app: Elysia) =>
           }
           if (err instanceof UnsupportedChatRunnerError) {
             return apiErrorStatus(409, { error: err.message, code: ERROR_CODES.UNSUPPORTED });
+          }
+          if (err instanceof ProviderReplyError) {
+            // Only the safe text: the cause can quote the key.
+            console.error('[respond] Provider failed:', err.message);
+            const refusal = providerReplyErrorResponse(err);
+            return apiErrorStatus(refusal.status, refusal.body);
           }
           // A client that hung up is not a server fault worth logging.
           if (!request.signal.aborted) console.error('[respond] Error:', err);

@@ -45,19 +45,25 @@ export async function insertMcpServerRow(
   }
 }
 
+/**
+ * Writes `patch` over the state `row` was read in. False when another write got there first, or
+ * the server is gone. `patch.updatedAt` must be later than `row.updatedAt`.
+ */
 export async function updateMcpServerRow(
   db: Kysely<Database>,
   userId: string,
-  id: string,
-  patch: McpServerUpdate
-): Promise<void> {
+  row: Pick<McpServerSelect, 'id' | 'updatedAt'>,
+  patch: McpServerUpdate & { updatedAt: number }
+): Promise<boolean> {
   try {
-    await db
+    const result = await db
       .updateTable('mcp_servers')
       .set(patch)
       .where('userId', '=', userId)
-      .where('id', '=', id)
-      .execute();
+      .where('id', '=', row.id)
+      .where('updatedAt', '=', row.updatedAt)
+      .executeTakeFirst();
+    return result.numUpdatedRows > 0n;
   } catch (error) {
     throw translateSlugConflict(error, typeof patch.slug === 'string' ? patch.slug : '');
   }

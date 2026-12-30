@@ -32,6 +32,10 @@ import {
   createMockSecretStore,
   type InMemorySecretStore,
 } from '../support/mocks/mock-secret-store';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../support/mocks/recording-realtime-bus';
 
 interface TestHarness {
   readonly user: UserFixture;
@@ -87,7 +91,13 @@ describe('ChatGPT connector lifecycle E2E', () => {
     );
     restoreAuth = restore;
 
+    const signals = installRecordingRealtimeBus();
     const connectorId = await connectChatGpt(app);
+    expect(signals.published).toContainEqual({
+      userId: harness.user.id,
+      message: { type: 'invalidate', topic: 'settings', scopes: ['models'] },
+    });
+    restoreRealtimeBus();
     await assertConnectorListed(app, connectorId, { needsReauth: false });
     await assertModelsListed(app, 'gpt-5.5');
     await enableModel(app, connectorId, 'gpt-5.5');
@@ -344,7 +354,23 @@ describe('ChatGPT connector lifecycle E2E', () => {
     expect(relisted.usage).toMatchObject({
       source: 'headers',
       primary: { usedPercent: 77, windowMinutes: 300 },
+      // Headers never carry these; the fetch before the turn did.
+      planType: 'plus',
+      resetCredits: { availableCount: 2 },
     });
+  });
+
+  it('keeps the models enabled while the user signs in again', async () => {
+    const { app, restore } = createAuthenticatedApiTestApp(harness.user, settingsRoutes);
+    restoreAuth = restore;
+    const connectorId = await connectChatGpt(app);
+
+    const signIn = await startChatGptOAuth(harness.user.id, { name: 'chatgpt-e2e', connectorId });
+    await enableModel(app, connectorId, 'gpt-5.5');
+    expect((await fetch(signIn.authorizeUrl)).status).toBe(200);
+
+    const connector = await assertConnectorListed(app, connectorId, { needsReauth: false });
+    expect(connector.enabledModels).toEqual(['gpt-5.5']);
   });
 
   it('expires a pending loopback session and frees the callback port', async () => {
@@ -356,7 +382,7 @@ describe('ChatGPT connector lifecycle E2E', () => {
     );
     expect(getChatGptOAuthStatus(harness.user.id, first.sessionId).status).toBe('pending');
 
-    now = first.expiresAt + 1;
+    now += 300_001;
     expect(getChatGptOAuthStatus(harness.user.id, first.sessionId, { now: () => now }).status).toBe(
       'expired'
     );
@@ -427,9 +453,9 @@ async function enableModel(
 ): Promise<void> {
   const response = await app.handle(
     new Request(`http://localhost/settings/connectors/${connectorId}/models`, {
-      method: 'PUT',
+      method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabledModels: [modelId] }),
+      body: JSON.stringify({ modelId: modelId, enabled: true }),
     })
   );
   expect(response.status).toBe(200);

@@ -174,15 +174,16 @@ function createRawBinaryPlans(
 }
 
 /**
- * Platforms whose raw hub+runtime pair a canary release publishes.
+ * Platforms whose raw hub a canary release publishes beside its raw runtime.
  *
  * A default, not a constant — widening it is a one-line config change. What it
  * must never do is widen by accident, which is why the canary staging step
  * names its assets from this list instead of globbing the release plan.
  *
- * `linux-arm64` is deliberately absent: ARM Linux users are on stable, and the
- * pair costs roughly 190 MB per green commit to serve nobody. Stable publishes
- * the full matrix and is one `mangostudio update` away.
+ * The other platforms get the raw runtime only, because a canary hub on any
+ * machine starts it elsewhere: in an Alpine or ARM container, on a machine that
+ * dials in, or in a live update. Their hubs come from the archives; the five raw
+ * hubs would add about 400 MB per release.
  */
 export const CANARY_PAIR_PLATFORMS: readonly string[] = [
   'linux-x64',
@@ -199,7 +200,7 @@ export interface CanaryAssetSelection {
    * other five.
    */
   readonly archives: readonly string[];
-  /** Raw hub+runtime pairs, curated to {@link CANARY_PAIR_PLATFORMS}. */
+  /** Every raw runtime, and the raw hubs of {@link CANARY_PAIR_PLATFORMS}. */
   readonly rawBinaries: readonly string[];
   /** The install scripts, staged under their own names — never renamed. */
   readonly scripts: readonly string[];
@@ -234,6 +235,16 @@ export function selectCanaryAssets(
       );
     }
     rawBinaries.push(hub.assetName, runtime.assetName);
+  }
+  for (const { platform } of plan.platformArchives) {
+    if (platforms.includes(platform.arch)) continue;
+    const runtime = plan.rawBinaries.find(
+      (asset) => asset.platform === platform.arch && asset.kind === 'runtime'
+    );
+    if (!runtime) {
+      throw new Error(`Canary platform ${platform.arch} has no runtime in the release plan.`);
+    }
+    rawBinaries.push(runtime.assetName);
   }
 
   return {

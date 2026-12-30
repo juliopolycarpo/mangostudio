@@ -64,16 +64,22 @@ import {
   type ExternalRuntimeSessionState,
   runtimeSessionStateOf,
 } from '../domain/external-runtime-session-state';
+import type { ExternalAccountLimitsCacheKey } from '../infrastructure/external-account-limits-cache';
 import {
   EXTERNAL_ADOPTION_LEASE_TTL_MS,
+  type ExternalAdoptionLeaseKey,
+  readAdoptionLease,
   refreshAdoptionLease,
   releaseAdoptionLease,
 } from '../infrastructure/external-session-adoption-lease-repository';
 import {
   continuationMatches,
   deleteContinuation,
+  identifiedVendorAccount,
   readContinuation,
+  setContinuationAccount,
   setContinuationUnresumable,
+  UNVERIFIED_VENDOR_ACCOUNT,
   writeContinuation,
 } from '../infrastructure/external-session-continuation-repository';
 
@@ -110,7 +116,8 @@ const CLOSE_WAIT_MS = 10_000;
 const CAPACITY_RETRY_MS = 42_000;
 const CAPACITY_RETRY_INTERVAL_MS = 1_000;
 /**
- * The same wait while the hub is stopping. `requestShutdown` gives the whole stop 12 s and the
+ * The same wait while the hub is stopping. `requestShutdown` gives the whole stop 15 s, up to 7 s of it
+ * for running replies, and the
  * runtime reaps its children on its own when the hub's connection ends, so a close the hub
  * cannot confirm in this time is left to it.
  */
@@ -137,6 +144,20 @@ export class ExternalSessionOpenStoppedError extends Error {
   constructor(chatId: string) {
     super(`The external session for chat "${chatId}" was not opened: its turn was stopped.`);
     this.name = 'ExternalSessionOpenStoppedError';
+  }
+}
+
+/**
+ * The conversation this chat adopted is open in another MangoStudio chat, so it was not opened here.
+ *
+ * Only an adoption the vendor has not confirmed yet ends this way: the user picked that conversation
+ * by name, and a new one in its place would be the wrong answer. Any other chat starts a new
+ * conversation and says so.
+ */
+export class ExternalSessionHeldError extends Error {
+  constructor(chatId: string) {
+    super(`The session adopted by chat "${chatId}" is already open in another MangoStudio chat.`);
+    this.name = 'ExternalSessionHeldError';
   }
 }
 
@@ -186,7 +207,7 @@ interface ExternalSessionBinding {
   readonly environmentId: string;
   readonly targetId: ExternalAgentTargetId;
   readonly canonicalWorkspacePath: string;
-  /** Absent when the adapter reported no account identity to compare. */
+  /** Null without an identity to compare; `UNVERIFIED_VENDOR_ACCOUNT` when the check failed. */
   readonly vendorAccountFingerprint: string | null;
   /**
    * The attested credential home behind this environment's vendor logins.
@@ -240,6 +261,8 @@ export interface ExternalChatHoldScope {
   readonly userId: string;
   readonly environmentId: string;
   readonly targetId: ExternalAgentTargetId;
+  /** So a home that becomes contested also reaches a turn that has no session at that moment. */
+  readonly credentialHomeFingerprint: string | null;
 }
 
 /** What arrives on the session's event topic, already ordered and deduplicated. */
@@ -266,11 +289,12 @@ export interface ExternalSessionHandle {
    * What this session's open says about the chat's earlier conversation, once.
    *
    * Returns `nonresumable` when the hub deliberately opened a new conversation because the
-   * stored one is not safe to resume, `unavailable` when the open asked the agent to resume and
-   * it said it could not, and nothing otherwise (a harness whose resume is confirmed lazily,
-   * Claude, says nothing at open: its `resumed: false` means unconfirmed, not failed). The first
-   * call takes the answer: the turn that first uses the session reports it, and later turns on
-   * the same session continue the conversation that turn started.
+   * stored one is not safe to resume or another chat has taken it over, `unavailable` when the
+   * open asked the agent to resume and it said it could not, and nothing otherwise (a harness
+   * whose resume is confirmed lazily, Claude, says nothing at open: its `resumed: false` means
+   * unconfirmed, not failed). The first call takes the answer: the turn that first uses the
+   * session reports it, and later turns on the same session continue the conversation that turn
+   * started.
    */
   takeConversationReset(): ExternalConversationResetReason | undefined;
   readonly effectiveConfiguration: ExternalAgentConfiguration;
@@ -306,7 +330,6 @@ export interface ExternalSessionHandle {
   turnParams(input: ExternalTurnInput): ExternalAgentTurnParams;
   /** Submits exactly `params`; resolves with the vendor's turn id. */
   sendTurn(params: ExternalAgentTurnParams): Promise<string>;
-  startTurn(input: ExternalTurnInput): Promise<string>;
   respond(input: {
     readonly nativeTurnId: string;
     readonly requestId: string;
@@ -318,7 +341,15 @@ export interface ExternalSessionHandle {
     readonly text: string;
   }): Promise<ExternalAgentSteerResult>;
   /**
-   * Starts a vendor-native review as this session's turn.
+   * Builds the exact review request once, for a receipt-safe resend.
+   *
+   * @example
+   * const params = handle.reviewParams({ clientMessageId, target });
+   */
+  reviewParams(input: ExternalReviewInput): ExternalAgentStartReviewParams;
+  /**
+   * Starts a vendor-native review as this session's turn, sending the preserved
+   * params without rebuilding them.
    *
    * Returns the same `nativeTurnId` an ordinary turn does, plus the thread the
    * vendor ran the review on. Both are persisted by the caller: inline delivery
@@ -329,17 +360,6 @@ export interface ExternalSessionHandle {
    * sandbox, approval policy and model this session was opened with; a later
    * permission change takes effect on the next ordinary turn, not by
    * reconfiguring this one.
-   */
-  startReview(input: ExternalReviewInput): Promise<ExternalAgentStartReviewResult>;
-  /**
-   * Builds the exact review request once, for a receipt-safe resend.
-   *
-   * @example
-   * const params = handle.reviewParams({ clientMessageId, target });
-   */
-  reviewParams(input: ExternalReviewInput): ExternalAgentStartReviewParams;
-  /**
-   * Sends the preserved review params without rebuilding them.
    *
    * @example
    * const started = await handle.sendReview(params);
@@ -380,12 +400,15 @@ export interface ExternalSessionManager {
    * because a disclosure is withdrawn from *one vendor*: without it, refusing
    * Anthropic would also kill the OpenAI turn running in the next tab, which is
    * a different company's consent that nobody withdrew.
+   * `credentialHomeFingerprint` exists because a contested credential home says
+   * nothing about the same user's sessions on their other machines.
    */
   reapScope(
     scope: {
       readonly userId?: string;
       readonly environmentId?: string;
       readonly targetId?: ExternalAgentTargetId;
+      readonly credentialHomeFingerprint?: string;
     },
     reason: ExternalTurnTerminalReason,
     options?: ReapOptions
@@ -401,6 +424,15 @@ export interface ExternalSessionManager {
     scope: ExternalChatHoldScope,
     onReap: (reason: ExternalTurnTerminalReason) => void
   ): () => void;
+  /**
+   * Whether a chat has this vendor conversation open, or is opening a session to resume it.
+   *
+   * The adoption lease cannot answer that: it is refreshed only by an open, so it lapses under a
+   * session that stays warm, and a conversation MangoStudio started itself never had one.
+   */
+  holdsNativeSession(key: ExternalAdoptionLeaseKey): boolean;
+  /** An open session signed in to this account, for a read that any of them can answer. */
+  sessionOfAccount(key: ExternalAccountLimitsCacheKey): string | undefined;
   liveSessionCount(): number;
 }
 
@@ -418,12 +450,7 @@ export interface ExternalSessionManagerOptions {
   readonly db?: () => Kysely<Database>;
   readonly now?: () => number;
   readonly newSessionId?: () => string;
-  readonly openTimeoutMs?: number;
   readonly callTimeoutMs?: number;
-  /** How long a reap waits for the runtime's close. Defaults to {@link CLOSE_WAIT_MS}. */
-  readonly closeWaitMs?: number;
-  /** The same wait during hub shutdown. Defaults to {@link SHUTDOWN_CLOSE_WAIT_MS}. */
-  readonly shutdownCloseWaitMs?: number;
   /** How long an open retries a runtime at its session cap. Defaults to {@link CAPACITY_RETRY_MS}. */
   readonly capacityRetryMs?: number;
   /** Pause between those retries. Defaults to one second. */
@@ -442,7 +469,8 @@ interface OpenedSession {
 
 interface SessionRecord {
   readonly sessionId: string;
-  readonly binding: ExternalSessionBinding;
+  /** Replaced once, when a session that began with a failed account check learns its account. */
+  binding: ExternalSessionBinding;
   readonly client: RuntimeClient;
   readonly sequencer: ExternalEventSequencer;
   readonly open: OpenedSession;
@@ -451,14 +479,14 @@ interface SessionRecord {
   closing: boolean;
 }
 
-function sameBinding(left: ExternalSessionBinding, right: ExternalSessionBinding): boolean {
+function sameNativeSession(
+  left: ExternalAdoptionLeaseKey,
+  right: ExternalAdoptionLeaseKey
+): boolean {
   return (
-    left.userId === right.userId &&
     left.environmentId === right.environmentId &&
     left.targetId === right.targetId &&
-    left.canonicalWorkspacePath === right.canonicalWorkspacePath &&
-    left.vendorAccountFingerprint === right.vendorAccountFingerprint &&
-    left.credentialHomeFingerprint === right.credentialHomeFingerprint
+    left.nativeSessionId === right.nativeSessionId
   );
 }
 
@@ -474,10 +502,7 @@ export function createExternalSessionManager(
   const resolveDb = options.db ?? getDb;
   const now = options.now ?? Date.now;
   const newSessionId = options.newSessionId ?? generateId;
-  const openTimeoutMs = options.openTimeoutMs ?? OPEN_TIMEOUT_MS;
   const callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
-  const closeWaitMs = options.closeWaitMs ?? CLOSE_WAIT_MS;
-  const shutdownCloseWaitMs = options.shutdownCloseWaitMs ?? SHUTDOWN_CLOSE_WAIT_MS;
   const capacityRetryMs = options.capacityRetryMs ?? CAPACITY_RETRY_MS;
   const capacityRetryIntervalMs = options.capacityRetryIntervalMs ?? CAPACITY_RETRY_INTERVAL_MS;
 
@@ -516,6 +541,8 @@ export function createExternalSessionManager(
       readonly signal: AbortSignal | undefined;
     }
   >();
+  /** The vendor conversation each in-flight open is resuming, by chat. Cleared as the open settles. */
+  const resuming = new Map<string, ExternalAdoptionLeaseKey>();
   /**
    * Bumped by every reap. An open is slow — it starts a process on someone
    * else's machine — and a consent revocation or a chat deletion landing while
@@ -523,6 +550,8 @@ export function createExternalSessionManager(
    * have. Comparing the generation across the await is what closes that.
    */
   const reapGenerations = new Map<string, number>();
+  /** Like {@link reapGenerations}, for the reaps that also dropped the continuation. */
+  const withdrawalGenerations = new Map<string, number>();
   /**
    * Chats whose unresumable mark could not be written, by the runtime session it belongs to.
    * Read by the next open, which then starts a new conversation and retries the write.
@@ -612,9 +641,6 @@ export function createExternalSessionManager(
       endTurn(nativeTurnId) {
         record.sequencer.endTurn(nativeTurnId);
       },
-      startTurn(input) {
-        return sendTurn(turnParams(input));
-      },
       async respond(input) {
         await record.client.externalAgents.respond(
           {
@@ -639,10 +665,6 @@ export function createExternalSessionManager(
       },
       reviewParams,
       sendReview,
-      startReview(input) {
-        // The session's existing policy applies: review/start has no configuration.
-        return sendReview(reviewParams(input));
-      },
       async cancel(nativeTurnId) {
         await record.client.externalAgents.cancel(
           { sessionId: record.sessionId, ...(nativeTurnId ? { nativeTurnId } : {}) },
@@ -721,12 +743,13 @@ export function createExternalSessionManager(
     reason: ExternalTurnTerminalReason,
     keepContinuation: boolean,
     explicit = false,
-    waitMs = closeWaitMs
+    waitMs = CLOSE_WAIT_MS
   ): Promise<void> {
     reapGenerations.set(chatId, (reapGenerations.get(chatId) ?? 0) + 1);
     const record = teardown(chatId, reason);
     notifyHolds(chatId, reason, explicit);
     if (!keepContinuation) {
+      withdrawalGenerations.set(chatId, (withdrawalGenerations.get(chatId) ?? 0) + 1);
       // The lease goes with the pointer it protects. Keeping it would leave the
       // vendor session unadoptable by anyone until it expired, on behalf of a
       // chat that is no longer attached to it.
@@ -736,9 +759,45 @@ export function createExternalSessionManager(
     if (record) await closeRemote(record, waitMs);
   }
 
+  function isHeldByChatOtherThan(
+    chatId: string | undefined,
+    key: ExternalAdoptionLeaseKey
+  ): boolean {
+    for (const [holder, record] of sessions) {
+      const { environmentId, targetId } = record.binding;
+      const { nativeSessionId } = record.open;
+      const open = { environmentId, targetId, nativeSessionId };
+      if (holder !== chatId && sameNativeSession(open, key)) return true;
+    }
+    for (const [holder, claimed] of resuming) {
+      if (holder !== chatId && sameNativeSession(claimed, key)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Claims a stored conversation for the open that is about to resume it, or answers `false` when
+   * another chat has it: adopted under a lease that is still current, or open right now.
+   *
+   * The claim is made before the lease is read, and an adoption takes its lease before it asks
+   * {@link ExternalSessionManager.holdsNativeSession}, so when the two race one of them sees the other.
+   */
+  async function claimForResume(
+    chatId: string,
+    key: ExternalAdoptionLeaseKey,
+    db: Kysely<Database>
+  ): Promise<boolean> {
+    if (isHeldByChatOtherThan(chatId, key)) return false;
+    resuming.set(chatId, key);
+    const lease = await readAdoptionLease(key, db);
+    if (!lease || lease.chatId === chatId || lease.expiresAt <= now()) return true;
+    resuming.delete(chatId);
+    return false;
+  }
+
   /**
    * What an open says about the earlier conversation: `nonresumable` when the hub chose a new
-   * one, `unavailable` when it asked the agent to resume and the agent declined by name.
+   * one, also because the chat's account, machine or folder is no longer the one it belongs to, `unavailable` when it asked the agent to resume and the agent declined by name.
    */
   function conversationResetOf(
     startedFresh: boolean,
@@ -765,20 +824,28 @@ export function createExternalSessionManager(
     };
 
     const generation = reapGenerations.get(input.chatId) ?? 0;
+    const reaped = () => (reapGenerations.get(input.chatId) ?? 0) !== generation;
+    const withdrawalGeneration = withdrawalGenerations.get(input.chatId) ?? 0;
+    const withdrawn = () => (withdrawalGenerations.get(input.chatId) ?? 0) !== withdrawalGeneration;
     const stored = await readContinuation(input.chatId, db);
-    // A stale binding is dropped before the open, not after: resuming against
-    // another environment's session id would hand one binding's conversation to
-    // a different one.
+    // A conversation of another binding is never offered to the vendor: resuming it would hand one
+    // binding's conversation to a different one. Its row stays until this open has a replacement to
+    // write, so an open that fails costs nothing if the binding comes back.
     const matching = stored && continuationMatches(stored, binding) ? stored : undefined;
-    if (stored && !matching) {
-      await deleteContinuation(input.chatId, db);
-      await releaseAdoptionLease(input.chatId, db);
-    }
+    const replacesOtherBinding = stored !== undefined && matching === undefined;
     // A conversation marked unsafe to resume is not offered to the vendor: resuming it could
     // carry on a turn the user stopped. The open starts a new one and the turn says so.
-    const startsFresh =
+    const unsafeToResume =
       matching?.unresumable === true ||
       (matching !== undefined && unwrittenMarks.get(input.chatId) === matching.runtimeSessionId);
+    // Nor is one another chat took over since this chat last had it open: resuming it would put two
+    // chats' turns into one vendor transcript.
+    const heldElsewhere =
+      matching !== undefined &&
+      !unsafeToResume &&
+      !(await claimForResume(input.chatId, matching, db));
+    if (heldElsewhere && matching.pendingAdoption) throw new ExternalSessionHeldError(input.chatId);
+    const startsFresh = unsafeToResume || heldElsewhere;
     if (startsFresh) await releaseAdoptionLease(input.chatId, db);
     const resumable = startsFresh ? undefined : matching;
 
@@ -809,28 +876,36 @@ export function createExternalSessionManager(
       // fails rather than silently handing back an empty one; every open
       // after the vendor confirms the resume is an ordinary turn again.
       resumeMode: resumeModeFor(input.targetId, resumable?.pendingAdoption === true),
-      timeoutMs: openTimeoutMs,
+      timeoutMs: OPEN_TIMEOUT_MS,
       ...toolchain,
     } satisfies Parameters<typeof client.externalAgents.open>[0];
     const opened = await openRetryingAtCapacity(
-      () => client.externalAgents.open(openParams, { timeoutMs: openTimeoutMs }),
-      () => (reapGenerations.get(input.chatId) ?? 0) !== generation,
+      () => client.externalAgents.open(openParams, { timeoutMs: OPEN_TIMEOUT_MS }),
+      reaped,
       input.chatId,
       input.signal
     );
+    const closeOpened = () =>
+      client.externalAgents
+        .close({ sessionId }, { timeoutMs: CLOSE_WAIT_MS })
+        .catch(() => undefined);
     // The stop landed while the vendor was starting: nothing is registered or written yet, so
     // closing the session is the whole cleanup and the stored continuation stays as it was.
     if (input.signal?.aborted) {
-      await client.externalAgents
-        .close({ sessionId }, { timeoutMs: closeWaitMs })
-        .catch(() => undefined);
+      await closeOpened();
       throw new ExternalSessionOpenStoppedError(input.chatId);
     }
 
+    // The last account that was verified stays on record through a failed check, in the live session
+    // and in its row, so a later answer that names a different one is still recognised as a change.
+    const recordedBinding: ExternalSessionBinding =
+      binding.vendorAccountFingerprint === UNVERIFIED_VENDOR_ACCOUNT && resumable
+        ? { ...binding, vendorAccountFingerprint: resumable.vendorAccountFingerprint }
+        : binding;
     const sequencer = new ExternalEventSequencer();
     const record: SessionRecord = {
       sessionId,
-      binding,
+      binding: recordedBinding,
       client,
       sequencer,
       open: {
@@ -841,7 +916,11 @@ export function createExternalSessionManager(
         ...(opened.fallbackReason ? { fallbackReason: opened.fallbackReason } : {}),
         // A resume the agent declined on open, by name: only then did a conversation the chat had
         // fail to continue. An unconfirmed lazy resume says nothing yet.
-        ...conversationResetOf(startsFresh, resumable !== undefined, opened),
+        ...conversationResetOf(
+          startsFresh || replacesOtherBinding,
+          resumable !== undefined,
+          opened
+        ),
         effectiveConfiguration: opened.effectiveConfiguration,
         capabilities: opened.capabilities,
       },
@@ -864,44 +943,52 @@ export function createExternalSessionManager(
       unsubscribeClose();
     };
 
-    await writeContinuation(
-      {
-        ...binding,
-        chatId: input.chatId,
-        runtimeSessionId: sessionId,
-        nativeSessionId: opened.nativeSessionId,
-        effectiveConfiguration: opened.effectiveConfiguration,
-        updatedAt: now(),
-        // Cleared by the vendor's own confirmation, not by having tried: a
-        // strict open that did not resume never reaches here, and one that did
-        // has nothing left to be strict about.
-        pendingAdoption: resumable?.pendingAdoption === true && !opened.resumed,
-      },
-      db
-    );
-    // A chat that is still opening sessions is still using the conversation it
-    // adopted, so the claim is renewed by use rather than by a timer. Scoped to
-    // this chat, so a lease that expired and was taken over cannot be reclaimed
-    // by continuing to send.
-    if (resumable) {
-      await refreshAdoptionLease(input.chatId, now() + EXTERNAL_ADOPTION_LEASE_TTL_MS, db);
-    }
+    try {
+      await writeContinuation(
+        {
+          ...recordedBinding,
+          chatId: input.chatId,
+          runtimeSessionId: sessionId,
+          nativeSessionId: opened.nativeSessionId,
+          effectiveConfiguration: opened.effectiveConfiguration,
+          updatedAt: now(),
+          // Cleared by the vendor's own confirmation, not by having tried: a
+          // strict open that did not resume never reaches here, and one that did
+          // has nothing left to be strict about.
+          pendingAdoption: resumable?.pendingAdoption === true && !opened.resumed,
+        },
+        db
+      );
+      // The lease protected the conversation this open just replaced.
+      if (replacesOtherBinding) await releaseAdoptionLease(input.chatId, db);
+      // A chat that is still opening sessions is still using the conversation it
+      // adopted, so the claim is renewed by use rather than by a timer. Scoped to
+      // this chat, so a lease that expired and was taken over cannot be reclaimed
+      // by continuing to send.
+      if (resumable) {
+        await refreshAdoptionLease(input.chatId, now() + EXTERNAL_ADOPTION_LEASE_TTL_MS, db);
+      }
 
-    // Checked after the last await and registered on the same tick, so a reap
-    // that landed while the vendor was starting cannot be followed by the row it
-    // just deleted, or by a session the owner has already refused.
-    const reapedWhileOpening = (reapGenerations.get(input.chatId) ?? 0) !== generation;
-    if (reapedWhileOpening || input.signal?.aborted) {
+      // Checked after the last await and registered on the same tick, so a reap
+      // that landed while the vendor was starting cannot be followed by the row it
+      // just deleted, or by a session the owner has already refused.
+      if (reaped()) throw new ExternalSessionReapedError(input.chatId);
+      if (input.signal?.aborted) throw new ExternalSessionOpenStoppedError(input.chatId);
+    } catch (error) {
+      // The vendor session is open and nothing else knows its id, so whatever went wrong it is
+      // closed here. A write can fail because of the reap itself: a deleted chat takes the row the
+      // continuation refers to with it, and the caller is told about the reap, not the constraint.
       record.unsubscribe();
-      // Only a reap withdraws the row. A stop leaves the conversation the open just started or
-      // resumed on record, so the next turn resumes it instead of silently starting over.
-      if (reapedWhileOpening) await deleteContinuation(input.chatId, db);
-      await client.externalAgents
-        .close({ sessionId }, { timeoutMs: closeWaitMs })
-        .catch(() => undefined);
-      throw reapedWhileOpening
-        ? new ExternalSessionReapedError(input.chatId)
-        : new ExternalSessionOpenStoppedError(input.chatId);
+      const reapedWhileOpening = reaped();
+      try {
+        // Only a reap that drops the continuation withdraws the row. A stop, a lost connection or
+        // the user's Disconnect leaves the conversation the open just started or resumed on
+        // record, so the next turn resumes it instead of silently starting over.
+        if (withdrawn()) await deleteContinuation(input.chatId, db);
+      } finally {
+        await closeOpened();
+      }
+      throw reapedWhileOpening ? new ExternalSessionReapedError(input.chatId) : error;
     }
     sessions.set(input.chatId, record);
     // The row just written describes the new conversation, which the old mark does not concern.
@@ -910,15 +997,28 @@ export function createExternalSessionManager(
     return handleFor(record);
   }
 
+  /** Gives a live session that began with a failed account check the account a later one names. */
+  async function learnAccount(live: SessionRecord, account: string | null): Promise<void> {
+    const { chatId, vendorAccountFingerprint } = live.binding;
+    if (vendorAccountFingerprint !== UNVERIFIED_VENDOR_ACCOUNT) return;
+    if (account === UNVERIFIED_VENDOR_ACCOUNT) return;
+    live.binding = { ...live.binding, vendorAccountFingerprint: account };
+    await setContinuationAccount(chatId, live.sessionId, account, resolveDb());
+  }
+
   async function ensureSession(input: EnsureExternalSessionInput): Promise<ExternalSessionHandle> {
     if (shuttingDown) throw new ExternalSessionReapedError(input.chatId);
     const live = sessions.get(input.chatId);
     if (live && !live.closing) {
-      if (sameBinding(live.binding, input)) return handleFor(live);
+      if (continuationMatches(live.binding, input)) {
+        await learnAccount(live, input.vendorAccountFingerprint);
+        return handleFor(live);
+      }
       // The live session belongs to a binding this chat no longer has. Closing
       // it here is what keeps a vendor process from outliving the environment,
-      // workspace or account that justified it.
-      await reap(input.chatId, 'session-lost', false);
+      // workspace or account that justified it. The stored row is the open's to replace, and what
+      // tells it that a conversation was left behind.
+      await reap(input.chatId, 'session-lost', true);
     }
     return openSession(input);
   }
@@ -933,13 +1033,14 @@ export function createExternalSessionManager(
       // end its open with someone else's stop or ignore its own.
       const inflight = opening.get(input.chatId);
       if (inflight) {
-        return sameBinding(inflight.binding, input) && inflight.signal === input.signal
+        return continuationMatches(inflight.binding, input) && inflight.signal === input.signal
           ? inflight.promise
           : inflight.promise.catch(() => undefined).then(() => this.ensureSession(input));
       }
 
       const pending = ensureSession(input).finally(() => {
         if (opening.get(input.chatId)?.promise === pending) opening.delete(input.chatId);
+        resuming.delete(input.chatId);
       });
       opening.set(input.chatId, { promise: pending, binding: input, signal: input.signal });
       return pending;
@@ -956,11 +1057,16 @@ export function createExternalSessionManager(
 
     async reapScope(scope, reason, reapOptions) {
       const inScope = (
-        binding: Pick<ExternalSessionBinding, 'userId' | 'environmentId' | 'targetId'>
+        binding: Pick<
+          ExternalSessionBinding,
+          'userId' | 'environmentId' | 'targetId' | 'credentialHomeFingerprint'
+        >
       ): boolean =>
         (!scope.userId || binding.userId === scope.userId) &&
         (!scope.environmentId || binding.environmentId === scope.environmentId) &&
-        (!scope.targetId || binding.targetId === scope.targetId);
+        (!scope.targetId || binding.targetId === scope.targetId) &&
+        (!scope.credentialHomeFingerprint ||
+          binding.credentialHomeFingerprint === scope.credentialHomeFingerprint);
 
       const chatIds = new Set<string>();
       for (const [chatId, record] of sessions) {
@@ -1016,7 +1122,7 @@ export function createExternalSessionManager(
         // Shutdown keeps continuation: the vendor conversation is still the one
         // this chat resumes when the hub comes back.
         [...new Set([...sessions.keys(), ...holds.keys()])].map((chatId) =>
-          reap(chatId, reason, true, false, shutdownCloseWaitMs)
+          reap(chatId, reason, true, false, SHUTDOWN_CLOSE_WAIT_MS)
         )
       );
       const failures = results.flatMap((result) =>
@@ -1026,6 +1132,21 @@ export function createExternalSessionManager(
       if (failures.length > 1) {
         throw new AggregateError(failures, 'Several external session reaps failed at shutdown.');
       }
+    },
+
+    holdsNativeSession(key) {
+      return isHeldByChatOtherThan(undefined, key);
+    },
+
+    sessionOfAccount(key) {
+      return [...sessions.values()].find(
+        ({ binding, closing }) =>
+          !closing &&
+          binding.userId === key.userId &&
+          binding.environmentId === key.environmentId &&
+          binding.targetId === key.targetId &&
+          identifiedVendorAccount(binding.vendorAccountFingerprint) === key.vendorAccountFingerprint
+      )?.sessionId;
     },
 
     liveSessionCount() {

@@ -32,7 +32,7 @@ use super::port::{
 use base64::Engine as _;
 use mango_protocol::error::{RemoteError, codes};
 use mango_protocol::session::{EventInput, Session as HubSession};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
@@ -47,7 +47,9 @@ use mangostudio_runtime_contract::errors::{
     EXTERNAL_AGENT_SESSION_CLOSED, EXTERNAL_AGENT_SESSION_DETAIL,
     EXTERNAL_AGENT_SESSION_NONRESUMABLE,
 };
+use mangostudio_runtime_core::diagnostics::{DiagnosticSink, StderrDiagnostics, diagnostic_line};
 use mangostudio_runtime_core::json_size::serialized_len;
+use mangostudio_runtime_core::ports::audit::lock;
 use mangostudio_runtime_core::ports::wall_clock::epoch_millis;
 use mangostudio_runtime_core::tool_argument::tool_argument;
 
@@ -90,32 +92,10 @@ struct ActiveTurn {
     native_turn_id: Option<String>,
 }
 
-/// Where a session's operator diagnostics go: stderr in production, a named
-/// recording fake in tests.
-pub(crate) trait Diagnostics: Send + Sync {
-    /// Writes one diagnostic in the TypeScript host's line shape.
-    fn write(&self, event: &str, detail: &[(&str, &str)]);
-}
-
-/// Production sink: stderr, never stdout, which carries protocol frames in
-/// `stdio` mode.
-///
-/// # Example
-/// ```ignore
-/// StderrDiagnostics.write("external_agent_events_unobserved", &[("sessionId", "s")]);
-/// ```
-pub(crate) struct StderrDiagnostics;
-
-impl Diagnostics for StderrDiagnostics {
-    fn write(&self, event: &str, detail: &[(&str, &str)]) {
-        eprintln!("{}", crate::mcp::events::diagnostic_line(event, detail));
-    }
-}
-
 /// Everything a live session keeps about its turns.
 pub(crate) struct TurnState {
     hub: HubSession,
-    diagnostics: Arc<dyn Diagnostics>,
+    diagnostics: Arc<dyn DiagnosticSink>,
     sequence: Mutex<u64>,
     /// Set once the hub session refused an event; final for this session.
     unobserved: AtomicBool,
@@ -139,7 +119,7 @@ impl TurnState {
     /// ```ignore
     /// let turns = TurnState::with_diagnostics(hub, Arc::new(StderrDiagnostics));
     /// ```
-    pub(crate) fn with_diagnostics(hub: HubSession, diagnostics: Arc<dyn Diagnostics>) -> Self {
+    pub(crate) fn with_diagnostics(hub: HubSession, diagnostics: Arc<dyn DiagnosticSink>) -> Self {
         Self {
             hub,
             diagnostics,
@@ -228,12 +208,15 @@ impl TurnState {
                 // Written once: every later event of this session is
                 // silenced by the same refusal.
                 if !self.unobserved.swap(true, Ordering::AcqRel) {
-                    let sequence = (*sequence + 1).to_string();
-                    let mut detail = vec![("sessionId", session_id)];
-                    detail.extend(native_turn_id.map(|native| ("nativeTurnId", native)));
-                    detail.push(("sequence", &sequence));
-                    self.diagnostics
-                        .write("external_agent_events_unobserved", &detail);
+                    let mut detail = json!({ "sessionId": session_id });
+                    if let Some(native) = native_turn_id {
+                        detail["nativeTurnId"] = json!(native);
+                    }
+                    detail["sequence"] = json!((*sequence + 1).to_string());
+                    self.diagnostics.write_line(&diagnostic_line(
+                        "external_agent_events_unobserved",
+                        &detail,
+                    ));
                 }
                 Emitted::Unobserved
             }
@@ -254,14 +237,14 @@ impl TurnState {
             usize::MAX,
         );
         if matches!(emitted, Emitted::Unobserved) {
-            self.diagnostics.write(
+            self.diagnostics.write_line(&diagnostic_line(
                 "external_agent_turn_failed_unobserved",
-                &[
-                    ("sessionId", session_id),
-                    ("nativeTurnId", native_turn_id),
-                    ("message", &message),
-                ],
-            );
+                &json!({
+                    "sessionId": session_id,
+                    "nativeTurnId": native_turn_id,
+                    "message": message,
+                }),
+            ));
         }
     }
 }
@@ -493,8 +476,7 @@ impl Supervisor {
                 spent: 0,
                 failed: false,
                 shown_commands: None,
-                notices: 0,
-                notices_dropped: false,
+                notices: NoticeCap::default(),
             };
             let mut subscription = live.session.subscribe();
             relay.commands(subscription.current());
@@ -683,9 +665,32 @@ struct Relay {
     spent: usize,
     failed: bool,
     shown_commands: Option<Vec<super::wire::Command>>,
-    /// Notices forwarded so far, and whether one was dropped (said once per turn).
-    notices: usize,
-    notices_dropped: bool,
+    notices: NoticeCap,
+}
+
+/// How many of a turn's notices were forwarded, and whether one was dropped.
+#[derive(Default)]
+struct NoticeCap {
+    forwarded: usize,
+    dropped: bool,
+}
+
+impl NoticeCap {
+    /// Whether one more notice may go to the hub. Past the cap it is dropped, and the first drop of
+    /// a turn is said once on `diagnostics`, without any of the vendor's text.
+    fn admit(&mut self, session_id: &str, diagnostics: &dyn DiagnosticSink) -> bool {
+        if self.forwarded < NOTICES_PER_TURN {
+            self.forwarded += 1;
+            return true;
+        }
+        if !std::mem::replace(&mut self.dropped, true) {
+            diagnostics.write_line(&diagnostic_line(
+                "external_agent_notices_dropped",
+                &json!({ "sessionId": session_id, "kept": NOTICES_PER_TURN }),
+            ));
+        }
+        false
+    }
 }
 
 impl Relay {
@@ -762,29 +767,14 @@ impl Relay {
         if self.failed {
             return;
         }
-        if matches!(wire, Event::Notice { .. }) && !self.admit_notice() {
+        if matches!(wire, Event::Notice { .. })
+            && !self
+                .notices
+                .admit(&self.live.session_id, self.live.turns.diagnostics.as_ref())
+        {
             return;
         }
         self.publish(at, wire);
-    }
-
-    /// Whether one more notice may go to the hub. Past the cap it is dropped, and the first drop of
-    /// a turn is said once on stderr, without any of the vendor's text.
-    fn admit_notice(&mut self) -> bool {
-        if self.notices < NOTICES_PER_TURN {
-            self.notices += 1;
-            return true;
-        }
-        if !std::mem::replace(&mut self.notices_dropped, true) {
-            eprintln!(
-                "mangostudio-runtime: external_agent_notices_dropped {}",
-                serde_json::json!({
-                    "sessionId": self.live.session_id,
-                    "kept": NOTICES_PER_TURN,
-                })
-            );
-        }
-        false
     }
 
     /// Sends one event within the budget; past it, or for an envelope the
@@ -809,12 +799,12 @@ impl Relay {
     }
 
     fn overflow(&mut self, message: &str) {
-        self.failed = true;
-        self.error(epoch_millis(SystemTime::now()), "adapter-stream", message);
-        let stopping = Arc::clone(&self.live);
-        self.tasks.spawn(async move {
-            let _ = stopping.session.cancel(CancelReason::Timeout).await;
-        });
+        self.fail(
+            epoch_millis(SystemTime::now()),
+            "adapter-stream",
+            message,
+            CancelReason::Timeout,
+        );
     }
 
     fn fail(&mut self, at: u64, code: &str, message: &str, reason: CancelReason) {
@@ -1050,10 +1040,6 @@ fn decoded_attachments(attachments: &[Attachment]) -> Result<Vec<OwnedAttachment
         .collect()
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
-}
-
 #[cfg(test)]
 #[path = "turns_bench.rs"]
 mod benchmarks;
@@ -1072,17 +1058,16 @@ mod tests {
 
     use std::sync::Mutex;
 
-    use super::{Diagnostics, Emitted, TurnState};
+    use super::{DiagnosticSink, Emitted, NOTICES_PER_TURN, NoticeCap, TurnState};
     use crate::external_agents::wire::{ActivityKind, AgentError, ApprovalRequest, Event};
-    use crate::mcp::events::diagnostic_line;
 
     /// Named fake: records every diagnostic line instead of writing it.
     #[derive(Default)]
     struct RecordingDiagnostics(Mutex<Vec<String>>);
 
-    impl Diagnostics for RecordingDiagnostics {
-        fn write(&self, event: &str, detail: &[(&str, &str)]) {
-            self.0.lock().unwrap().push(diagnostic_line(event, detail));
+    impl DiagnosticSink for RecordingDiagnostics {
+        fn write_line(&self, line: &str) {
+            self.0.lock().unwrap().push(line.to_owned());
         }
     }
 
@@ -1096,7 +1081,7 @@ mod tests {
             role: "runtime".into(),
         };
         let (session, _driver) = HubSession::open(port, SessionOptions::new(info));
-        TurnState::with_diagnostics(session, Arc::clone(diagnostics) as Arc<dyn Diagnostics>)
+        TurnState::with_diagnostics(session, Arc::clone(diagnostics) as Arc<dyn DiagnosticSink>)
     }
 
     async fn pair() -> (HubSession, HubSession) {
@@ -1358,6 +1343,21 @@ mod tests {
                 r#"mangostudio-runtime: external_agent_events_unobserved {"sessionId":"s","nativeTurnId":"t","sequence":"1"}"#
             ],
             "expected exactly one diagnostic for the first refused event"
+        );
+    }
+
+    #[test]
+    fn dropped_notices_are_diagnosed_once() {
+        let diagnostics = RecordingDiagnostics::default();
+        let mut cap = NoticeCap::default();
+        let admitted = (0..NOTICES_PER_TURN + 3)
+            .filter(|_| cap.admit("s", &diagnostics))
+            .count();
+        assert_eq!(admitted, NOTICES_PER_TURN);
+        assert_eq!(
+            *diagnostics.0.lock().unwrap(),
+            [r#"mangostudio-runtime: external_agent_notices_dropped {"sessionId":"s","kept":8}"#],
+            "expected exactly one diagnostic for the three dropped notices"
         );
     }
 

@@ -518,8 +518,14 @@ pub fn spawn_port(options: SpawnOptions) -> Result<(SpawnPort, LaunchedPeer), Sp
             let _ = exit_tx.send(Some(ExitStatus::default()));
             // One terminator for the launch, not one each: the port and the
             // peer run the same sequence, and for a child that never started
-            // that sequence is "nothing to escalate against".
-            let terminator = Arc::new(Terminator::unspawned());
+            // it settles at once on the exit just published.
+            let terminator = Arc::new(Terminator::new(
+                kill_tx.clone(),
+                exit_rx.clone(),
+                options.terminate_grace,
+                options.kill_grace,
+                options.exit_grace,
+            ));
             let peer = LaunchedPeer {
                 pid: None,
                 exit: exit_rx,
@@ -659,18 +665,9 @@ async fn reap(
                 let _ = exit.send(Some(status.map_or_else(|_| ExitStatus::default(), exit_status)));
                 return;
             }
-            request = kill.recv() => match request {
-                Some(request) => deliver(&mut child, pid, request),
-                // Nothing can ask for a signal any more; the child is still
-                // this task's to reap.
-                None => {
-                    let status = child.wait().await;
-                    let _ = exit.send(Some(
-                        status.map_or_else(|_| ExitStatus::default(), exit_status),
-                    ));
-                    return;
-                }
-            },
+            // A closed channel disables this arm: nothing can ask for a signal
+            // any more, and the child is still this task's to reap.
+            Some(request) = kill.recv() => deliver(&mut child, pid, request),
         }
     }
 }
@@ -758,8 +755,8 @@ impl Drop for EscalationCompletion {
 /// Runs the termination sequence once, however many callers ask for it.
 #[derive(Debug)]
 struct Terminator {
-    kill: Option<mpsc::UnboundedSender<KillRequest>>,
-    exit: Option<watch::Receiver<Option<ExitStatus>>>,
+    kill: mpsc::UnboundedSender<KillRequest>,
+    exit: watch::Receiver<Option<ExitStatus>>,
     terminate_grace: Duration,
     kill_grace: Duration,
     exit_grace: Duration,
@@ -779,29 +776,12 @@ impl Terminator {
     ) -> Self {
         let (outcome, _) = watch::channel(TerminationOutcome::Pending);
         Self {
-            kill: Some(kill),
-            exit: Some(exit),
+            kill,
+            exit,
             terminate_grace,
             kill_grace,
             exit_grace,
             started: Mutex::new(false),
-            outcome,
-        }
-    }
-
-    /// A terminator for a child that never started: there is nothing to
-    /// escalate against, so the outcome is already known — the same
-    /// `ExitStatus::default()` sentinel the launch path put on the exit
-    /// watch, not a grace that ran out.
-    fn unspawned() -> Self {
-        let (outcome, _) = watch::channel(TerminationOutcome::Exited(ExitStatus::default()));
-        Self {
-            kill: None,
-            exit: None,
-            terminate_grace: Duration::ZERO,
-            kill_grace: Duration::ZERO,
-            exit_grace: Duration::ZERO,
-            started: Mutex::new(true),
             outcome,
         }
     }
@@ -845,41 +825,59 @@ impl Terminator {
     /// step 4's "a launcher that gives up": this reports that the child had
     /// not exited, and never invents an exit status for it.
     async fn escalate(&self) -> Option<ExitStatus> {
-        let (Some(kill), Some(exit)) = (self.kill.as_ref(), self.exit.as_ref()) else {
-            return Some(ExitStatus::default());
-        };
-        let mut exit = exit.clone();
+        let mut exit = self.exit.clone();
         // Step 1 already happened: whoever closed the port ended the child's
         // stdin, and a conforming peer treats that as the session ending.
         if let Some(status) = settled_within(&mut exit, self.terminate_grace).await {
             return Some(status);
         }
-        let _ = kill.send(KillRequest::Terminate);
+        let _ = self.kill.send(KillRequest::Terminate);
         if let Some(status) = settled_within(&mut exit, self.kill_grace).await {
             return Some(status);
         }
-        let _ = kill.send(KillRequest::Kill);
+        let _ = self.kill.send(KillRequest::Kill);
         settled_within(&mut exit, self.exit_grace).await
     }
 
     /// Waits for the escalation this terminator ran to settle, and reads what
-    /// it found. Safe to call before, during or after `start`: an unspawned
-    /// terminator already knows its answer, and a live one blocks until its
-    /// own background escalation records one — never running a second
-    /// escalation of its own.
+    /// it found. Blocks until `start`'s background escalation records an
+    /// answer, never running a second escalation of its own.
     async fn outcome(&self) -> Option<ExitStatus> {
         let mut outcome = self.outcome.subscribe();
-        loop {
-            match *outcome.borrow_and_update() {
-                TerminationOutcome::Exited(status) => return Some(status),
-                TerminationOutcome::GaveUp => return None,
-                TerminationOutcome::Pending => {}
-            }
-            if outcome.changed().await.is_err() {
-                // Defensive only: the completion guard reports an abandoned
-                // owner while this Terminator still retains its sender.
-                return None;
-            }
+        let settled = outcome
+            .wait_for(|outcome| *outcome != TerminationOutcome::Pending)
+            .await;
+        match settled.as_deref() {
+            Ok(TerminationOutcome::Exited(status)) => Some(*status),
+            // An error is defensive only: the completion guard reports an
+            // abandoned owner while this Terminator still retains its sender.
+            _ => None,
+        }
+    }
+}
+
+/// Starts the termination sequence once the last part of the port is dropped.
+///
+/// A session ended by the peer's own `close`, or whose driver was aborted,
+/// never reaches [`PortTx::close`], and a child that keeps its stdout open
+/// never gives the receive half a closure either.
+#[derive(Debug)]
+struct PortLease {
+    terminator: Arc<Terminator>,
+}
+
+impl PortLease {
+    fn new(terminator: Arc<Terminator>) -> Arc<Self> {
+        Arc::new(Self { terminator })
+    }
+}
+
+impl Drop for PortLease {
+    fn drop(&mut self) {
+        // `start` runs once, and without a runtime it would only record that it
+        // gave up. Leave it to a later `terminate`, which can still run it.
+        if tokio::runtime::Handle::try_current().is_ok() {
+            self.terminator.start();
         }
     }
 }
@@ -900,14 +898,10 @@ async fn settled_within(
 /// The exit status once the watch reports one; `None` when its sender is gone
 /// without ever sending one.
 async fn wait_for_exit(exit: &mut watch::Receiver<Option<ExitStatus>>) -> Option<ExitStatus> {
-    loop {
-        if let Some(status) = *exit.borrow_and_update() {
-            return Some(status);
-        }
-        if exit.changed().await.is_err() {
-            return None;
-        }
-    }
+    exit.wait_for(Option::is_some)
+        .await
+        .ok()
+        .and_then(|status| *status)
 }
 
 /// A peer this launcher started: everything it observed about the child, and
@@ -1141,11 +1135,14 @@ pub fn last_non_empty_line(text: &str) -> Option<String> {
 ///
 /// Closing it starts that sequence, and so does the port closing on its own:
 /// a refused line or a stdout the child ended means the session is over either
-/// way, and the child has to follow.
+/// way, and the child has to follow. Dropping it, or both of its halves, does
+/// the same.
 #[derive(Debug)]
 pub struct SpawnPort {
     kind: PortKind,
-    terminator: Arc<Terminator>,
+    /// Declared last, here and in both halves, so the child's stdin is already
+    /// closed when the sequence starts.
+    lease: Arc<PortLease>,
 }
 
 #[derive(Debug)]
@@ -1161,7 +1158,7 @@ impl SpawnPort {
     fn live(port: NdjsonPort<ChildStdout, ChildStdin>, terminator: Arc<Terminator>) -> Self {
         Self {
             kind: PortKind::Live(Box::new(port)),
-            terminator,
+            lease: PortLease::new(terminator),
         }
     }
 
@@ -1172,7 +1169,7 @@ impl SpawnPort {
             } else {
                 why
             }),
-            terminator,
+            lease: PortLease::new(terminator),
         }
     }
 }
@@ -1195,24 +1192,24 @@ impl Port for SpawnPort {
                 (
                     SpawnPortTx {
                         inner: Some(tx),
-                        terminator: Arc::clone(&self.terminator),
+                        lease: Arc::clone(&self.lease),
                     },
                     SpawnPortRx {
                         inner: Some(rx),
                         closure: None,
-                        terminator: self.terminator,
+                        lease: self.lease,
                     },
                 )
             }
             PortKind::Unspawned(why) => (
                 SpawnPortTx {
                     inner: None,
-                    terminator: Arc::clone(&self.terminator),
+                    lease: Arc::clone(&self.lease),
                 },
                 SpawnPortRx {
                     inner: None,
                     closure: Some(why),
-                    terminator: self.terminator,
+                    lease: self.lease,
                 },
             ),
         }
@@ -1223,7 +1220,7 @@ impl Port for SpawnPort {
 #[derive(Debug)]
 pub struct SpawnPortTx {
     inner: Option<NdjsonTx<ChildStdin>>,
-    terminator: Arc<Terminator>,
+    lease: Arc<PortLease>,
 }
 
 impl PortTx for SpawnPortTx {
@@ -1240,7 +1237,7 @@ impl PortTx for SpawnPortTx {
             // termination sequence.
             inner.close(code, reason).await;
         }
-        self.terminator.start();
+        self.lease.terminator.start();
     }
 }
 
@@ -1250,7 +1247,7 @@ pub struct SpawnPortRx {
     inner: Option<NdjsonRx<ChildStdout, ChildStdin>>,
     /// Why a child that never started has nothing to deliver; taken once.
     closure: Option<String>,
-    terminator: Arc<Terminator>,
+    lease: Arc<PortLease>,
 }
 
 impl PortRx for SpawnPortRx {
@@ -1267,7 +1264,7 @@ impl PortRx for SpawnPortRx {
         if matches!(item, Some(Inbound::Closed(_))) {
             // The child ended its stdout, or said something nobody could
             // read. Either way the session is over and the child follows.
-            self.terminator.start();
+            self.lease.terminator.start();
         }
         item
     }
@@ -1590,7 +1587,7 @@ mod tests {
             exit: child.exit.subscribe(),
             tail: Arc::new(Mutex::new(BoundedTail::new(0))),
             spawn_error: None,
-            kill: child.terminator.kill.as_ref().expect("live child").clone(),
+            kill: child.terminator.kill.clone(),
             terminator: Arc::clone(&child.terminator),
         };
         {
@@ -1646,8 +1643,22 @@ mod tests {
         child.incomplete().await;
     }
 
+    #[test]
+    fn a_port_dropped_without_a_runtime_leaves_the_sequence_to_terminate() {
+        let mut child = StalledChild::new();
+        drop(super::PortLease::new(Arc::clone(&child.terminator)));
+        observer_runtime().block_on(async {
+            child.terminator.start();
+            let signal = tokio::time::timeout(Duration::from_secs(1), child.signals.recv()).await;
+            assert!(
+                matches!(signal, Ok(Some(super::KillRequest::Terminate))),
+                "expected a later start to signal the child | received: {signal:?}"
+            );
+        });
+    }
+
     #[tokio::test]
-    async fn termination_already_exited_and_unspawned_need_no_signals() {
+    async fn termination_of_an_already_exited_child_needs_no_signals() {
         let mut child = StalledChild::new();
         let status = ExitStatus {
             code: Some(7),
@@ -1662,10 +1673,6 @@ mod tests {
         .expect("settled exit");
         assert_eq!((first, second), (Some(status), Some(status)));
         assert!(child.signals.try_recv().is_err());
-        assert_eq!(
-            Terminator::unspawned().outcome().await,
-            Some(ExitStatus::default())
-        );
     }
 
     #[tokio::test]
@@ -1819,6 +1826,7 @@ mod tests {
             !why.stderr_line.is_empty(),
             "the launcher's own observation is in the tail"
         );
+        assert_eq!(peer.terminate().await, Some(ExitStatus::default()));
     }
 
     #[cfg(unix)]

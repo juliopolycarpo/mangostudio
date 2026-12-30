@@ -3,23 +3,15 @@
  * Writes text content to a file on disk, creating parent directories as needed.
  */
 
-import { getRuntimeClient } from '../../runtime-client';
 import { getRequiredTextArg } from '../arg-parsing';
-import {
-  attachBeforeFields,
-  type BeforeOmittedReason,
-  snapshotCaptureParams,
-  withMutationPersistence,
-} from '../file-mutation-snapshot';
+import { attachBeforeFields, type BeforeOmittedReason } from '../file-mutation-snapshot';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
+  fileToolPolicy,
   getRequiredPathArg,
-  normalizePathValidationSettings,
+  mutateSinglePath,
   pathPolicyParameterDescriptors,
-  type PathValidationSettings,
-  resolveAndValidatePath,
-  runtimePathPolicy,
 } from './_fs-utils';
 
 const WRITE_FILE_TOOL_NAME = 'write_file';
@@ -38,14 +30,13 @@ export interface WriteFileToolResult {
   beforeOmitted?: BeforeOmittedReason;
 }
 
-export type WriteFileToolSettings = PathValidationSettings;
-
 const definition = {
   name: WRITE_FILE_TOOL_NAME,
   description:
     'Writes text content to a file on disk. Creates parent directories if they do not exist. ' +
     'Overwriting an existing file requires reading all of it with read_file first, and replaces ' +
     'every line: prefer edit_file for an exact text change or replace_range for a line change. ' +
+    'Line endings are saved as given. ' +
     'Use this when the user asks to create, write, or save a whole file.',
   parameters: {
     type: 'object',
@@ -64,39 +55,21 @@ const definition = {
   },
 };
 
-export function normalizeWriteFileToolSettings(
-  parameters: Record<string, unknown>
-): WriteFileToolSettings {
-  return normalizePathValidationSettings(parameters);
-}
-
 export async function executeWriteFile(
   args: WriteFileToolArgs,
   context: ToolContext
 ): Promise<WriteFileToolResult> {
-  const settings = normalizeWriteFileToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
-  const resolvedPath = resolveAndValidatePath(args.path, options);
-
-  const snapshotParams = await snapshotCaptureParams(context);
-  const { result, captured } = await withMutationPersistence(context, [resolvedPath], () =>
-    runtime.fs.writeFile(
-      {
-        chatId: context.chatId,
-        inputPath: args.path,
-        resolvedPath,
-        content: args.content,
-        ...snapshotParams,
-        ...runtimePathPolicy(options),
-      },
-      context.signal ? { signal: context.signal } : undefined
-    )
+  const { result, captured } = await mutateSinglePath(
+    context,
+    args.path,
+    (fs, params, callOptions) =>
+      fs.writeFile(
+        {
+          ...params,
+          content: args.content,
+        },
+        callOptions
+      )
   );
   return attachBeforeFields(result, captured[0]);
 }
@@ -121,8 +94,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'confirmation_required',
-      requiredCapabilities: ['fsWrite'],
+      ...fileToolPolicy('write'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],

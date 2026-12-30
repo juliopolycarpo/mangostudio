@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import { ROOT_DIR } from './config';
-import { collectModuleSpecifiers } from './import-specifiers';
+import { collectModuleSpecifiers, decodeEscapes } from './import-specifiers';
 import { listFrontendBoundaryPaths } from './source-scan-paths';
 
 const PARITY_TEST =
@@ -27,11 +27,13 @@ export function assertFrontendApiImportBoundary(rootDir: string = ROOT_DIR): voi
   }
   const violations = paths
     .filter((path) => path !== PARITY_TEST)
-    .flatMap((path) =>
-      collectModuleSpecifiers(readFileSync(`${rootDir}/${path}`, 'utf8'), path)
+    .flatMap((path) => {
+      const source = readFileSync(`${rootDir}/${path}`, 'utf8');
+      if (!decodeEscapes(source).includes(API_INTERNAL_PREFIX)) return [];
+      return collectModuleSpecifiers(source, path)
         .filter(({ text, typeOnly }) => !typeOnly && text.startsWith(API_INTERNAL_PREFIX))
-        .map(({ text, line, column }) => `  - ${path}:${line}:${column} (${text})`)
-    );
+        .map(({ text, line, column }) => `  - ${path}:${line}:${column} (${text})`);
+    });
   if (violations.length === 0) return;
 
   throw new Error(

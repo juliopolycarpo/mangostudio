@@ -247,4 +247,33 @@ describe('Dialog backdrop', () => {
     fireEvent.click(screen.getByTestId('dialog'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('starts each step at its top, and leaves a step that only re-renders where it was', () => {
+    const draw = (step: string, text: string) => (
+      <Dialog title="Copy" step={step} onClose={() => {}}>
+        <p>{text}</p>
+      </Dialog>
+    );
+    const { rerender } = render(draw('review', 'first'));
+    const bodyOf = (text: string) => screen.getByText(text).parentElement as HTMLElement;
+    bodyOf('first').scrollTop = 120;
+
+    rerender(draw('review', 'second'));
+    expect(bodyOf('second').scrollTop).toBe(120);
+    rerender(draw('result', 'third'));
+    expect(bodyOf('third').scrollTop).toBe(0);
+  });
+
+  it('keeps its submit from a form that it is written in, as the message box is', async () => {
+    const onSubmit = jest.fn();
+    const onOuterSubmit = jest.fn((event: FormEvent) => event.preventDefault());
+    const { element } = dialogElement({ onSubmit, footer: <button type="submit">Insert</button> });
+    render(<form onSubmit={onOuterSubmit}>{element}</form>);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Insert' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), '{Enter}');
+
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onOuterSubmit).not.toHaveBeenCalled();
+  });
 });

@@ -1,4 +1,4 @@
-import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
+import { CLOSE_CODES, RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import type {
   EnvironmentConnectionState,
   EnvironmentConnectionStatus,
@@ -23,7 +23,10 @@ import {
 import type { RuntimeHealthReport } from '@mangostudio/shared/runtime-home';
 import Value from 'typebox/value';
 
+import { accountExists } from '../../db/accounts';
+import { getDb } from '../../db/database';
 import { raceAgainstAbort } from '../../lib/abort-race';
+import { isAccountClosed } from '../../lib/account-gate';
 import { getVersion, isDevelopmentVersion } from '../../lib/config';
 import {
   EnvironmentUnavailableError,
@@ -54,8 +57,16 @@ import {
   type PrunedHealthReport,
   pruneUnknownExternalAgentHealth,
 } from './manifest-from-health';
-import { RuntimeClient } from './runtime-client';
+import type { RuntimeClient } from './runtime-client';
 import { registerRuntimeConnectionRelease } from './runtime-connection-release';
+import {
+  type ManagedRuntimeConnection,
+  type RuntimeConnectContext,
+  type RuntimeConnectionCloseReason,
+  type RuntimeConnectPhase,
+  type RuntimeEnvironmentDefinition,
+  spawnedConnection,
+} from './runtime-connector';
 import {
   type RuntimeDiscoveryCache,
   runtimeDiscoveryCache,
@@ -73,82 +84,10 @@ export interface CachedRuntimeHealth {
   readonly readAtMs: number;
 }
 
-export interface RuntimeEnvironmentDefinition {
-  readonly id: string;
-  readonly userId: string;
-  readonly name: string;
-  readonly transportKind: EnvironmentTransportKind;
-  readonly config: unknown;
-  readonly enabled: boolean;
-}
-
-/**
- * Why a connection is being closed. Transports that can say so on the wire —
- * a WebSocket close code, say — turn this into something the peer can act on:
- * a superseded runtime must not redial into a loop, and a released one should.
- */
-type RuntimeConnectionCloseReason = 'released' | 'superseded';
-
-export interface ManagedRuntimeConnection {
-  readonly client: RuntimeClient;
-  /**
-   * True only for a Local connection the single-user-host connector proved is
-   * bound to one MangoStudio account (see `createLocalRuntimeConnector`).
-   * Absent for every other transport, and for a Local connection opened before
-   * a real user was known (the `local` stand-in) or after a second account
-   * showed up and the process fell back to unproven isolation.
-   */
-  readonly identityAttested?: boolean;
-  /** Resolves once the runtime is released — for a spawned child, once it has exited. */
-  close(reason?: RuntimeConnectionCloseReason): void | Promise<void>;
-}
-
 export type RuntimeEnvironmentResolver = (
   userId: string,
   environmentId: string
 ) => Promise<RuntimeEnvironmentDefinition | null>;
-
-/**
- * Something about an attempt the card has to name.
- *
- * `pulling` is a step long enough that showing `connecting` for minutes would
- * read as a hub that has stopped answering. `offline-cache` is not a step at
- * all: it says the runtime came from this hub's cache because the release could
- * not be reached, which is the one thing about a successful launch worth
- * saying. Only container and WSL launches raise either.
- *
- * `handshaking` is the wait for a spawned child's hello: the process exists and
- * the handshake budget is counting. Every launch that spawns a child raises it
- * (Local, `stdio`, `wsl`, `ssh`, `container`), so a slow cold start reads as a
- * named step instead of an unexplained `connecting`.
- */
-export type RuntimeConnectPhase = 'pulling' | 'offline-cache' | 'handshaking';
-
-/**
- * What an attempt hands its connector besides the definition.
- *
- * `signal` is aborted when the attempt is released — a disconnect, a delete, or
- * shutdown — and exists for the steps that can outlive the request that started
- * them: an image pull and a WSL provision both move gigabytes. Only the pull is
- * also the reason {@link RuntimeConnectionManager.connectInteractive} stops
- * waiting — a WSL provision is not the phase that wakes it, so that connect
- * still waits it out; see {@link connectWslRuntime}. Every connector that
- * spawns a process — Local, `stdio`, `wsl`, `ssh` and `container` — threads
- * `signal` into `spawnRuntimeChild`, which terminates the child the moment it
- * fires instead of waiting out its own handshake timeout; `http` threads it
- * into its WebSocket dial and handshake, which close the socket the same way.
- * A connector that neither watches the signal nor spawns anything is bounded
- * by the manager instead; see {@link CONNECT_DEADLINE_MS}.
- */
-export interface RuntimeConnectContext {
-  readonly report: (phase: RuntimeConnectPhase) => void;
-  readonly signal: AbortSignal;
-  /**
-   * Made where the manager was asked to connect, before any await, so its
-   * stack still names the caller. Only read for diagnostics.
-   */
-  readonly requestedBy?: Error;
-}
 
 export type RuntimeEnvironmentConnector = (
   definition: RuntimeEnvironmentDefinition,
@@ -164,6 +103,13 @@ export type RuntimeEnvironmentConnector = (
  * not subscribed can poll the environment's status instead.
  */
 export type RuntimeConnectOutcome = 'connected' | 'pulling';
+
+/** One connection a manager holds or is opening. A reconnect is a new revision. */
+export interface RuntimeConnectionLease {
+  readonly userId: string;
+  readonly environmentId: string;
+  readonly revision: number;
+}
 
 export interface RuntimeConnectionManagerOptions {
   readonly resolveEnvironment: RuntimeEnvironmentResolver;
@@ -425,6 +371,17 @@ function retryDeadline(failureCount: number, errorCode: RuntimeErrorCode, dialIn
   return Date.now() + delay;
 }
 
+/**
+ * What a caller joins instead of opening a connection: the attempt in flight,
+ * else the live connection. The attempt comes first because it installs its
+ * connection before it has read which agents the runtime hosts.
+ */
+function joinableClient(
+  entry: RuntimeConnectionEntry | undefined
+): Promise<RuntimeClient> | RuntimeClient | undefined {
+  return entry?.connecting ?? entry?.connection?.client;
+}
+
 function describeBackoff(environmentId: string, entry: RuntimeConnectionEntry): string {
   if (entry.retryAfterMs === Number.POSITIVE_INFINITY) {
     return `Environment "${environmentId}" stopped retrying after ${entry.failureCount} failed connection attempt(s). Reconnect it once the cause is fixed.`;
@@ -473,7 +430,11 @@ function normalizeUnavailable(error: unknown): EnvironmentUnavailableError {
   if (error instanceof EnvironmentUnavailableError) return error;
   const details = error instanceof RemoteError ? error.details : undefined;
   const reason: EnvironmentUnavailableReason =
-    details?.localFailureReason === 'binary-missing' ? 'binary-missing' : 'start-failed';
+    details?.localFailureReason === 'binary-missing'
+      ? 'binary-missing'
+      : details?.closeCode === CLOSE_CODES.UNAUTHORIZED
+        ? 'credential-refused'
+        : 'start-failed';
   return new EnvironmentUnavailableError(
     reason,
     error instanceof Error ? error.message : String(error),
@@ -651,8 +612,8 @@ export class RuntimeConnectionManager {
     this.#assertRunning(userId, environmentId);
     const key = connectionKey(userId, environmentId);
     const entry = this.#entries.get(key);
-    if (entry?.connection) return entry.connection.client;
-    if (entry?.connecting) return await entry.connecting;
+    const joinable = joinableClient(entry);
+    if (joinable) return await joinable;
     return await this.connect(userId, environmentId);
   }
 
@@ -671,9 +632,8 @@ export class RuntimeConnectionManager {
    */
   async getExistingClient(userId: string, environmentId: string): Promise<RuntimeClient> {
     this.#assertRunning(userId, environmentId);
-    const entry = this.#entries.get(connectionKey(userId, environmentId));
-    if (entry?.connection) return entry.connection.client;
-    if (entry?.connecting) return await entry.connecting;
+    const joinable = joinableClient(this.#entries.get(connectionKey(userId, environmentId)));
+    if (joinable) return await joinable;
     throw unavailable(
       `Environment "${environmentId}" has no live connection; expected one opened by a user or another caller.`
     );
@@ -692,8 +652,9 @@ export class RuntimeConnectionManager {
     this.#assertRunning(userId, environmentId);
     const key = connectionKey(userId, environmentId);
     const current = this.#entries.get(key);
-    if (current?.connection) return current.connection.client;
-    if (current?.connecting) return await current.connecting;
+    const joinable = joinableClient(current);
+    if (joinable) return await joinable;
+    this.#assertAccountOpen(userId, environmentId);
     // Still synchronous with the caller here; the chain below loses it.
     const requestedBy = new Error('runtime connect requested');
 
@@ -715,7 +676,6 @@ export class RuntimeConnectionManager {
     const revision = ++entry.revision;
     const abort = new AbortController();
     entry.abort = abort;
-    entry.status = { state: 'connecting', ...this.#cachedPeer(entry) };
 
     let closedWhileOpening = false;
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -730,6 +690,12 @@ export class RuntimeConnectionManager {
         }
         entry.transportKind = definition.transportKind;
         entry.environmentName = definition.name;
+        // Announced only now that the transport is known: the hub cannot dial a
+        // dial-in machine, so asking for one is not an attempt anyone should see.
+        if (!isDialIn(definition.transportKind)) {
+          entry.status = { state: 'connecting', ...this.#cachedPeer(entry) };
+          this.#publish(userId);
+        }
         const deadlineMs = this.#connectDeadlinesMs[definition.transportKind];
         if (deadlineMs !== undefined) {
           deadline = setTimeout(() => {
@@ -792,21 +758,21 @@ export class RuntimeConnectionManager {
           throw refusal;
         }
         const refusal = normalizeUnavailable(error);
+        // The machine is as absent as it was before the caller asked. Publishing
+        // here would make every open tab ask again, and each answer publish the
+        // next event, with no backoff to end it.
+        if (isDialIn(entry.transportKind)) throw refusal;
         if (entry.revision === revision) {
           // The one place the full diagnostic is logged: once per real attempt,
           // not once per request that is refused while the backoff holds.
           connectLogger.warn('connect_failed', { environmentId, reason: refusal.reason, error });
           entry.lastRefusalReason = refusal.reason;
           const errorCode = statusErrorCode(error);
-          const dialIn = isDialIn(entry.transportKind);
           entry.connection = undefined;
-          entry.failureCount = dialIn ? 0 : entry.failureCount + 1;
-          entry.retryAfterMs = retryDeadline(entry.failureCount, errorCode, dialIn);
+          entry.failureCount += 1;
+          entry.retryAfterMs = retryDeadline(entry.failureCount, errorCode, false);
           entry.status = {
-            // A dial-in environment nobody has dialed into yet is not broken,
-            // it is waiting. `error` would put a red rail on a card whose only
-            // problem is that the runtime has not been started on that machine.
-            state: dialIn ? 'disconnected' : 'error',
+            state: 'error',
             errorCode,
             ...failureDetail(error),
             ...this.#cachedPeer(entry),
@@ -821,7 +787,6 @@ export class RuntimeConnectionManager {
         if (entry.abort === abort) entry.abort = undefined;
       });
     entry.connecting = connecting;
-    this.#publish(userId);
     return await connecting;
   }
 
@@ -842,9 +807,9 @@ export class RuntimeConnectionManager {
    */
   async connectInteractive(userId: string, environmentId: string): Promise<RuntimeConnectOutcome> {
     const attempt = this.connect(userId, environmentId, { force: true });
-    // `connect` installs the entry and repaints its status before its first
-    // await, so this reads the attempt this call just started — or, when it
-    // coalesced, the in-flight one whose phase is already on the status.
+    // `connect` installs the entry before its first await. `pullingImage` lives
+    // only on the status of an attempt in flight, so finding it here means this
+    // call joined one that is already downloading.
     const entry = this.#entries.get(connectionKey(userId, environmentId));
     if (!entry) return await attempt.then(() => 'connected' as const);
     if (entry.status.pullingImage) {
@@ -914,6 +879,7 @@ export class RuntimeConnectionManager {
     this.#assertRunning(userId, environmentId);
     const definition = await this.#resolveEnvironment(userId, environmentId);
     this.#assertRunning(userId, environmentId);
+    this.#assertAccountOpen(userId, environmentId);
     if (!definition) {
       throw unavailable(`Environment "${environmentId}" was not found.`);
     }
@@ -940,7 +906,6 @@ export class RuntimeConnectionManager {
     // The runtime is here; whatever the hub was still doing to reach it — a
     // pull, a provision — is now work towards a connection nobody needs.
     const supersededAbort = entry.abort;
-    entry.connecting = undefined;
     entry.status = { state: 'connecting', ...this.#cachedPeer(entry) };
     const abort = new AbortController();
     entry.abort = abort;
@@ -969,23 +934,28 @@ export class RuntimeConnectionManager {
       },
       'superseded'
     );
+    const adopting = raceAgainstAbort(opening, abort.signal, () => abort.signal.reason)
+      .then(() => this.#readHostedAgents(entry, revision, userId, environmentId))
+      .catch((error: unknown) => {
+        if (entry.revision === revision) {
+          entry.status = { state: 'disconnected', ...this.#cachedPeer(entry) };
+          this.#publish(userId);
+        }
+        throw normalizeUnavailable(error);
+      })
+      .finally(() => {
+        if (entry.connecting === adopting) entry.connecting = undefined;
+        if (entry.abort === abort) entry.abort = undefined;
+      });
+    // A caller that needs the runtime now joins this attempt. Dialing instead
+    // would supersede it, and the runtime does not dial in again after that.
+    entry.connecting = adopting;
     // Register the replacement before either callback can request shutdown.
     if (superseded) void this.#closeConnection(entry, superseded, 'superseded');
     supersededAbort?.abort(unavailable('Runtime connection was closed.'));
     this.#publish(userId);
 
-    try {
-      await raceAgainstAbort(opening, abort.signal, () => abort.signal.reason);
-      return await this.#readHostedAgents(entry, revision, userId, environmentId);
-    } catch (error) {
-      if (entry.revision === revision) {
-        entry.status = { state: 'disconnected', ...this.#cachedPeer(entry) };
-        this.#publish(userId);
-      }
-      throw normalizeUnavailable(error);
-    } finally {
-      if (entry.abort === abort) entry.abort = undefined;
-    }
+    return await adopting;
   }
 
   /**
@@ -1049,6 +1019,17 @@ export class RuntimeConnectionManager {
     this.#publish(userId);
   }
 
+  /** Releases every connection of the account, open or opening, and waits for the teardown. */
+  async disconnectUser(userId: string): Promise<void> {
+    const entries = [...this.#entries.values()].filter((entry) => entry.userId === userId);
+    for (const { environmentId } of entries) {
+      this.#discoveryCache.forget(runtimeDiscoveryKey(userId, environmentId));
+    }
+    const released = this.#awaitTeardowns(entries.map((entry) => this.#release(entry)));
+    this.#publish(userId);
+    await released;
+  }
+
   /** Releases a connection only when it is still the one the caller observed. */
   disconnectIfCurrent(
     userId: string,
@@ -1085,6 +1066,31 @@ export class RuntimeConnectionManager {
   }
 
   /**
+   * Every connection this manager holds or is opening.
+   *
+   * @example
+   * const before = manager.heldConnections();
+   */
+  heldConnections(): RuntimeConnectionLease[] {
+    return [...this.#entries.values()]
+      .filter((entry) => entry.connection !== undefined || entry.connecting !== undefined)
+      .map(({ userId, environmentId, revision }) => ({ userId, environmentId, revision }));
+  }
+
+  /**
+   * Releases one connection and waits for its teardown, unless it was released or
+   * replaced since `lease` was read.
+   *
+   * @example
+   * await Promise.all(manager.heldConnections().map((lease) => manager.releaseConnection(lease)));
+   */
+  async releaseConnection(lease: RuntimeConnectionLease): Promise<void> {
+    const entry = this.#entries.get(connectionKey(lease.userId, lease.environmentId));
+    if (entry?.revision !== lease.revision) return;
+    await this.#release(entry);
+  }
+
+  /**
    * Releases live connections and pending opens, waiting for their teardown.
    * Unsettled openers get a bounded cancellation wait so an unresponsive connector
    * cannot prevent server cleanup. Expiry rejects incomplete cleanup, and connections
@@ -1114,6 +1120,18 @@ export class RuntimeConnectionManager {
     if (this.#shutdown) {
       throw unavailable(
         `Cannot admit runtime connection for user "${userId}", environment "${environmentId}": the manager is no longer accepting connections; expected a running manager.`
+      );
+    }
+  }
+
+  /**
+   * Nothing connects for an account that is being deleted, or was: its rows may be
+   * gone already, and Local needs none. Connections it still has serve the teardown.
+   */
+  #assertAccountOpen(userId: string, environmentId: string): void {
+    if (isAccountClosed(userId)) {
+      throw unavailable(
+        `Cannot connect environment "${environmentId}" for user "${userId}": the account is being deleted.`
       );
     }
   }
@@ -1676,10 +1694,7 @@ async function openLocalRuntime(
   } catch (error) {
     throw localLaunchFailure(error, binaryMissing);
   }
-  return {
-    client: new RuntimeClient(connection.hub, options.onUnavailable, LOCAL_ENVIRONMENT_ID),
-    close: () => connection.close(),
-  };
+  return spawnedConnection(connection, options.onUnavailable, LOCAL_ENVIRONMENT_ID);
 }
 
 /**
@@ -1715,6 +1730,8 @@ function localWorkspaceBinding(userId: string): HubWorkspaceBinding {
 }
 
 export interface LocalRuntimeConnectorOptions {
+  /** Whether an account is still there; a deleted one stops counting as an owner. */
+  readonly accountExists?: (userId: string) => Promise<boolean>;
   /** Replaces the spawn of the real binary; for tests. */
   readonly open?: (options: LocalRuntimeOpenOptions) => Promise<ManagedRuntimeConnection>;
   /** How long the serial chain waits on one attempt. Overridable for tests. */
@@ -1792,8 +1809,8 @@ export function connectCallerFrames(request: Error): string[] {
  * first authenticated owner may be attested while it is the only owner the
  * process has served. If a second owner appears — bound, or still opening —
  * every attested connection is closed, every pending claim is withdrawn before
- * that owner connects, and this connector permanently falls back to unproven
- * isolation. Local filesystem and shell access keep working for both users,
+ * that owner connects, and this connector falls back to unproven isolation until
+ * every account but one is deleted. Local filesystem and shell access keep working for both users,
  * but neither can launch a vendor process through shared credentials.
  *
  * @example
@@ -1806,8 +1823,9 @@ export function createLocalRuntimeConnector(
 ): RuntimeEnvironmentConnector {
   const open = options.open ?? openLocalRuntime;
   const chainDeadlineMs = options.chainDeadlineMs ?? LOCAL_CHAIN_DEADLINE_MS;
-  let ownerUserId: string | undefined;
-  let multipleOwners = false;
+  const accountStillExists = options.accountExists ?? (() => Promise.resolve(true));
+  /** Who the credential home was attested to; more than one once a second account arrived. */
+  const owners = new Set<string>();
   let connectSerial: Promise<void> = Promise.resolve();
   const claims = new Set<LocalCredentialClaim>();
   const active = new Set<{
@@ -1817,9 +1835,15 @@ export function createLocalRuntimeConnector(
     readonly onUnavailable: () => void;
   }>();
 
-  const hasOtherOwner = (userId: string): boolean =>
-    (ownerUserId !== undefined && ownerUserId !== userId) ||
-    [...claims].some((claim) => claim.userId !== userId);
+  /** Forgets deleted accounts, so the next account of an emptied hub is its single user. */
+  const hasOtherOwner = async (userId: string): Promise<boolean> => {
+    for (const owner of [...owners]) {
+      if (owner !== userId && !(await accountStillExists(owner))) owners.delete(owner);
+    }
+    return [...owners, ...[...claims].map((claim) => claim.userId)].some(
+      (owner) => owner !== userId
+    );
+  };
 
   const withdrawAttestation = async (
     arrivingUserId: string,
@@ -1884,7 +1908,7 @@ export function createLocalRuntimeConnector(
     }
     // A failed open never reaches this line, so it cannot bind the home.
     // Every other live claim is this user's, so no other owner can be bound.
-    ownerUserId ??= userId;
+    owners.add(userId);
     // Read back rather than assumed: the runtime is the side that decides
     // whether it can prove anything about its credential home, and a hub that
     // asked for an attestation it did not get must not act as though it had.
@@ -1929,15 +1953,16 @@ export function createLocalRuntimeConnector(
           report: context.report,
         });
       }
-      if (hasOtherOwner(userId)) {
-        multipleOwners = true;
-      }
       // Reserved before any await, so an attempt that starts while this one is
       // still revoking or opening sees it as an owner.
-      const claim: LocalCredentialClaim = { userId, withdrawn: multipleOwners };
+      const claim: LocalCredentialClaim = { userId, withdrawn: false };
       claims.add(claim);
       try {
-        if (multipleOwners) await withdrawAttestation(userId, request);
+        if (await hasOtherOwner(userId)) {
+          // Both stay owners even when an open fails: the home has been shared.
+          for (const { userId: claimant } of claims) owners.add(claimant);
+          await withdrawAttestation(userId, request);
+        }
         return await admit(userId, onUnavailable, context, claim);
       } finally {
         claims.delete(claim);
@@ -1979,14 +2004,7 @@ async function connectStdioRuntime(
     onHandshakeStart: () => context.report('handshaking'),
     signal: context.signal,
   });
-  return {
-    // Both signals are wired on purpose and `#markUnavailable` is idempotent, so
-    // a child that dies mid-request reporting through both costs nothing. Neither
-    // covers the other: the pipe closing catches a death with no request in
-    // flight, and a request failing catches a child that answers but is gone.
-    client: new RuntimeClient(connection.hub, onUnavailable, definition.id),
-    close: () => connection.close(),
-  };
+  return spawnedConnection(connection, onUnavailable, definition.id);
 }
 
 /**
@@ -2037,10 +2055,7 @@ export async function connectWslRuntime(
     signal: context?.signal,
     onHandshakeStart: () => context?.report?.('handshaking'),
   });
-  return {
-    client: new RuntimeClient(connection.hub, onUnavailable, definition.id),
-    close: () => connection.close(),
-  };
+  return spawnedConnection(connection, onUnavailable, definition.id);
 }
 
 /**
@@ -2060,13 +2075,28 @@ function refuseDialInRuntime(
 }
 
 let managerInstance: RuntimeConnectionManager | undefined;
+/** A manager a test installed is that test's to close; see {@link getOwnRuntimeConnectionManager}. */
+let managerInstalledByTest = false;
+
+/**
+ * The manager this module built, if anything has asked for one. Never creates it, and never
+ * returns one a test installed.
+ *
+ * @example
+ * const held = getOwnRuntimeConnectionManager()?.heldConnections() ?? [];
+ */
+export function getOwnRuntimeConnectionManager(): RuntimeConnectionManager | undefined {
+  return managerInstalledByTest ? undefined : managerInstance;
+}
 
 export function getRuntimeConnectionManager(): RuntimeConnectionManager {
   if (managerInstance) return managerInstance;
   managerInstance = new RuntimeConnectionManager({
     resolveEnvironment,
     connectors: {
-      'in-process': createLocalRuntimeConnector(),
+      'in-process': createLocalRuntimeConnector({
+        accountExists: (userId) => accountExists(getDb(), userId),
+      }),
       stdio: connectStdioRuntime,
       wsl: connectWslRuntime,
       websocket: refuseDialInRuntime,
@@ -2110,16 +2140,33 @@ export function getExistingRuntimeClient(
   return getRuntimeConnectionManager().getExistingClient(userId, environmentId);
 }
 
+/**
+ * The client for an environment, opening its connection when there is none.
+ *
+ * `signal` ends only this caller's wait, with an `AbortError`. The attempt goes
+ * on: other callers may share it, and the next one finds the machine connected.
+ *
+ * @example
+ * const runtime = await getRuntimeClient(context.userId, context.environmentId, context.signal);
+ */
 export function getRuntimeClient(
   userId = 'local',
-  environmentId: string = LOCAL_ENVIRONMENT_ID
+  environmentId: string = LOCAL_ENVIRONMENT_ID,
+  signal?: AbortSignal
 ): Promise<RuntimeClient> {
-  return getRuntimeConnectionManager().getClient(userId, environmentId);
+  const client = getRuntimeConnectionManager().getClient(userId, environmentId);
+  if (!signal) return client;
+  return raceAgainstAbort(
+    client,
+    signal,
+    () => new DOMException('Stopped while the environment was connecting.', 'AbortError')
+  );
 }
 
 export function setRuntimeConnectionManagerForTests(
   manager: RuntimeConnectionManager | undefined
 ): void {
   managerInstance = manager;
+  managerInstalledByTest = manager !== undefined;
   registerRuntimeConnectionRelease(closeAllRuntimeConnections);
 }

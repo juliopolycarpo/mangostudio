@@ -1,5 +1,4 @@
-//! `analyze_runtime_scan`, mirroring
-//! `apps/shared/src/environments/detection/duplicate-analysis.ts`: turns a
+//! `analyze_runtime_scan`: turns a
 //! raw [`super::binary_scan::RuntimeScanResult`] into the published
 //! [`super::types::RuntimeStatus`] — health, and every finding
 //! (not-found, installed-but-not-on-path, multiple-versions,
@@ -9,8 +8,8 @@
 use super::binary_scan::RuntimeDefinition;
 use super::types::{
     ConsumerVersionRequirement, MinimumRuntimeVersion, RuntimeFinding, RuntimeFindingCode,
-    RuntimeFindingSeverity, RuntimeHealth, RuntimeInstallation, RuntimeStatus, SemVer,
-    VersionFloor, finding_params, wire_str,
+    RuntimeFindingSeverity, RuntimeHealth, RuntimeId, RuntimeInstallation, RuntimeStatus, SemVer,
+    finding_params, wire_str,
 };
 
 /// Inputs [`analyze_runtime_scan`] needs beyond the scan itself.
@@ -33,17 +32,16 @@ pub struct RuntimeAnalysisOptions {
 /// version is its own finding
 /// ([`RuntimeFindingCode::VersionProbeFailed`]), not a version claim — so
 /// both floor checks below share this one answer.
-fn is_below_floor(version: Option<SemVer>, floor: &impl VersionFloor) -> bool {
-    match version {
-        None => false,
-        Some(version) => {
-            version
-                < SemVer {
-                    major: floor.major(),
-                    minor: floor.minor(),
-                    patch: floor.patch(),
-                }
-        }
+fn is_below_floor(version: Option<SemVer>, floor: SemVer) -> bool {
+    version.is_some_and(|version| version < floor)
+}
+
+/// A floor as a comparable version; an absent patch floors the whole minor line.
+fn floor_version(major: u32, minor: u32, patch: Option<u32>) -> SemVer {
+    SemVer {
+        major,
+        minor,
+        patch: patch.unwrap_or(0),
     }
 }
 
@@ -78,8 +76,31 @@ fn health_for(
     }
 }
 
-/// Builds the published [`RuntimeStatus`] for `definition` from `scan`,
-/// mirroring `duplicate-analysis.ts`'s `analyzeRuntimeScan` exactly.
+/// Lowers `installed-but-not-on-path` to detail when `auto` runs that installation anyway: the
+/// processes MangoStudio starts have it, so nothing needs the user's attention. Call it once
+/// [`RuntimeStatus::auto_selection`] is set.
+///
+/// ```ignore
+/// status.auto_selection = toolchain::auto_selection(&path_env, id, &installations, &fs);
+/// settle_off_path_finding(&mut status);
+/// ```
+pub fn settle_off_path_finding(status: &mut RuntimeStatus) {
+    let runs = status
+        .auto_selection
+        .as_ref()
+        .is_some_and(|auto| auto.installation_path.is_some());
+    if status.effective.is_some() || !runs {
+        return;
+    }
+    for finding in &mut status.findings {
+        if finding.code == RuntimeFindingCode::InstalledButNotOnPath {
+            finding.severity = Some(RuntimeFindingSeverity::Info);
+        }
+    }
+    status.health = health_for(status.installations.len(), 0, &status.findings);
+}
+
+/// Builds the published [`RuntimeStatus`] for `definition` from `scan`.
 #[must_use]
 pub fn analyze_runtime_scan(
     definition: &RuntimeDefinition,
@@ -89,11 +110,7 @@ pub fn analyze_runtime_scan(
     let mut findings: Vec<RuntimeFinding> = scan
         .failures
         .iter()
-        .map(|failure| RuntimeFinding {
-            code: failure.code,
-            params: finding_params(&[("path", failure.path.clone())]),
-            severity: None,
-        })
+        .map(|failure| RuntimeFinding::new(failure.code, &[("path", failure.path.clone())]))
         .collect();
 
     let canonical_installations: Vec<&RuntimeInstallation> = scan
@@ -118,34 +135,37 @@ pub fn analyze_runtime_scan(
     // dead shim). Neither should hide the other, so this does not gate on
     // `scan.failures` being empty — see this module's own mutation test.
     if first_canonical.is_none() {
+        // MangoStudio's setup needs Node and Git. Any other tool is optional,
+        // so its absence is detail and not a fault.
+        let required = matches!(definition.id, RuntimeId::Node | RuntimeId::Git);
         findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::NotFound,
-            params: finding_params(&[("runtime", wire_str(&definition.id))]),
-            severity: None,
+            severity: (!required).then_some(RuntimeFindingSeverity::Info),
+            ..RuntimeFinding::new(
+                RuntimeFindingCode::NotFound,
+                &[("runtime", wire_str(&definition.id))],
+            )
         });
     }
     if let Some(first_canonical) = first_canonical
         && effective.is_none()
     {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::InstalledButNotOnPath,
-            params: finding_params(&[
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::InstalledButNotOnPath,
+            &[
                 ("runtime", wire_str(&definition.id)),
                 ("path", first_canonical.raw_path.clone()),
-            ]),
-            severity: None,
-        });
+            ],
+        ));
     }
 
     for installation in &canonical_installations {
         if installation.version.is_some() {
             continue;
         }
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::VersionProbeFailed,
-            params: finding_params(&[("path", installation.raw_path.clone())]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::VersionProbeFailed,
+            &[("path", installation.raw_path.clone())],
+        ));
     }
 
     let mut versions: Vec<String> = Vec::new();
@@ -189,9 +209,9 @@ pub fn analyze_runtime_scan(
             if installation.version == effective_canonical.version {
                 continue;
             }
-            findings.push(RuntimeFinding {
-                code: RuntimeFindingCode::ShadowedByEarlierPath,
-                params: finding_params(&[
+            findings.push(RuntimeFinding::new(
+                RuntimeFindingCode::ShadowedByEarlierPath,
+                &[
                     ("effectivePath", effective_canonical.raw_path.clone()),
                     (
                         "effectivePathIndex",
@@ -202,19 +222,23 @@ pub fn analyze_runtime_scan(
                     ),
                     ("shadowedPath", installation.raw_path.clone()),
                     ("shadowedPathIndex", path_index.to_string()),
-                ]),
-                severity: None,
-            });
+                ],
+            ));
         }
     }
 
     if let Some(minimum_version) = &options.minimum_version {
+        let floor = floor_version(
+            minimum_version.major,
+            minimum_version.minor,
+            minimum_version.patch,
+        );
         for installation in &canonical_installations {
             let Some(version_str) = &installation.version else {
                 continue;
             };
             let version = (definition.parse_version)(version_str);
-            if !is_below_floor(version, minimum_version) {
+            if !is_below_floor(version, floor) {
                 continue;
             }
             findings.push(RuntimeFinding {
@@ -251,7 +275,8 @@ pub fn analyze_runtime_scan(
     {
         let effective_version = (definition.parse_version)(effective_version_str);
         for requirement in consumer_requirements {
-            if !is_below_floor(effective_version, requirement) {
+            let floor = floor_version(requirement.major, requirement.minor, requirement.patch);
+            if !is_below_floor(effective_version, floor) {
                 continue;
             }
             findings.push(RuntimeFinding {
@@ -314,7 +339,6 @@ mod tests {
             },
             keep_unparsed_version: false,
             well_known_dirs: |_| Vec::new(),
-            include_bare_binary_names: false,
             shared_binary_names: &[],
             parse_shared_version: None,
             windows_powershell_script_names: &[],
@@ -356,6 +380,22 @@ mod tests {
         assert_eq!(status.health, RuntimeHealth::Missing);
         assert_eq!(status.findings.len(), 1);
         assert_eq!(status.findings[0].code, RuntimeFindingCode::NotFound);
+    }
+
+    #[test]
+    fn only_a_missing_node_or_git_is_more_than_detail() {
+        for (id, expected) in [
+            (RuntimeId::Node, None),
+            (RuntimeId::Git, None),
+            (RuntimeId::Bun, Some(RuntimeFindingSeverity::Info)),
+            (RuntimeId::Fnm, Some(RuntimeFindingSeverity::Info)),
+            (RuntimeId::Codex, Some(RuntimeFindingSeverity::Info)),
+        ] {
+            let definition = RuntimeDefinition { id, ..definition() };
+            let status =
+                analyze_runtime_scan(&definition, &RuntimeScanResult::default(), &base_options());
+            assert_eq!(status.findings[0].severity, expected, "{id:?}");
+        }
     }
 
     /// Mutation test 2: reinstate the old `scan.failures.length === 0`
@@ -634,5 +674,24 @@ mod tests {
     fn format_version_floor_omits_patch_when_unset() {
         assert_eq!(format_version_floor(20, 0, None), "20.0");
         assert_eq!(format_version_floor(20, 0, Some(3)), "20.0.3");
+    }
+
+    #[test]
+    fn an_alias_of_the_effective_installation_is_not_a_duplicate() {
+        let mut alias = installation("/a/node", Some("22.13.0"), Some(1), false);
+        alias.raw_path = "/b/node".to_string();
+        alias.alias_of = Some("/a/node".to_string());
+        let scan = RuntimeScanResult {
+            installations: vec![
+                installation("/a/node", Some("22.13.0"), Some(0), true),
+                alias,
+            ],
+            failures: Vec::new(),
+        };
+        let status = analyze_runtime_scan(&definition(), &scan, &base_options());
+
+        assert_eq!(status.health, RuntimeHealth::Ok);
+        assert_eq!(status.installations.len(), 2);
+        assert_eq!(status.findings, []);
     }
 }

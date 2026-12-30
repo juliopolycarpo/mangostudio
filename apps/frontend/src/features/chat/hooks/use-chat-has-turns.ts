@@ -1,8 +1,10 @@
+import { isRefusedRow } from '@/features/chat/lib/refused-sends';
 import { useMessagesQuery } from '@/features/chat/queries';
 import type { MessagesCache } from '@/features/chat/transcript-pages';
 
 /**
  * True when every loaded page of the transcript is empty (also for no pages).
+ * A send the hub refused leaves it empty: its rows are only on screen.
  *
  * It is the query's `select`, not a read after the fact: the observer then
  * holds a boolean, and a streamed reply patching the cache once per chunk
@@ -11,7 +13,7 @@ import type { MessagesCache } from '@/features/chat/transcript-pages';
  * registry) re-render once per chunk, and the layout carries the whole shell.
  */
 export function selectTranscriptIsEmpty(data: MessagesCache): boolean {
-  return data.pages.every((page) => page.messages.length === 0);
+  return data.pages.every((page) => page.messages.every(isRefusedRow));
 }
 
 /**
@@ -34,4 +36,31 @@ export function selectTranscriptIsEmpty(data: MessagesCache): boolean {
 export function useChatHasTurns(chatId: string | null): boolean {
   const { data: transcriptIsEmpty } = useMessagesQuery(chatId, selectTranscriptIsEmpty);
   return chatId ? transcriptIsEmpty !== true : false;
+}
+
+/** The model of the newest text reply, by the rule `findLastUsedTextModel` applies in the hub. */
+export function selectLastUsedModel(data: MessagesCache): string | null {
+  // `pages[0]` is the newest page, and each page is oldest first.
+  for (const page of data.pages) {
+    for (let index = page.messages.length - 1; index >= 0; index--) {
+      const message = page.messages[index];
+      if (!message?.modelName || message.role !== 'ai' || message.interactionMode === 'image') {
+        continue;
+      }
+      if (isRefusedRow(message)) continue;
+      const isSummary = message.parts?.some(
+        (part) =>
+          part.type === 'system_event' &&
+          (part.event === 'chat_compacted' || part.event === 'summary_handoff')
+      );
+      if (!isSummary) return message.modelName;
+    }
+  }
+  return null;
+}
+
+/** The chat's newest reply model; `isPending` while the transcript has not arrived. */
+export function useChatLastUsedModel(chatId: string | null) {
+  const { data } = useMessagesQuery(chatId, selectLastUsedModel);
+  return { lastUsedModel: data ?? null, isPending: chatId !== null && data === undefined };
 }

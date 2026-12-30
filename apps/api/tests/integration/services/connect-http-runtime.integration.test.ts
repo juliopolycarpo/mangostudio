@@ -32,13 +32,9 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
-import {
-  persistRuntimeToken,
-  setRuntimeTokenStoreForTests,
-} from '../../../src/services/runtime-client/runtime-token-secrets';
+import { persistRuntimeToken } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { insertTestUser } from '../../support/factories';
 import { serveFakeRuntimeOverWebSocket } from '../../support/fake-runtime-websocket-server';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import {
   FakeRuntimeDefinition,
   fixedConsent,
@@ -62,15 +58,14 @@ const TEST_USER = {
 const handles: Array<{ close(): void | Promise<void> }> = [];
 let runtimeVersion: string;
 
-beforeAll(async () => {
+beforeAll(() => {
   if (!binary.available) return;
-  runtimeVersion = await rustRuntimeVersion(binary.path);
+  runtimeVersion = rustRuntimeVersion(binary.path);
 });
 
 afterEach(async () => {
   await Promise.allSettled(handles.splice(0).map((handle) => handle.close()));
   setRuntimeConnectionManagerForTests(undefined);
-  setRuntimeTokenStoreForTests(undefined);
   await getDb().deleteFrom('environments').where('userId', '=', TEST_USER.id).execute();
   await getDb().deleteFrom('user').where('id', '=', TEST_USER.id).execute();
 });
@@ -80,14 +75,12 @@ describe('Direct URL http runtime', () => {
     'connects through the secret-store token and round-trips a request',
     async () => {
       await insertTestUser(TEST_USER);
-      const store = new InMemorySecretStore();
-      setRuntimeTokenStoreForTests(store);
       const token = 'integration-serve-token';
       const workspacePath = await realpath(process.cwd());
       const serve = await startRustServe(binary.path, { label: 'http-round-trip', token });
       handles.push(serve);
 
-      const { manager, service } = httpEnvironments(store);
+      const { manager, service } = httpEnvironments();
 
       const created = await service.create(TEST_USER.id, {
         id: 'lan-box',
@@ -121,9 +114,7 @@ describe('Direct URL http runtime', () => {
     // #1052 for Direct URL: a disconnect while the card reads `connecting` must
     // end the attempt now and close its socket, not wait out the handshake
     // budget. The listener upgrades with `mango.v1` and then stays silent.
-    const store = new InMemorySecretStore();
-    setRuntimeTokenStoreForTests(store);
-    await persistRuntimeToken(TEST_USER.id, 'silent-lan-box', 'silent-token', store);
+    await persistRuntimeToken(TEST_USER.id, 'silent-lan-box', 'silent-token');
     const opened = Promise.withResolvers<void>();
     const closed = Promise.withResolvers<void>();
     const server = Bun.serve({
@@ -183,8 +174,6 @@ describe('Direct URL http runtime', () => {
 
   it('drives an external-agent session over the Direct URL transport', async () => {
     await insertTestUser(TEST_USER);
-    const store = new InMemorySecretStore();
-    setRuntimeTokenStoreForTests(store);
     const token = 'integration-fake-serve-token';
     const workspacePath = await realpath(process.cwd());
     const definition: FakeRuntimeDefinition = new FakeRuntimeDefinition({
@@ -230,7 +219,7 @@ describe('Direct URL http runtime', () => {
     const serve = serveFakeRuntimeOverWebSocket(definition, { token });
     handles.push(serve);
 
-    const { manager, service } = httpEnvironments(store);
+    const { manager, service } = httpEnvironments();
     await service.create(TEST_USER.id, {
       id: 'lan-agent-box',
       name: 'LAN agent box',
@@ -273,8 +262,6 @@ describe('Direct URL http runtime', () => {
     'refuses the old token after rotation',
     async () => {
       await insertTestUser(TEST_USER);
-      const store = new InMemorySecretStore();
-      setRuntimeTokenStoreForTests(store);
       const firstToken = 'first-serve-token';
       const secondToken = 'second-serve-token';
 
@@ -284,7 +271,7 @@ describe('Direct URL http runtime', () => {
       });
       handles.push(serve);
 
-      const { service } = httpEnvironments(store);
+      const { service } = httpEnvironments();
 
       await service.create(TEST_USER.id, {
         id: 'rotate-box',
@@ -305,8 +292,6 @@ describe('Direct URL http runtime', () => {
 
   it('reports a refused upgrade as UNAVAILABLE, keeping the transport sentence', async () => {
     await insertTestUser(TEST_USER);
-    const store = new InMemorySecretStore();
-    setRuntimeTokenStoreForTests(store);
     // A listener that refuses the upgrade itself (an empty 401), so the dial
     // never becomes a socket: the hub's own transport sentence is all there is.
     const serve = serveFakeRuntimeOverWebSocket(
@@ -320,7 +305,7 @@ describe('Direct URL http runtime', () => {
     );
     handles.push(serve);
     const baseUrl = serve.baseUrl;
-    await persistRuntimeToken(TEST_USER.id, 'refused-box', 'wrong-token', store);
+    await persistRuntimeToken(TEST_USER.id, 'refused-box', 'wrong-token');
 
     const error = await rejectionOf(
       connectHttpRuntime(
@@ -343,15 +328,13 @@ describe('Direct URL http runtime', () => {
     'reports a credential serve refuses as UNAVAILABLE, naming its close code',
     async () => {
       await insertTestUser(TEST_USER);
-      const store = new InMemorySecretStore();
-      setRuntimeTokenStoreForTests(store);
       const serve = await startRustServe(binary.path, {
         label: 'http-refusal',
         token: 'the-only-token',
       });
       handles.push(serve);
       const baseUrl = serve.baseUrl;
-      await persistRuntimeToken(TEST_USER.id, 'refused-box', 'wrong-token', store);
+      await persistRuntimeToken(TEST_USER.id, 'refused-box', 'wrong-token');
 
       const error = await rejectionOf(
         connectHttpRuntime(
@@ -376,8 +359,6 @@ describe('Direct URL http runtime', () => {
     // The hub half of the case above, served by the fake host so the ordinary
     // lane covers the 4401 mapping where no Rust binary is built.
     await insertTestUser(TEST_USER);
-    const store = new InMemorySecretStore();
-    setRuntimeTokenStoreForTests(store);
     const serve = serveFakeRuntimeOverWebSocket(
       new FakeRuntimeDefinition({
         runtimeVersion: 'http-refusal',
@@ -388,7 +369,7 @@ describe('Direct URL http runtime', () => {
       { token: 'the-only-token', refuse: 'after-upgrade' }
     );
     handles.push(serve);
-    await persistRuntimeToken(TEST_USER.id, 'refused-box', 'wrong-token', store);
+    await persistRuntimeToken(TEST_USER.id, 'refused-box', 'wrong-token');
 
     const error = await rejectionOf(
       connectHttpRuntime(
@@ -407,15 +388,13 @@ describe('Direct URL http runtime', () => {
 
   it('persists a rotated token without rewriting the row config', async () => {
     await insertTestUser(TEST_USER);
-    const store = new InMemorySecretStore();
-    setRuntimeTokenStoreForTests(store);
     const repository = createEnvironmentRepository(getDb());
     const manager = new RuntimeConnectionManager({
       // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
       resolveEnvironment: async () => null,
       connectors: {},
     });
-    const service = createEnvironmentService(repository, manager, () => undefined, store);
+    const service = createEnvironmentService(repository, manager, () => undefined);
 
     await service.create(TEST_USER.id, {
       id: 'token-only',
@@ -424,7 +403,7 @@ describe('Direct URL http runtime', () => {
       config: { baseUrl: 'http://127.0.0.1:1' },
       token: 'initial',
     });
-    await persistRuntimeToken(TEST_USER.id, 'token-only', 'initial', store);
+    await persistRuntimeToken(TEST_USER.id, 'token-only', 'initial');
 
     const updated = await service.update(TEST_USER.id, 'token-only', { token: 'rotated' });
     expect(updated.hasRuntimeToken).toBe(true);
@@ -433,14 +412,14 @@ describe('Direct URL http runtime', () => {
 });
 
 /** The hub side of a Direct URL environment: a manager dialling `http`, and the service over it. */
-function httpEnvironments(store: InMemorySecretStore) {
+function httpEnvironments() {
   const repository = createEnvironmentRepository(getDb());
   const manager = new RuntimeConnectionManager({
     resolveEnvironment: async (userId, environmentId) => repository.find(userId, environmentId),
     connectors: { http: connectHttpRuntime },
   });
   setRuntimeConnectionManagerForTests(manager);
-  const service = createEnvironmentService(repository, manager, () => undefined, store);
+  const service = createEnvironmentService(repository, manager, () => undefined);
   return { manager, service };
 }
 

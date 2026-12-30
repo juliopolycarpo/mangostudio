@@ -1,24 +1,21 @@
-import type {
-  GithubIssuesResponse,
-  GithubPrsResponse,
-  GithubUnavailableState,
-} from '@mangostudio/shared/github';
+import type { GithubIssuesResponse, GithubPrsResponse } from '@mangostudio/shared/github';
+import { gitWriteScopes } from '@mangostudio/shared/realtime';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { CircleDot, FolderOpen, GitPullRequest, Plus } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
-import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Spinner } from '@/components/ui/Spinner';
 import { Tabs } from '@/components/ui/Tabs';
 import { useToast } from '@/components/ui/Toast';
 import { githubMessages } from '@/features/github/github-i18n';
-import { gitWriteScopes, invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
+import { gitMessages } from '@/features/workspace/git-i18n';
+import { operationRefusal } from '@/features/workspace/git-refusal-message';
+import { invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
+import { detachedCommitOf, KeepCommitsDialog } from '@/features/workspace/KeepCommitsDialog';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { checkoutPullRequest } from '../api';
 import { useForceRefresh } from '../hooks/use-force-refresh';
@@ -26,10 +23,11 @@ import { useIssueToNewChat } from '../hooks/use-issue-to-new-chat';
 import { type GithubPanelPrefs, ISSUE_FILTERS, PR_FILTERS } from '../lib/github-panel-prefs';
 import { onGithubCreatePrRequest } from '../lib/github-panel-request';
 import { type WriteAccess, writeAccessOf } from '../lib/write-access';
+import { githubWriteErrorMessage } from '../lib/write-error-message';
 import { githubIssuesQueryOptions, githubPrsQueryOptions } from '../queries';
 import { CreatePrForm } from './CreatePrForm';
 import { GithubIssueRow } from './GithubIssueRow';
-import { GithubNotConnected } from './GithubNotConnected';
+import { GithubListGate } from './GithubListGate';
 import { GithubPrDetail } from './GithubPrDetail';
 import { GithubPrRow } from './GithubPrRow';
 import { GithubSection } from './GithubSection';
@@ -145,6 +143,7 @@ export function GithubRepoSection({
           {tab === 'prs' ? (
             <PrsPane
               chatId={chatId}
+              workdir={workdir}
               branchName={branchName}
               branchLoading={branchLoading}
               needsPush={needsPush}
@@ -217,6 +216,7 @@ function FilterBar<T extends string>({
 
 function PrsPane({
   chatId,
+  workdir,
   branchName,
   branchLoading,
   needsPush,
@@ -229,6 +229,7 @@ function PrsPane({
   onCreateFormOpened,
 }: {
   readonly chatId: string;
+  readonly workdir: string;
   readonly branchName: string | null;
   readonly branchLoading: boolean;
   readonly needsPush: boolean;
@@ -242,16 +243,20 @@ function PrsPane({
   readonly onCreateFormOpened: () => void;
 }) {
   const { t } = useI18n(githubMessages);
+  const { t: gitText } = useI18n(gitMessages);
   const { toast } = useToast();
   const queryClient = useQueryClient();
   // Owned here rather than by the section above, so leaving the tab closes the
-  // form. `CreatePrForm` holds the typed title and body in its own state and
-  // unmounts with this pane either way; a flag that outlived it brought the
-  // form back empty, discarding the draft while still looking like it was open.
+  // form. What was typed is kept in `unsent-drafts` and is there when it reopens.
   const [creating, setCreating] = useState(false);
   // Read from the list because that is the response the write controls sit
   // under. See `writeAccessOf` for the four answers it can give.
   const writeAccess = writeAccessOf(query);
+  // Compared, because the Git state can already know of a newer checkout than the list does.
+  const onBaseBranch =
+    branchName !== null &&
+    query.data?.state === 'ok' &&
+    query.data.checkedOutBaseBranch === branchName;
 
   useEffect(() => {
     if (!openCreateForm) return;
@@ -262,15 +267,21 @@ function PrsPane({
     // The list is waited on for the same reason, and an errored list has not
     // answered either: the request stays latched until a refresh brings data.
     if (branchLoading || writeAccess === 'pending' || writeAccess === 'unanswered') return;
-    // A detached checkout has no branch for `readCurrentBranch()` to name, and
-    // `gh pr create` needs one — opening the form here would only trade the
+    // A detached checkout has no branch, and `gh pr create` needs one —
+    // opening the form here would only trade the
     // button's own gate below for a submit that fails with a generic error.
-    if (branchName && writeAccess === 'allowed') setCreating(true);
+    // The same goes for the branch that pull requests merge into.
+    if (branchName && !onBaseBranch && writeAccess === 'allowed') setCreating(true);
     onCreateFormOpened();
-  }, [openCreateForm, onCreateFormOpened, branchName, branchLoading, writeAccess]);
+  }, [openCreateForm, onCreateFormOpened, branchName, branchLoading, onBaseBranch, writeAccess]);
 
+  // A checkout refused because it would leave commits that no branch has.
+  const [losingCheckout, setLosingCheckout] = useState<{ number: number; commit: string } | null>(
+    null
+  );
   const checkout = useMutation({
-    mutationFn: (number: number) => checkoutPullRequest({ chatId, number }),
+    mutationFn: (input: { number: number; abandonCommit?: string }) =>
+      checkoutPullRequest({ chatId, ...input }),
     onSuccess: async (result) => {
       if (result.state !== 'ok') {
         toast(t.github.connection[result.state], 'error');
@@ -285,7 +296,21 @@ function PrsPane({
       // to `githubKeys.all` too, so this needs no separate call of its own.
       await invalidateGitScopes(queryClient, chatId, gitWriteScopes.checkoutRemote);
     },
-    onError: (error) => toast(resolveApiErrorMessage(error, t.github.errors.action), 'error'),
+    onError: async (error, { number }) => {
+      const commit = detachedCommitOf(error);
+      if (commit) {
+        setLosingCheckout({ number, commit });
+        return;
+      }
+      toast(
+        operationRefusal(error, gitText.git.operation.switchRefused) ??
+          githubWriteErrorMessage(error, 'checkout', t.github),
+        'error'
+      );
+      // A checkout can fail after it switched branches: the local copy of the
+      // branch has diverged, or only reading the pull request back failed.
+      await invalidateGitScopes(queryClient, chatId, gitWriteScopes.checkoutRemote);
+    },
   });
 
   if (selectedPr !== null) {
@@ -307,15 +332,17 @@ function PrsPane({
           />
           <CreatePrControl
             chatId={chatId}
+            workdir={workdir}
             writeAccess={writeAccess}
             creating={creating}
             onCreatingChange={setCreating}
             needsPush={needsPush}
             branchName={branchName}
+            onBaseBranch={onBaseBranch}
           />
         </>
       )}
-      <ListGate
+      <GithubListGate
         query={query}
         errorLabel={t.github.errors.prs}
         emptyLabel={t.github.empty.prs}
@@ -329,12 +356,26 @@ function PrsPane({
               nameWithOwner={payload.repo.nameWithOwner}
               pr={pr}
               onOpen={onSelectPr}
-              onCheckout={(number) => checkout.mutate(number)}
+              onCheckout={(number) => checkout.mutate({ number })}
               canMutate={payload.canMutate}
             />
           ))
         }
-      </ListGate>
+      </GithubListGate>
+      {losingCheckout ? (
+        <KeepCommitsDialog
+          chatId={chatId}
+          commit={losingCheckout.commit}
+          onContinue={(abandonCommit) => {
+            setLosingCheckout(null);
+            checkout.mutate({
+              number: losingCheckout.number,
+              ...(abandonCommit && { abandonCommit }),
+            });
+          }}
+          onCancel={() => setLosingCheckout(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -345,34 +386,39 @@ function PrsPane({
  *
  * Split out so the outcomes are a run of early returns instead of a nested
  * ternary:
+ *  - the machine refuses `gh` writes: one quiet line saying so;
+ *  - a form is open: the form, also while the list of another filter loads,
+ *    because it holds the typed title and body;
  *  - the list is still loading: nothing, because whether this machine may write
  *    is not known yet and a button that vanishes a moment later is worse than
  *    none;
- *  - the machine refuses `gh` writes: one quiet line saying so;
  *  - the list failed: the button stays. A failed read says nothing about
  *    consent, so it is not taken for a refusal; the list's own error is
  *    already on screen, and the runtime still decides the press;
- *  - a form is open: the form;
+ *  - the branch is the one pull requests merge into: what to do instead;
  *  - otherwise the button, or the no-branch explanation.
  */
 function CreatePrControl({
   chatId,
+  workdir,
   writeAccess,
   creating,
   onCreatingChange,
   needsPush,
   branchName,
+  onBaseBranch,
 }: {
   readonly chatId: string;
+  readonly workdir: string;
   readonly writeAccess: WriteAccess;
   readonly creating: boolean;
   readonly onCreatingChange: (creating: boolean) => void;
   readonly needsPush: boolean;
   readonly branchName: string | null;
+  readonly onBaseBranch: boolean;
 }) {
   const { t } = useI18n(githubMessages);
 
-  if (writeAccess === 'pending') return null;
   if (writeAccess === 'refused') {
     return <p className="text-xs text-fg-muted">{t.github.createPr.readOnly}</p>;
   }
@@ -380,10 +426,19 @@ function CreatePrControl({
     return (
       <CreatePrForm
         chatId={chatId}
+        draftKey={`pull-request:${chatId}:${workdir}:${branchName}`}
         needsPush={needsPush}
         defaultTitle={branchName ?? ''}
         onDone={() => onCreatingChange(false)}
       />
+    );
+  }
+  if (writeAccess === 'pending') return null;
+  if (branchName && onBaseBranch) {
+    return (
+      <p className="text-xs text-fg-muted">
+        {formatMessage(t.github.createPr.onBaseBranch, { branch: branchName })}
+      </p>
     );
   }
   if (branchName) {
@@ -400,8 +455,7 @@ function CreatePrControl({
       </Button>
     );
   }
-  // A detached HEAD (or a checkout `readCurrentBranch()` otherwise cannot name)
-  // has no branch for `gh pr create` to push, and the command fails with a
+  // A detached HEAD has no branch for `gh pr create` to push, and the command fails with a
   // generic server error rather than explaining why — so this state is caught
   // here instead.
   return <p className="text-xs text-fg-muted">{t.github.createPr.noBranch}</p>;
@@ -433,7 +487,7 @@ function IssuesPane({
           onSelect={(issueFilter) => onPrefsChange({ ...prefs, issueFilter })}
         />
       )}
-      <ListGate
+      <GithubListGate
         query={query}
         errorLabel={t.github.errors.issues}
         emptyLabel={t.github.empty.issues}
@@ -450,50 +504,7 @@ function IssuesPane({
             />
           ))
         }
-      </ListGate>
+      </GithubListGate>
     </div>
   );
-}
-
-/**
- * The loading / error / not-connected / empty ladder every list climbs.
- *
- * One component because both lists degrade identically, and two copies of this
- * ladder is two places for the not-connected branch to drift — the same
- * reasoning that made the four unavailable states one shared union in the
- * contract.
- *
- * `EmptyState` for loading rather than a skeleton: that is the rail's idiom,
- * and `HubSkeletonLines` belongs to the home hub.
- */
-function ListGate<TOk extends { state: 'ok' }>({
-  query,
-  errorLabel,
-  emptyLabel,
-  emptyIcon,
-  children,
-}: {
-  readonly query: UseQueryResult<TOk | GithubUnavailableState, Error>;
-  readonly errorLabel: string;
-  readonly emptyLabel: string;
-  /** What the empty list is a list of, so an empty issue list does not wear a pull request. */
-  readonly emptyIcon: ReactNode;
-  readonly children: (payload: TOk) => ReactNode[];
-}) {
-  const { t } = useI18n(githubMessages);
-
-  if (query.isPending) {
-    return <EmptyState icon={<Spinner />} title={t.github.loading} className="min-h-24 py-4" />;
-  }
-  if (query.isError || !query.data) {
-    return <Callout tone="danger" title={errorLabel} />;
-  }
-  if (query.data.state !== 'ok') return <GithubNotConnected state={query.data.state} />;
-
-  const rows = children(query.data as TOk);
-  if (rows.length === 0) {
-    return <EmptyState icon={emptyIcon} title={emptyLabel} className="min-h-24 py-4" />;
-  }
-
-  return <ul className="space-y-0.5">{rows}</ul>;
 }

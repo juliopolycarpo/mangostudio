@@ -53,6 +53,7 @@ async function connectEcho(
       env: {},
       url: null,
       timeoutMs: null,
+      secretSlot: 'primary',
       environmentId: LOCAL_ENVIRONMENT_ID,
     },
     { userId: USER_ID, ...callbacks }

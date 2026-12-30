@@ -5,63 +5,15 @@ import type { SecretMetadataRow } from '@mangostudio/shared/types';
 
 import { createProviderSecretService } from '../../../../src/services/providers/core/secret-service';
 import { createOpenAIClient } from '../../../../src/services/providers/openai/client';
-import {
-  OpenAIAuthError,
-  OpenAIConfigError,
-  validateOpenAIAuthContext,
-} from '../../../../src/services/providers/openai/index';
-import type { SecretMetadataInput } from '../../../../src/services/secret-store/metadata';
+import { validateOpenAIAuthContext } from '../../../../src/services/providers/openai/index';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
+import { createMetadataHarness } from '../../../support/mocks/secret-metadata-harness';
 
 const mockModule = moduleMockerFor(import.meta.dir);
 
 const TEST_USER = 'test-user-openai';
 const NO_TOML = join(import.meta.dir, '.mangostudio-test-nonexistent-config.toml');
-
-/**
- * Creates an in-memory metadata harness for test isolation.
- * Mirrors the pattern from gemini-secret.test.ts.
- */
-function createMetadataHarness(initial: SecretMetadataRow[] = []) {
-  let rows: SecretMetadataRow[] = [...initial];
-
-  return {
-    listMetadata: (_provider: string, _userId: string) => Promise.resolve([...rows]),
-    getMetadataById: (id: string, _userId: string) =>
-      Promise.resolve(rows.find((r) => r.id === id) ?? null),
-    upsertMetadata: (input: SecretMetadataInput) => {
-      const idx = rows.findIndex((r) => r.id === input.id);
-      const row: SecretMetadataRow = {
-        id: input.id,
-        name: input.name,
-        provider: input.provider,
-        configured: input.configured ? 1 : 0,
-        source: input.source,
-        maskedSuffix: input.maskedSuffix ?? null,
-        updatedAt: input.updatedAt,
-        lastValidatedAt: input.lastValidatedAt ?? null,
-        lastValidationError: input.lastValidationError ?? null,
-        enabledModels: JSON.stringify(input.enabledModels),
-        userId: input.userId,
-        baseUrl: input.baseUrl ?? null,
-        organizationId: input.organizationId ?? null,
-        projectId: input.projectId ?? null,
-      };
-      if (idx >= 0) {
-        rows[idx] = row;
-      } else {
-        rows.push(row);
-      }
-      return Promise.resolve();
-    },
-    deleteMetadata: (id: string, _userId: string) => {
-      rows = rows.filter((r) => r.id !== id);
-      return Promise.resolve();
-    },
-    getCurrentRows: () => rows,
-  };
-}
 
 /** Builds a configured SecretMetadataRow for the openai provider. */
 function makeOpenAIRow(overrides: Partial<SecretMetadataRow> = {}): SecretMetadataRow {
@@ -132,8 +84,8 @@ describe('openai-provider', () => {
     const { openAIProvider } = await import('../../../../src/services/providers/openai/index');
     expect(typeof openAIProvider.generateText).toBe('function');
     expect(typeof openAIProvider.listModels).toBe('function');
-    expect(typeof openAIProvider.validateApiKey).toBe('function');
-    expect(typeof openAIProvider.resolveApiKey).toBe('function');
+    expect(typeof openAIProvider.generateAgentTurnStream).toBe('function');
+    expect(typeof openAIProvider.healthcheck).toBe('function');
   });
 });
 
@@ -154,15 +106,11 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore,
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -177,15 +125,11 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -203,15 +147,11 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -250,15 +190,11 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore,
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -339,7 +275,7 @@ describe('validateOpenAIAuthContext', () => {
     }
   });
 
-  it('throws OpenAIAuthError for 401 response', async () => {
+  it('rejects with the status of a 401 response', async () => {
     const originalFetch = globalThis.fetch;
     // Migrated from ESLint
     globalThis.fetch = (async (input: string | URL | Request, _init?: RequestInit) => {
@@ -360,19 +296,15 @@ describe('validateOpenAIAuthContext', () => {
     }) as typeof fetch;
 
     try {
-      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-invalid-key' })).rejects.toThrow(
-        OpenAIAuthError
-      ) as unknown as Promise<void>);
-
-      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-invalid-key' })).rejects.toThrow(
-        'invalid or expired'
-      ) as unknown as Promise<void>);
+      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-invalid-key' })).rejects.toMatchObject({
+        status: 401,
+      }) as unknown as Promise<void>);
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it('throws OpenAIAuthError with status 403 for permission denied', async () => {
+  it('rejects with the status of a 403 response', async () => {
     const originalFetch = globalThis.fetch;
     // Migrated from ESLint
     globalThis.fetch = (async (input: string | URL | Request, _init?: RequestInit) => {
@@ -398,15 +330,13 @@ describe('validateOpenAIAuthContext', () => {
       } catch (err) {
         caughtError = err;
       }
-      expect(caughtError).toBeInstanceOf(OpenAIAuthError);
-      expect((caughtError as OpenAIAuthError).status).toBe(403);
-      expect((caughtError as OpenAIAuthError).message).toContain('organization ID');
+      expect(caughtError).toMatchObject({ status: 403 });
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it('throws OpenAIConfigError for unexpected non-auth HTTP errors', async () => {
+  it('rejects with the status of a non-auth HTTP error', async () => {
     const originalFetch = globalThis.fetch;
     // Migrated from ESLint
     globalThis.fetch = (async (input: string | URL | Request, _init?: RequestInit) => {
@@ -421,9 +351,9 @@ describe('validateOpenAIAuthContext', () => {
     }) as typeof fetch;
 
     try {
-      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-any-key' })).rejects.toThrow(
-        OpenAIConfigError
-      ) as unknown as Promise<void>);
+      await (expect(validateOpenAIAuthContext({ apiKey: 'sk-any-key' })).rejects.toMatchObject({
+        status: 503,
+      }) as unknown as Promise<void>);
     } finally {
       globalThis.fetch = originalFetch;
     }

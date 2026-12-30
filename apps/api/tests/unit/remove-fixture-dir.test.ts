@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, describe, expect, it } from 'bun:test';
+import { existsSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 import type { RemovalRetryDependencies } from '../support/github-fixture-cleanup';
 import {
@@ -7,6 +9,7 @@ import {
   removeFixtureDirSync,
   removeTrackedFixtureDirs,
   type SyncRemovalDependencies,
+  useFixtureDirs,
 } from '../support/remove-fixture-dir';
 
 /** A file system that refuses removal with `code` for the first `refusals` attempts, per path. */
@@ -94,6 +97,40 @@ describe('removeTrackedFixtureDirs', () => {
       `expected only the stuck directory tracked | received: ${JSON.stringify(tracked)}`
     ).toEqual([stuck]);
     expect(fileSystem.attempts.get(fine.path)).toBe(1);
+  });
+});
+
+describe('useFixtureDirs', () => {
+  const made = { each: '', file: '' };
+
+  // Hooks check the removals, not later tests, so the result does not depend on test order.
+  // An outer hook runs after every hook of the inner scope.
+  afterAll(() => {
+    expect(existsSync(made.file), `expected removal of ${made.file} with its scope`).toBe(false);
+  });
+
+  describe('a scope that makes directories', () => {
+    // Registered above the 'all' hook, so it runs before that hook removes the directory.
+    afterAll(() => {
+      expect(existsSync(made.file), `expected ${made.file} kept until its scope ends`).toBe(true);
+    });
+    const makeEachDir = useFixtureDirs('each-role');
+    const makeFileDir = useFixtureDirs('file-role', 'all');
+    // Registered below the 'each' hook, so it runs after that hook.
+    afterEach(() => {
+      expect(existsSync(made.each), `expected removal of ${made.each} after the test`).toBe(false);
+      expect(existsSync(made.file), `expected ${made.file} kept after the test`).toBe(true);
+    });
+
+    it('creates distinct directories named after the role or the given prefix, then removes them', () => {
+      made.each = makeEachDir();
+      made.file = makeFileDir('chosen-');
+      writeFileSync(join(made.each, 'content.txt'), 'x');
+
+      expect(basename(made.each)).toMatch(/^each-role-/);
+      expect(basename(made.file)).toMatch(/^chosen-/);
+      expect(makeEachDir()).not.toBe(made.each);
+    });
   });
 });
 

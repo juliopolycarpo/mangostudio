@@ -16,6 +16,7 @@ import {
   InstallBlockedError,
   InstallPreparationError,
   InstallRuntimeBusyError,
+  InstallUnavailableError,
 } from '../../../../src/modules/environments/application/install-service';
 import type { EnvironmentProbingService } from '../../../../src/modules/environments/application/probing-service';
 import type { ToolchainService } from '../../../../src/modules/environments/application/toolchain-service';
@@ -186,11 +187,10 @@ function stubDownloader(): InstallerDownloader {
   return {
     download: () =>
       Promise.resolve({
-        path: '/tmp/installer/installer.sh',
+        script: { contentBase64: 'ZWNobyBoaQ==', extension: 'sh' },
         url: 'https://example.test/install.sh',
         sizeBytes: 512,
         sha256: 'b'.repeat(64),
-        cleanup: () => Promise.resolve(),
       }),
   };
 }
@@ -293,6 +293,9 @@ describe('install service', () => {
 
     expect(started).toEqual({ runId: 'run-1', attached: false });
     expect(duplicate).toEqual({ runId: 'run-1', attached: true });
+    expect(service.countActiveRuns(REQUEST_CONTEXT.userId, 'local')).toBe(1);
+    expect(service.countActiveRuns(REQUEST_CONTEXT.userId, 'other-machine')).toBe(0);
+    expect(service.countActiveRuns('other-user', 'local')).toBe(0);
 
     controlled.finish();
     const events = await eventsPromise;
@@ -719,7 +722,9 @@ describe('install service', () => {
     expect(preview?.runnable).toBe(false);
     expect(preview?.unrunnableReason).toBe('vendor-undocumented');
     expect(preview?.argv).toEqual([]);
-    expect(preview?.copyCommand).toBe('rm -rf ~/.local/bin/agent ~/.cursor');
+    expect(preview?.copyCommand).toBe(
+      getInstallRecipe('cursor.uninstall').copyCommand({ kind: 'none' }, 'linux')
+    );
   });
 
   it.each([
@@ -748,37 +753,27 @@ describe('install service', () => {
     }
   );
 
-  it('binds downloaded artifacts to one preparation and cleans replaced artifacts', async () => {
+  it('binds a downloaded script to one preparation and sends that script to the runtime', async () => {
     const detection = createDetectionServices();
     const memory = createMemoryRepository();
-    const cleaned: string[] = [];
     let artifactNumber = 0;
     const downloader: InstallerDownloader = {
       download() {
         artifactNumber += 1;
-        const id = `artifact-${artifactNumber}`;
         const artifact: InstallerArtifact = {
-          path: `/tmp/${id}/installer.sh`,
+          script: { contentBase64: btoa(`script ${artifactNumber}`), extension: 'sh' },
           url: 'https://example.test/install.sh',
           sizeBytes: 512,
           sha256: 'a'.repeat(64),
-          cleanup: () => {
-            cleaned.push(id);
-            return Promise.resolve();
-          },
         };
         return Promise.resolve(artifact);
       },
     };
+    const commands: Parameters<InstallRunner['run']>[0][] = [];
     const runner: InstallRunner = {
-      run() {
-        return Promise.resolve({
-          exitCode: 0,
-          status: 'succeeded',
-          truncated: false,
-          finishedAt: 1_700_000_001_000,
-          durationMs: 1000,
-        });
+      run(command) {
+        commands.push(command);
+        return succeedingRunner().run(command);
       },
     };
     let nextId = 0;
@@ -807,7 +802,6 @@ describe('install service', () => {
       sizeBytes: 512,
       sha256: 'a'.repeat(64),
     });
-    expect(cleaned).toEqual(['artifact-1']);
     await expect(
       service.start({ ...body, preparationId: first.preparationId ?? undefined }, REQUEST_CONTEXT)
     ).rejects.toBeInstanceOf(InstallPreparationError);
@@ -817,44 +811,130 @@ describe('install service', () => {
       REQUEST_CONTEXT
     );
     await collectEvents(await service.getRunStream(started.runId, REQUEST_CONTEXT.userId));
-    expect(cleaned).toEqual(['artifact-1', 'artifact-2']);
+    expect(commands).toHaveLength(1);
+    // No path in the argv: only the target's runtime knows where the script lands.
+    expect(commands[0]).toMatchObject({
+      argv: ['bash'],
+      download: {
+        script: { contentBase64: btoa('script 2'), extension: 'sh' },
+        copyCommand: 'curl -fsSL https://bun.com/install | bash',
+      },
+    });
+    expect(second.recipe.argv).toEqual(['bash', '<downloaded-installer>']);
+    expect(memory.runs.get(started.runId)?.argv).toEqual(['bash', '<downloaded-installer>']);
   });
 
-  it('releases a waiting stream subscriber when the client disconnects', async () => {
-    const detection = createDetectionServices();
-    const memory = createMemoryRepository();
-    const controlled = deferredRunner();
+  it('refuses a script recipe on a runtime that cannot receive one, with the command to copy', async () => {
+    let downloads = 0;
     const service = createInstallService({
       toolchain: NO_OP_TOOLCHAIN,
-      recipes: [getInstallRecipe('bun.update')],
-      ...detection,
-      repository: memory.repository,
-      runner: controlled.runner,
+      recipes: [getInstallRecipe('bun.install.official'), getInstallRecipe('bun.update')],
+      ...createDetectionServices(),
+      repository: createMemoryRepository().repository,
+      downloader: {
+        download: (request) => {
+          downloads += 1;
+          return stubDownloader().download(request);
+        },
+      },
+      runner: succeedingRunner(),
       resolveGuard: () => Promise.resolve(ALLOWED_GUARD),
-      generateId: () => 'disconnect-run',
+      resolvePlatform: () => Promise.resolve('linux'),
+      acceptsInstallScript: (scope) => scope.environmentId !== 'old-box',
+    });
+    const body = { recipeId: 'bun.install.official', input: NO_INPUT } as const;
+
+    const [script, direct] = await service.listRecipes({
+      ...REQUEST_CONTEXT,
+      environmentId: 'old-box',
+    });
+    expect(script).toMatchObject({ runnable: false, unrunnableReason: 'runtime-outdated' });
+    expect(direct?.runnable, 'a recipe without a download still runs there').toBe(true);
+
+    const refusal = await service
+      .prepare({ ...body, environmentId: 'old-box' }, REQUEST_CONTEXT)
+      .then(
+        () => null,
+        (error: unknown) => error
+      );
+    expect(refusal).toBeInstanceOf(InstallUnavailableError);
+    expect((refusal as Error).message).toContain('older release');
+    expect((refusal as Error).message).toContain('curl -fsSL https://bun.com/install | bash');
+    expect(downloads, 'downloads for a runtime that cannot run them').toBe(0);
+
+    await expect(
+      service.prepare({ ...body, environmentId: 'new-box' }, REQUEST_CONTEXT)
+    ).resolves.toMatchObject({ recipe: { runnable: true } });
+  });
+
+  it('refuses to run a script prepared for another platform than the one that answers', async () => {
+    // `prepare` could not reach the machine and used the hub's platform.
+    let platform = 'win32';
+    const service = createInstallService({
+      toolchain: NO_OP_TOOLCHAIN,
+      recipes: [getInstallRecipe('bun.install.official')],
+      ...createDetectionServices(),
+      repository: createMemoryRepository().repository,
+      downloader: stubDownloader(),
+      runner: succeedingRunner(),
+      resolveGuard: () => Promise.resolve(ALLOWED_GUARD),
+      resolvePlatform: () => Promise.resolve(platform),
+    });
+    const body = {
+      recipeId: 'bun.install.official',
+      input: NO_INPUT,
+      environmentId: 'ubuntu',
+    } as const;
+    const { preparationId } = await service.prepare(body, REQUEST_CONTEXT);
+    platform = 'linux';
+
+    await expect(
+      service.start({ ...body, preparationId: preparationId ?? undefined }, REQUEST_CONTEXT)
+    ).rejects.toThrow('prepared for win32, but the environment runs linux');
+  });
+
+  it('starts a preparation only on the environment it was made for', async () => {
+    const memory = createMemoryRepository();
+    const installedOn: string[] = [];
+    let nextId = 0;
+    const service = createInstallService({
+      toolchain: NO_OP_TOOLCHAIN,
+      recipes: [getInstallRecipe('bun.install.official')],
+      ...createDetectionServices(),
+      repository: memory.repository,
+      downloader: stubDownloader(),
+      runner: {
+        run: (command, options) => {
+          installedOn.push(command.environmentId);
+          return succeedingRunner().run(command, options);
+        },
+      },
+      resolveGuard: () => Promise.resolve(ALLOWED_GUARD),
+      resolvePlatform: () => Promise.resolve('linux'),
+      generateId: () => {
+        nextId += 1;
+        return `id-${nextId}`;
+      },
       now: () => 1_700_000_000_000,
       platform: 'linux',
     });
+    const body = { recipeId: 'bun.install.official', input: NO_INPUT } as const;
+    const onUbuntu = await service.prepare({ ...body, environmentId: 'ubuntu' }, REQUEST_CONTEXT);
+    const preparationId = onUbuntu.preparationId ?? undefined;
 
+    await expect(
+      service.start({ ...body, environmentId: 'debian', preparationId }, REQUEST_CONTEXT)
+    ).rejects.toThrow('prepared for environment "ubuntu", not "debian"');
+    expect(installedOn).toEqual([]);
+
+    // Neither the refusal nor preparing the same recipe elsewhere discards it.
+    await service.prepare({ ...body, environmentId: 'debian' }, REQUEST_CONTEXT);
     const started = await service.start(
-      { recipeId: 'bun.update', input: NO_INPUT },
+      { ...body, environmentId: 'ubuntu', preparationId },
       REQUEST_CONTEXT
     );
-    const source = await service.getRunStream(started.runId, REQUEST_CONTEXT.userId);
-    const iterator = source?.[Symbol.asyncIterator]();
-    expect((await iterator?.next())?.value).toEqual({
-      type: 'log',
-      stream: 'stdout',
-      line: 'hello',
-      done: false,
-    });
-
-    const waiting = iterator?.next();
-    const returned = iterator?.return?.();
-    expect(await returned).toEqual({ done: true, value: undefined });
-    expect(await waiting).toEqual({ done: true, value: undefined });
-
-    controlled.finish();
+    await collectEvents(await service.getRunStream(started.runId, REQUEST_CONTEXT.userId));
+    expect(installedOn).toEqual(['ubuntu']);
   });
 
   it('keeps a started install alive when the starting request disconnects', async () => {

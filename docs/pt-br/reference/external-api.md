@@ -15,7 +15,20 @@ cookies.
    queries e não pode ser recuperada depois.
 
 Gerenciar chaves (criar, listar, revogar) exige sessão por cookie. Chaves de API
-não podem gerenciar outras chaves.
+não podem gerenciar outras chaves. `/api/api-keys` é o único caminho para alterar
+chaves: os endpoints do Better Auth que gravam uma, `POST /api/auth/api-key/*`,
+respondem 404.
+
+Uma chave expirada continua na lista, marcada como expirada, até você revogá-la. Requisições com
+ela recebem o mesmo 401 de uma chave desconhecida. Chaves expiradas não contam para o limite de
+chaves.
+
+Revogar uma chave, a expiração dela e desligar o acesso à API externa também encerram o
+que a chave tem em execução. Os event streams dela fecham com um evento de erro
+`UNAUTHORIZED`, e as respostas que ela iniciou param, inclusive uma iniciada com
+`operationId`, que roda sem conexão. Uma resposta parada assim fica guardada como
+cancelada, com o texto que já tinha. Instalações vão até o fim. O que o dono iniciou no
+navegador não é afetado.
 
 ## Autenticação
 
@@ -37,6 +50,13 @@ funcionam em `/api/auth/**`.
 | `full`      | Todos os métodos permitidos |
 
 Escrita ou exclusão com chave read-only retorna `API_KEY_SCOPE_FORBIDDEN` (403).
+
+`GET /api/mcp/servers` esconde as credenciais de uma chave `read-only`: o
+comando ou argumento que contém uma, também dentro de um script como
+`bash -c "API_KEY=… run"`, e todos os valores de `env` aparecem como `[hidden]`, e
+a URL vem sem senha e sem o valor de um parâmetro de credencial como `api_key`.
+Uma chave `full` recebe os valores guardados, para poder ler um servidor,
+alterá-lo e gravá-lo de volta.
 
 ## Descobrir endpoints
 
@@ -87,8 +107,8 @@ fazer, enquanto o `general` precisa absorver o fan-out por página do navegador.
   padrão para portas publicadas, abaixo de hosts explícitos da CLI, de `API_HOST`
   (processo ou `.env` adjacente) e do TOML.
   Para acesso remoto, termine TLS no proxy
-  reverso e defina `TRUST_PROXY=true` apenas quando o proxy substitui headers de
-  IP do cliente (veja `docs/pt-br/operations/deployment.md`).
+  reverso e defina `TRUST_PROXY=true` apenas quando o proxy escreve o
+  `X-Forwarded-For` (veja `docs/pt-br/operations/deployment.md`).
 - Chaves são armazenadas hasheadas no servidor; só o prefixo aparece na lista.
   Trate chaves em texto claro como senhas.
 - Não commite chaves em git nem cole em logs públicos.

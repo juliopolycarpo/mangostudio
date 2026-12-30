@@ -61,7 +61,6 @@ max-files-changed: 2999
           - "apps/frontend/src/lib/auth-client.ts"
           - "apps/frontend/src/routes/login.tsx"
           - "apps/frontend/src/routes/signup.tsx"
-          - "apps/shared/src/auth/**"
           - "tests/browser-smoke/auth-flow.spec.ts"
 
 "area: chat":
@@ -91,7 +90,6 @@ max-files-changed: 2999
   - changed-files:
       - any-glob-to-any-file:
           - "apps/api/src/services/providers/**"
-          - "apps/api/src/services/gemini/**"
           - "apps/frontend/src/hooks/use-model-catalog.ts"
           - "apps/shared/src/catalog/**"
 
@@ -147,6 +145,10 @@ max-files-changed: 2999
           - ".gitattributes"
           - ".gitmessage"
           - ".gitignore"
+          - ".vscode/**"
+          - ".zed/**"
+          - "knip.json"
+          - "rustfmt.toml"
           # Repo-shipped coding-agent configuration (skills, hooks, settings).
           - ".claude/**"
           - ".cursor/rules/**"
@@ -166,6 +168,8 @@ max-files-changed: 2999
           - "apps/api/src/lib/server-state.ts"
           - "apps/api/src/lib/mango-paths.ts"
           - "crates/mangostudio-launcher/**"
+          # The npm wrapper that starts the platform binary.
+          - "packages/cli/**"
 
 "area: i18n":
   - changed-files:
@@ -190,6 +194,9 @@ max-files-changed: 2999
           - "cliff.toml"
           - "Cargo.toml"
           - "Cargo.lock"
+          - ".cargo/**"
+          - "rust-toolchain.toml"
+          - ".bun-version"
           - "Dockerfile*"
           - ".dockerignore"
 
@@ -214,6 +221,9 @@ max-files-changed: 2999
           - ".github/actions/**"
           - ".github/labeler.yml"
           - ".github/dependabot.yml"
+          - ".github/codeql/**"
+          - ".github/CODEOWNERS"
+          - ".github/release-allowed-signers"
 
 "type: dependencies":
   - changed-files:
@@ -225,6 +235,8 @@ max-files-changed: 2999
           - "bun.lock"
           # cargo-deny's dependency policy: advisory ignores and duplicate skips.
           - "deny.toml"
+          # `bun patch` files and their notes.
+          - "patches/**"
 
 "type: test":
   - changed-files:
@@ -235,4 +247,5 @@ max-files-changed: 2999
           - "**/*.spec.tsx"
           - "scripts/tests/**"
           - "tests/**"
-          - "playwright.config.ts"
+          - "playwright*.config.ts"
+          - ".config/nextest.toml"

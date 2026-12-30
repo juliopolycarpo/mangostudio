@@ -13,6 +13,7 @@ import {
   type ExternalAgentSessionState,
 } from '@mangostudio/shared/runtime-contract';
 
+import { firstInCauseChain } from '../../../lib/error-cause';
 import { isRequestNotSent, noReplyOf } from '../../../services/runtime-client/request-not-sent';
 
 export interface RetryPolicy {
@@ -102,12 +103,7 @@ export function sessionRefusalState(error: unknown): ExternalAgentSessionState |
 
 /** The runtime answer behind the Hub's bounded error normalization chain. */
 function submissionRemoteErrorOf(error: unknown): RemoteError | undefined {
-  let current = error;
-  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
-    if (current instanceof RemoteError) return current;
-    current = current.cause;
-  }
-  return undefined;
+  return firstInCauseChain(error, (link) => (link instanceof RemoteError ? link : undefined));
 }
 
 /**

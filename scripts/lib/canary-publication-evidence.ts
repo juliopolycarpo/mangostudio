@@ -2,12 +2,19 @@ import { createCanaryManifestFromDigests } from '../release/stage-canary-assets'
 import { type CanaryDistribution, parseCanaryPushContext } from './canary-promotion';
 import type { CanarySource } from './canary-source';
 import type { CanaryValidationReceipt } from './canary-validation';
+import { isCanaryVersionOf } from './canary-version';
 import type { ApprovedArtifact } from './distribution-artifact';
 import { type DistributionManifest, parseDistributionManifest } from './distribution-manifest';
+import { parseGitHubTimestamp } from './github-timestamp';
 import { createReleaseAssetPlan, selectCanaryAssets } from './release-assets';
 import { ALL_BINARY_TARGETS } from './release-targets';
-import { isValidSemver, normalizeVersion } from './release-version';
-import { requireJsonRecord, requirePositiveSafeInteger, sha256OfBytes } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+  sha256OfBytes,
+} from './script-guards';
 
 /** Durable publication identity; the publisher attests its SHA256SUMS separately from the original builder bundle. */
 export interface CanaryPromotionReceipt {
@@ -142,13 +149,7 @@ function approvedPublicationManifest(
       `Invalid publication manifest: expected clean shipping canary ${source.sourceSha} with SHA256 ${receipt.manifestSha256}`
     );
   }
-  const short = source.sourceSha.slice(0, 7);
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
-  if (
-    !isValidSemver(manifest.packageVersion) ||
-    normalizeVersion(manifest.packageVersion) !== manifest.packageVersion ||
-    !manifest.packageVersion.endsWith(`-canary.${identifier}`)
-  )
+  if (!isCanaryVersionOf(manifest.packageVersion, source.sourceSha))
     throw new Error(
       `Invalid canary publication version: ${manifest.packageVersion}; expected canonical version naming ${source.sourceSha}`
     );
@@ -182,14 +183,13 @@ export function parseCanaryPromotionReceipt(
   const selected = requireJsonRecord(receipt.selectedRun, 'frozen selected run');
   if (
     receipt.schemaVersion !== 1 ||
-    typeof receipt.workflowRevision !== 'string' ||
-    !/^[a-f0-9]{40}$/.test(receipt.workflowRevision) ||
+    !isCommitSha(receipt.workflowRevision) ||
     typeof receipt.manifestSha256 !== 'string' ||
     !/^[a-f0-9]{64}$/.test(receipt.manifestSha256) ||
     source.repository !== repository ||
     source.sourceSha !== sourceSha ||
-    !/^[a-f0-9]{40}$/.test(sourceSha) ||
-    !/^[\w.-]+\/[\w.-]+$/.test(repository)
+    !isCommitSha(sourceSha) ||
+    !isGitHubRepository(repository)
   ) {
     throw new Error(
       `Invalid promotion receipt: expected schema 1 ${repository}@${sourceSha}, workflow revision and manifest SHA256`
@@ -214,22 +214,8 @@ export function parseCanaryPromotionReceipt(
   requirePositiveSafeInteger(qualification.builderAttempt, 'builder attempt');
   if (Number(qualification.builderAttempt) > Number(source.runAttempt))
     throw new Error('Invalid builder attempt: expected no later than qualified source attempt');
-  if (
-    typeof distribution.builtAt !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(distribution.builtAt) ||
-    !Number.isFinite(Date.parse(distribution.builtAt)) ||
-    ![distribution.builtAt, distribution.builtAt.replace('Z', '.000Z')].includes(
-      new Date(distribution.builtAt).toISOString()
-    )
-  ) {
-    throw new Error(
-      `Invalid build completion time: ${distribution.builtAt}; expected canonical UTC ISO timestamp`
-    );
-  }
-  if (
-    source.pushBeforeSha !== undefined &&
-    (typeof source.pushBeforeSha !== 'string' || !/^[a-f0-9]{40}$/.test(source.pushBeforeSha))
-  )
+  parseGitHubTimestamp(distribution.builtAt, 'build completion time');
+  if (source.pushBeforeSha !== undefined && !isCommitSha(source.pushBeforeSha))
     throw new Error('Invalid push-before SHA: expected full SHA');
   assertJobReceipts(qualification.ciJobs, Number(source.runAttempt));
   const relevance = requireJsonRecord(qualification.relevance, 'qualification relevance');

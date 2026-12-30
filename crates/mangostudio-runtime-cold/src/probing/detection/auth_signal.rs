@@ -1,5 +1,4 @@
-//! `probe_auth_file`, `probe_config_key` and `directory_exists`, mirroring
-//! `apps/shared/src/environments/detection/auth-signal.ts`: presence-only
+//! `probe_auth_file`, `probe_config_key` and `directory_exists`: presence-only
 //! credential signals (a file exists, a config key exists), never a
 //! credential's value.
 //!
@@ -10,8 +9,7 @@
 //! transmits a credential value — only the boolean this module returns
 //! ever escapes, and the parsed document is unreachable the instant this
 //! function returns. Any change to this module must keep that property
-//! exactly; it is a stated product decision in the TypeScript source, not
-//! an implementation detail this port is free to relax.
+//! exactly; it is a product decision, not an implementation detail.
 //!
 //! # Why a permission error is never read as "absent"
 //!
@@ -121,6 +119,24 @@ pub fn probe_auth_file(
         } else {
             AgentAuthSignal::FileAbsent
         },
+    }
+}
+
+/// Whether the TOML config at `path` keeps the credentials out of their file: the
+/// top-level `store_key` holds anything but `"file"`. A config that is not there
+/// leaves the default, the file. One that cannot be read or parsed says nothing, so
+/// it counts as elsewhere: a missing credential file is then no verdict.
+#[must_use]
+pub fn credentials_stored_elsewhere(path: &str, store_key: &str, fs: &dyn AuthSignalFs) -> bool {
+    let content = match fs.read_file(path, MAX_AUTH_CONFIG_BYTES) {
+        Ok(content) => content,
+        Err(error) => return !is_missing_path_error(&error),
+    };
+    match toml::from_str::<toml::Table>(&content) {
+        Ok(config) => config
+            .get(store_key)
+            .is_some_and(|store| store.as_str() != Some("file")),
+        Err(_) => true,
     }
 }
 
@@ -317,6 +333,44 @@ mod tests {
         );
     }
 
+    /// Regression: with the keyring as its store Codex writes no `auth.json`, and a
+    /// signed-in user was told that calls would be rejected.
+    #[test]
+    fn credentials_are_elsewhere_unless_the_config_leaves_them_in_the_file() {
+        let path = "/home/t/.codex/config.toml";
+        for (config, elsewhere) in [
+            (None, false),
+            (Some("model = \"gpt\"\n"), false),
+            (Some("cli_auth_credentials_store = \"file\"\n"), false),
+            (
+                Some("cli_auth_credentials_store = 'keyring' # mine\n"),
+                true,
+            ),
+            (Some("cli_auth_credentials_store = \"auto\"\n"), true),
+            (
+                Some("[profiles.a]\ncli_auth_credentials_store = \"keyring\"\n"),
+                false,
+            ),
+            (Some("not toml"), true),
+        ] {
+            let mut fs = FakeAuthSignalFs::default();
+            if let Some(config) = config {
+                fs.files.insert(path.to_string(), config.to_string());
+            }
+            assert_eq!(
+                credentials_stored_elsewhere(path, "cli_auth_credentials_store", &fs),
+                elsewhere,
+                "{config:?}"
+            );
+        }
+        let mut fs = FakeAuthSignalFs::default();
+        fs.permission_denied.insert(path.to_string());
+        assert!(
+            credentials_stored_elsewhere(path, "cli_auth_credentials_store", &fs),
+            "expected no verdict from a config this process cannot read"
+        );
+    }
+
     #[test]
     fn probe_config_key_reports_absent_when_the_config_file_is_missing() {
         let fs = FakeAuthSignalFs::default();
@@ -426,5 +480,24 @@ mod tests {
         // `AuthSignalResult` has exactly two fields — a boolean and an
         // enum — so there is no field the credential value could have
         // ended up in even by accident.
+    }
+
+    /// Fails the test if a credential file is opened at all.
+    struct StatOnlyFs;
+
+    impl AuthSignalFs for StatOnlyFs {
+        fn stat(&self, _path: &str) -> Result<AuthSignalStat, Error> {
+            Ok(file_stat())
+        }
+
+        fn read_file(&self, path: &str, _max_bytes: usize) -> Result<String, Error> {
+            panic!("expected a stat-only probe | received a read of {path}");
+        }
+    }
+
+    #[test]
+    fn probe_auth_file_never_reads_the_credential_file() {
+        let result = probe_auth_file("/home/t/.codex/auth.json", false, &StatOnlyFs);
+        assert_eq!(result.auth_signal, AgentAuthSignal::FilePresent);
     }
 }

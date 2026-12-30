@@ -7,7 +7,13 @@ import { needsCompiledProtocolValidation, touchesProtocolSurface } from './proto
 import { ALL_BINARY_TARGETS } from './release-targets';
 import { runtimeBuildJobName } from './runtime-base-reuse';
 import { classifyChangedPaths } from './rust-lanes';
-import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+} from './script-guards';
+import { workflowRunJobsPath } from './workflow-run-jobs';
 
 /** Frozen selection supplied by the canary source job. */
 export interface CanaryValidationSource {
@@ -117,7 +123,7 @@ function listRunJobs(
   runId: number
 ): Record<string, unknown>[] {
   return api
-    .list(`repos/${repository}/actions/runs/${runId}/jobs?filter=all&per_page=100`, 'jobs')
+    .list(workflowRunJobsPath(repository, runId), 'jobs')
     .map((job) => requireJsonRecord(job, `run ${runId} job`));
 }
 
@@ -217,6 +223,7 @@ const CODEQL_RUST_EVIDENCE: EvidenceLane = {
   events: ['push', 'schedule', 'workflow_dispatch'],
 };
 
+/** Whether a repository file at `ref` has the bytes of this checkout, the qualification revision. */
 function matchesQualificationBytes(
   api: CanaryValidationApi,
   repository: string,
@@ -418,19 +425,7 @@ function settleCodeqlRust(
   // The relevance pattern decides what "no Rust change" means. Trust it only
   // when the source carries the same predicate as this qualification revision.
   const predicatePath = 'scripts/lib/ci-lanes.ts';
-  const predicate = requireJsonRecord(
-    api.get(`repos/${source.repository}/contents/${predicatePath}?ref=${source.sourceSha}`),
-    `source ${predicatePath}`
-  );
-  const expectedPredicate = readFileSync(
-    new URL(`../../${predicatePath}`, import.meta.url),
-    'utf8'
-  );
-  if (
-    predicate.encoding !== 'base64' ||
-    typeof predicate.content !== 'string' ||
-    Buffer.from(predicate.content, 'base64').toString('utf8') !== expectedPredicate
-  ) {
+  if (!matchesQualificationBytes(api, source.repository, predicatePath, source.sourceSha)) {
     throw new Error(
       `codeql.yml run ${runId}: Rust analyses were skipped but ${predicatePath} at ${source.sourceSha} differs from the qualification revision; expected identical relevance predicate bytes or both Rust analyses on the SHA`
     );
@@ -502,16 +497,7 @@ function relevance(
   };
   if (!source.pushBeforeSha) return unknown;
   for (const path of ['scripts/lib/rust-lanes.ts', 'scripts/lib/protocol.ts']) {
-    const content = requireJsonRecord(
-      api.get(`repos/${source.repository}/contents/${path}?ref=${source.sourceSha}`),
-      `source ${path}`
-    );
-    const expected = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-    if (
-      content.encoding !== 'base64' ||
-      typeof content.content !== 'string' ||
-      Buffer.from(content.content, 'base64').toString('utf8') !== expected
-    ) {
+    if (!matchesQualificationBytes(api, source.repository, path, source.sourceSha)) {
       return {
         cargo: true,
         protocol: true,
@@ -533,7 +519,7 @@ function relevance(
         `push commit ${sha}`
       );
       const tree = requireJsonRecord(commit.tree, `push commit ${sha} tree`).sha;
-      if (commit.sha !== sha || typeof tree !== 'string' || !/^[a-f0-9]{40}$/.test(tree)) {
+      if (commit.sha !== sha || !isCommitSha(tree)) {
         throw new Error(
           `push tree proof: expected commit ${sha} and full root tree SHA; received ${JSON.stringify(commit)}`
         );
@@ -592,15 +578,12 @@ export function qualifyCanarySource(
   source: CanaryValidationSource,
   api: CanaryValidationApi
 ): CanaryValidationReceipt {
-  if (
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(source.repository) ||
-    !/^[a-f0-9]{40}$/.test(source.sourceSha)
-  ) {
+  if (!isGitHubRepository(source.repository) || !isCommitSha(source.sourceSha)) {
     throw new Error(
       `Invalid frozen canary source: expected owner/repository and full source SHA; received ${JSON.stringify(source)}`
     );
   }
-  if (source.pushBeforeSha !== undefined && !/^[a-f0-9]{40}$/.test(source.pushBeforeSha)) {
+  if (source.pushBeforeSha !== undefined && !isCommitSha(source.pushBeforeSha)) {
     throw new Error(
       `Invalid verified push before SHA: ${source.pushBeforeSha}; expected full 40-character SHA`
     );
@@ -621,18 +604,11 @@ export function qualifyCanarySource(
     'codeql.yml',
   ]) {
     const path = `.github/workflows/${workflow}`;
-    const content = requireJsonRecord(
-      api.get(`repos/${source.repository}/contents/${path}?ref=${source.sourceSha}`),
-      `source ${path}`
-    );
-    const expected = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
-    if (
-      content.encoding !== 'base64' ||
-      typeof content.content !== 'string' ||
-      Buffer.from(content.content, 'base64').toString('utf8') !== expected
-    ) {
+    if (!matchesQualificationBytes(api, source.repository, path, source.sourceSha)) {
       throw new Error(
-        `${workflow}: source validation contract differs from qualification revision; expected identical reviewed workflow bytes, select a compatible successful source`
+        // Canary has no input that selects another source, and an older run differs more, not
+        // less. The only way forward is a newer green main run, so the refusal says that.
+        `${workflow}: source validation contract differs from qualification revision; the workflow changed on main after the newest successful CI run. Wait for a successful main CI run at a commit with the current workflows, then run Canary again`
       );
     }
   }

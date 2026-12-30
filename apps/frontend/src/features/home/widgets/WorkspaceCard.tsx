@@ -117,7 +117,7 @@ function syncLine(
   labels: { synced: string; noUpstream: string },
   syncTemplate: string
 ): string {
-  if (!branch.upstream) return labels.noUpstream;
+  if (!branch.upstream || branch.upstreamGone) return labels.noUpstream;
   if (branch.ahead === 0 && branch.behind === 0) return labels.synced;
   return formatMessage(syncTemplate, {
     ahead: String(branch.ahead),

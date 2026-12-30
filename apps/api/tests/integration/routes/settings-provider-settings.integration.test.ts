@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
 import {
+  type ProviderSettingsDescriptor,
   ProviderSettingsDescriptorSchema,
   ProviderSettingsListResponseSchema,
 } from '@mangostudio/shared/provider-settings';
@@ -9,6 +10,7 @@ import Value from 'typebox/value';
 import { getDb } from '../../../src/db/database';
 import { settingsRoutes } from '../../../src/routes/settings';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 
 const TEST_USER = {
   id: 'provider-settings-user',
@@ -90,6 +92,20 @@ describe('settings provider settings routes', () => {
 
     expect(otherResponse.status).toBe(200);
     expect(otherPayload).toMatchObject({ settings: { reasoningEffort: 'high' } });
+  });
+
+  it('keeps the output token limit an update leaves out, and removes it on null', async () => {
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
+    restoreAuth = restore;
+    const save = async (body: Record<string, unknown>) => {
+      const response = await app.handle(jsonRequest('/settings/providers/deepseek', 'PUT', body));
+      const payload = (await response.json()) as ProviderSettingsDescriptor;
+      return payload.settings.maxOutputTokens;
+    };
+
+    expect(await save({ maxOutputTokens: 2048 })).toBe(2048);
+    expect(await save({ thinkingEnabled: true })).toBe(2048);
+    expect(await save({ maxOutputTokens: null })).toBeUndefined();
   });
 
   it('normalizes malformed persisted JSON to provider defaults', async () => {

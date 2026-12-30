@@ -240,10 +240,13 @@ the default. A new route whose component is imported statically from the route f
 the entry chunk on every page. Bundle size is tracked instead of controlled:
 
 ```bash
-bun ./scripts/ci/frontend-bundle-report.ts --baseline scripts/ci/frontend-bundle-baseline.json
+# On the base commit, after building the frontend:
+bun ./scripts/ci/frontend-bundle-report.ts --out /tmp/base-bundle.json
+# On your branch, after building it again:
+bun ./scripts/ci/frontend-bundle-report.ts --baseline /tmp/base-bundle.json
 ```
 
-The baseline is the pre-migration Vite output. Rows are keyed by hash-stripped chunk name, so
+Rows are keyed by hash-stripped chunk name, so
 a rebuild is not reported as wholesale churn. The report splits the bundle into **eager**
 (what a first paint downloads: `index.html`, its stylesheet and script tags, and the
 static-import closure of those scripts) and **lazy**, because a totals-only diff cannot tell
@@ -264,7 +267,7 @@ lazy chunk count, and for each first use of a feature (terminal, first fenced co
 Git and GitHub panels) how many rounds of requests and how many chunk requests it needs.
 `--budget` makes the Brotli total of the eager files a gate; `.github/workflows/build.yml`
 runs it as the last step of the build job, so a miss still leaves the uploaded frontend to
-inspect. The limit lives in `scripts/ci/frontend-bundle-budget.json`, about 1% above the
+inspect. The limit lives in `scripts/ci/frontend-bundle-budget.json`, 1 to 2% above the
 build it was set from. Rebuilding one commit with five Bun revisions (canaries from 5 to 16
 November and stable 1.4.4) moved the eager Brotli total by 276 B (429,761 to 430,037), so
 the slack is room for growth, not for bundler drift. The gate is for a large accidental
@@ -292,17 +295,21 @@ build):
   107, 100 and 105, but folded the small ones into the entry (+1.8, +2.0 and +6.3 KB Brotli
   eager), removed no round from any first use, and took the first code block from 22
   requests to 21, 21 and 20.
-- **TypeBox `Value.Check` stays in the entry.** TypeBox is 108 KB of the entry (builders 43 KB,
-  the schema engine 27 KB, format 15 KB, `value` 14 KB, locale and system 7 KB). Stubbing
-  `typebox/value` out of its five importers in a throwaway build took the eager Brotli total
-  from 430,023 to 415,189 B (-14.8 KB, -63 KB raw), so the engine is worth about 15 KB. It
-  cannot leave without a replacement: the four eager importers (onboarding defaults, tool
-  subject keys, turn checkpoints, and the terminal wire parser through its barrel) validate
-  synchronously, the named import `{ Check }` does not tree-shake (430,241 B, the package has
-  no `sideEffects` field), and a lazy load would make a first `isTurnCheckpointPart` answer
-  wrongly. The options are validators generated at build time or a hand-written subset
-  checker proven equal to `Value.Check` by differential tests; both are larger than the
-  saving justifies today.
+- **TypeBox's check engine stays in the entry; the rest of TypeBox does not.** TypeBox's
+  `package.json` has no `sideEffects` field, so Bun kept every module its barrels re-export, and
+  `Value.Check` brought the convert, clean, codec, repair and diff code along. The build's
+  `createTypeBoxTreeShakingPlugin` answers for it: a TypeBox module nothing uses is dropped. That
+  took TypeBox from 107 KB to 80 KB of the entry and the eager total from 367,750 to 361,785 B
+  Brotli (-6.0 KB). The format table is filled by the one statement TypeBox runs at load, in a
+  module that stays because the engine reads it.
+  `scripts/tests/typebox-side-effects.unit.test.ts` fails when a release adds another, and when
+  TypeBox declares the field itself and the plugin can go. The engine cannot leave without a
+  replacement: the eager importers (onboarding defaults, tool subject keys and turn checkpoints)
+  validate synchronously, and a lazy load would make a first
+  `isTurnCheckpointPart` answer wrongly. The options are validators generated at build time or a
+  hand-written subset checker proven equal to `Value.Check` by differential tests. Stubbing
+  `typebox/value` out in a throwaway build, before the plugin, put the most either could save at
+  about 15 KB.
 - **`@mangostudio/shared` declares `sideEffects`, and Bun honours it.** A frontend import of one
   name from a shared barrel used to keep every module the barrel re-exports, along with the
   TypeBox objects each one builds at load. The package now lists the one module that runs code at
@@ -394,8 +401,15 @@ owns focus and the keys from the first commit, so characters typed while the res
 in flight stay in the input and become the results' initial query rather than reaching the
 composer. Until the results mount, Enter and the navigation keys are swallowed; Escape closes.
 
-**English strings of lazy features ride with their chunk.** The Environments, Library, Git and
-GitHub namespaces are split by key: what the first paint reads stays in `en.ts`, the rest is
+**The update notice is lazy.** The shell asks the hub for a newer release on every page, and most
+answers are no. `UpdateBanner` keeps the question and the dismissal; `UpdateNotice` (the callout,
+the upgrade action, the refusal text and all of `environments.machine`) is fetched once there is a
+release to announce, which took 3.1 KB Brotli out of the entry. The notice always arrived after the
+page, because its answer is a request; it now takes one more round, and only then.
+
+**English strings of lazy features ride with their chunk.** The Environments, Library, Git,
+GitHub, Settings and Onboarding namespaces are split by key: what the first paint reads stays in
+`en.ts` (nothing, for the last two), the rest is
 `en-<name>.ts`, which the feature's own components import statically and pass to
 `useI18n(libraryMessages)`. The bundler places it in the feature's chunk (a chunk shared by several
 routes when more than one imports it), so the strings arrive in the same round as the code and
@@ -403,7 +417,10 @@ no Suspense is added. A shared chunk is one more request in that round (the Libr
 two more, the Environments page one), never one more round; the Git, GitHub and Settings panels
 keep their request counts. Moving them out of the entry took 9.8 KB Brotli, 47 KB raw (see
 [i18n](i18n.md#feature-namespaces)); splitting `environments.entities` and `environments.machine`
-one level down took another 4.6 KB Brotli, 16.8 KB raw, with no new chunk and the same rounds. One static import of a feature module from anything the
+one level down took another 4.6 KB Brotli, 16.8 KB raw, with no new chunk and the same rounds. The eager lists had kept keys that only
+the Environments and Library pages still read (`findings`, `runtimes`, `matrix`, `wizard` and ten more);
+moving them, and splitting `tool-display-name.ts` from `environments/format.ts`, took 4.0 KB Brotli,
+14 KB raw. One static import of a feature module from anything the
 entry reaches puts them back; `tests/unit/i18n-feature-namespaces.test.ts` walks the entry's
 static imports and names the importer.
 
@@ -420,9 +437,6 @@ and a closed overlay). Not through it:
   appears there too.
 - The pt-BR dictionary (`locale-dictionaries.ts`). A failed load already rendered English;
   it now also probes for a stale build.
-- The English `settings` and `onboarding` namespaces (`en-settings`, `en-onboarding`), one chunk
-  each, loaded by the owning route's `loader`. A failure throws to the route's error component
-  and is replayed for one second so React's re-render does not refetch on every pass.
 - The optional WebGL renderer of the terminal (`terminal-webgl.ts`): a failed load keeps the
   default renderer and shows nothing.
 
@@ -444,7 +458,8 @@ down, so the next failure probes again, and so does the hub coming back (the rea
 socket's `subscribed` ack after a reconnect, or the browser's `online` event), which is how
 a tab that only shows messages and has no Retry to press still learns about the new build.
 When the build is `stale`, retries stop (the files are gone), the failing surfaces say so,
-and one page-level notice (`StaleBuildNotice`) carries the single Reload. Nothing ever
+and one page-level notice (`HubNotice`) carries the single Reload. The same notice says that the hub
+does not answer, for as long as it does not (see [realtime.md](realtime.md#degradation-and-recovery)). Nothing ever
 reloads by itself. Reloading keeps the composer draft (it is mirrored to `sessionStorage` on
 every change; other text fields, such as the commit message, are not kept), but it clears
 attachments that were not sent yet, and it stops a MangoStudio response that is streaming:
@@ -582,8 +597,8 @@ at least 128 B and 5 %; fonts and images are never tried.
   `If-Range`, for identity files too, so the per-copy `ETag` does not protect a resume. Bun does
   not slice the virtual files of a compiled binary, which answers `200` with the whole
   representation.
-- **Directory mode** has no copies (`dist/` carries none) and `/assets` stays on
-  `@elysia/static`, so it answers identity whatever the client asks for, with no `Vary`.
+- **Directory mode** has no copies (`dist/` carries none) and reads each file per request, so
+  it answers identity whatever the client asks for, with no `Vary`.
 - **Smoke.** `scripts/test-build.ts` asks the compiled binary for the shell and one hashed script
   and stylesheet with `gzip`, `br`, `identity` and `identity;q=0`, through
   `scripts/lib/content-encoding-smoke.ts`. `fetch` negotiates and decodes transparently, so it
@@ -623,10 +638,10 @@ module, the same shape `frontend-fallback.ts` uses.
 
 ## Testing
 
-`bun test` with happy-dom, registered through `bunfig.toml`'s `[test] preload`. Registration
-must happen in a preload file that does not import `@testing-library/react`: preloads run in
-order, and a shared file evaluates `@testing-library/dom` before `document` exists, leaving
-`screen` silently broken.
+`bun test` with happy-dom, which Bun installs for each file (`environment` in `bunfig.toml`)
+before the preloads run. The first preload, `dom-setup.ts`, sets the window's URL. It imports
+nothing at run time, because a file's imports load before its body and would see Bun's default
+URL.
 
 Module aliasing (`@/…`, `motion/react`) is resolver-level — `tsconfig.json` `paths` — not
 `mock.module`. A module mock is not undone by `mock.restore()` and leaks across files in the

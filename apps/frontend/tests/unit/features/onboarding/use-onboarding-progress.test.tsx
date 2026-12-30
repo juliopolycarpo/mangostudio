@@ -8,16 +8,16 @@
  * the callback, or two saves in a burst would lose the first.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { DEFAULT_APP_SETTINGS, onboardingFor } from '@mangostudio/shared/app-settings';
 import { act, waitFor } from '@testing-library/react';
 
 import { useOnboardingProgress } from '../../../../src/features/onboarding/use-onboarding-progress';
 import { renderHook } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 function bodyOf(callIndex: number): Record<string, unknown> {
   const init = scenario.fetchMock.mock.calls[callIndex]?.[1];
@@ -28,11 +28,6 @@ function bodyOf(callIndex: number): Record<string, unknown> {
 beforeEach(() => {
   scenario.respondWithJson('GET', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
   scenario.respondWithJson('PUT', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
-  scenario.install();
-});
-
-afterEach(() => {
-  scenario.restore();
 });
 
 describe('useOnboardingProgress', () => {

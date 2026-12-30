@@ -34,19 +34,6 @@ export function isDeprecatedProvider(
   return (DEPRECATED_PROVIDERS as readonly string[]).includes(provider);
 }
 
-/**
- * True when a stored model id belongs to a deprecated provider.
- *
- * Cursor ids are `cursor/…`. Hiding those providers from the catalog must not
- * rewrite a chat that still carries one — the next turn has to send the stored
- * id so the server can refuse it by name.
- */
-export function isDeprecatedModelId(modelId: string): boolean {
-  const slash = modelId.indexOf('/');
-  if (slash <= 0) return false;
-  return isDeprecatedProvider(modelId.slice(0, slash));
-}
-
 export const ProviderSettingScopeSchema = Type.Literal('provider');
 
 export const ReasoningEffortSchema = Type.Union([
@@ -68,33 +55,45 @@ export const ReasoningPolicySchema = Type.Object({
   defaultEffort: ReasoningEffortSchema,
   maxEffort: Type.Optional(ReasoningEffortSchema),
   thinkingToggleSupported: Type.Boolean(),
+  /** Some models cannot stop thinking; with the toggle off they get the lowest effort. */
+  thinkingAlwaysOnForSomeModels: Type.Optional(Type.Boolean()),
   reasoningWithToolsSupported: Type.Boolean(),
 });
 
+const ProviderSettingsFieldsSchema = {
+  thinkingEnabled: Type.Boolean(),
+  reasoningEffort: ReasoningEffortSchema,
+  maxOutputTokens: Type.Integer({ minimum: 1, maximum: 1_000_000 }),
+  maxToolIterations: Type.Integer({
+    minimum: MAX_TOOL_ITERATIONS_MIN,
+    maximum: MAX_TOOL_ITERATIONS_MAX,
+  }),
+  providerCompactionEnabled: Type.Boolean(),
+  promptCachePreference: PromptCachePreferenceSchema,
+  parallelToolCallsEnabled: Type.Boolean(),
+};
+
+/**
+ * One provider's settings as the hub resolves them. A field is optional only
+ * when its absence says something: no limit or preference was chosen, or the
+ * provider has none.
+ */
 export const ProviderRuntimeSettingsSchema = Type.Object({
   provider: ProviderTypeSchema,
-  thinkingEnabled: Type.Optional(Type.Boolean()),
-  reasoningEffort: Type.Optional(ReasoningEffortSchema),
-  maxOutputTokens: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000 })),
-  maxToolIterations: Type.Optional(
-    Type.Integer({ minimum: MAX_TOOL_ITERATIONS_MIN, maximum: MAX_TOOL_ITERATIONS_MAX })
-  ),
-  providerCompactionEnabled: Type.Optional(Type.Boolean()),
-  promptCachePreference: Type.Optional(PromptCachePreferenceSchema),
-  parallelToolCallsEnabled: Type.Optional(Type.Boolean()),
+  ...ProviderSettingsFieldsSchema,
+  maxOutputTokens: Type.Optional(ProviderSettingsFieldsSchema.maxOutputTokens),
+  promptCachePreference: Type.Optional(ProviderSettingsFieldsSchema.promptCachePreference),
+  parallelToolCallsEnabled: Type.Optional(ProviderSettingsFieldsSchema.parallelToolCallsEnabled),
 });
 
-export const UpdateProviderRuntimeSettingsBodySchema = Type.Object({
-  thinkingEnabled: Type.Optional(Type.Boolean()),
-  reasoningEffort: Type.Optional(ReasoningEffortSchema),
-  maxOutputTokens: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000 })),
-  maxToolIterations: Type.Optional(
-    Type.Integer({ minimum: MAX_TOOL_ITERATIONS_MIN, maximum: MAX_TOOL_ITERATIONS_MAX })
-  ),
-  providerCompactionEnabled: Type.Optional(Type.Boolean()),
-  promptCachePreference: Type.Optional(PromptCachePreferenceSchema),
-  parallelToolCallsEnabled: Type.Optional(Type.Boolean()),
-});
+/** The hub merges what it receives, so an omitted field stays as it is stored. */
+export const UpdateProviderRuntimeSettingsBodySchema = Type.Partial(
+  Type.Object({
+    ...ProviderSettingsFieldsSchema,
+    /** Null removes the limit, which omitting the field cannot say. */
+    maxOutputTokens: Type.Union([ProviderSettingsFieldsSchema.maxOutputTokens, Type.Null()]),
+  })
+);
 
 export const ProviderSettingsDescriptorSchema = Type.Object({
   provider: ProviderTypeSchema,
@@ -102,9 +101,20 @@ export const ProviderSettingsDescriptorSchema = Type.Object({
   scope: ProviderSettingScopeSchema,
   reasoning: ReasoningPolicySchema,
   promptCachingSupported: Type.Boolean(),
+  /** The cache preferences this provider can honour; empty when there is nothing to choose. */
+  promptCachePreferences: ReadonlyArraySchema(PromptCachePreferenceSchema),
+  /** Some models cache whatever the request says, so "off" does not reach them. */
+  promptCacheAlwaysOnForSomeModels: Type.Optional(Type.Boolean()),
   toolUseSupported: Type.Boolean(),
+  /** False when no request this provider gets carries the reasoning effort. */
+  reasoningEffortSupported: Type.Boolean(),
+  /** False when no request carries the parallel tool calls choice. */
+  parallelToolCallsSupported: Type.Boolean(),
+  /** False when the hub cannot turn the vendor's own context compaction on or off. */
+  providerCompactionSupported: Type.Boolean(),
   structuredOutputSupported: Type.Boolean(),
-  maxOutputTokensLimit: Type.Integer({ minimum: 1 }),
+  /** Null when the provider takes no output limit; `maxOutputTokens` is then ignored. */
+  maxOutputTokensLimit: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
   settings: ProviderRuntimeSettingsSchema,
   /**
    * MangoStudio no longer offers this provider. Not a capability flag: existing

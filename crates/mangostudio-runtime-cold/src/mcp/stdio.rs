@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::process::StdioLaunch;
 use super::types::{McpConfig, McpSecrets};
+use crate::commands::environment::overlay;
 use mangostudio_runtime_core::config::EnvSource;
 
 /// Builds the launch for a stdio row, or says why the row cannot be launched.
@@ -28,7 +29,7 @@ pub(crate) fn stdio_launch(
                 config.slug, config.command
             )
         })?;
-    let env = child_env(source, &config.env, &secrets.env);
+    let env = child_env(source, &config.env, &secrets.env, cfg!(windows));
     let program = if cfg!(windows) {
         resolve_windows_program(
             command,
@@ -124,16 +125,17 @@ pub(crate) fn resolve_windows_program(
 
 /// Allowlisted inherited variables, then the row's env, then its secret env (later wins).
 ///
-/// Mirrors `apps/runtime/src/services/mcp/stdio-env.ts`: a stdio server inherits nothing but a
+/// A stdio server inherits nothing but a
 /// few basics, so the runtime's own credentials never reach it, and an exported shell function
-/// (`() { ... }`) is never forwarded.
+/// (`() { ... }`) is never forwarded. For a `windows` child a row or secret key also replaces
+/// an entry that differs only in case: a row's `Path` is the inherited `PATH`.
 pub(crate) fn child_env(
     source: &dyn EnvSource,
     configured: &BTreeMap<String, String>,
     secrets: &BTreeMap<String, String>,
+    windows: bool,
 ) -> BTreeMap<String, String> {
-    #[cfg(windows)]
-    const KEYS: &[&str] = &[
+    const WINDOWS_KEYS: &[&str] = &[
         "APPDATA",
         "HOMEDRIVE",
         "HOMEPATH",
@@ -147,18 +149,17 @@ pub(crate) fn child_env(
         "USERPROFILE",
         "PROGRAMFILES",
     ];
-    #[cfg(not(windows))]
-    const KEYS: &[&str] = &[
+    const UNIX_KEYS: &[&str] = &[
         "HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "TMPDIR", "LANG", "LC_ALL",
     ];
     let mut env = BTreeMap::new();
-    for &key in KEYS {
+    for &key in if windows { WINDOWS_KEYS } else { UNIX_KEYS } {
         if let Some(value) = source.var(key).filter(|value| !value.starts_with("()")) {
             env.insert(key.to_owned(), value);
         }
     }
-    env.extend(configured.clone());
-    env.extend(secrets.clone());
+    overlay(&mut env, configured.clone(), windows);
+    overlay(&mut env, secrets.clone(), windows);
     env
 }
 
@@ -249,7 +250,7 @@ mod tests {
             ("OPENAI_API_KEY", "provider-key"),
             ("RANDOM_APP_VAR", "not-allowlisted"),
         ]);
-        let env = child_env(&source, &BTreeMap::new(), &BTreeMap::new());
+        let env = child_env(&source, &BTreeMap::new(), &BTreeMap::new(), cfg!(windows));
         assert_eq!(env.keys().collect::<Vec<_>>(), vec!["PATH"]);
     }
 
@@ -265,12 +266,10 @@ mod tests {
             ("MCP_FLAG".into(), "on".into()),
         ]);
         let secrets = BTreeMap::from([("MCP_FLAG".into(), "secret".into())]);
-        let env = child_env(&source, &configured, &secrets);
+        let env = child_env(&source, &configured, &secrets, false);
         assert_eq!(env.get("PATH").map(String::as_str), Some("/custom/bin"));
         assert_eq!(env.get("MCP_FLAG").map(String::as_str), Some("secret"));
-        #[cfg(not(windows))]
         assert_eq!(env.get("HOME").map(String::as_str), Some("/home/owner"));
-        #[cfg(not(windows))]
         assert_eq!(
             env.get("LANG").map(String::as_str),
             Some("pt_BR.UTF-8"),
@@ -279,10 +278,38 @@ mod tests {
         );
     }
 
+    /// Regression: the inherited `PATH` stayed beside a row's `Path`, and the launcher refused
+    /// the pair, so a server with such a row could not start on Windows.
+    #[test]
+    fn a_windows_row_or_secret_key_replaces_the_inherited_one_whatever_its_case() {
+        let source = MapEnv::from([
+            ("PATH", r"C:\host"),
+            ("SYSTEMROOT", r"C:\Windows"),
+            ("PROGRAMFILES", r"C:\Program Files"),
+        ]);
+        let configured = BTreeMap::from([
+            ("Path".into(), r"C:\row".into()),
+            ("SystemRoot".into(), r"D:\Windows".into()),
+        ]);
+        let secrets = BTreeMap::from([("ProgramFiles".into(), r"D:\Programs".into())]);
+        let env = child_env(&source, &configured, &secrets, true);
+        let expected = BTreeMap::from([
+            ("Path".to_string(), r"C:\row".to_string()),
+            ("ProgramFiles".to_string(), r"D:\Programs".to_string()),
+            ("SystemRoot".to_string(), r"D:\Windows".to_string()),
+        ]);
+        assert_eq!(env, expected, "expected one spelling of each variable");
+        assert_eq!(
+            env_value(&env, "PATH"),
+            Some(r"C:\row"),
+            "expected the program looked up on the row's Path"
+        );
+    }
+
     #[test]
     fn exported_shell_functions_are_skipped() {
         let source = MapEnv::from([("PATH", "() { :; }; echo pwned")]);
-        let env = child_env(&source, &BTreeMap::new(), &BTreeMap::new());
+        let env = child_env(&source, &BTreeMap::new(), &BTreeMap::new(), cfg!(windows));
         assert!(
             !env.contains_key("PATH"),
             "expected no PATH | received {env:?}"

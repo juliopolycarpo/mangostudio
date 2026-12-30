@@ -2,8 +2,8 @@
  * The suite-wide `bun test` setup: jest-dom matchers, DOM observer stubs, and
  * per-test cleanup.
  *
- * Loaded as the second `[test] preload` entry, after `dom-setup.ts` has put
- * `document` on `globalThis`. Everything that touches the DOM belongs here,
+ * Loaded as the second `[test] preload` entry, after `dom-setup.ts` has set
+ * the window's URL. Everything that touches the DOM belongs here,
  * not there.
  *
  * The global `@/lib/auth-client` stub is not here either: it is a
@@ -15,15 +15,22 @@
 import { afterEach, expect } from 'bun:test';
 
 import * as matchers from '@testing-library/jest-dom/matchers';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 
 import { resetThinkingBlockStateForTest } from '../../../src/features/chat/components/ThinkingBlock';
 import { resetComposerDraftsForTest } from '../../../src/features/chat/lib/composer-draft-store';
+import { resetTabAccountForTest } from '../../../src/lib/tab-account';
+import { resetUnsentDraftsForTest } from '../../../src/lib/unsent-drafts';
 import { restoreClipboard } from '../harness/clipboard';
 import { restoreRealTimers } from '../harness/timers';
 import { resetTestSession } from './auth-client-stub';
 
 expect.extend(matchers);
+
+// `findBy*` and `waitFor` give up after 1 s by default. The first render of a whole page took
+// 1.7 s on a loaded macOS runner. The limit costs passing tests nothing, and it stays below the
+// lane's 15 s so that a wait that fails still prints the DOM.
+configure({ asyncUtilTimeout: 5_000 });
 
 /**
  * `src/lib/api-base-url.ts` reads `process.env.MANGO_API_URL` as a bare member
@@ -55,7 +62,7 @@ delete (globalThis as { window?: Window }).window?.__MANGO_CONFIG__;
  * The frontend suite never talks to a real server, so `fetch` starts out unable
  * to.
  *
- * happy-dom is registered at `http://localhost:3001/`, which is where the API
+ * happy-dom runs at `http://localhost:3001/`, which is where the API
  * actually listens in dev, so a relative request from a component that no
  * scenario answered resolves to a live address and opens a socket. Those land
  * late — measured: a run of nine files printed `connect ECONNREFUSED
@@ -152,8 +159,12 @@ afterEach(async () => {
   // design, so they outlive `cleanup()`: without this, text typed into one
   // test's composer is still there when the next one mounts a fresh composer.
   resetComposerDraftsForTest();
+  // And for what was typed into a form that unmounts.
+  resetUnsentDraftsForTest();
   // Same story for a thought's expansion and its measured elapsed time, which
   // have to survive a virtualized row unmounting mid-stream.
   resetThinkingBlockStateForTest();
+  // And for the account the page belongs to.
+  resetTabAccountForTest();
   sessionStorage.clear();
 });

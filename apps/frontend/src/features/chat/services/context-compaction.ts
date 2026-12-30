@@ -5,15 +5,13 @@ import type {
 } from '@mangostudio/shared/chat';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-export async function compactChat(
+export function compactChat(
   chatId: string,
   body: CompactChatBody
 ): Promise<ContextCompactionResponse> {
-  const { data, error } = await client.api.chats({ id: chatId }).compact.post(body);
-  if (error) throw new ApiError(error.value);
-  return data;
+  return unwrapApi(client.api.chats({ id: chatId }).compact.post(body));
 }
 
 export async function summarizeToNewChat(
@@ -21,7 +19,5 @@ export async function summarizeToNewChat(
   body: SummarizeToNewChatBody
 ): Promise<ContextCompactionResponse> {
   const chat = client.api.chats({ id: chatId });
-  const { data, error } = await chat['summarize-to-new-chat'].post(body);
-  if (error) throw new ApiError(error.value);
-  return data;
+  return unwrapApi(chat['summarize-to-new-chat'].post(body));
 }

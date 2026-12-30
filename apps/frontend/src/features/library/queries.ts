@@ -10,22 +10,11 @@
  */
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
-import type {
-  ConceptComparison,
-  LibraryLocationId,
-  LibraryLocationStatus,
-  LibraryResource,
-  LibraryResourceContent,
-  LibraryScanResult,
-  LibraryTargetDescriptor,
-  PropagationBackupUsage,
-  ResourceKind,
-  SettingsSnapshot,
-} from '@mangostudio/shared/library';
+import type { LibraryLocationId, ResourceKind } from '@mangostudio/shared/library';
 import { queryOptions } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 const STALE_TIME_MS = 30_000;
 
@@ -75,16 +64,15 @@ export function libraryResourcesQueryOptions(kind?: ResourceKind, environmentId?
   return queryOptions({
     queryKey: libraryKeys.resources(kind, envId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.library.resources.get({
-        query: {
-          ...(kind ? { kind } : {}),
-          ...libraryEnvironmentSearch(envId),
-        },
-      });
-      if (error) throw new ApiError(error.value);
-      return data as LibraryScanResult;
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.library.resources.get({
+          query: {
+            ...(kind ? { kind } : {}),
+            ...libraryEnvironmentSearch(envId),
+          },
+        })
+      ),
   });
 }
 
@@ -93,13 +81,12 @@ export function libraryResourceQueryOptions(key: string, environmentId?: string)
   return queryOptions({
     queryKey: libraryKeys.resource(key, envId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.library.resources({ key }).get({
-        query: libraryEnvironmentSearch(envId),
-      });
-      if (error) throw new ApiError(error.value);
-      return data as LibraryResource;
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.library.resources({ key }).get({
+          query: libraryEnvironmentSearch(envId),
+        })
+      ),
   });
 }
 
@@ -118,13 +105,12 @@ export function libraryContentQueryOptions(
   return queryOptions({
     queryKey: libraryKeys.content(key, locationId, envId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.library.resources({ key }).content.get({
-        query: { location: locationId, ...libraryEnvironmentSearch(envId) },
-      });
-      if (error) throw new ApiError(error.value);
-      return data as LibraryResourceContent;
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.library.resources({ key }).content.get({
+          query: { location: locationId, ...libraryEnvironmentSearch(envId) },
+        })
+      ),
   });
 }
 
@@ -133,13 +119,12 @@ export function libraryLocationsQueryOptions(environmentId?: string) {
   return queryOptions({
     queryKey: libraryKeys.locations(envId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.library.locations.get({
-        query: libraryEnvironmentSearch(envId),
-      });
-      if (error) throw new ApiError(error.value);
-      return data as LibraryLocationStatus[];
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.library.locations.get({
+          query: libraryEnvironmentSearch(envId),
+        })
+      ),
   });
 }
 
@@ -153,11 +138,7 @@ export function libraryTargetsQueryOptions() {
     queryKey: libraryKeys.targets(),
     // The registry is code-defined and cannot change without a deploy.
     staleTime: Number.POSITIVE_INFINITY,
-    queryFn: async () => {
-      const { data, error } = await client.api.library.targets.get();
-      if (error) throw new ApiError(error.value);
-      return data as LibraryTargetDescriptor[];
-    },
+    queryFn: () => unwrapApi(client.api.library.targets.get()),
   });
 }
 
@@ -166,13 +147,12 @@ export function settingsComparisonQueryOptions(environmentId?: string) {
   return queryOptions({
     queryKey: libraryKeys.settingsComparison(envId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.library.settings.compare.get({
-        query: libraryEnvironmentSearch(envId),
-      });
-      if (error) throw new ApiError(error.value);
-      return data as ConceptComparison[];
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.library.settings.compare.get({
+          query: libraryEnvironmentSearch(envId),
+        })
+      ),
   });
 }
 
@@ -192,13 +172,12 @@ export function settingsSnapshotsQueryOptions(environmentId?: string) {
   return queryOptions({
     queryKey: libraryKeys.settingsSnapshots(envId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.library.settings.get({
-        query: libraryEnvironmentSearch(envId),
-      });
-      if (error) throw new ApiError(error.value);
-      return data as SettingsSnapshot[];
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.library.settings.get({
+          query: libraryEnvironmentSearch(envId),
+        })
+      ),
   });
 }
 
@@ -206,10 +185,6 @@ export function backupUsageQueryOptions() {
   return queryOptions({
     queryKey: libraryKeys.backups(),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.library.propagate.backups.get();
-      if (error) throw new ApiError(error.value);
-      return data as PropagationBackupUsage;
-    },
+    queryFn: () => unwrapApi(client.api.library.propagate.backups.get()),
   });
 }

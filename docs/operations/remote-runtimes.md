@@ -42,8 +42,8 @@ you chose. The paired end state does four things over one ssh channel:
    [No session bus](#no-session-bus-ssh-one-liners)).
 
 Your ssh credentials are used for that run and are not stored: after it, the
-machine reaches MangoStudio rather than the other way round. That is also why
-re-entering the flow for a half-onboarded paired machine asks for them again.
+machine reaches MangoStudio rather than the other way round. If you leave the
+flow early, finish the machine from its environment card.
 
 ### When step 4 does not work
 
@@ -73,10 +73,17 @@ machine this flow onboarded.
 
 There are no wizard tables. The environment row is the only thing the flow
 creates, and every step is safe to repeat: a push with matching bytes is a
-no-op, `setup` is re-runnable, `service install` converges. Closing the flow
-leaves a normal environment card with its usual actions, and reopening it works
-out the first unfinished step from the runtime's own health, its consent, and
-whether anything has been probed.
+no-op, `setup` is re-runnable, `service install` converges.
+
+If the install step reports a wrong host, user, port or key, press **Change SSH
+details** there: it goes back to the first step, and continuing from it corrects
+the same environment.
+
+Closing the flow leaves a normal environment card with its usual actions, and
+that card is where you finish the machine. The flow does not resume: opening it
+again starts another machine. An SSH card has the connection fields and the
+install action. A paired card has no SSH fields, so finish it with the commands
+it shows, or remove it and start again.
 
 ### Auditing it afterwards
 
@@ -106,6 +113,18 @@ Both read pairing or serve credentials from `credentials.json` and non-secret
 settings from `runtime.json`. A user-level service can keep either mode running
 across logout and reboot without leaving a terminal open.
 
+### How to call the runtime
+
+Nothing puts a downloaded or pushed `mangostudio-runtime` on `PATH`, so call it
+by path. The examples below write the bare name for short:
+
+| Where it is                  | Linux and macOS                                       | Windows PowerShell                                        |
+| ---------------------------- | ----------------------------------------------------- | --------------------------------------------------------- |
+| The folder you downloaded to | `./mangostudio-runtime`                               | `.\mangostudio-runtime.exe`                               |
+| The slot, after an `install` | `~/.mango/runtime/remote/current/mangostudio-runtime` | `& "$HOME\.mango\runtime\remote\mangostudio-runtime.cmd"` |
+
+The environment card prints its commands with the path already in them.
+
 ## Service commands
 
 ```bash
@@ -130,11 +149,24 @@ On Unix, the unit runs `~/.mango/runtime/remote/current/mangostudio-runtime`.
 On Windows, the task runs the stable
 `%USERPROFILE%\.mango\runtime\remote\mangostudio-runtime.cmd` shim. Both pass
 only the subcommand (`connect` or `serve`) — no hub URL, listen address, or
-tokens on the command line. Configure those first:
+tokens on the command line. The unit also sets `MANGO_HOME` to the home it was
+installed under, so a runtime kept outside `~/.mango` finds its configuration.
+Units written before this was added do not set it: run `service install` again.
+Configure the rest first:
 
 - **connect** — run `connect` once so `hubUrl` and a pairing token are stored.
 - **serve** — run `serve --listen <host:port>` once so `serveListen` and a serve
-  token are stored.
+  token are stored. Leave out `--token` and `MANGOSTUDIO_RUNTIME_SERVE_TOKEN` for
+  that run: `serve` stores the token it generates, never one it is given. The
+  runtime does not serve TLS. For an `https://` Direct URL, run a reverse proxy on
+  that machine that answers the address and forwards it, WebSocket upgrades
+  included, to a loopback port: `serve --listen 127.0.0.1:8787`.
+
+Running `install` again applies a changed unit, for example another `--mode`: a
+running service is restarted on it. On Linux and Windows an unchanged install
+leaves the running service alone; on macOS every install restarts it. If an
+install stops halfway, for example because the service manager refused a step,
+run it again: it finishes what is left.
 
 `install` refuses when setup is still `pending` or the chosen mode was never
 configured, and names the missing step.
@@ -149,13 +181,19 @@ the launcher does not exist yet.
 
 `service install` refuses in that state rather than writing a unit that would
 fail to start at every boot, and `doctor` reports the same gap as a `fail`. Both
-name the command that fixes it:
+name the command that fixes it, `install`, which copies the binary into
+`~/.mango/runtime/remote`. The whole order, from the folder with the download:
 
 ```bash
-mangostudio-runtime install          # copies this binary into ~/.mango/runtime/remote
-mangostudio-runtime setup --slot remote
-mangostudio-runtime connect --hub wss://hub.example.com/api/runtime
-mangostudio-runtime service install
+./mangostudio-runtime install
+./mangostudio-runtime setup --slot remote
+printf %s '<token from the environment card>' | ./mangostudio-runtime connect --hub wss://hub.example.com/api/runtime --token -
+```
+
+`connect` keeps running. Stop it with Ctrl+C once the card says Connected, then:
+
+```bash
+./mangostudio-runtime service install --mode connect
 ```
 
 `install` keeps the version it replaced, because a running service is still
@@ -173,6 +211,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now mangostudio-runtime.service
 loginctl enable-linger "$USER"
 ```
+
+When it replaces a different unit, it runs `enable` and then `restart` instead of
+`enable --now`, which would leave a running service on the old unit.
 
 User services stop when you log out unless **linger** is enabled for your
 account. The CLI attempts `loginctl enable-linger` automatically. When that
@@ -192,7 +233,7 @@ back on the binary behind `current`.
 both, and service commands refuse with a distinct error. Prefix the command:
 
 ```bash
-XDG_RUNTIME_DIR=/run/user/$(id -u) mangostudio-runtime service status
+XDG_RUNTIME_DIR=/run/user/$(id -u) ~/.mango/runtime/remote/current/mangostudio-runtime service status
 ```
 
 Use a login shell or export `DBUS_SESSION_BUS_ADDRESS` when your distro requires
@@ -224,10 +265,15 @@ downloaded:
 
 ```powershell
 .\mangostudio-runtime.exe install
-mangostudio-runtime setup --slot remote
+.\mangostudio-runtime.exe setup --slot remote
 $env:MANGOSTUDIO_RUNTIME_TOKEN='<token from the environment card>'
-mangostudio-runtime connect --hub wss://hub.example.com/api/runtime
-mangostudio-runtime service install --mode connect
+.\mangostudio-runtime.exe connect --hub wss://hub.example.com/api/runtime
+```
+
+`connect` keeps running. Stop it with Ctrl+C once the card says Connected, then:
+
+```powershell
+.\mangostudio-runtime.exe service install --mode connect
 ```
 
 `install` copies the binary into `%USERPROFILE%\.mango\runtime\remote\<version>\`
@@ -235,6 +281,13 @@ and atomically replaces the stable `mangostudio-runtime.cmd` shim in the slot
 root. The shim points at one immutable version executable; it needs no file
 symlink privilege, elevation, or Developer Mode. `doctor` reports a malformed,
 stale, or misresolved shim with its target so it can be repaired.
+
+The shim is replaced while the runtime it started still runs, and `cmd.exe` goes
+on reading a replaced batch file at the old offset, so the shim is padded and
+ends the batch on the line that starts the runtime. A runtime from before that
+form reads only the one-line shim, which is still written when such a runtime is
+activated. Installing one by hand over the newer shim fails with `invalid current
+shim`; delete `mangostudio-runtime.cmd` and run its `install` again.
 
 From then on the environment card can upgrade it in place like any other peer:
 new bytes land in a new version directory beside the running one, the shim
@@ -248,7 +301,7 @@ as Linux and macOS: setup answered, the chosen mode configured, and a binary
 published through the shim.
 
 ```powershell
-mangostudio-runtime service status --json
+.\mangostudio-runtime.exe service status --json
 ```
 
 What the CLI registers:

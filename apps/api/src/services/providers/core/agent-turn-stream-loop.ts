@@ -7,6 +7,7 @@ import {
   createChatCompletionsAccumulator,
 } from './chat-completions-accumulator';
 import { throwOnChatCompletionsFailure } from './chat-completions-errors';
+import { describeProviderFailure } from './model-not-offered';
 import { asCredentialRejection } from './provider-credential-rejected';
 
 export interface AgentTurnStreamOpenResult<TChunk> {
@@ -81,8 +82,6 @@ export async function* streamAgentTurnLoop<TChunk, TAccumulator, TContext>(
 
 interface ChatCompletionsUsage {
   readonly prompt_tokens?: number;
-  readonly prompt_cache_hit_tokens?: number;
-  readonly prompt_cache_miss_tokens?: number;
 }
 
 interface ChatCompletionsChoice {
@@ -97,13 +96,13 @@ interface ChatCompletionsAgentStreamChunk {
 
 interface ChatCompletionsAgentStreamContext {
   providerReportedInputTokens?: number;
-  promptCacheHitTokens?: number;
-  promptCacheMissTokens?: number;
 }
 
 interface ChatCompletionsAgentTurnLoopOptions<TChunk> {
   /** The adapter running the loop; names it when the provider rejects the key. */
   readonly provider: ProviderType;
+  /** The requested model; named when the provider does not serve it. */
+  readonly modelName: string;
   readonly signal?: AbortSignal;
   readonly openStream: () => Promise<AsyncIterable<TChunk>>;
   readonly extractReasoningChunks: (delta: Record<string, unknown>) => string[];
@@ -132,7 +131,7 @@ export async function* streamChatCompletionsAgentTurnLoop<TChunk>(
       return [
         {
           type: 'turn_error',
-          error: err instanceof Error ? err.message : options.fallbackErrorMessage,
+          error: describeProviderFailure(options.modelName, err, options.fallbackErrorMessage),
         },
       ];
     },
@@ -143,24 +142,21 @@ function createChatCompletionsAgentStreamContext(): ChatCompletionsAgentStreamCo
   return {};
 }
 
-function mapChatCompletionsAgentStreamChunk(
+function* mapChatCompletionsAgentStreamChunk(
   rawChunk: unknown,
   accumulator: ChatCompletionsAccumulator,
   context: ChatCompletionsAgentStreamContext
-): AgentEvent[] {
+): Generator<AgentEvent> {
   const chunk = rawChunk as ChatCompletionsAgentStreamChunk;
   captureUsage(chunk.usage, context);
 
   const choice = chunk.choices?.[0];
-  if (!choice) return [];
+  if (!choice) return;
+
+  yield* accumulator.addDelta(choice.delta as ChatCompletionsDelta);
+  // Before the pending calls are finished: a cut-short one must not run.
   throwOnChatCompletionsFailure(choice.finish_reason);
-
-  const events = [...accumulator.addDelta(choice.delta as ChatCompletionsDelta)];
-  if (choice.finish_reason) {
-    events.push(...accumulator.finishToolCalls());
-  }
-
-  return events;
+  if (choice.finish_reason) yield* accumulator.finishToolCalls();
 }
 
 function captureUsage(
@@ -171,11 +167,5 @@ function captureUsage(
 
   if (typeof usage.prompt_tokens === 'number') {
     context.providerReportedInputTokens = usage.prompt_tokens;
-  }
-  if (typeof usage.prompt_cache_hit_tokens === 'number') {
-    context.promptCacheHitTokens = usage.prompt_cache_hit_tokens;
-  }
-  if (typeof usage.prompt_cache_miss_tokens === 'number') {
-    context.promptCacheMissTokens = usage.prompt_cache_miss_tokens;
   }
 }

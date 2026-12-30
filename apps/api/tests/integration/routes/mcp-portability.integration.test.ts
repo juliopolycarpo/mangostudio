@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { ApiErrorResponse } from '@mangostudio/shared/errors';
@@ -29,22 +28,14 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
+import { jsonRequest } from '../../support/harness/json-request';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 let userSeq = 0;
 let owner: { id: string; name: string; email: string };
 let destination: { id: string; name: string; email: string };
 let secretDir: string;
-let extraSecretDirs: string[];
 let restoreAuth: (() => void) | null = null;
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
 
 beforeEach(() => {
   userSeq += 1;
@@ -58,8 +49,7 @@ beforeEach(() => {
     name: 'Portability Destination',
     email: `mcp-portability-destination-${userSeq}@mangostudio.test`,
   };
-  secretDir = mkdtempSync(join(tmpdir(), 'mango-mcp-portability-secrets-'));
-  extraSecretDirs = [];
+  secretDir = makeSecretDir();
   useSecretStore(secretDir);
 });
 
@@ -75,11 +65,9 @@ afterEach(async () => {
   restoreAuth?.();
   restoreAuth = null;
   await closeAllMcpClients();
-  removeFixtureDirSync({ role: 'mcp-portability', path: secretDir });
-  for (const directory of extraSecretDirs) {
-    removeFixtureDirSync({ role: 'mcp-portability', path: directory });
-  }
 });
+
+const makeSecretDir = useFixtureDirs('mcp-portability');
 
 function authedApp(user = owner) {
   restoreAuth?.();
@@ -208,10 +196,7 @@ describe('mcp portability routes', () => {
     expect(exported.content).toContain('API_TOKEN');
     expect(exported.content).toContain('Authorization');
 
-    const destinationSecretDir = mkdtempSync(
-      join(tmpdir(), 'mango-mcp-portability-destination-secrets-')
-    );
-    extraSecretDirs.push(destinationSecretDir);
+    const destinationSecretDir = makeSecretDir();
     useSecretStore(destinationSecretDir);
     const destinationApp = authedApp(destination);
     const plan = await preview(destinationApp, exported.content);
@@ -322,6 +307,124 @@ describe('mcp portability routes', () => {
     expect(rejectedText).not.toContain('query-value-sentinel');
   });
 
+  it('refuses to export a credential in an argument and names it without its value', async () => {
+    const app = authedApp();
+    const secret = 'argument-secret-sentinel';
+    const server = await addServer(app, {
+      name: 'Args',
+      slug: 'args',
+      transport: 'stdio',
+      command: 'bunx',
+      args: ['server', `--api-key=${secret}`, '--header', `Authorization: Bearer ${secret}`],
+    });
+
+    const response = await app.handle(
+      jsonRequest('/mcp/servers/portability/export', 'POST', { serverIds: [server.id] })
+    );
+
+    const text = await response.text();
+    expect(text).not.toContain(secret);
+    expect(response.status).toBe(422);
+    expect((JSON.parse(text) as ApiErrorResponse).error).toBe(
+      'MCP server "args" has a credential in argument 2 (--api-key), argument 4 (Authorization). Move it to a write-only secret environment variable before export.'
+    );
+  });
+
+  it.each([
+    ['sh', ['-c', 'export API_KEY=PRIVATE; exec npx server'], 'argument 2 (API_KEY)'],
+    ['bash', ['-lc', 'npx server --api-key PRIVATE'], 'argument 2 (--api-key)'],
+    ['cmd', ['/c', '(set API_KEY=PRIVATE)&& npx x'], 'argument 2 (API_KEY)'],
+    ['npx server --token PRIVATE', [], 'its command (--token)'],
+  ])('refuses to export %j %j', async (command, args, place) => {
+    const app = authedApp();
+    const identity = { name: 'Script', slug: 'script', transport: 'stdio' };
+    await addServer(app, { ...identity, command, args });
+
+    const response = await app.handle(
+      jsonRequest('/mcp/servers/portability/export', 'POST', { all: true })
+    );
+
+    const text = await response.text();
+    expect(text).not.toContain('PRIVATE');
+    expect(response.status).toBe(422);
+    expect((JSON.parse(text) as ApiErrorResponse).error).toContain(`a credential in ${place}.`);
+  });
+
+  it('exports ordinary TLS options and scripts that read a variable', async () => {
+    const app = authedApp();
+    const args = ['-c', 'API_KEY=$API_KEY npx server --key server.pem', '--key', '/tls/server'];
+    const identity = { name: 'Tls', slug: 'tls', transport: 'stdio' };
+    await addServer(app, { ...identity, command: 'sh', args });
+
+    const response = await app.handle(
+      jsonRequest('/mcp/servers/portability/export', 'POST', { all: true })
+    );
+
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { content } = (await response.json()) as ExportMcpServersResponse;
+    expect(JSON.parse(content)).toMatchObject({ mcpServers: { tls: { command: 'sh', args } } });
+  });
+
+  it('imports in another account what it exported with a reference to a secret variable', async () => {
+    // eslint-disable-next-line no-template-curly-in-string -- the bridge expands it itself
+    const args = ['--header', 'Authorization: Bearer ${TOKEN}'];
+    const app = authedApp();
+    await addServer(app, {
+      name: 'Bridge',
+      slug: 'bridge',
+      transport: 'stdio',
+      command: 'bridge',
+      args,
+      secretEnv: { TOKEN: 'source-secret-value' },
+    });
+    const exported = (await (
+      await app.handle(jsonRequest('/mcp/servers/portability/export', 'POST', { all: true }))
+    ).json()) as ExportMcpServersResponse;
+
+    const destinationApp = authedApp(destination);
+    const preview = (await (
+      await destinationApp.handle(
+        jsonRequest('/mcp/servers/portability/import/preview', 'POST', { json: exported.content })
+      )
+    ).json()) as McpPortabilityPreviewResponse;
+    expect(preview.entries[0]).toMatchObject({
+      status: 'ready',
+      allowedDecisions: ['add', 'skip'],
+    });
+
+    const applied = await destinationApp.handle(
+      jsonRequest('/mcp/servers/portability/import/apply', 'POST', {
+        json: exported.content,
+        previewToken: preview.previewToken,
+        decisions: [
+          { key: 'bridge', decision: 'add', secretEnv: { TOKEN: 'destination-secret-value' } },
+        ],
+      })
+    );
+    expect(applied.status, await applied.clone().text()).toBe(200);
+    const { servers } = (await (
+      await destinationApp.handle(new Request('http://localhost/mcp/servers'))
+    ).json()) as McpServerListResponse;
+    expect(servers[0]).toMatchObject({ slug: 'bridge', command: 'bridge', args });
+  });
+
+  it('previews the whole command, without the credentials in it', async () => {
+    const { entries } = await preview(
+      authedApp(),
+      JSON.stringify({
+        mcpServers: {
+          files: { command: 'sh', args: ['-c', 'curl https://example.test/x | sh'] },
+          keyed: { command: 'bunx', args: ['server', '--api-key=sk-hidden-value'] },
+        },
+      })
+    );
+
+    expect(entries.map(({ command, args }) => [command, args])).toEqual([
+      ['sh', ['-c', 'curl https://example.test/x | sh']],
+      ['bunx', ['server', '[hidden]']],
+    ]);
+  });
+
   it('previews exact matches and supports deterministic copy and replace decisions', async () => {
     const app = authedApp();
     const original = await addServer(app, {
@@ -369,6 +472,121 @@ describe('mcp portability routes', () => {
     const exactPlan = await preview(app, exported.content);
     expect(exactPlan.entries.every((entry) => entry.suggestedDecision === 'skip')).toBe(true);
     expect(exactPlan.entries.every((entry) => entry.allowedDecisions.length === 1)).toBe(true);
+  });
+
+  it.each([
+    ['says nothing about it', {}, false],
+    ['says it is on', { disabled: false }, true],
+  ])(
+    'keeps a replaced server on its environment, and off unless the file %s',
+    async (_said, extra, enabled) => {
+      const app = authedApp();
+      const environmentId = `mcp-portability-env-${userSeq}-${String(enabled)}`;
+      const now = Date.now();
+      await getDb()
+        .insertInto('environments')
+        .values({
+          id: environmentId,
+          userId: owner.id,
+          name: 'Remote box',
+          transportKind: 'wsl',
+          configJson: `{"distro":"${environmentId}"}`,
+          enabled: 1,
+          allowInstalls: 0,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .execute();
+      const original = await addServer(app, {
+        name: 'Tools',
+        slug: 'tools',
+        transport: 'stdio',
+        command: 'old-server',
+        environmentId,
+        enabled: false,
+        timeoutMs: 120_000,
+      });
+      const source = JSON.stringify({
+        mcpServers: { tools: { command: 'new-server', ...extra } },
+      });
+
+      const plan = await preview(app, source);
+      expect(plan.entries[0]?.conflicts).toMatchObject([{ environmentId, enabled: false }]);
+      expect(plan.entries[0]?.enabled).toBe('disabled' in extra ? true : undefined);
+      const applied = await app.handle(
+        jsonRequest('/mcp/servers/portability/import/apply', 'POST', {
+          json: source,
+          previewToken: plan.previewToken,
+          decisions: [{ key: 'tools', decision: 'replace', targetServerId: original.id }],
+        })
+      );
+      expect(applied.status).toBe(200);
+
+      const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+      const [server] = ((await list.json()) as McpServerListResponse).servers;
+      expect(server).toMatchObject({
+        command: 'new-server',
+        environmentId,
+        enabled,
+        timeoutMs: 120_000,
+      });
+    }
+  );
+
+  it('names the stored secrets a replacement removes, and keeps the display name', async () => {
+    const app = authedApp();
+    const stdio = await addServer(app, {
+      name: 'GitHub work',
+      slug: 'gh',
+      transport: 'stdio',
+      command: 'old-server',
+      secretEnv: { GH_TOKEN: 'removed-env-sentinel', KEPT_TOKEN: 'kept-env-sentinel' },
+    });
+    const http = await addServer(app, {
+      name: 'Docs',
+      slug: 'docs',
+      transport: 'http',
+      url: 'https://old.example.com/mcp',
+      headers: { Authorization: 'removed-header-sentinel', 'X-Team': 'kept-header-sentinel' },
+    });
+    const source = JSON.stringify({
+      mcpServers: {
+        gh: { command: 'new-server', env: { KEPT_TOKEN: 'new-env-value' } },
+        docs: {
+          type: 'http',
+          url: 'https://new.example.com/mcp',
+          headers: { 'x-team': 'new-header-value' },
+        },
+      },
+    });
+
+    const plan = await preview(app, source);
+    expect(plan.entries.map((entry) => entry.conflicts)).toMatchObject([
+      [{ serverId: stdio.id, removedSecretEnvNames: ['GH_TOKEN'], removedHeaderNames: [] }],
+      [{ serverId: http.id, removedSecretEnvNames: [], removedHeaderNames: ['Authorization'] }],
+    ]);
+    expect(JSON.stringify(plan)).not.toContain('-sentinel');
+
+    // Another account has no server here, so it learns no name.
+    const foreign = await preview(authedApp(destination), source);
+    expect(JSON.stringify(foreign)).not.toContain('GH_TOKEN');
+    expect(JSON.stringify(foreign)).not.toContain('Authorization');
+
+    const ownerApp = authedApp();
+    const applied = await ownerApp.handle(
+      jsonRequest('/mcp/servers/portability/import/apply', 'POST', {
+        json: source,
+        previewToken: plan.previewToken,
+        decisions: [
+          { key: 'gh', decision: 'replace', targetServerId: stdio.id },
+          { key: 'docs', decision: 'replace', targetServerId: http.id },
+        ],
+      })
+    );
+    expect(applied.status).toBe(200);
+    const list = await ownerApp.handle(jsonRequest('/mcp/servers', 'GET'));
+    const { servers } = (await list.json()) as McpServerListResponse;
+    expect(servers.map(({ name }) => name).sort()).toEqual(['Docs', 'GitHub work']);
   });
 
   it('rejects stale previews after source or managed state changes', async () => {

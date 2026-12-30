@@ -9,7 +9,6 @@
 
 import type {
   LibraryLocationId,
-  PropagationUndo,
   RemovalApply,
   RemovalPreview,
   RemovalPreviewRequest,
@@ -17,7 +16,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { applyRemoval, previewRemoval, undoPropagation } from '../api';
+import { applyRemoval, previewRemoval } from '../api';
 import { libraryKeys } from '../queries';
 import {
   acknowledgedLastCopyKeys,
@@ -27,8 +26,7 @@ import {
   removalKey,
   type RemovalStep,
 } from '../removal';
-
-const EMPTY_DRAFT: RemovalDraft = initialRemovalDraft();
+import { type BackupUndoController, useBackupUndo } from './use-backup-undo';
 
 export interface RemovalController {
   readonly step: RemovalStep;
@@ -53,21 +51,13 @@ export interface RemovalController {
   readonly applyError: unknown;
   readonly result: RemovalApply | undefined;
   /** One backup set on one machine; a cross-machine removal produced several. */
-  readonly undo: (environmentId: string, backupId: string) => void;
-  /** Keyed per handle: a cross-machine removal has one mutation in flight per machine. */
-  readonly isUndoing: (environmentId: string, backupId: string) => boolean;
-  readonly undoError: (environmentId: string, backupId: string) => unknown;
-  readonly undoResult: (environmentId: string, backupId: string) => PropagationUndo | undefined;
-}
-
-function backupHandleKey(environmentId: string, backupId: string): string {
-  return `${environmentId}:${backupId}`;
+  readonly backupUndo: BackupUndoController;
 }
 
 export function useRemoval(request: RemovalPreviewRequest): RemovalController {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<RemovalStep>('locations');
-  const [draft, setDraft] = useState<RemovalDraft | null>(null);
+  const [draft, setDraft] = useState<RemovalDraft>(initialRemovalDraft);
   const [isStale, setIsStale] = useState(false);
   const [needsLastCopyReview, setNeedsLastCopyReview] = useState(false);
   const [result, setResult] = useState<RemovalApply | undefined>(undefined);
@@ -116,13 +106,13 @@ export function useRemoval(request: RemovalPreviewRequest): RemovalController {
     setNeedsLastCopyReview(false);
   }, [previewToken]);
 
-  const effectiveDraft = useMemo<RemovalDraft>(() => draft ?? EMPTY_DRAFT, [draft]);
-
+  // Resets the draft itself: a reply describing an unchanged disk carries the
+  // same token, and the effect above then has nothing to react to.
   const repreview = useCallback(() => {
     if (!canPreview) return;
     setIsStale(false);
     setNeedsLastCopyReview(false);
-    setDraft(null);
+    setDraft(initialRemovalDraft());
     setStep('locations');
     void previewQuery.refetch();
   }, [canPreview, previewQuery]);
@@ -134,8 +124,8 @@ export function useRemoval(request: RemovalPreviewRequest): RemovalController {
             previewToken: preview.previewToken,
             stateHash: preview.stateHash,
             request,
-            decisions: buildRemovalDecisions(preview, effectiveDraft),
-            acknowledgeLastCopy: acknowledgedLastCopyKeys(preview, effectiveDraft),
+            decisions: buildRemovalDecisions(preview, draft),
+            acknowledgeLastCopy: acknowledgedLastCopyKeys(preview, draft),
           })
         : Promise.reject(new Error('No preview to apply.')),
     onSuccess: (outcome) => {
@@ -153,25 +143,11 @@ export function useRemoval(request: RemovalPreviewRequest): RemovalController {
     },
   });
 
-  // A cross-machine removal produces one backup handle per machine, so the
-  // mutation's own single result/error/pending would apply to every handle at
-  // once — restoring machine B would clear machine A's confirmation, and a
-  // failure on one machine would render on all of them. Track outcomes and
-  // in-flight state per handle instead.
-  const [undoingKey, setUndoingKey] = useState<string | undefined>(undefined);
-  const [undoResults, setUndoResults] = useState<ReadonlyMap<string, PropagationUndo>>(new Map());
-  const [undoErrors, setUndoErrors] = useState<ReadonlyMap<string, unknown>>(new Map());
-
-  const undoMutation = useMutation({
-    mutationFn: (target: { environmentId: string; backupId: string }) =>
-      undoPropagation(target.backupId, target.environmentId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: libraryKeys.all }),
-  });
+  const backupUndo = useBackupUndo();
 
   const toggleLocation = useCallback(
     (resourceKey: string, environmentId: string, locationId: LibraryLocationId) => {
       setDraft((current) => {
-        if (!current) return current;
         const removing = new Set(current.removing);
         const key = removalKey(resourceKey, environmentId, locationId);
         if (!removing.delete(key)) removing.add(key);
@@ -187,7 +163,6 @@ export function useRemoval(request: RemovalPreviewRequest): RemovalController {
 
   const toggleAcknowledgement = useCallback((resourceKey: string) => {
     setDraft((current) => {
-      if (!current) return current;
       const acknowledged = new Set(current.acknowledged);
       if (!acknowledged.delete(resourceKey)) acknowledged.add(resourceKey);
       return { ...current, acknowledged };
@@ -197,7 +172,7 @@ export function useRemoval(request: RemovalPreviewRequest): RemovalController {
   return {
     step,
     preview,
-    draft: effectiveDraft,
+    draft,
     isPreviewing: previewQuery.isFetching,
     previewError: previewQuery.error,
     repreview,
@@ -210,41 +185,6 @@ export function useRemoval(request: RemovalPreviewRequest): RemovalController {
     isApplying: applyMutation.isPending,
     applyError: applyMutation.error,
     result,
-    undo: useCallback(
-      (environmentId: string, backupId: string) => {
-        const key = backupHandleKey(environmentId, backupId);
-        setUndoingKey(key);
-        setUndoErrors((current) => {
-          if (!current.has(key)) return current;
-          const next = new Map(current);
-          next.delete(key);
-          return next;
-        });
-        undoMutation.mutate(
-          { environmentId, backupId },
-          {
-            onSuccess: (data) => setUndoResults((current) => new Map(current).set(key, data)),
-            onError: (error) => setUndoErrors((current) => new Map(current).set(key, error)),
-            onSettled: () => setUndoingKey((current) => (current === key ? undefined : current)),
-          }
-        );
-      },
-      [undoMutation]
-    ),
-    isUndoing: useCallback(
-      (environmentId: string, backupId: string) =>
-        undoingKey === backupHandleKey(environmentId, backupId),
-      [undoingKey]
-    ),
-    undoError: useCallback(
-      (environmentId: string, backupId: string) =>
-        undoErrors.get(backupHandleKey(environmentId, backupId)),
-      [undoErrors]
-    ),
-    undoResult: useCallback(
-      (environmentId: string, backupId: string) =>
-        undoResults.get(backupHandleKey(environmentId, backupId)),
-      [undoResults]
-    ),
+    backupUndo,
   };
 }

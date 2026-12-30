@@ -28,7 +28,25 @@ export interface ResourceResolution {
   /** Null while the user has not chosen; there is deliberately no default. */
   readonly resolution: PropagationResolution | null;
   readonly winnerContentHash?: string;
+  /** Stays while another version is chosen, so looking around does not lose it. */
   readonly editedContent?: string;
+  /**
+   * The version the edit box was last filled from. Text equal to it holds no work
+   * of the person's, so another version may take its place without asking.
+   */
+  readonly editBase?: EditBase;
+}
+
+/** What comes with a choice of resolution. */
+export interface ResolutionDetail {
+  readonly winnerContentHash?: string;
+  readonly editedContent?: string;
+  readonly editBase?: EditBase;
+}
+
+export interface EditBase {
+  readonly contentHash: string;
+  readonly content: string;
 }
 
 export interface WizardDraft {
@@ -65,13 +83,19 @@ export function operationKey(
  * Seeds a draft from a preview. A resource with exactly one readable version is
  * pre-resolved to it — that is not a guess, it is the only option — while
  * anything divergent starts undecided, because 009 has no tiebreaker and
- * neither should the form.
+ * neither should the form. Copies the user already decided to keep different
+ * start on that answer.
  */
 export function initialDraft(preview: PropagationPreview): WizardDraft {
   const resolutions: Record<string, ResourceResolution> = {};
   for (const entry of preview.entries) {
     resolutions[entry.resourceKey] = entry.requiresWinnerSelection
-      ? { resolution: null }
+      ? {
+          resolution:
+            entry.acknowledgedDivergence && !entry.sourceScanIncomplete
+              ? 'keep-per-location'
+              : null,
+        }
       : {
           resolution: 'adopt-group',
           ...(entry.sourceGroups[0] && { winnerContentHash: entry.sourceGroups[0].contentHash }),
@@ -114,6 +138,13 @@ export function unresolvedEntries(
   });
 }
 
+/** Whether every resource keeps its copies as they are, so no destination is asked for. */
+export function keepsEverything(preview: PropagationPreview, draft: WizardDraft): boolean {
+  return preview.entries.every(
+    (entry) => resolutionFor(draft, entry.resourceKey).resolution === 'keep-per-location'
+  );
+}
+
 /** The group a resource will be written from, or null while undecided. */
 export function winnerGroup(
   entry: PropagationPreviewEntry,
@@ -132,8 +163,6 @@ export interface PlannedWrite {
   readonly operation: PropagationOperation;
   readonly blockedReason?: PropagationDestination['blockedReason'];
   readonly adaptation?: NonNullable<PropagationDestination['outcomes'][number]['adaptation']>;
-  /** Only a model-drafted conversion demands an explicit sign-off. */
-  readonly requiresAcknowledgement: boolean;
 }
 
 /**
@@ -155,12 +184,7 @@ export function plannedWrite(
     destination,
   };
   if (destination.blockedReason) {
-    return {
-      ...base,
-      operation: 'blocked',
-      blockedReason: destination.blockedReason,
-      requiresAcknowledgement: false,
-    };
+    return { ...base, operation: 'blocked', blockedReason: destination.blockedReason };
   }
 
   const choice = resolutionFor(draft, entry.resourceKey);
@@ -168,7 +192,6 @@ export function plannedWrite(
     return {
       ...base,
       operation: destination.currentContentHash === undefined ? 'create' : 'overwrite',
-      requiresAcknowledgement: false,
     };
   }
 
@@ -177,21 +200,14 @@ export function plannedWrite(
     ? destination.outcomes.find((candidate) => candidate.winnerContentHash === group.contentHash)
     : undefined;
   if (!outcome) {
-    return { ...base, operation: 'blocked', requiresAcknowledgement: false };
+    return { ...base, operation: 'blocked' };
   }
 
-  const strategy =
-    draft.strategies[
-      operationKey(entry.resourceKey, destination.environmentId, destination.locationId)
-    ];
   return {
     ...base,
     operation: outcome.operation,
     ...(outcome.blockedReason && { blockedReason: outcome.blockedReason }),
     ...(outcome.adaptation && { adaptation: outcome.adaptation }),
-    // `requiresReview` is always true for the `agent` strategy, so the draft it
-    // produces can never be applied on the strength of the preview alone.
-    requiresAcknowledgement: strategy === 'agent',
   };
 }
 
@@ -237,11 +253,74 @@ export function pendingAcknowledgements(
   });
 }
 
+/** Paths of the copies that change along with a destination, for what the draft writes there. */
+export function pathsAlsoChanged(
+  preview: PropagationPreview,
+  draft: WizardDraft,
+  environmentId: string,
+  locationId: LibraryLocationId
+): string[] {
+  const paths = preview.entries.flatMap((entry) =>
+    entry.destinations
+      .filter(
+        (destination) =>
+          destination.environmentId === environmentId &&
+          destination.locationId === locationId &&
+          WRITING_OPERATIONS.has(plannedWrite(entry, destination, draft).operation)
+      )
+      .flatMap(({ alsoChanges = [] }) => alsoChanges.map(({ path }) => path))
+  );
+  return [...new Set(paths)];
+}
+
+/**
+ * Resources that share files at a chosen destination, where a write would give
+ * one of them another version than the chosen one. The API refuses that.
+ */
+export function clashingResources(preview: PropagationPreview, draft: WizardDraft): string[] {
+  const writes = plannedWrites(preview, draft).filter(({ operation }) => operation !== 'blocked');
+  const keyOf = (copy: Pick<PlannedWrite, 'resourceKey' | 'environmentId' | 'locationId'>) =>
+    operationKey(copy.resourceKey, copy.environmentId, copy.locationId);
+  const versions = new Map(
+    writes.map((write) => {
+      const choice = resolutionFor(draft, write.resourceKey);
+      return [
+        keyOf(write),
+        choice.resolution === 'edit-then-adopt' ? choice.editedContent : choice.winnerContentHash,
+      ];
+    })
+  );
+  const written = writes.filter(({ operation }) => WRITING_OPERATIONS.has(operation));
+  const clashing = written.flatMap((write) => {
+    const others = (write.destination.alsoChanges ?? []).filter((copy) => {
+      const key = keyOf({ ...copy, environmentId: write.environmentId });
+      return versions.has(key) && versions.get(key) !== versions.get(keyOf(write));
+    });
+    return others.length > 0 ? [write, ...others] : [];
+  });
+  return [...new Set(clashing.map(({ resourceKey }) => resourceKey))];
+}
+
+/**
+ * Resources whose edited text is aimed at destinations of different formats. One
+ * text cannot be both, and the API refuses it.
+ */
+export function mixedEditFormats(preview: PropagationPreview, draft: WizardDraft): string[] {
+  const formats = new Map<string, Set<string>>();
+  for (const { resourceKey, operation, destination } of plannedWrites(preview, draft)) {
+    if (operation === 'blocked') continue;
+    if (resolutionFor(draft, resourceKey).resolution !== 'edit-then-adopt') continue;
+    formats.set(
+      resourceKey,
+      (formats.get(resourceKey) ?? new Set<string>()).add(destination.toFormat)
+    );
+  }
+  return [...formats].filter(([, found]) => found.size > 1).map(([resourceKey]) => resourceKey);
+}
+
 export interface ApplySummary {
   readonly writes: number;
   readonly backups: number;
-  readonly blocked: number;
-  readonly noop: number;
 }
 
 const WRITING_OPERATIONS: ReadonlySet<PropagationOperation> = new Set([
@@ -260,8 +339,6 @@ export function applySummary(writes: readonly PlannedWrite[]): ApplySummary {
   return {
     writes: writes.filter((write) => WRITING_OPERATIONS.has(write.operation)).length,
     backups: writes.filter((write) => BACKED_UP_OPERATIONS.has(write.operation)).length,
-    blocked: writes.filter((write) => write.operation === 'blocked').length,
-    noop: writes.filter((write) => write.operation === 'noop').length,
   };
 }
 
@@ -327,16 +404,53 @@ export function isNoopApply(preview: PropagationPreview, draft: WizardDraft): bo
   return !keepsAnyDivergence && !writes.some((write) => WRITING_OPERATIONS.has(write.operation));
 }
 
-/** Every destination across the whole preview, deduplicated, in first-seen order. */
-function allDestinations(preview: PropagationPreview): PropagationDestination[] {
-  const byDestination = new Map<string, PropagationDestination>();
-  for (const entry of preview.entries) {
-    for (const destination of entry.destinations) {
+/** One place offered in the destination step, for every resource of the preview. */
+export type OfferedDestination = Omit<
+  PropagationDestination,
+  'outcomes' | 'alsoChanges' | 'currentContentHash'
+> & {
+  /** With several resources the place holds several contents, and no one hash describes it. */
+  readonly sharedByResources: boolean;
+  /** The version it holds, named as its source group is: a converted copy by its source. */
+  readonly currentVersionHash?: string;
+};
+
+/**
+ * Every destination across the whole preview, deduplicated, in first-seen order.
+ *
+ * A place is blocked only when no resource can be written there. The review step
+ * names the ones that cannot.
+ */
+function allDestinations(preview: PropagationPreview): OfferedDestination[] {
+  const byDestination = new Map<string, PropagationDestination[]>();
+  const versions = new Map<string, string>();
+  for (const { destinations, sourceGroups } of preview.entries) {
+    for (const { contentHash, placements } of sourceGroups) {
+      for (const { environmentId, locationId } of placements) {
+        versions.set(destinationKey(environmentId, locationId), contentHash);
+      }
+    }
+    for (const destination of destinations) {
       const key = destinationKey(destination.environmentId, destination.locationId);
-      if (!byDestination.has(key)) byDestination.set(key, destination);
+      byDestination.set(key, [...(byDestination.get(key) ?? []), destination]);
     }
   }
-  return [...byDestination.values()];
+  return Array.from(byDestination, ([key, rows]) => {
+    const { environmentId, locationId, targetIds, toFormat, path } = rows[0];
+    const { blockedReason } = rows[0];
+    const currentVersionHash = versions.get(key) ?? rows[0].currentContentHash;
+    const sharedByResources = rows.length > 1;
+    return {
+      environmentId,
+      locationId,
+      targetIds,
+      toFormat,
+      path,
+      sharedByResources,
+      ...(blockedReason && rows.every((row) => row.blockedReason) && { blockedReason }),
+      ...(currentVersionHash !== undefined && !sharedByResources && { currentVersionHash }),
+    };
+  });
 }
 
 /**
@@ -348,8 +462,8 @@ function allDestinations(preview: PropagationPreview): PropagationDestination[] 
  */
 export function destinationsByEnvironment(
   preview: PropagationPreview
-): [string, PropagationDestination[]][] {
-  const grouped = new Map<string, PropagationDestination[]>();
+): [string, OfferedDestination[]][] {
+  const grouped = new Map<string, OfferedDestination[]>();
   for (const destination of allDestinations(preview)) {
     const existing = grouped.get(destination.environmentId);
     if (existing) existing.push(destination);

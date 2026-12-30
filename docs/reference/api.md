@@ -28,23 +28,43 @@ examples.
 
 ### Auth Endpoints
 
-| Method | Path                      | Purpose             |
-| ------ | ------------------------- | ------------------- |
-| `POST` | `/api/auth/sign-up/email` | Create account      |
-| `POST` | `/api/auth/sign-in/email` | Log in              |
-| `GET`  | `/api/auth/get-session`   | Get current session |
-| `POST` | `/api/auth/sign-out`      | Log out             |
+| Method | Path                        | Purpose                                                                                   |
+| ------ | --------------------------- | ----------------------------------------------------------------------------------------- |
+| `POST` | `/api/auth/sign-up/email`   | Create account                                                                            |
+| `POST` | `/api/auth/sign-in/email`   | Log in                                                                                    |
+| `GET`  | `/api/auth/get-session`     | Get current session                                                                       |
+| `POST` | `/api/auth/sign-out`        | Log out                                                                                   |
+| `GET`  | `/api/auth/sign-up-status`  | Whether a sign-up would be admitted: `{ "open": boolean }`                                |
+| `POST` | `/api/auth/change-password` | Change the password; `revokeOtherSessions: true` ends every session and answers a new one |
+
+Sign-up creates the hub's first account. After that it answers 403 `SIGN_UP_CLOSED` unless the hub
+is configured with `ALLOW_SIGN_UP=true` ([Accounts](../operations/deployment.md#accounts)).
+
+### Account Endpoints
+
+They take a browser session only; an API key is refused with 403 `API_KEY_SCOPE_FORBIDDEN`.
+
+| Method   | Path                        | Purpose                                                                                                                                                                                                              |
+| -------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/account/sessions`     | Sessions of the account with their browser and age, never a token                                                                                                                                                    |
+| `DELETE` | `/api/account/sessions/:id` | End one other session; 409 for the one in use                                                                                                                                                                        |
+| `DELETE` | `/api/account/sessions`     | End every other session: `{ "ended": number }`                                                                                                                                                                       |
+| `GET`    | `/api/account/deletion`     | What a deletion leaves: `{ "machines": string[], "signUpAfter": "unchanged" or "open" or "closed", "databaseCopies": "none" or "deleted" or "kept" }`                                                                |
+| `DELETE` | `/api/account`              | Delete the account, `{ "password": string }`; 400 `WRONG_PASSWORD`, 409 while a request of the account does not finish, 500 `ACCOUNT_KEY_NOT_REMOVED` ([what goes](../operations/deployment.md#deleting-an-account)) |
 
 ## Chat Endpoints
 
-| Method   | Path                   | Auth | Purpose                    |
-| -------- | ---------------------- | ---- | -------------------------- |
-| `GET`    | `/api/chats`           | Yes  | Page user's chats          |
-| `GET`    | `/api/chats/:id`       | Yes  | One chat by id             |
-| `POST`   | `/api/chats`           | Yes  | Create new chat            |
-| `PUT`    | `/api/chats/:id`       | Yes  | Update chat (title, model) |
-| `DELETE` | `/api/chats/:id`       | Yes  | Delete chat                |
-| `GET`    | `/api/chats/:id/todos` | Yes  | Current todo list state    |
+| Method   | Path                              | Auth | Purpose                                            |
+| -------- | --------------------------------- | ---- | -------------------------------------------------- |
+| `GET`    | `/api/chats`                      | Yes  | Page user's chats                                  |
+| `GET`    | `/api/chats/overview`             | Yes  | Totals per folder and harness                      |
+| `GET`    | `/api/chats/activity`             | Yes  | Chats with a live turn, and which wait for you     |
+| `GET`    | `/api/chats/:id`                  | Yes  | One chat by id                                     |
+| `GET`    | `/api/chats/:id/deletion-preview` | Yes  | Number of images a delete takes out of the gallery |
+| `POST`   | `/api/chats`                      | Yes  | Create new chat                                    |
+| `PUT`    | `/api/chats/:id`                  | Yes  | Update chat (title, model)                         |
+| `DELETE` | `/api/chats/:id`                  | Yes  | Delete chat                                        |
+| `GET`    | `/api/chats/:id/todos`            | Yes  | Current todo list state                            |
 
 `GET /api/chats` returns one page, `{ items, nextCursor }` (`ChatListPage` from
 `@mangostudio/shared/chat`), most recently updated first. `limit` is 1 to 100 (default 50). Pass
@@ -69,6 +89,15 @@ a query shorter than three characters.
 `GET /api/chats/:id` returns the chat as the list shows it, for a client that holds only some pages
 of the list. A chat that does not exist and one another account owns both answer 404 with
 `code: "NOT_FOUND"`.
+
+`GET /api/chats/activity` returns `{ items: [{ chatId, state }] }` (`ChatActivityList` from
+`@mangostudio/shared/chat`), one item for each chat of the account with a live turn. `state` is
+`waiting` while the turn is stopped on the person (a tool approval or a question from an external
+agent, or an MCP form) and `answering` otherwise. A chat that is not listed has no live turn. The
+hub answers from memory, so the list is empty after a restart. A question card from
+`ask_user_question` ends its turn, so that chat is not listed. Replies written by
+`POST /api/respond` and `POST /api/generate` are not listed either. Read it again on each frame of
+the [`chat-activity` topic](../architecture/realtime.md#topics).
 
 `GET /api/chats/:id/todos` returns `{ todos, updatedAt }` (`ChatTodosResponse` from
 `@mangostudio/shared/todos`); `updatedAt` is `null` when the chat has no todo list yet.
@@ -130,6 +159,35 @@ them.
 
 Direct generation uses `GenerateImageBodySchema`: required `chatId` and `prompt`; optional `model`, `systemPrompt`, `promptSettings`, `referenceImageUrl` and `imageQuality`. Both generation request schemas live in `apps/shared/src/generation/schemas.ts`. Select `model` from the configured catalog; the placeholder below is not a vendor recommendation.
 
+When the provider refuses or fails, `POST /api/respond` answers 502 with the reason the streaming
+route reports in its `error` event, and 504 when the provider goes quiet. The code is `PROVIDER_ERROR`
+unless a more specific one from the table below applies. A rate limit of the provider is a 502 too:
+429 is the hub's own limit. An API key quoted in the provider's text is replaced. `POST /api/generate`
+answers a refusal, such as one by a safety filter, the same way, and so do
+`POST /api/chats/:id/compact` and `POST /api/chats/:id/summarize-to-new-chat` when the provider refuses
+to write the summary.
+
+### Which model answers
+
+`model` is optional on both respond routes. The hub takes the first of these that is set, and the
+composer follows the same order (`selectChatTextModel` in `@mangostudio/shared/generation`):
+
+1. `model` in the request;
+2. the model chosen for the chat (`textModel`, else `model`);
+3. the model of the agent that runs the turn (the request's `agentId`, else the chat's agent);
+4. the model of the chat's newest text reply;
+5. the first available text model.
+
+Compaction, "continue in a new chat" and capability inspection resolve a missing `model` the same
+way. A subagent runs on its own agent's model, else on the model of the turn that delegated to it.
+
+A model answers only while a connector has it switched on. The catalog also lists the models that
+are switched off, and a connector with every model off serves none. A model named by any of these
+sources that is off, or whose connector is gone, is not replaced by the next in the list, because
+that would send the chat's history to another provider. The turn answers 503 with `code:
+"PROVIDER_ERROR"` and `details: { "reason": "model-removed", "action": "select-model", "modelId" }`.
+Image generation, titles and commit messages refuse such a model the same way.
+
 ### Streaming Request Body
 
 ```json
@@ -159,12 +217,12 @@ SSE with `Content-Type: text/event-stream`. See [../architecture/streaming.md](.
 
 ### Connectors
 
-| Method   | Path                                  | Auth | Purpose               |
-| -------- | ------------------------------------- | ---- | --------------------- |
-| `GET`    | `/api/settings/connectors`            | Yes  | List connectors       |
-| `POST`   | `/api/settings/connectors`            | Yes  | Add connector         |
-| `DELETE` | `/api/settings/connectors/:id`        | Yes  | Remove connector      |
-| `PUT`    | `/api/settings/connectors/:id/models` | Yes  | Update enabled models |
+| Method   | Path                                  | Auth | Purpose          |
+| -------- | ------------------------------------- | ---- | ---------------- |
+| `GET`    | `/api/settings/connectors`            | Yes  | List connectors  |
+| `POST`   | `/api/settings/connectors`            | Yes  | Add connector    |
+| `DELETE` | `/api/settings/connectors/:id`        | Yes  | Remove connector |
+| `PATCH`  | `/api/settings/connectors/:id/models` | Yes  | Switch one model |
 
 ### Provider Settings
 
@@ -191,6 +249,21 @@ SSE with `Content-Type: text/event-stream`. See [../architecture/streaming.md](.
 | `POST`   | `/api/settings/agents`          | Yes  | Create a user agent    |
 | `DELETE` | `/api/settings/agents/:agentId` | Yes  | Delete a user agent    |
 | `POST`   | `/api/settings/agents/preview`  | Yes  | Preview agent markdown |
+
+Every agent carries an opaque `revision`. Send it unchanged as `If-Match` when saving an edit: if
+the agent changed since, the answer is 409 `CONFLICT` and nothing is written. For a Markdown agent
+that includes a change another program made to the file. A `PUT` without `If-Match` replaces what is
+stored. `PUT /api/mcp/servers/:id` takes the `revision` of an MCP server the same way.
+
+Deleting an agent does not touch the chats that use it. Their turns run as Default, whether the
+request leaves `agentId` out or names the chat's stored agent, and so does continuing an
+interrupted turn. Naming any other agent that does not
+exist answers 404, and so does retrying a tool call that a deleted agent made.
+
+A Markdown agent also carries `frontmatter`: the text between the `---` lines of its file. Send it
+back with an edit. The hub then rewrites only the entries whose field changed and keeps comments,
+nested entries such as `hooks`, and keys it does not know exactly as they are. Without it, the hub
+writes the frontmatter anew from the fields and `metadata`, which holds no nested values.
 
 ### Prompt Rules
 
@@ -298,6 +371,9 @@ reads a bounded suffix of the file rather than the whole of it, so a log whose
 lines are unusually long can answer with fewer lines than were asked for;
 `truncated` says whether the file holds more.
 
+API keys cannot read `GET /api/machine/logs`: the log covers every account of the hub,
+and any key gets `403` `API_KEY_SCOPE_FORBIDDEN`.
+
 Machine action POSTs and `GET /api/machine/logs` are loopback-only — the log is the process's
 raw output, unredacted. A request from anywhere else is `403`
 `PERMISSION_DENIED` with `details.reasons` naming which check failed — the same
@@ -325,16 +401,33 @@ i18n dictionaries.
 
 ## Upload Endpoints
 
-| Method | Path          | Auth | Purpose                |
-| ------ | ------------- | ---- | ---------------------- |
-| `POST` | `/api/upload` | Yes  | Upload attachment file |
+| Method | Path               | Auth | Purpose                                       |
+| ------ | ------------------ | ---- | --------------------------------------------- |
+| `POST` | `/api/upload/chat` | Yes  | Attach a file to a chat                       |
+| `POST` | `/api/upload`      | Yes  | Store one image, tied to no chat and no owner |
+
+Both take `multipart/form-data` and refuse a file over 20 MB with 422.
+
+`/api/upload/chat` needs the fields `chatId` and `file`, and answers `{ attachment }`
+(`UploadChatAttachmentResponseSchema` from `@mangostudio/shared/chat`). Send the `id` of the attachment in
+`attachmentIds` of the next turn. An empty file, an unsupported type or an extension that does not
+match the content answers 400; a chat of another account answers 404. See
+[Attachments](../features/attachments.md).
+
+`/api/upload` needs the field `image`, and answers `{ "imageUrl": "/uploads/<name>" }`.
 
 ## Static Files
 
-| Method | Path                | Purpose                    |
-| ------ | ------------------- | -------------------------- |
-| `GET`  | `/images/:filename` | Serve generated images     |
-| `GET`  | `/uploads/:path`    | Serve uploaded attachments |
+| Method        | Path                | Auth | Purpose                    |
+| ------------- | ------------------- | ---- | -------------------------- |
+| `GET`         | `/images/:filename` | Yes  | Serve generated images     |
+| `GET`, `HEAD` | `/uploads/:path`    | Yes  | Serve uploaded attachments |
+
+Both take the session cookie or an API key. A chat attachment, or an image in the gallery, is served
+to its owner only; another account gets the 404 of a missing file. Files without a recorded owner are
+served to every signed-in account that has the URL: images from `POST /api/upload`, an image whose
+turn is still running, and images from before the gallery kept a record. Responses carry
+`Cache-Control: private, no-cache` and an `ETag`, so a browser asks again before it shows its copy.
 
 ## Error Response Format
 
@@ -364,7 +457,7 @@ failure as an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem
 document instead:
 
 ```http
-DELETE /api/chats/does-not-exist
+GET /api/chats/does-not-exist
 Accept: application/problem+json, application/json;q=0.9
 ```
 
@@ -417,14 +510,16 @@ error response that participates, and publishes the schema as
 
 ### Common Error Codes
 
-| Code                           | HTTP Status | Meaning                                                                                                                               |
-| ------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `UNAUTHORIZED`                 | 401         | Missing or invalid session                                                                                                            |
-| `OWNERSHIP`                    | 403         | Resource not owned by the user                                                                                                        |
-| `NOT_FOUND`                    | 404         | Resource does not exist                                                                                                               |
-| `VALIDATION`                   | 422         | Invalid request body or semantics                                                                                                     |
-| `RATE_LIMITED`                 | 429         | Too many requests (see `Retry-After`)                                                                                                 |
-| `INTERNAL`                     | 500         | Unexpected server error                                                                                                               |
-| `PROVIDER_ERROR`               | 502 / 503   | Upstream model provider failed/unavailable                                                                                            |
-| `PROVIDER_CREDENTIAL_REJECTED` | stream      | A provider answered 401 or 403 to a connector's key; fix that connector in Settings (stream error events and failed subagent results) |
-| `ENVIRONMENT_UNAVAILABLE`      | 503         | The target environment's runtime cannot be reached (`details.reason`; `Retry-After` when a retry is scheduled)                        |
+| Code                           | HTTP Status           | Meaning                                                                                                                                                    |
+| ------------------------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNAUTHORIZED`                 | 401                   | Missing or invalid session                                                                                                                                 |
+| `SIGN_UP_CLOSED`               | 403                   | The hub has an account and its configuration does not open sign-up                                                                                         |
+| `OWNERSHIP`                    | 403                   | Resource not owned by the user                                                                                                                             |
+| `NOT_FOUND`                    | 404                   | Resource does not exist                                                                                                                                    |
+| `VALIDATION`                   | 400/415/422           | Invalid request body or semantics                                                                                                                          |
+| `RATE_LIMITED`                 | 429                   | Too many requests (see `Retry-After`)                                                                                                                      |
+| `INTERNAL`                     | 500                   | Unexpected server error                                                                                                                                    |
+| `PROVIDER_ERROR`               | 400 / 500 / 502 / 503 | Upstream model provider failed/unavailable                                                                                                                 |
+| `PROVIDER_CREDENTIAL_REJECTED` | 502, stream           | A provider answered 401 or 403 to a connector's key; fix that connector in Settings (`POST /api/respond`, stream error events and failed subagent results) |
+| `ENVIRONMENT_UNAVAILABLE`      | 503                   | The target environment's runtime cannot be reached (`details.reason`; `Retry-After` when a retry is scheduled)                                             |
+| `GITHUB_WRITE_FAILED`          | 409 / 500             | A pull request was not opened, marked ready or checked out (`details.operation`; `details.reason` when a person can act on the cause)                      |

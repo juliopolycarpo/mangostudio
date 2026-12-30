@@ -48,7 +48,11 @@ import {
   createInstallRunRepository,
   type InstallRunRepository,
 } from '../infrastructure/install-run-repository';
-import { type InstallRunner, installRunner } from '../infrastructure/install-runner';
+import {
+  type InstallRunner,
+  installRunner,
+  outdatedRuntimeText,
+} from '../infrastructure/install-runner';
 import {
   type InstallerArtifact,
   type InstallerDownloader,
@@ -60,14 +64,23 @@ import {
   environmentProbingService,
   type ProbeScope,
 } from './probing-service';
+import {
+  createRecentRunStreams,
+  createRunEventStream,
+  type RunEventStream,
+} from './run-event-stream';
 import { type ToolchainService, toolchainService } from './toolchain-service';
 
 const logger = createDiagnosticLogger('install-service');
 
 const PREPARATION_TTL_MS = 10 * 60 * 1000;
-const MAX_RECENT_STREAMS = 20;
 /** Separates environment from recipe in activity maps so ids stay unambiguous. */
 const ACTIVITY_SEP = '\u001f';
+/**
+ * Stands where a downloaded script's path goes in the argv a person reads (the
+ * preview and the audit row). Only the machine that runs the script knows the path.
+ */
+const DOWNLOADED_SCRIPT_LABEL = '<downloaded-installer>';
 
 export interface InstallRequestContext {
   readonly userId: string;
@@ -148,17 +161,12 @@ interface PreparedInstall {
   readonly id: string;
   readonly userId: string;
   readonly recipeId: InstallRecipeId;
+  /** The confirmation described this machine, and the artifact is for its platform. */
+  readonly environmentId: string;
+  readonly platform: InstallPlatform;
   readonly inputKey: string;
   readonly expiresAt: number;
   readonly artifact: InstallerArtifact;
-}
-
-interface EventBuffer {
-  readonly events: InstallStreamEvent[];
-  readonly closed: boolean;
-  publish(event: InstallStreamEvent): void;
-  close(): void;
-  subscribe(): AsyncIterable<InstallStreamEvent>;
 }
 
 interface ActiveInstall {
@@ -168,12 +176,7 @@ interface ActiveInstall {
   readonly recipeId: InstallRecipeId;
   readonly environmentId: string;
   readonly abortController: AbortController;
-  readonly stream: EventBuffer;
-}
-
-interface RecentInstallStream {
-  readonly userId: string;
-  readonly stream: EventBuffer;
+  readonly stream: RunEventStream;
 }
 
 interface StartingInstall {
@@ -203,6 +206,8 @@ interface InstallServiceDeps {
   readonly platform: string;
   /** Target machine platform; defaults to the runtime manifest for remotes. */
   readonly resolvePlatform?: (scope: ProbeScope) => Promise<string>;
+  /** Whether the machine's runtime can receive a downloaded script. */
+  readonly acceptsInstallScript: (scope: ProbeScope) => boolean;
   readonly getLogPath: (runId: string) => string;
   readonly readLog: (path: string) => Promise<string>;
   readonly inspectProfileSetup: ProfileSetupInspector;
@@ -216,89 +221,8 @@ export interface InstallService {
   cancel(runId: string, userId: string): Promise<InstallCancelResponse | null>;
   listRuns(userId: string): Promise<InstallRun[]>;
   getRunStream(runId: string, userId: string): Promise<AsyncIterable<InstallStreamEvent> | null>;
-}
-
-function createEventBuffer(): EventBuffer {
-  const events: InstallStreamEvent[] = [];
-  const waiters = new Set<() => void>();
-  let closed = false;
-
-  const wake = () => {
-    const pending = [...waiters];
-    waiters.clear();
-    for (const waiter of pending) waiter();
-  };
-
-  return {
-    events,
-    get closed() {
-      return closed;
-    },
-    publish(event) {
-      if (closed) return;
-      events.push(event);
-      wake();
-    },
-    close() {
-      if (closed) return;
-      closed = true;
-      wake();
-    },
-    subscribe() {
-      let cursor = 0;
-      let ended = false;
-      const pending = new Map<() => void, (result: IteratorResult<InstallStreamEvent>) => void>();
-      const done = (): IteratorReturnResult<undefined> => ({ done: true, value: undefined });
-      const read = (): IteratorResult<InstallStreamEvent> | null => {
-        if (ended) return done();
-        if (cursor < events.length) {
-          const event = events[cursor] as InstallStreamEvent;
-          cursor += 1;
-          return { done: false, value: event };
-        }
-        if (!closed) return null;
-        ended = true;
-        return done();
-      };
-
-      const iterator: AsyncIterableIterator<InstallStreamEvent> = {
-        [Symbol.asyncIterator]() {
-          return iterator;
-        },
-        next() {
-          const result = read();
-          if (result) return Promise.resolve(result);
-
-          return new Promise((resolve) => {
-            const waiter = () => {
-              const pendingResolve = pending.get(waiter);
-              if (!pendingResolve) return;
-              const next = read();
-              if (!next) {
-                waiters.add(waiter);
-                return;
-              }
-              pending.delete(waiter);
-              pendingResolve(next);
-            };
-            pending.set(waiter, resolve);
-            waiters.add(waiter);
-          });
-        },
-        return() {
-          ended = true;
-          const result = done();
-          for (const [waiter, resolve] of pending) {
-            waiters.delete(waiter);
-            resolve(result);
-          }
-          pending.clear();
-          return Promise.resolve(result);
-        },
-      };
-      return iterator;
-    },
-  };
+  /** How many of the user's recipe runs are executing on the environment now. */
+  countActiveRuns(userId: string, environmentId: string): number;
 }
 
 /**
@@ -378,6 +302,15 @@ async function defaultResolvePlatform(scope: ProbeScope, fallback: string): Prom
   }
 }
 
+/**
+ * A runtime nobody has connected to yet counts as able, like the guard's shell
+ * check: the runner asks again on the client it is about to use.
+ */
+function defaultAcceptsInstallScript(scope: ProbeScope): boolean {
+  const { manifest } = getRuntimeConnectionManager().getStatus(scope.userId, scope.environmentId);
+  return manifest === undefined || manifest.installScript === true;
+}
+
 export function createInstallService(overrides: Partial<InstallServiceDeps> = {}): InstallService {
   const deps: InstallServiceDeps = {
     recipes: INSTALL_RECIPES,
@@ -389,6 +322,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
     now: Date.now,
     generateId,
     platform: process.platform,
+    acceptsInstallScript: defaultAcceptsInstallScript,
     getLogPath: getInstallLogPath,
     readLog: (path) => readFile(path, 'utf8'),
     inspectProfileSetup,
@@ -401,7 +335,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
   const preparations = new Map<string, PreparedInstall>();
   const activeByRecipe = new Map<string, ActiveInstall>();
   const activeByRun = new Map<string, ActiveInstall>();
-  const recentStreams = new Map<string, RecentInstallStream>();
+  const recentStreams = createRecentRunStreams();
   const startingByRecipe = new Map<string, StartingInstall>();
 
   const assertRuntimeNotBusy = (environmentId: string, recipe: InstallRecipe): void => {
@@ -520,9 +454,6 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
         requirement === recipe.runtimeId ? (recipe.binaryName ?? requirement) : requirement;
     }
     const context: InstallRecipeBuildContext = {
-      ...(recipe.download && {
-        installerPath: artifact?.path ?? '<downloaded-installer>',
-      }),
       ...(requirements.nvmDir && { nvmDir: requirements.nvmDir }),
       ...(!requirements.nvmDir && recipe.requires.includes('nvm') && { nvmDir: '$NVM_DIR' }),
       platform,
@@ -530,6 +461,10 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
     };
     const argv = recipe.argv ? recipe.argv(input, context) : [];
     const download = recipe.download?.[platform];
+    // Read after `resolvePlatform`, which connects a remote runtime.
+    const unrunnableReason =
+      recipe.unrunnableReason ??
+      (recipe.download && !deps.acceptsInstallScript(scope) ? 'runtime-outdated' : undefined);
 
     return {
       platform,
@@ -540,7 +475,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
         action: recipe.action,
         inputKind: recipe.inputKind,
         platforms: [...recipe.platforms],
-        argv: [...argv],
+        argv: recipe.download ? [...argv, DOWNLOADED_SCRIPT_LABEL] : [...argv],
         copyCommand: recipe.copyCommand(input, platform),
         requires: [...recipe.requires],
         // Narrowed to this machine's spelling: the uninstall confirmation
@@ -552,10 +487,9 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
         supported,
         missingRequirements: requirements.missing,
         guard,
-        // False is a property of the recipe, not of the machine: no argv
-        // builder means no vendor-documented unattended shape exists.
-        runnable: recipe.argv !== undefined,
-        ...(recipe.unrunnableReason && { unrunnableReason: recipe.unrunnableReason }),
+        // No argv builder means no vendor-documented unattended shape exists.
+        runnable: recipe.argv !== undefined && unrunnableReason === undefined,
+        ...(unrunnableReason && { unrunnableReason }),
         ...(download && {
           download: {
             url: artifact?.url ?? download.url,
@@ -604,7 +538,9 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
     if (!preview.runnable) {
       throw new InstallUnavailableError(
         preview,
-        `Recipe ${preview.id} has no automated run (${preview.unrunnableReason ?? 'unrunnable'}).`
+        preview.unrunnableReason === 'runtime-outdated'
+          ? outdatedRuntimeText(preview.copyCommand)
+          : `Recipe ${preview.id} has no automated run (${preview.unrunnableReason ?? 'unrunnable'}).`
       );
     }
     if (preview.missingRequirements.length > 0) {
@@ -615,37 +551,21 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
     }
   };
 
-  const cleanupPreparation = async (preparation: PreparedInstall): Promise<void> => {
-    preparations.delete(preparation.id);
-    try {
-      await preparation.artifact.cleanup();
-    } catch {
-      // A stale temp directory must never fail the request that swept it.
+  const dropPreparations = (matches: (preparation: PreparedInstall) => boolean): void => {
+    for (const preparation of preparations.values()) {
+      if (matches(preparation)) preparations.delete(preparation.id);
     }
   };
 
-  const cleanupExpiredPreparations = async (): Promise<void> => {
+  const dropExpiredPreparations = (): void => {
     const now = deps.now();
-    const expired = [...preparations.values()].filter(
-      (preparation) => preparation.expiresAt <= now
-    );
-    await Promise.all(expired.map(cleanupPreparation));
-  };
-
-  const rememberStream = (runId: string, userId: string, stream: EventBuffer): void => {
-    recentStreams.set(runId, { userId, stream });
-    if (recentStreams.size <= MAX_RECENT_STREAMS) return;
-    for (const [candidateId, candidate] of recentStreams) {
-      if (!candidate.stream.closed || activeByRun.has(candidateId)) continue;
-      recentStreams.delete(candidateId);
-      if (recentStreams.size <= MAX_RECENT_STREAMS) break;
-    }
+    dropPreparations((preparation) => preparation.expiresAt <= now);
   };
 
   const publishProbes = async (
     scope: ProbeScope,
     recipe: InstallRecipe,
-    stream: EventBuffer
+    stream: RunEventStream
   ): Promise<void> => {
     const publish = (
       target: InstallProbeEvent['target'],
@@ -694,12 +614,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
           environmentId: scope.environmentId,
           error,
         });
-        stream.publish({
-          type: 'log',
-          stream: 'system',
-          line: 'Post-install probe failed. Details are in the hub log.',
-          done: false,
-        });
+        stream.log('Post-install probe failed. Details are in the hub log.');
       }
     }
   };
@@ -723,12 +638,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
         environmentId: active.environmentId,
         error,
       });
-      active.stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: 'Install audit row was not updated. Details are in the hub log.',
-        done: false,
-      });
+      active.stream.log('Install audit row was not updated. Details are in the hub log.');
     }
   };
 
@@ -738,7 +648,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
     recipe: InstallRecipe,
     argv: readonly string[],
     recipeEnv: Readonly<Record<string, string>>,
-    artifact: InstallerArtifact | undefined
+    download: Parameters<InstallRunner['run']>[0]['download']
   ): Promise<void> => {
     try {
       const toolchain = await deps.toolchain.resolve(scope.userId, scope.environmentId);
@@ -752,6 +662,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
           timeoutMs: recipe.timeoutMs,
           ...(recipe.acceptedExitCodes && { acceptedExitCodes: recipe.acceptedExitCodes }),
           toolchain,
+          ...(download && { download }),
         },
         {
           signal: active.abortController.signal,
@@ -759,12 +670,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
           // of the command this user approved on the machine they chose, and the
           // run is useless to them without it. Hub-internal lines get fixed copy.
           onLog: (event) => {
-            active.stream.publish({
-              type: 'log',
-              stream: event.stream,
-              line: event.line,
-              done: false,
-            });
+            active.stream.log(event.line, event.stream);
           },
         }
       );
@@ -811,11 +717,6 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
       const key = activityKey(active.environmentId, active.recipeId);
       if (activeByRecipe.get(key)?.runId === active.runId) {
         activeByRecipe.delete(key);
-      }
-      try {
-        await artifact?.cleanup();
-      } catch {
-        // A temp cleanup failure must not reject the detached execution task.
       }
     }
   };
@@ -872,6 +773,12 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
   };
 
   return {
+    countActiveRuns(userId, environmentId) {
+      return [...activeByRun.values()].filter(
+        (run) => run.userId === userId && run.environmentId === environmentId
+      ).length;
+    },
+
     async listRecipes(context) {
       // The guard does not vary per recipe, so it is resolved once instead of
       // re-reading config and probing the container marker for every preview.
@@ -886,7 +793,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
     async prepare(body, requestContext) {
       const context = withEnvironment(requestContext, body.environmentId);
       assertRequestedProfileId(body.profileId, context);
-      await cleanupExpiredPreparations();
+      dropExpiredPreparations();
       const recipe = resolveRecipe(body.recipeId);
       const scope = probeScopeFor(context);
       const initial = await buildPreviewDetail(
@@ -910,50 +817,47 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
         download,
         context.signal ? { signal: context.signal } : undefined
       );
-      try {
-        if (context.signal?.aborted) {
-          throw new InstallPreparationError('Installer preparation was cancelled.');
-        }
-        const prepared = await buildPreviewDetail(
-          scope,
-          recipe,
-          body.input,
-          await deps.resolveGuard(context),
-          artifact
-        );
-        assertAvailable(prepared.preview);
-        const matchingPreparations = [...preparations.values()].filter(
-          (candidate) =>
-            candidate.userId === context.userId &&
-            candidate.recipeId === recipe.id &&
-            candidate.inputKey === recipeInputKey(body.input)
-        );
-        await Promise.all(matchingPreparations.map(cleanupPreparation));
-
-        const preparation: PreparedInstall = {
-          id: deps.generateId(),
-          userId: context.userId,
-          recipeId: recipe.id,
-          inputKey: recipeInputKey(body.input),
-          expiresAt: deps.now() + PREPARATION_TTL_MS,
-          artifact,
-        };
-        preparations.set(preparation.id, preparation);
-        return {
-          preparationId: preparation.id,
-          expiresAt: preparation.expiresAt,
-          recipe: prepared.preview,
-        };
-      } catch (error) {
-        await artifact.cleanup().catch(() => undefined);
-        throw error;
+      if (context.signal?.aborted) {
+        throw new InstallPreparationError('Installer preparation was cancelled.');
       }
+      const prepared = await buildPreviewDetail(
+        scope,
+        recipe,
+        body.input,
+        await deps.resolveGuard(context),
+        artifact
+      );
+      assertAvailable(prepared.preview);
+      dropPreparations(
+        (candidate) =>
+          candidate.userId === context.userId &&
+          candidate.recipeId === recipe.id &&
+          candidate.environmentId === scope.environmentId &&
+          candidate.inputKey === recipeInputKey(body.input)
+      );
+
+      const preparation: PreparedInstall = {
+        id: deps.generateId(),
+        userId: context.userId,
+        recipeId: recipe.id,
+        environmentId: scope.environmentId,
+        platform: initial.platform,
+        inputKey: recipeInputKey(body.input),
+        expiresAt: deps.now() + PREPARATION_TTL_MS,
+        artifact,
+      };
+      preparations.set(preparation.id, preparation);
+      return {
+        preparationId: preparation.id,
+        expiresAt: preparation.expiresAt,
+        recipe: prepared.preview,
+      };
     },
 
     async start(body, requestContext) {
       const context = withEnvironment(requestContext, body.environmentId);
       assertRequestedProfileId(body.profileId, context);
-      await cleanupExpiredPreparations();
+      dropExpiredPreparations();
       const recipe = resolveRecipe(body.recipeId);
       const preview = await buildPreview(recipe, body.input, context);
       assertAvailable(preview);
@@ -982,9 +886,9 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
       }
 
       const startPromise = (async (): Promise<InstallStartResponse> => {
-        let artifact: InstallerArtifact | undefined;
+        let preparation: PreparedInstall | undefined;
         if (recipe.download) {
-          const preparation = body.preparationId ? preparations.get(body.preparationId) : undefined;
+          preparation = body.preparationId ? preparations.get(body.preparationId) : undefined;
           if (
             preparation?.userId !== context.userId ||
             preparation.recipeId !== recipe.id ||
@@ -994,83 +898,92 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
               'A current preparation for this recipe and input is required.'
             );
           }
+          if (preparation.environmentId !== environmentId) {
+            throw new InstallPreparationError(
+              `This install was prepared for environment "${preparation.environmentId}", not "${environmentId}". Prepare it again for the environment you want.`
+            );
+          }
           preparations.delete(preparation.id);
-          artifact = preparation.artifact;
         }
 
-        try {
-          const execution = await buildPreviewDetail(
-            probeScopeFor(context),
-            recipe,
-            body.input,
-            await deps.resolveGuard(context),
-            artifact
+        const execution = await buildPreviewDetail(
+          probeScopeFor(context),
+          recipe,
+          body.input,
+          await deps.resolveGuard(context),
+          preparation?.artifact
+        );
+        assertAvailable(execution.preview);
+        const { requirements, platform } = execution;
+        // `prepare` falls back to the hub's platform for a machine it cannot
+        // reach, so the script may be for another system than the one that answers now.
+        if (preparation && preparation.platform !== platform) {
+          throw new InstallPreparationError(
+            `This install was prepared for ${preparation.platform}, but the environment runs ${platform}. Prepare it again.`
           );
-          assertAvailable(execution.preview);
-          const { requirements, platform } = execution;
-          // `runnable` was just asserted above, so `recipe.argv` is defined;
-          // the fallback keeps this a type-safe read rather than a cast.
-          const argv = recipe.argv
-            ? recipe.argv(body.input, {
-                ...(artifact && { installerPath: artifact.path }),
-                ...(requirements.nvmDir && { nvmDir: requirements.nvmDir }),
-                platform,
-                binaryPaths: requirements.binaryPaths,
-              })
-            : [];
-          const recipeEnv = {
-            ...recipe.env,
-            ...(requirements.nvmDir && { NVM_DIR: requirements.nvmDir }),
-          };
-          // The install outlives the request that starts it: the response is a
-          // run id and the log arrives on a separate stream. Binding the child
-          // to `context.signal` would let a closed tab SIGKILL an installer
-          // mid-write, and third-party installers have no rollback. Once the
-          // child is spawned, cancellation belongs to POST /:runId/cancel.
-          if (context.signal?.aborted) {
-            throw new InstallPreparationError('Install request was cancelled before it started.');
-          }
+        }
+        // `runnable` was just asserted above, so `recipe.argv` is defined;
+        // the fallback keeps this a type-safe read rather than a cast.
+        const argv = recipe.argv
+          ? recipe.argv(body.input, {
+              ...(requirements.nvmDir && { nvmDir: requirements.nvmDir }),
+              platform,
+              binaryPaths: requirements.binaryPaths,
+            })
+          : [];
+        const recipeEnv = {
+          ...recipe.env,
+          ...(requirements.nvmDir && { NVM_DIR: requirements.nvmDir }),
+        };
+        // The install outlives the request that starts it: the response is a
+        // run id and the log arrives on a separate stream. Binding the child
+        // to `context.signal` would let a closed tab SIGKILL an installer
+        // mid-write, and third-party installers have no rollback. Once the
+        // child is spawned, cancellation belongs to POST /:runId/cancel.
+        if (context.signal?.aborted) {
+          throw new InstallPreparationError('Install request was cancelled before it started.');
+        }
 
-          const runId = deps.generateId();
-          const startedAt = deps.now();
-          const profileId = resolveActiveProfileId(context);
-          const active: ActiveInstall = {
-            runId,
+        const runId = deps.generateId();
+        const startedAt = deps.now();
+        const profileId = resolveActiveProfileId(context);
+        const active: ActiveInstall = {
+          runId,
+          userId: context.userId,
+          profileId,
+          recipeId: recipe.id,
+          environmentId,
+          abortController: new AbortController(),
+          stream: createRunEventStream(),
+        };
+
+        // Registered before the audit row exists so a concurrent read can
+        // never see a `running` row that this process does not yet own and
+        // mistake it for one orphaned by a restart.
+        activeByRecipe.set(key, active);
+        activeByRun.set(runId, active);
+        try {
+          await deps.repository.create({
+            id: runId,
             userId: context.userId,
             profileId,
             recipeId: recipe.id,
-            environmentId,
-            abortController: new AbortController(),
-            stream: createEventBuffer(),
-          };
-
-          // Registered before the audit row exists so a concurrent read can
-          // never see a `running` row that this process does not yet own and
-          // mistake it for one orphaned by a restart.
-          activeByRecipe.set(key, active);
-          activeByRun.set(runId, active);
-          try {
-            await deps.repository.create({
-              id: runId,
-              userId: context.userId,
-              profileId,
-              recipeId: recipe.id,
-              argv,
-              startedAt,
-            });
-          } catch (error) {
-            activeByRecipe.delete(key);
-            activeByRun.delete(runId);
-            throw error;
-          }
-
-          rememberStream(runId, context.userId, active.stream);
-          void executeRun(probeScopeFor(context), active, recipe, argv, recipeEnv, artifact);
-          return { runId, attached: false };
+            argv: preparation ? [...argv, DOWNLOADED_SCRIPT_LABEL] : argv,
+            startedAt,
+          });
         } catch (error) {
-          await artifact?.cleanup().catch(() => undefined);
+          activeByRecipe.delete(key);
+          activeByRun.delete(runId);
           throw error;
         }
+
+        recentStreams.remember(runId, context.userId, active.stream);
+        const download = preparation && {
+          script: preparation.artifact.script,
+          copyCommand: execution.preview.copyCommand,
+        };
+        void executeRun(probeScopeFor(context), active, recipe, argv, recipeEnv, download);
+        return { runId, attached: false };
       })();
       startingByRecipe.set(key, {
         userId: context.userId,
@@ -1113,8 +1026,8 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
       const profileId = resolveActiveProfileId({ userId });
       const run = await deps.repository.find(runId, userId, profileId);
       if (!run) return null;
-      const recent = recentStreams.get(runId);
-      if (recent?.userId === userId) return recent.stream.subscribe();
+      const recent = recentStreams.find(runId, userId);
+      if (recent) return recent.subscribe();
       return historicalStream(await settleOrphanedRun(run, userId, profileId));
     },
   };

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -19,12 +19,13 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use super::flow::{ExitInfo, OutputFrame, SCROLLBACK_MAX_BYTES, TerminalFlow};
-use super::pty::{DefaultPtySpawner, PtyError, PtyHandle, PtyRequest, PtySpawner};
+use super::pty::{DefaultPtySpawner, INTERRUPT_BYTE, PtyError, PtyHandle, PtyRequest, PtySpawner};
 use super::shell_init::{self, ShellInit};
 use crate::blocking::run_blocking;
 use crate::commands::{environment, toolchain};
 use crate::consent::read::{CONSENT_READ_TIMEOUT, ConsentRead, ConsentReader, read_consent};
 use crate::consent::source::ConsentSource;
+use crate::ports::audit::lock;
 use crate::ports::authorization::consent_denial;
 use crate::probing::detection::path_env::PathEnv;
 use crate::registry::Registry;
@@ -32,7 +33,11 @@ use crate::result_value::object;
 use crate::subprocess::LaunchCheck;
 use crate::tool_argument::invalid_argument;
 
+/// Sessions whose shell runs or is starting. An exited one holds no process: the hub keeps it only
+/// so its output stays readable, and does not count it against its own cap either.
 const MAX_TERMINAL_SESSIONS: usize = 16;
+/// Every session, exited ones included, because each keeps its scrollback in memory.
+const MAX_RETAINED_SESSIONS: usize = 64;
 // The PTY pool is process-wide; a smaller one refuses, with `UNAVAILABLE`, a session this
 // service and the hub (8 per user by default) already admitted.
 const _: () = assert!(
@@ -96,6 +101,11 @@ impl Slot {
             Self::Opening { .. } => None,
         }
     }
+
+    fn exited(&self) -> bool {
+        self.entry()
+            .is_some_and(|entry| lock(&entry.flow).exit().is_some())
+    }
 }
 
 struct Entry {
@@ -116,26 +126,16 @@ struct Entry {
 
 impl Entry {
     fn accepts_effects(&self) -> bool {
-        let expired = self
-            .flow
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .login_expired();
+        let expired = lock(&self.flow).login_expired();
         !expired && !self.closed.load(Ordering::Acquire)
     }
 
     fn snapshot(&self) -> Value {
         let size = {
-            let guard = self
-                .size
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let guard = lock(&self.size);
             *guard
         };
-        let flow = self
-            .flow
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let flow = lock(&self.flow);
         let exit = flow.exit();
         json!({
             "sessionId": self.session_id,
@@ -227,21 +227,28 @@ impl Service {
         let (spawned, handoff) = watch::channel(None);
         let reservation_id = self.next_reservation.fetch_add(1, Ordering::Relaxed);
         {
-            let mut sessions = self
-                .sessions
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let mut sessions = lock(&self.sessions);
             if sessions.contains_key(&id) {
                 return Err(invalid_argument(
                     &format!("sessionId={id:?}"),
                     "a fresh terminal session id",
                 ));
             }
-            if sessions.len() >= MAX_TERMINAL_SESSIONS {
+            let running = sessions.values().filter(|slot| !slot.exited()).count();
+            if running >= MAX_TERMINAL_SESSIONS {
                 return Err(RemoteError::new(
                     codes::UNAVAILABLE,
                     format!(
                         "Terminal capacity {MAX_TERMINAL_SESSIONS} is full; expected a free session slot."
+                    ),
+                ));
+            }
+            if sessions.len() >= MAX_RETAINED_SESSIONS {
+                return Err(RemoteError::new(
+                    codes::UNAVAILABLE,
+                    format!(
+                        "Terminal sessions kept: {}, {running} running; expected fewer than {MAX_RETAINED_SESSIONS}. Close a finished terminal.",
+                        sessions.len()
                     ),
                 ));
             }
@@ -280,9 +287,7 @@ impl Service {
             let id = id.clone();
             Arc::new(move |bytes: &[u8]| {
                 let mut emit = |frame| publish(&session, &id, frame);
-                flow.lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .on_data(bytes, &mut emit);
+                lock(&flow).on_data(bytes, &mut emit);
             })
         };
         let consent_revoked = Arc::new(AtomicBool::new(false));
@@ -297,9 +302,7 @@ impl Service {
                     signal: exit.signal.map(|signal| signal.name.to_string()),
                 };
                 let mut emit = |frame| publish(&session, &id, frame);
-                flow.lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .on_exit(native, exit_reason.load(Ordering::Acquire), &mut emit);
+                lock(&flow).on_exit(native, exit_reason.load(Ordering::Acquire), &mut emit);
             })
         };
         let handle = self
@@ -322,7 +325,7 @@ impl Service {
             _shell_init: prepared.shell_init.take(),
         });
         {
-            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let mut sessions = lock(&self.sessions);
             // The live reservation guard is the only owner that can remove
             // this opening marker. Close and revocation cancel it in place.
             let slot = sessions.get_mut(&id).expect("terminal opening reservation");
@@ -354,7 +357,7 @@ impl Service {
             return Err(open_cancelled());
         }
         let admitted = {
-            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let mut sessions = lock(&self.sessions);
             if matches!(sessions.get(&id), Some(Slot::Starting { entry: current, .. }) if Arc::ptr_eq(current, &entry))
                 && !entry.closed.load(Ordering::Acquire)
             {
@@ -380,19 +383,13 @@ impl Service {
     fn attach(&self, params: SessionParams) -> Result<Value, RemoteError> {
         let entry = self.require(&params.session_id)?;
         let state = {
-            let mut flow = entry
-                .flow
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let mut flow = lock(&entry.flow);
             if entry.closed.load(Ordering::Acquire) || flow.login_expired() {
                 return Err(not_found(&params.session_id));
             }
             flow.attach()
         };
-        let size = *entry
-            .size
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let size = *lock(&entry.size);
         // The scrollback can be up to 256 KiB; it moves into the answer instead of being copied.
         Ok(object([
             ("sessionId", json!(entry.session_id)),
@@ -424,11 +421,7 @@ impl Service {
 
     fn detach(&self, params: SessionParams) -> Result<Value, RemoteError> {
         let entry = self.require(&params.session_id)?;
-        entry
-            .flow
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .detach();
+        lock(&entry.flow).detach();
         Ok(json!({ "ok": true }))
     }
 
@@ -443,17 +436,22 @@ impl Service {
                 &format!("at most {MAX_WRITE_BYTES} raw terminal input bytes"),
             ));
         }
-        let _operation = entry.operation.lock().await;
+        let _operation = match entry.operation.try_lock() {
+            Ok(operation) => operation,
+            Err(_) => {
+                // A program that stopped reading holds the write before this one. Ctrl+C must
+                // still reach it, as it does in a terminal whose input queue is not full.
+                if data == [INTERRUPT_BYTE] {
+                    self.recheck(&entry, "terminal.write").await?;
+                    entry.handle.abandon_blocked_write();
+                }
+                entry.operation.lock().await
+            }
+        };
         if entry.closed.load(Ordering::Acquire) {
             return Err(not_found(&params.session_id));
         }
-        if entry
-            .flow
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .exit()
-            .is_some()
-        {
+        if lock(&entry.flow).exit().is_some() {
             return Err(exited(&params.session_id));
         }
         self.recheck(&entry, "terminal.write").await?;
@@ -477,10 +475,7 @@ impl Service {
             return Err(not_found(&params.session_id));
         }
         entry.handle.resize(cols, rows).await.map_err(pty_io)?;
-        *entry
-            .size
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = (cols, rows);
+        *lock(&entry.size) = (cols, rows);
         Ok(json!({ "ok": true }))
     }
 
@@ -488,20 +483,13 @@ impl Service {
         let entry = self.require(&params.session_id)?;
         let bytes = count(params.bytes, "ack bytes")?;
         let mut emit = |frame| publish(session, &entry.session_id, frame);
-        entry
-            .flow
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .ack(bytes, &mut emit);
+        lock(&entry.flow).ack(bytes, &mut emit);
         Ok(json!({ "ok": true }))
     }
 
     async fn close(&self, params: SessionParams) -> Result<Value, RemoteError> {
         let (entry, handoff) = {
-            let sessions = self
-                .sessions
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let sessions = lock(&self.sessions);
             match sessions.get(&params.session_id) {
                 Some(Slot::Starting { entry, .. } | Slot::Live(entry)) => {
                     entry.closed.store(true, Ordering::Release);
@@ -538,10 +526,7 @@ impl Service {
 
     fn list(&self) -> Result<Value, RemoteError> {
         let entries = {
-            let sessions = self
-                .sessions
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let sessions = lock(&self.sessions);
             sessions
                 .values()
                 .filter_map(|slot| match slot {
@@ -556,10 +541,7 @@ impl Service {
     }
 
     fn require(&self, id: &str) -> Result<Arc<Entry>, RemoteError> {
-        let sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let sessions = lock(&self.sessions);
         match sessions.get(id) {
             Some(Slot::Live(entry)) if !entry.closed.load(Ordering::Acquire) => {
                 Ok(Arc::clone(entry))
@@ -569,10 +551,7 @@ impl Service {
     }
 
     fn remove_settled(&self, entry: &Arc<Entry>) {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut sessions = lock(&self.sessions);
         if sessions
             .get(&entry.session_id)
             .and_then(Slot::entry)
@@ -593,11 +572,7 @@ impl Service {
 
     async fn close_entry(&self, entry: &Arc<Entry>) -> std::io::Result<()> {
         entry.closed.store(true, Ordering::Release);
-        entry
-            .flow
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .stop_login_output();
+        lock(&entry.flow).stop_login_output();
         let mut settled = entry.close_result.lock().await;
         let result = if let Some(result) = &*settled {
             result.clone()
@@ -630,10 +605,7 @@ impl Service {
     /// Records what a fresh read proved: a grant stamps the time, a denial forgets it, and an
     /// unknown answer leaves the last proof as it was.
     fn note_shell_read(&self, outcome: &ConsentRead) {
-        let mut last = self
-            .last_shell_grant
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut last = lock(&self.last_shell_grant);
         match outcome {
             ConsentRead::Granted => *last = Some(Instant::now()),
             ConsentRead::Denied => *last = None,
@@ -643,10 +615,7 @@ impl Service {
 
     /// Whether a grant confirmed recently enough still stands for an unanswered read.
     fn grant_still_fresh(&self) -> bool {
-        self.last_shell_grant
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .is_some_and(|at| at.elapsed() <= self.consent_grant_grace)
+        lock(&self.last_shell_grant).is_some_and(|at| at.elapsed() <= self.consent_grant_grace)
     }
 
     /// The coalesced read the watcher and live-session rechecks share, so a hung consent store
@@ -688,20 +657,12 @@ impl Service {
     }
 
     fn schedule_closes(self: &Arc<Self>, closes: &mut JoinSet<()>) {
-        let entries: Vec<_> = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+        let entries: Vec<_> = lock(&self.sessions)
             .values()
             .filter_map(|slot| slot.entry().map(Arc::clone))
             .collect();
         for entry in entries {
-            let pending = entry.closed.load(Ordering::Acquire)
-                || entry
-                    .flow
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .login_expired();
+            let pending = entry.closed.load(Ordering::Acquire) || lock(&entry.flow).login_expired();
             if pending && !entry.close_scheduled.swap(true, Ordering::AcqRel) {
                 let service = Arc::clone(self);
                 closes.spawn(async move {
@@ -710,6 +671,11 @@ impl Service {
                 });
             }
         }
+    }
+
+    /// Whether any terminal is opening, live or still being cleaned up.
+    fn has_sessions(&self) -> bool {
+        !lock(&self.sessions).is_empty()
     }
 
     fn start_watcher(self: &Arc<Self>, session: Session) {
@@ -721,10 +687,7 @@ impl Service {
     }
 
     fn revoke_entries(&self, consent_revoked: bool) {
-        let sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let sessions = lock(&self.sessions);
         for slot in sessions.values() {
             match slot {
                 Slot::Starting { entry, .. } | Slot::Live(entry) => {
@@ -754,14 +717,18 @@ async fn watch_consent(service: Weak<Service>, session: Session) {
             }
             _ = ticks.tick() => {
                 if let Some(service) = &disconnected {
-                    if service.sessions.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
+                    if !service.has_sessions() {
                         return;
                     }
                     service.schedule_closes(&mut closes);
                 } else {
                     let Some(service) = service.upgrade() else { return; };
                     service.schedule_closes(&mut closes);
-                    service.poll_consent(&mut closes).await;
+                    // With nothing to revoke there is nothing to read for; the next
+                    // `terminal.open` does its own fresh read before launching.
+                    if service.has_sessions() {
+                        service.poll_consent(&mut closes).await;
+                    }
                 }
             }
             _ = closes.join_next(), if !closes.is_empty() => {}
@@ -792,11 +759,7 @@ impl Drop for Reservation {
         if self.committed {
             return;
         }
-        let mut sessions = self
-            .service
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut sessions = lock(&self.service.sessions);
         match sessions.get(&self.id) {
             Some(Slot::Opening { reservation_id, .. })
                 if *reservation_id == self.reservation_id =>
@@ -840,9 +803,7 @@ struct FreshLaunch {
 
 impl LaunchCheck for FreshLaunch {
     fn check(&self) -> Result<(), RemoteError> {
-        if !self.consent.refresh().shell {
-            return Err(shell_denial("terminal.open", &self.consent));
-        }
+        self.consent.require("terminal.open", ["shell"])?;
         if let Some(cwd) = &self.cwd
             && !std::fs::metadata(cwd).is_ok_and(|metadata| metadata.is_dir())
         {
@@ -975,10 +936,20 @@ fn prepare(params: OpenParams, host: PathEnv) -> Result<Prepared, RemoteError> {
         &toolchain::NativeToolchainFs,
     );
     let mut env = environment::shell(&env, &params.env_policy);
-    env.insert("TERM".into(), "xterm-256color".into());
-    env.insert("COLORTERM".into(), "truecolor".into());
-    env.insert("MANGOSTUDIO_TERMINAL".into(), "1".into());
-    env.extend(params.env.unwrap_or_default());
+    let markers = [
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+        ("MANGOSTUDIO_TERMINAL", "1"),
+    ]
+    .map(|(key, value)| (key.to_owned(), value.to_owned()));
+    environment::overlay(
+        &mut env,
+        markers.into_iter().chain(params.env.unwrap_or_default()),
+        host.is_windows(),
+    );
+    if let Some(ctype) = missing_utf8_ctype(&env, &host.platform, Path::exists) {
+        env.insert("LC_CTYPE".into(), ctype.into());
+    }
     let args: &[&str] = match shell {
         RuntimeShellKind::Powershell => &["-NoLogo"],
         _ if host.platform == "darwin" => &["-l"],
@@ -1074,6 +1045,42 @@ fn prepare(params: OpenParams, host: PathEnv) -> Result<Prepared, RemoteError> {
         cursor_alias,
         shell_init,
     })
+}
+
+/// The `LC_CTYPE` a terminal needs when its environment names no locale, as in most container
+/// images. The C locale is not UTF-8, so bash reads each byte of `ã` as a Meta key: the second one
+/// comments the line out and submits it.
+///
+/// `LC_CTYPE` rather than `LANG`: it decides only how characters are read, and a startup file such
+/// as Fedora's `/etc/profile.d/lang.sh` still applies the machine's own `LANG`.
+///
+/// Only a locale that is installed is named, because Perl warns on every run about one that is
+/// not. musl has no such directory and needs none: its default locale is already UTF-8.
+fn missing_utf8_ctype(
+    env: &BTreeMap<String, String>,
+    platform: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<&'static str> {
+    // An empty value counts as unset, as it does for `setlocale`.
+    if ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()))
+    {
+        return None;
+    }
+    let installed: &[(&str, &str)] = match platform {
+        "linux" => &[
+            ("/usr/lib/locale/C.utf8", "C.UTF-8"),
+            // Debian 11 and older.
+            ("/usr/lib/locale/C.UTF-8", "C.UTF-8"),
+        ],
+        "darwin" => &[("/usr/share/locale/en_US.UTF-8", "en_US.UTF-8")],
+        _ => &[],
+    };
+    installed
+        .iter()
+        .find(|(directory, _)| exists(Path::new(directory)))
+        .map(|(_, locale)| *locale)
 }
 
 fn default_shell(host: &PathEnv) -> RuntimeShellKind {

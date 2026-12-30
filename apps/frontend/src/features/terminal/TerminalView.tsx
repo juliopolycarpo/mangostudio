@@ -4,9 +4,7 @@ import type {
   TerminalNotice,
   TerminalWriteError,
 } from '@mangostudio/shared/terminal';
-import { ClipboardAddon } from '@xterm/addon-clipboard';
 import { FitAddon } from '@xterm/addon-fit';
-import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal } from '@xterm/xterm';
@@ -18,7 +16,11 @@ import { useTheme } from '@/hooks/use-theme';
 import { formatMessage } from '@/lib/i18n-format';
 
 import { createAckAccounting } from './ack-accounting';
+import { createReplayAnswers, type ReplayAnswers } from './replay-answers';
+import { useRefreshTerminals } from './services/terminal-service';
+import { allowClipboardWrites } from './terminal-clipboard';
 import { clampTerminalSize } from './terminal-fit';
+import { sendTextWithoutKeys } from './terminal-text-input';
 import { buildTerminalTheme, fontSizePx } from './terminal-theme';
 import { attachWebglRenderer } from './terminal-webgl';
 import { type TerminalSocketStatus, useTerminalSocket } from './use-terminal-socket';
@@ -36,6 +38,16 @@ function writeDimLine(term: Terminal, text: string): void {
 export interface TerminalViewProps {
   readonly sessionId: string;
   readonly onExit?: (exit: TerminalExit) => void;
+  /**
+   * Puts the keyboard in this terminal. For one the user just asked for; a
+   * terminal that is only shown again must leave the focus where it is.
+   */
+  readonly takesFocus?: boolean;
+  /**
+   * The caller's session list no longer holds this session. Only a `replaced`
+   * view needs telling: its socket is closed, so nothing else would.
+   */
+  readonly unlisted?: boolean;
   /** Test seams; production callers never pass these. */
   readonly createSocket?: (url: string) => WebSocket;
   readonly resolveUrl?: (sessionId: string) => string;
@@ -52,12 +64,20 @@ export interface TerminalViewProps {
  * @example
  * <TerminalView sessionId={session.id} onExit={refetchSessions} />
  */
-export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: TerminalViewProps) {
+export function TerminalView({
+  sessionId,
+  onExit,
+  takesFocus = false,
+  unlisted = false,
+  createSocket,
+  resolveUrl,
+}: TerminalViewProps) {
   const { t } = useI18n();
   const { resolvedTheme, config } = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const replayAnswersRef = useRef<ReplayAnswers | null>(null);
 
   // Read through refs so the mount effect — which creates one `Terminal` for
   // this component's whole lifetime — never depends on props that change
@@ -75,6 +95,7 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
       // The server replays scrollback on every attach; without this a
       // reconnect would show it appended after whatever was on screen.
       termRef.current?.reset();
+      replayAnswersRef.current?.expectReplay(0);
       // The mount-time fits ran while this socket was still `connecting`, and
       // a frame sent then is dropped rather than queued. This is the first
       // moment the PTY can be told the size the renderer is actually using —
@@ -86,10 +107,9 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
       if (term && fitAddon) fitAndResize(term, fitAddon, socketRef.current);
     },
     onData: (bytes) => {
-      const term = termRef.current;
-      if (!term) return;
-      term.write(bytes, () => ackAccountingRef.current?.add(bytes.byteLength));
+      replayAnswersRef.current?.write(bytes, () => ackAccountingRef.current?.add(bytes.byteLength));
     },
+    onReplay: (bytes) => replayAnswersRef.current?.expectReplay(bytes),
     onExit: (exit) => {
       exitRenderedRef.current = true;
       const term = termRef.current;
@@ -108,6 +128,8 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
     onNotice: (notice: TerminalNotice) => {
       const term = termRef.current;
       if (!term) return;
+      // The hub discarded queued frames, so how much of a replay is still to come is unknown.
+      if (notice.kind === 'queue_overflow') replayAnswersRef.current?.expectReplay(0);
       writeDimLine(term, noticeMessage(tRef.current, notice));
     },
     onWriteError: (error: TerminalWriteError) => {
@@ -119,19 +141,27 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
   const socketRef = useRef(socket);
   socketRef.current = socket;
 
+  // Taking over a session the hub dropped could only answer `not-found`.
+  const status = socket.status === 'replaced' && unlisted ? 'not-found' : socket.status;
+  const refreshTerminals = useRefreshTerminals();
+
   // Every status the socket cannot come back from draws a dim line, or the
   // pane is a blank black rectangle with nothing to explain it — a pop-out on
   // a session the hub no longer holds closes with 4404 and used to render
   // exactly that. `replaced` is the exception: it has an overlay with the
   // action that recovers it. GONE (4410) follows a process exit, whose `exit`
   // frame already drew its own line, so only the second case narrates.
+  //
+  // `gone` and `not-found` also mean the session lists are out of date. Both are
+  // final for this socket, so each view asks for one read and no more.
   useEffect(() => {
-    if (socket.status === 'gone' && exitRenderedRef.current) return;
-    const message = closedStatusMessage(tRef.current, socket.status);
+    if (status === 'gone' && exitRenderedRef.current) return;
+    if (status === 'gone' || status === 'not-found') void refreshTerminals();
+    const message = closedStatusMessage(tRef.current, status);
     if (!message) return;
     const term = termRef.current;
     if (term) writeDimLine(term, message);
-  }, [socket.status]);
+  }, [status, refreshTerminals]);
 
   const ackAccountingRef = useRef<ReturnType<typeof createAckAccounting> | null>(null);
   const exitRenderedRef = useRef(false);
@@ -168,12 +198,14 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon());
-    term.loadAddon(new SearchAddon());
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = '11';
-    term.loadAddon(new ClipboardAddon());
+    allowClipboardWrites(term);
+    // After the addons: xterm asks the latest handler of a sequence first.
+    const replayAnswers = createReplayAnswers(term);
 
     term.open(container);
+    sendTextWithoutKeys(term);
 
     // WebGL is an optional accelerator: `happy-dom` and any browser without a
     // real GPU context have no `webgl2`, and a constructor throw there must
@@ -183,8 +215,16 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
 
     termRef.current = term;
     fitAddonRef.current = fitAddon;
+    replayAnswersRef.current = replayAnswers;
 
-    term.onData((data) => socketRef.current.send(keystrokeEncoder.encode(data)));
+    term.onData((data) => {
+      if (replayAnswers.isAnswering()) return;
+      socketRef.current.send(keystrokeEncoder.encode(data));
+    });
+    // Mouse reports in the classic encoding: one byte per character, which UTF-8 would change.
+    term.onBinary((data) => {
+      socketRef.current.send(Uint8Array.from(data, (char) => char.charCodeAt(0)));
+    });
 
     fitAndResize(term, fitAddon, socketRef.current);
     // JetBrains Mono is self-hosted; a mount before it finishes loading
@@ -209,9 +249,16 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
       term.dispose();
       termRef.current = null;
       fitAddonRef.current = null;
+      replayAnswersRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Theme and font size update in the effects below without remounting.
   }, []);
+
+  // Its own effect, after the mount: the refreshed session list can mount a new
+  // terminal before the caller hears that its request was the one that opened it.
+  useEffect(() => {
+    if (takesFocus) termRef.current?.focus();
+  }, [takesFocus]);
 
   useEffect(() => {
     ackAccountingRef.current = createAckAccounting({
@@ -242,7 +289,7 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
   return (
     <div className="relative h-full min-h-0 w-full bg-canvas p-2">
       <div ref={containerRef} className="h-full min-h-0 w-full" data-testid="terminal-view" />
-      {socket.status === 'replaced' && (
+      {status === 'replaced' && (
         // `z-10`: xterm stacks its own layers (the link-layer canvas is z-index
         // 2) above a sibling overlay with no z-index, which leaves the button
         // visible but unclickable.

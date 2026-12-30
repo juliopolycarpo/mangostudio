@@ -57,7 +57,7 @@ Abra estes arquivos primeiro:
 
 - `apps/api/src/app.ts`
 - o arquivo-alvo em `apps/api/src/modules/*/http/`
-- `apps/shared/src/contracts/index.ts`
+- o `apps/shared/src/<module>/schemas.ts` do módulo
 - o hook, serviço ou rota correspondente no frontend
 - os testes relevantes da API e do frontend
 
@@ -95,6 +95,7 @@ Abra estes arquivos primeiro:
 - `apps/api/src/services/providers/core/replay-builder.ts`
 - `apps/api/src/services/providers/gemini/interactions-stream.ts`
 - `apps/api/src/services/providers/openai/responses-stream.ts`
+- `apps/api/src/services/providers/openai/stateless-chat-turn.ts`
 - `apps/api/src/services/providers/openai-compatible/chat-completions-stream.ts`
 - `apps/api/src/services/providers/anthropic/stream.ts`
 - `apps/api/src/services/providers/deepseek/agent-stream.ts`
@@ -103,13 +104,12 @@ Abra estes arquivos primeiro:
 - `apps/api/src/modules/generation/http/respond-routes.ts`
 - `apps/api/src/modules/chats/http/chat-routes.ts`
 - `apps/api/src/modules/messages/http/message-routes.ts`
-- `apps/shared/src/streaming/events.ts`
 - `apps/shared/src/streaming/schemas.ts`
 - `apps/frontend/src/features/chat/ChatPage.tsx`
 - `apps/frontend/src/features/generation/hooks/use-text-generation.ts`
 - `apps/frontend/src/features/chat/hooks/use-chat-stream.ts`
 - `apps/frontend/src/services/generation-service.ts`
-- `apps/shared/src/contracts/index.ts`
+- `apps/shared/src/chat/schemas.ts`
 
 ## Connectors, Provedores E Secret Storage
 
@@ -117,7 +117,6 @@ Abra estes arquivos primeiro:
 
 - `apps/api/src/modules/connectors/http/connectors-routes.ts`
 - `apps/api/src/modules/connectors/http/chatgpt-oauth-routes.ts`
-- `apps/api/src/modules/connectors/http/gemini-aliases-routes.ts`
 - `apps/api/src/modules/connectors/application/`
 - `apps/api/src/modules/connectors/infrastructure/chatgpt/`
 - `apps/api/src/services/providers/`
@@ -161,6 +160,7 @@ Duas convenções que toda definição de ferramenta segue, ambas verificadas po
 
 Abra estes arquivos primeiro:
 
+- `apps/api/src/modules/attachments/application/attachment-facts.ts`
 - `apps/api/src/modules/attachments/application/attachment-storage.ts`
 - `apps/api/src/modules/attachments/application/attachment-validation.ts`
 - `apps/api/src/modules/attachments/application/runtime-attachment-resolver.ts`
@@ -188,7 +188,7 @@ Abra estes arquivos primeiro:
 - `apps/api/src/modules/prompt-rules/application/rule-file-resolver.ts`
 - `apps/api/src/modules/prompt-rules/http/rule-file-routes.ts`
 - `apps/frontend/src/components/settings/PromptSettings.tsx`
-- `apps/frontend/src/components/settings/RuleFileCard.tsx`
+- `apps/frontend/src/components/settings/RuleFileRows.tsx`
 
 ## Settings (App, Provider, Tool)
 
@@ -228,7 +228,6 @@ Abra estes arquivos primeiro:
 - `apps/api/src/services/providers/gemini/image-generation.ts`
 - `apps/api/src/services/providers/openai/image-generation.ts`
 - `apps/frontend/src/features/gallery/GalleryPage.tsx`
-- `apps/frontend/src/features/generation/hooks/use-image-generation.ts`
 
 ## Feed De Atividade
 
@@ -286,7 +285,7 @@ Abra estes arquivos primeiro:
 
 Abra estes arquivos primeiro:
 
-- `apps/shared/src/contracts/index.ts`
+- o `apps/shared/src/<module>/schemas.ts` do módulo
 - `apps/shared/src/errors/contracts.ts`
 - `apps/shared/src/types/index.ts`
 - `apps/shared/src/i18n/pt-BR.ts`

@@ -1,3 +1,4 @@
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { GitWorktree } from '@mangostudio/shared/git';
 import type { Messages } from '@mangostudio/shared/i18n';
 import { Plus, Trash2 } from 'lucide-react';
@@ -14,9 +15,10 @@ import { StatusDot, type StatusDotTone } from '@/components/ui/StatusDot';
 import { useToast } from '@/components/ui/Toast';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { workdirLabel } from '@/lib/paths';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { GroupHeading } from './components/GroupHeading';
 import { IconButton } from './components/IconButton';
@@ -27,6 +29,7 @@ import {
   useGitWorktrees,
   useRemoveWorktree,
 } from './hooks/use-git-state';
+import { detachedCommitOf, KeepCommitsDialog } from './KeepCommitsDialog';
 import { shortHash } from './short-hash';
 import { WorktreeAddForm } from './WorktreeAddForm';
 
@@ -56,30 +59,53 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
   const [formOpen, setFormOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<GitWorktree | null>(null);
   const [force, setForce] = useState(false);
+  // Git refused the open removal because the worktree has submodules.
+  const [hasSubmodules, setHasSubmodules] = useState(false);
+  // The commit a refused removal would have lost.
+  const [losingCommit, setLosingCommit] = useState<string | null>(null);
 
   const add = async (input: AddWorktreeInput) => {
     try {
       await addMutation.mutateAsync(input);
       setFormOpen(false);
-      toast(labels.added.replace('{path}', input.path), 'success');
+      toast(formatMessage(labels.added, { path: input.path }), 'success');
     } catch (error) {
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
   };
 
-  const confirmRemove = async () => {
+  const confirmRemove = async (abandonCommit?: string) => {
     if (!removeTarget) return;
     try {
-      await removeMutation.mutateAsync({ path: removeTarget.path, force });
+      await removeMutation.mutateAsync({
+        path: removeTarget.path,
+        head: removeTarget.head,
+        force,
+        ...(abandonCommit && { abandonCommit }),
+      });
       setRemoveTarget(null);
       setForce(false);
       toast(labels.removed, 'success');
     } catch (error) {
+      const commit = detachedCommitOf(error);
+      if (commit) {
+        setLosingCommit(commit);
+        return;
+      }
+      if (error instanceof ApiError && error.code === ERROR_CODES.WORKTREE_CHANGED) {
+        setRemoveTarget(null);
+        toast(labels.changedError, 'error');
+        return;
+      }
+      if (error instanceof ApiError && error.code === ERROR_CODES.WORKTREE_HAS_SUBMODULES) {
+        setHasSubmodules(true);
+        return;
+      }
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
   };
 
-  const worktrees = worktreesQuery.data?.worktrees ?? [];
+  const worktrees = worktreesQuery.data?.worktrees;
 
   return (
     <section>
@@ -88,7 +114,7 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
           The panel header's refresh also refetches this list. */}
       <GroupHeading
         title={labels.title}
-        count={worktrees.length > 1 ? worktrees.length : undefined}
+        count={worktrees && worktrees.length > 1 ? worktrees.length : undefined}
       >
         <IconButton
           label={labels.add}
@@ -109,14 +135,31 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
         </div>
       ) : null}
 
+      {worktreesQuery.error ? (
+        <Callout
+          tone="danger"
+          className="mb-3"
+          title={labels.loadError}
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void worktreesQuery.refetch()}
+            >
+              {t.common.retry}
+            </Button>
+          }
+        />
+      ) : null}
+
       <WorktreeList
         worktrees={worktrees}
         loading={worktreesQuery.isLoading}
-        error={worktreesQuery.error}
         pending={removeMutation.isPending}
-        onRetry={() => void worktreesQuery.refetch()}
         onRemove={(worktree) => {
           setForce(false);
+          setHasSubmodules(false);
           setRemoveTarget(worktree);
         }}
       />
@@ -124,7 +167,7 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
       {removeTarget ? (
         <ConfirmDialog
           title={labels.removeTitle}
-          description={labels.removeHint}
+          description={removeTarget.isDetached ? labels.removeDetachedHint : labels.removeHint}
           entityName={removeTarget.path}
           confirmLabel={labels.removeConfirm}
           cancelLabel={labels.removeCancel}
@@ -132,11 +175,28 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
           onConfirm={() => void confirmRemove()}
           onCancel={() => setRemoveTarget(null)}
         >
+          {hasSubmodules ? (
+            <Callout tone="warning" role="alert" title={labels.submodulesTitle}>
+              {formatMessage(labels.submodulesHint, { option: labels.force })}
+            </Callout>
+          ) : null}
           <label className="flex cursor-pointer items-center gap-2 pt-2 text-sm text-fg">
             <Checkbox checked={force} onChange={(event) => setForce(event.target.checked)} />
             {labels.force}
           </label>
         </ConfirmDialog>
+      ) : null}
+
+      {losingCommit ? (
+        <KeepCommitsDialog
+          chatId={chatId}
+          commit={losingCommit}
+          onContinue={(abandonCommit) => {
+            setLosingCommit(null);
+            void confirmRemove(abandonCommit);
+          }}
+          onCancel={() => setLosingCommit(null)}
+        />
       ) : null}
     </section>
   );
@@ -145,37 +205,21 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
 function WorktreeList({
   worktrees,
   loading,
-  error,
   pending,
-  onRetry,
   onRemove,
 }: {
-  readonly worktrees: readonly GitWorktree[];
+  readonly worktrees: readonly GitWorktree[] | undefined;
   readonly loading: boolean;
-  readonly error: Error | null;
   readonly pending: boolean;
-  readonly onRetry: () => void;
   readonly onRemove: (worktree: GitWorktree) => void;
 }) {
   const { t } = useI18n(gitMessages);
   const labels = t.git.worktrees;
 
-  if (error) {
-    return (
-      <Callout
-        tone="danger"
-        title={labels.loadError}
-        action={
-          <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
-            {t.common.retry}
-          </Button>
-        }
-      />
-    );
-  }
   if (loading) {
     return <EmptyState icon={<Spinner />} title={labels.loading} className="min-h-24 py-4" />;
   }
+  if (!worktrees) return null;
   // A repository always has a main worktree, so a single row is a standing fact
   // and not an empty list. One quiet line: an `EmptyState` title is 14px in
   // `fg` and outshouts the section's own micro-label.
@@ -210,7 +254,7 @@ function WorktreeRow({
   const { t } = useI18n(gitMessages);
   const labels = t.git.worktrees;
   const removable = !worktree.isMain && !isCurrent;
-  const removeLabel = labels.removeLabel.replace('{path}', worktree.path);
+  const removeLabel = formatMessage(labels.removeLabel, { path: worktree.path });
   // Why the button is offered but cannot be pressed. Both reasons are ones the
   // server also refuses with a 409, so the panel states them up front.
   const blockedReason = worktree.isLocked
@@ -225,13 +269,15 @@ function WorktreeRow({
       <div className="min-w-0 flex-1">
         <p
           className="truncate text-sm font-medium text-fg"
-          title={labels.open.replace('{path}', worktree.path)}
+          title={formatMessage(labels.open, { path: worktree.path })}
         >
           {workdirLabel(worktree.path) ?? worktree.path}
         </p>
         <p className="truncate font-mono text-xs text-fg-muted">
           {worktree.branch ??
-            labels.detached.replace('{commit}', worktree.head ? shortHash(worktree.head) : '')}
+            formatMessage(labels.detached, {
+              commit: worktree.head ? shortHash(worktree.head) : '',
+            })}
         </p>
         <WorktreeBadges worktree={worktree} isCurrent={isCurrent} labels={labels} />
       </div>
@@ -302,14 +348,14 @@ function badgeTitle(
   if (key === 'locked') return lockTitle(worktree, labels);
   if (key === 'otherChat') return labels.otherChatReason;
   if (key === 'prunable' && worktree.prunableReason) {
-    return labels.prunableReason.replace('{reason}', worktree.prunableReason);
+    return formatMessage(labels.prunableReason, { reason: worktree.prunableReason });
   }
   return undefined;
 }
 
 function lockTitle(worktree: GitWorktree, labels: WorktreeLabels): string {
   return worktree.lockReason
-    ? labels.lockedReason.replace('{reason}', worktree.lockReason)
+    ? formatMessage(labels.lockedReason, { reason: worktree.lockReason })
     : labels.badges.locked;
 }
 

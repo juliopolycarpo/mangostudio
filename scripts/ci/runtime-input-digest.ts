@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 // Computes the input digest of one release platform's unstamped runtime
 // (scripts/lib/runtime-input-digest.ts) and, after the build, stages the
-// unstamped cargo output with a receipt for upload. Stage 2 of issue #2698:
-// nothing reads the result yet, and the workflow step that calls `stage`
-// cannot fail the build.
+// unstamped cargo output with a receipt for upload (issue #2698). With
+// `RUNTIME_REUSE=true` a later main push may ship that binary. The workflow
+// steps cannot fail the build: without a digest it compiles.
 //
 // Dependency-free: the runtime build job runs it with `bun --no-install`.
 // Usage:
@@ -16,7 +16,6 @@
 // the working files instead and says so. `stage` recomputes the digest after
 // the build and requires it to equal `--digest`.
 
-import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -54,6 +53,7 @@ import {
   unstampedArtifactName,
 } from '../lib/runtime-input-digest';
 import { readReleaseStamp } from '../lib/runtime-stamp';
+import { sha256OfBytes } from '../lib/script-guards';
 
 /** What the digest needs from git, so tests need no repository. */
 export interface GitPort {
@@ -177,7 +177,7 @@ export function stageUnstampedRuntime(options: {
     facts: inputs.facts,
     binary: {
       name: options.binaryName,
-      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sha256: sha256OfBytes(bytes),
       bytes: bytes.length,
     },
     producer: options.producer,

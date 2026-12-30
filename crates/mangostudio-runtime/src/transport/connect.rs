@@ -1,5 +1,5 @@
 //! The `connect` transport: this runtime dials the hub, instead of waiting
-//! to be dialled. Mirrors `connect.ts`.
+//! to be dialled.
 //!
 //! The WebSocket transport carries no reconnect of its own, so the backoff
 //! lives here, and it reads the hub's close code before deciding whether to
@@ -13,7 +13,7 @@
 //! other in-flight call when the transport goes away.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mango_protocol::close::close_codes;
 use mango_protocol::session::{SessionClosure, SessionOptions};
@@ -32,15 +32,17 @@ pub const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
 /// Where a rate-limited close restarts the wait from: the wall is real, and
 /// worth waiting out on its own schedule rather than the failure-streak one.
 pub const RATE_LIMITED_DELAY: Duration = Duration::from_secs(30);
+/// How long a connection must last to start the backoff over. A hub that closes right after every
+/// `hello` would otherwise be redialled at the base delay for good. The hub's own dialler uses the
+/// same bound (`HEALTHY_CONNECTION_MS`).
+pub const HEALTHY_CONNECTION: Duration = Duration::from_secs(10);
 /// Full jitter, so a rack of runtimes reconnecting does not arrive in step.
 const JITTER_RATIO: f64 = 0.5;
 
 /// Bounds the WebSocket upgrade itself. Matches
 /// [`mango_protocol::session::DEFAULT_HANDSHAKE_TIMEOUT`] in value, used
 /// twice over — once as the dial's own deadline, once (separately) as the
-/// session's own `hello` timeout — mirroring `connect.ts`'s
-/// `HANDSHAKE_TIMEOUT_MS`, which the same way bounds both `connectWebSocket`
-/// and `createRuntimeSession`.
+/// session's own `hello` timeout.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// The cadence this runtime tells the hub it is still here. Shared with
 /// `serve`'s own heartbeat — see `crate::transport::serve::HEARTBEAT_INTERVAL`.
@@ -110,9 +112,8 @@ impl Jitter for FixedJitter {
     }
 }
 
-/// Full jitter: uniform over the upper half of each doubled window. Mirrors
-/// `connect.ts`'s `backoffDelay` exactly, `jitter.unit()` standing in for
-/// `Math.random()`.
+/// Full jitter: uniform over the upper half of each doubled window, with
+/// `jitter.unit()` as the random draw.
 ///
 /// # Example
 ///
@@ -143,8 +144,8 @@ pub fn backoff_delay(failures: u32, jitter: &dyn Jitter) -> Duration {
 struct ConnectionAttempt {
     /// False when redialling cannot change the answer.
     retry: bool,
-    /// True once the handshake completed before the connection ended.
-    served: bool,
+    /// True when the connection lasted [`HEALTHY_CONNECTION`] past its handshake.
+    healthy: bool,
     close_code: Option<u16>,
     message: String,
 }
@@ -164,9 +165,8 @@ pub enum ConnectOutcome {
     UpdateCommitted,
 }
 
-/// What one `connect` invocation dials with. Bundled into one struct —
-/// mirroring `connect.ts`'s own `RuntimeConnectOptions` — rather than
-/// threaded through [`run`] and `run_one_connection` as five separate
+/// What one `connect` invocation dials with. Bundled into one struct rather
+/// than threaded through [`run`] and `run_one_connection` as five separate
 /// arguments.
 pub struct ConnectConfig {
     /// The hub's WebSocket URL.
@@ -179,6 +179,71 @@ pub struct ConnectConfig {
     pub mango_home: std::path::PathBuf,
     /// Announced in every `hello`.
     pub runtime_version: String,
+}
+
+/// Where a hub answers runtimes.
+const HUB_RUNTIME_PATH: &str = "/api/runtime";
+
+/// The WebSocket URL to dial for the hub address an operator gave.
+///
+/// People copy the address from their browser, so `http` and `https` stand for
+/// the `ws` and `wss` they upgrade to. The WebSocket client itself refuses
+/// them. Encryption never changes: `http` is as plain as `ws`, and an `https`
+/// address is only ever dialled over TLS. The browser shows no path for the
+/// hub's home page, so an address without one gets `/api/runtime`; any
+/// other path stays, since a proxy can serve the hub below one.
+///
+/// # Errors
+///
+/// Any other scheme, none, or an address with no host, such as `ws://http://…`.
+/// No redial can fix those.
+///
+/// # Example
+///
+/// ```
+/// use mangostudio_runtime::transport::connect::hub_websocket_url;
+///
+/// assert_eq!(
+///     hub_websocket_url("https://hub.example/").as_deref(),
+///     Ok("wss://hub.example/api/runtime")
+/// );
+/// assert!(hub_websocket_url("hub.example/api/runtime").is_err());
+/// ```
+pub fn hub_websocket_url(hub_url: &str) -> Result<String, String> {
+    let hub_url = hub_url.trim();
+    let websocket = hub_url.split_once("://").and_then(|(scheme, rest)| {
+        let scheme = match scheme.to_ascii_lowercase().as_str() {
+            "http" | "ws" => "ws",
+            "https" | "wss" => "wss",
+            _ => return None,
+        };
+        let (host, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+        // `http:` is what a second scheme leaves here.
+        if host.is_empty() || host.ends_with(':') {
+            return None;
+        }
+        let path = if matches!(path, "" | "/") {
+            HUB_RUNTIME_PATH
+        } else {
+            path
+        };
+        Some(format!("{scheme}://{host}{path}"))
+    });
+    websocket.ok_or_else(|| {
+        format!(
+            "expected a hub URL such as https://hub.example.com or ws://192.168.1.10:3001, \
+             received \"{hub_url}\"."
+        )
+    })
+}
+
+/// What to check when a dial failed and the address does not end as a hub's
+/// does, as after copying the address of a chat; empty when it does.
+fn path_hint(hub_url: &str) -> String {
+    if hub_url.trim_end_matches('/').ends_with(HUB_RUNTIME_PATH) {
+        return String::new();
+    }
+    format!(". The address of a hub ends in {HUB_RUNTIME_PATH}; this one is {hub_url}.")
 }
 
 /// Dials, serves, and redials until `cancel` fires or the hub refuses in a
@@ -223,10 +288,7 @@ pub(crate) async fn run_with_restart(
             return ConnectOutcome::Stopped;
         }
 
-        // A connection that actually served starts the backoff over:
-        // whatever went wrong the last few times, this machine has just
-        // proved it can reach the hub and be accepted.
-        failures = if attempt.served { 1 } else { failures + 1 };
+        failures = if attempt.healthy { 1 } else { failures + 1 };
         let delay = if attempt.close_code == Some(close_codes::RATE_LIMITED) {
             RATE_LIMITED_DELAY
         } else {
@@ -235,7 +297,7 @@ pub(crate) async fn run_with_restart(
         log(&format!(
             "{} Reconnecting in {}s.",
             attempt.message,
-            delay.as_secs()
+            delay.as_secs_f64().ceil()
         ));
         tokio::select! {
             biased;
@@ -257,9 +319,8 @@ fn stopped(cancel: &CancellationToken, restart: &UpdateRestart) -> Option<Connec
 }
 
 /// One dial, from opening the socket to releasing everything it built —
-/// unconditionally, on every path out of this function, mirroring
-/// `connect.ts`'s `finally`: `session.close_now` then a full driver join
-/// happens whether the hub closed the connection, the handshake failed, or
+/// unconditionally, on every path out of this function: `session.close_now`
+/// then a full driver join happens whether the hub closed the connection, the handshake failed, or
 /// `cancel` fired while this was waiting.
 async fn run_one_connection(
     config: &ConnectConfig,
@@ -276,9 +337,12 @@ async fn run_one_connection(
         Err(error) => {
             return ConnectionAttempt {
                 retry: true,
-                served: false,
+                healthy: false,
                 close_code: None,
-                message: format!("Could not reach the hub: {error}"),
+                message: format!(
+                    "Could not reach the hub: {error}{}",
+                    path_hint(&config.hub_url)
+                ),
             };
         }
     };
@@ -344,7 +408,7 @@ async fn run_one_connection(
             // `closure()`) because teardown may not have published the
             // closure yet at the instant `ready()` failed.
             let closure = session.closed().await;
-            let base = classify_closure(Some(&closure), false);
+            let base = classify_closure(&closure, false);
             if base.retry {
                 ConnectionAttempt {
                     message: format!("Protocol handshake failed: {error}"),
@@ -364,10 +428,12 @@ async fn run_one_connection(
                 heartbeat_log,
             ));
             log(&format!("Connected to {}.", config.hub_url));
+            let connected = Instant::now();
             let closure = session.closed().await;
+            let healthy = connected.elapsed() >= HEALTHY_CONNECTION;
             heartbeat_cancel.cancel();
             join_owned_with_grace(heartbeat, log).await;
-            classify_closure(Some(&closure), true)
+            classify_closure(&closure, healthy)
         }
     };
 
@@ -377,19 +443,9 @@ async fn run_one_connection(
     attempt
 }
 
-/// Reads a closure into a retry decision. Mirrors `connect.ts`'s
-/// `classifyClosure` exactly, `closure.fatal` standing in for its
-/// `isFatalCloseCode(closure.code)` check — the two are the same table,
-/// this crate's own [`SessionClosure::fatal`] having already computed it.
-fn classify_closure(closure: Option<&SessionClosure>, served: bool) -> ConnectionAttempt {
-    let Some(closure) = closure else {
-        return ConnectionAttempt {
-            retry: true,
-            served,
-            close_code: None,
-            message: "The connection to the hub ended without a reason.".to_string(),
-        };
-    };
+/// Reads a closure into a retry decision. [`SessionClosure::fatal`] already
+/// says which close codes redialling cannot fix.
+fn classify_closure(closure: &SessionClosure, healthy: bool) -> ConnectionAttempt {
     let detail = closure
         .reason
         .as_deref()
@@ -398,7 +454,7 @@ fn classify_closure(closure: Option<&SessionClosure>, served: bool) -> Connectio
     if closure.fatal {
         return ConnectionAttempt {
             retry: false,
-            served,
+            healthy,
             close_code: Some(closure.code),
             message: fatal_closure_message(closure.code, &detail),
         };
@@ -406,14 +462,14 @@ fn classify_closure(closure: Option<&SessionClosure>, served: bool) -> Connectio
     if closure.code == close_codes::RATE_LIMITED {
         return ConnectionAttempt {
             retry: true,
-            served,
+            healthy,
             close_code: Some(closure.code),
             message: "The hub is rate limiting connections from this address.".to_string(),
         };
     }
     ConnectionAttempt {
         retry: true,
-        served,
+        healthy,
         close_code: Some(closure.code),
         message: format!(
             "Connection to the hub ended ({}{}).",
@@ -428,8 +484,7 @@ fn classify_closure(closure: Option<&SessionClosure>, served: bool) -> Connectio
 }
 
 /// What to tell the operator about a close that redialling cannot fix. Each
-/// one names the single thing that would change the answer — mirrors
-/// `connect.ts`'s `fatalClosureMessage`.
+/// one names the single thing that would change the answer.
 fn fatal_closure_message(code: u16, detail: &str) -> String {
     match code {
         close_codes::UNAUTHORIZED => format!(
@@ -460,6 +515,7 @@ mod tests {
 
     use super::{
         FixedJitter, Jitter, RandomJitter, backoff_delay, classify_closure, fatal_closure_message,
+        hub_websocket_url, path_hint,
     };
     use crate::transport::connect::{RECONNECT_BASE_DELAY, RECONNECT_MAX_DELAY};
 
@@ -469,6 +525,53 @@ mod tests {
             version: "0.0.0".into(),
             role: "runtime".into(),
         }
+    }
+
+    #[test]
+    fn a_hub_address_is_dialled_over_websocket_without_changing_its_encryption() {
+        for (given, expected) in [
+            ("http://127.0.0.1:4717/x", "ws://127.0.0.1:4717/x"),
+            (
+                "https://hub.example/x?y=http://z",
+                "wss://hub.example/x?y=http://z",
+            ),
+            ("HTTPS://hub.example", "wss://hub.example/api/runtime"),
+            ("http://[::1]:4717/", "ws://[::1]:4717/api/runtime"),
+            ("ws://192.168.1.10:3001/x", "ws://192.168.1.10:3001/x"),
+            (" wss://hub.example/x\n", "wss://hub.example/x"),
+        ] {
+            assert_eq!(
+                hub_websocket_url(given).as_deref(),
+                Ok(expected),
+                "hub address {given:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hub_address_no_redial_can_fix_is_refused_by_name() {
+        for given in [
+            "127.0.0.1:4717/api/runtime",
+            "ftp://hub.example",
+            "ws://http://127.0.0.1:4717/api/runtime",
+            "http:///api/runtime",
+            "",
+        ] {
+            let error = hub_websocket_url(given).expect_err(given);
+            assert!(
+                error.contains(&format!("\"{given}\"")) && error.contains("https://"),
+                "expected the refusal to name {given:?} and the usable schemes | received: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_dial_names_the_path_only_when_the_address_lacks_it() {
+        assert_eq!(path_hint("wss://hub.example/mango/api/runtime"), "");
+        assert_eq!(
+            path_hint("ws://127.0.0.1:4717/chat/abc"),
+            ". The address of a hub ends in /api/runtime; this one is ws://127.0.0.1:4717/chat/abc."
+        );
     }
 
     #[test]
@@ -515,13 +618,6 @@ mod tests {
         assert_ne!(first, second, "two calls must not repeat the same value");
     }
 
-    #[test]
-    fn no_closure_at_all_is_retryable() {
-        let attempt = classify_closure(None, false);
-        assert!(attempt.retry);
-        assert!(!attempt.served);
-    }
-
     #[tokio::test]
     async fn a_fatal_close_code_refuses_and_names_the_remediation() {
         let (a, _b) = port_pair();
@@ -529,7 +625,7 @@ mod tests {
         let closure = session
             .close(close_codes::UNAUTHORIZED, Some("token revoked"))
             .await;
-        let attempt = classify_closure(Some(&closure), false);
+        let attempt = classify_closure(&closure, false);
         assert!(
             !attempt.retry,
             "UNAUTHORIZED must never be retried automatically"
@@ -542,7 +638,7 @@ mod tests {
         let (a, _b) = port_pair();
         let (session, _driver) = Session::spawn(a, SessionOptions::new(peer()));
         let closure = session.close(close_codes::SUPERSEDED, None).await;
-        let attempt = classify_closure(Some(&closure), true);
+        let attempt = classify_closure(&closure, true);
         assert!(!attempt.retry);
         assert!(attempt.message.contains("Another runtime took over"));
     }
@@ -552,7 +648,7 @@ mod tests {
         let (a, _b) = port_pair();
         let (session, _driver) = Session::spawn(a, SessionOptions::new(peer()));
         let closure = session.close(close_codes::RATE_LIMITED, None).await;
-        let attempt = classify_closure(Some(&closure), false);
+        let attempt = classify_closure(&closure, false);
         assert!(attempt.retry);
         assert_eq!(attempt.close_code, Some(close_codes::RATE_LIMITED));
         assert!(attempt.message.contains("rate limiting"));
@@ -565,7 +661,7 @@ mod tests {
         let closure = session
             .close(close_codes::RELEASED, Some("Runtime stopping"))
             .await;
-        let attempt = classify_closure(Some(&closure), true);
+        let attempt = classify_closure(&closure, true);
         assert!(attempt.retry);
         assert!(attempt.message.contains("4000"));
     }

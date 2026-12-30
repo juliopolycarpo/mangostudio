@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { Elysia } from 'elysia';
 import type { Updateable } from 'kysely';
 
-import { getDb } from '../../../src/db/database';
 import type { Database } from '../../../src/db/types';
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import { errorHandler } from '../../../src/plugins/error-handler';
@@ -36,8 +35,7 @@ const BASE_TIME = 1_750_000_000_000;
 
 /** Seeds one chat through the shared factory, then sets the columns under test. */
 async function seedChat(user: UserFixture, id: string, title: string, columns: ChatColumns) {
-  await insertTestChat(user.id, { id, title });
-  await getDb().updateTable('chats').set(columns).where('id', '=', id).execute();
+  await insertTestChat(user.id, { id, title, ...columns });
 }
 
 async function seedRepresentativeChats(user: UserFixture, prefix: string) {

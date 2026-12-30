@@ -2,6 +2,8 @@ import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import type {
   CreateEnvironmentBody,
   Environment,
+  EnvironmentUsage,
+  RuntimeRemoval,
   ToolchainSelection,
   UpdateEnvironmentBody,
 } from '@mangostudio/shared/environments';
@@ -11,6 +13,7 @@ import {
   LOCAL_ENVIRONMENT_NAME,
   type SshEnvironmentConfig,
 } from '@mangostudio/shared/environments';
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 
 import { acquireToolchainCredentialLock, CaptureLockError } from '../../../backup/capture-lock';
 import { getConfig } from '../../../lib/config';
@@ -31,6 +34,7 @@ import { assertEnvironmentConfig, environmentConfigFor } from '../domain/environ
 import { diagnosticOf, EnvironmentServiceError } from '../domain/environment-error';
 import { classifyRemoteFailure } from '../domain/remote-failure';
 import { type RuntimeCommandRunner, runtimeRemoveSlotBytesScript } from '../domain/runtime-push';
+import { runtimeRemovalFor } from '../domain/runtime-removal';
 import {
   type EnvironmentRecord,
   type EnvironmentRepository,
@@ -53,7 +57,14 @@ export interface EnvironmentService {
   find(userId: string, id: string): Promise<Environment | null>;
   create(userId: string, input: CreateEnvironmentBody): Promise<Environment>;
   update(userId: string, id: string, input: UpdateEnvironmentBody): Promise<Environment>;
-  remove(userId: string, id: string, options?: { readonly removeRuntime?: boolean }): Promise<void>;
+  /** The chats and MCP servers that keep the environment from being removed. */
+  usage(userId: string, id: string): Promise<EnvironmentUsage>;
+  /** Removes an environment and returns what may be left of its token. */
+  remove(
+    userId: string,
+    id: string,
+    options?: { readonly removeRuntime?: boolean }
+  ): Promise<StoredSecretsLeft | undefined>;
   connect(userId: string, id: string): Promise<Environment>;
   disconnect(userId: string, id: string): Promise<Environment>;
 }
@@ -350,6 +361,18 @@ export function createEnvironmentService(
             await repository.remove(userId, record.id);
             throw tokenStorageFailure(record.id, error);
           }
+        } else if (input.transportKind === 'http') {
+          // The id is the person's choice, so an earlier environment can have had it. A token
+          // the keychain kept of that one must not go to this address.
+          await removeRuntimeToken(userId, record.id, secretStore);
+          if (await hasRuntimeToken(userId, record.id, secretStore)) {
+            await repository.remove(userId, record.id);
+            throw new EnvironmentServiceError(
+              `The hub still holds the token of an earlier environment "${record.id}" and could not remove it. Set a token, choose another id, or check the hub's keychain.`,
+              503,
+              { reason: 'token-storage-failed', environmentId: record.id }
+            );
+          }
         }
 
         publish(userId);
@@ -445,6 +468,11 @@ export function createEnvironmentService(
       }
     },
 
+    async usage(userId, id) {
+      await requireRecord(userId, id);
+      return await repository.usage(userId, id);
+    },
+
     async remove(userId, id, options = {}) {
       if (id === LOCAL_ENVIRONMENT_ID) {
         throw new EnvironmentServiceError('The Local environment cannot be removed.', 409);
@@ -464,15 +492,12 @@ export function createEnvironmentService(
       // going to be refused refuses cleanly: it must not disconnect a live
       // runtime or wipe remote bytes on its way to a 409. Byte cleanup then
       // stays before the DB delete so a failed cleanup remains retriable.
-      const gate = await repository.removable(userId, id);
-      if (gate === 'referenced') {
-        throw new EnvironmentServiceError(
-          `Environment "${id}" is still used by one or more chats or MCP servers.`,
-          409
+      refuseUnremovable(id, await repository.removable(userId, id));
+      if (options.removeRuntime) {
+        refuseRuntimeRemoval(
+          id,
+          runtimeRemovalFor(existing, await repository.listOfKind(existing.transportKind))
         );
-      }
-      if (gate === 'missing') {
-        throw new EnvironmentServiceError(`Environment "${id}" was not found.`, 404);
       }
 
       // Only now: disconnect before byte cleanup so a live spawn is not holding
@@ -495,19 +520,15 @@ export function createEnvironmentService(
         }
       }
 
-      const result = await repository.remove(userId, id);
-      if (result === 'referenced') {
-        throw new EnvironmentServiceError(
-          `Environment "${id}" is still used by one or more chats or MCP servers.`,
-          409
-        );
-      }
-      if (result === 'missing') {
-        throw new EnvironmentServiceError(`Environment "${id}" was not found.`, 404);
-      }
+      refuseUnremovable(id, await repository.remove(userId, id));
 
-      await removeRuntimeToken(userId, id, secretStore);
+      // Only a Direct URL environment has a token, and an environment never changes its kind.
+      const secretsLeft =
+        existing.transportKind === 'http'
+          ? await removeRuntimeToken(userId, id, secretStore)
+          : undefined;
       publish(userId);
+      return secretsLeft;
     },
 
     async connect(userId, id) {
@@ -558,6 +579,37 @@ export function createEnvironmentService(
       return await toEnvironment(record, manager, secretStore, toolchain);
     },
   };
+}
+
+/** Throws when the runtime has to stay on the machine although its removal was asked for. */
+function refuseRuntimeRemoval(id: string, removal: RuntimeRemoval | undefined): void {
+  if (!removal || removal.allowed) return;
+  const why =
+    removal.reason === 'custom-path'
+      ? `it runs ${removal.runtimePath}, which the hub did not place`
+      : `other environments use the same one: ${[
+          ...removal.environments.map((name) => `"${name}"`),
+          ...(removal.otherAccounts ? ['environments of other accounts'] : []),
+        ].join(', ')}`;
+  throw new EnvironmentServiceError(
+    `Environment "${id}" was not removed, because its runtime cannot be deleted: ${why}. Remove the environment without deleting the runtime.`,
+    409,
+    { reason: 'runtime-not-removable', environmentId: id }
+  );
+}
+
+/** Throws the refusal for an environment the repository would not remove. */
+function refuseUnremovable(id: string, result: 'ok' | 'removed' | 'referenced' | 'missing'): void {
+  if (result === 'referenced') {
+    throw new EnvironmentServiceError(
+      `Environment "${id}" is still used by one or more chats or MCP servers.`,
+      409,
+      { reason: 'still-used', environmentId: id }
+    );
+  }
+  if (result === 'missing') {
+    throw new EnvironmentServiceError(`Environment "${id}" was not found.`, 404);
+  }
 }
 
 export const environmentService = createEnvironmentService();

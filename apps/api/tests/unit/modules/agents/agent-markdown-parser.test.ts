@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 
-import {
-  parseAgentMarkdownProfile,
-  serializeAgentMarkdown,
-} from '../../../../src/modules/agents/application/agent-markdown-parser';
+import { serializeAgentMarkdown } from '@mangostudio/shared/agents';
+
+import { parseAgentMarkdownProfile } from '../../../../src/modules/agents/application/agent-markdown-parser';
 import { AgentSettingsError } from '../../../../src/modules/agents/domain/agent-profile';
 
 describe('agent markdown parser', () => {
@@ -50,6 +49,9 @@ Use repository context.
       source: { type: 'markdown', path: '/tmp/writer.md' },
       systemPrompt: 'Write clearly.',
       model: 'current_model',
+      thinkingEnabled: false,
+      reasoningEffort: 'high',
+      maxToolIterations: 25,
       toolNames: ['read_file'],
       toolsEnabled: true,
       subagentIds: [],
@@ -62,6 +64,9 @@ Use repository context.
       name: 'Writer',
       description: 'Drafts release notes.',
       model: 'current_model',
+      thinkingEnabled: false,
+      reasoningEffort: 'high',
+      maxToolIterations: 25,
       systemPrompt: 'Write clearly.',
       metadata: { color: 'mango' },
     });

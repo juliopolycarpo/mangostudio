@@ -67,6 +67,27 @@ describe('foldCheckpointDeltas', () => {
     ]);
   });
 
+  it('drops the parts past keepParts before it applies the ops', () => {
+    const folded = foldCheckpointDeltas(
+      {
+        text: '',
+        parts: [
+          { type: 'text', text: 'kept' },
+          { type: 'thinking', text: '' },
+          { type: 'text', text: 'moved' },
+        ],
+        providerState: null,
+        generationTime: null,
+      },
+      [{ keepParts: 2, ops: [{ i: 1, part: { type: 'text', text: 'moved' } }] }]
+    );
+
+    expect(folded.parts).toEqual([
+      { type: 'text', text: 'kept' },
+      { type: 'text', text: 'moved' },
+    ]);
+  });
+
   it('moves provider state and generation time only when the delta names them', () => {
     const base = { ...EMPTY, providerState: 'p1', generationTime: '1s' };
 

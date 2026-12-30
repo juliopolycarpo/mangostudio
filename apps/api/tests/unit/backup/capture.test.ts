@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, expect, it, spyOn } from 'bun:test';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import {
   lstat,
@@ -14,7 +14,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { BackupManifestSchema } from '@mangostudio/shared/backup';
@@ -24,7 +24,11 @@ import Value from 'typebox/value';
 
 import { CAPTURE_LIMITS, captureBackup, portableBackupName } from '../../../src/backup/capture';
 import { acquireCaptureLock } from '../../../src/backup/capture-lock';
-import { parseBackupArgs } from '../../../src/cli/commands/backup';
+import {
+  parseBackupArgs,
+  skippedEntryLines,
+  skippedPathLines,
+} from '../../../src/cli/commands/backup';
 import { createBunSqliteDialect } from '../../../src/db/bun-sqlite-dialect';
 import { allMigrations } from '../../../src/db/migrations';
 import { getConfig, getConfigEnvFilePath } from '../../../src/lib/config';
@@ -49,6 +53,30 @@ afterAll(() => {
   if (retainedCaptureRoots.length)
     console.error('[remove-fixture-dir] retained capture roots', retainedCaptureRoots);
 });
+
+/**
+ * Unpacks the archive with the system's own tar and checks every hash, the way
+ * docs/operations/backup.md tells a user to. Returns the folder it unpacked into.
+ */
+async function expectVerifiedByTar(
+  archive: string,
+  files: readonly { path: string; sizeBytes: number; sha256: string }[]
+): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), 'mango-capture-unpacked-'));
+  captureRoots.push({ role: 'capture-unpacked', path: directory });
+  const tar = Bun.spawnSync(['tar', '-xzf', basename(archive), '-C', directory], {
+    cwd: dirname(archive),
+  });
+  expect(tar.exitCode, tar.stderr.toString()).toBe(0);
+  for (const { path, sizeBytes, sha256 } of files) {
+    const unpacked = Bun.file(join(directory, path));
+    expect(unpacked.size, path).toBe(sizeBytes);
+    const hash = new Bun.CryptoHasher('sha256');
+    for await (const chunk of unpacked.stream()) hash.update(chunk);
+    expect(hash.digest('hex'), path).toBe(sha256);
+  }
+  return directory;
+}
 
 async function capturePaths() {
   // Capture resolves paths before I/O. Keep race fixture paths identical
@@ -109,6 +137,36 @@ async function fixture() {
   return { ...paths, db };
 }
 
+it('gives VACUUM INTO only targets that do not exist, as the SQLite of macOS demands', async () => {
+  const { config, output } = await fixture();
+  const targets: { name: string; exists: boolean }[] = [];
+  const { query } = Database.prototype;
+  const observed = spyOn(Database.prototype, 'query').mockImplementation(function (
+    this: Database,
+    sql: string
+  ) {
+    const statement = query.call(this, sql);
+    if (!sql.startsWith('VACUUM INTO')) return statement;
+    const run = statement.run.bind(statement);
+    statement.run = (target) => {
+      const path = target as string;
+      targets.push({ name: basename(path), exists: existsSync(path) });
+      return run(target);
+    };
+    return statement;
+  } as typeof query);
+  try {
+    await captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test');
+  } finally {
+    observed.mockRestore();
+  }
+
+  expect(targets).toEqual([
+    { name: 'database-unredacted.sqlite', exists: false },
+    { name: 'database.sqlite', exists: false },
+  ]);
+});
+
 it('captures configured data, hashes, WAL contents and a redacted intact database', async () => {
   const { config, db, output } = await fixture();
   const chunked = Uint8Array.from({ length: 3 * 64 * 1024 + 17 }, (_, index) => index % 251);
@@ -154,6 +212,48 @@ it('captures configured data, hashes, WAL contents and a redacted intact databas
   if (process.platform !== 'win32') expect((await lstat(output)).mode & 0o777).toBe(0o600);
 });
 
+it('takes the slash commands and global instructions beside config.toml', async () => {
+  const { root, config, output } = await fixture();
+  await mkdir(join(root, 'commands', 'review'), { recursive: true });
+  await writeFile(join(root, 'commands', 'deploy.md'), 'Deploy it.');
+  await writeFile(join(root, 'commands', 'review', 'api.md'), 'Review the API.');
+  await writeFile(join(root, 'AGENTS.md'), 'Answer briefly.');
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: false, includeSecrets: false },
+    'test'
+  );
+  const files = await new Bun.Archive(await readFile(output)).files();
+  expect(await files.get('commands/deploy.md')?.text()).toBe('Deploy it.');
+  expect(await files.get('commands/review/api.md')?.text()).toBe('Review the API.');
+  expect(await files.get('AGENTS.md')?.text()).toBe('Answer briefly.');
+  expect(manifest.roots).toContainEqual({
+    id: 'commands',
+    source: join(root, 'commands'),
+    present: true,
+  });
+});
+
+it.skipIf(process.platform === 'win32')(
+  'names linked commands and instructions it leaves out, and goes on',
+  async () => {
+    const { root, config, output } = await fixture();
+    await mkdir(join(root, 'dotfiles'));
+    await writeFile(join(root, 'dotfiles', 'CLAUDE.md'), 'elsewhere');
+    await symlink(join(root, 'dotfiles'), join(root, 'commands'));
+    await symlink(join(root, 'dotfiles', 'CLAUDE.md'), join(root, 'AGENTS.md'));
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: false, includeSecrets: false },
+      'test'
+    );
+    expect(manifest.skipped).toEqual([
+      { path: 'commands', reason: 'symlink' },
+      { path: 'AGENTS.md', reason: 'symlink' },
+    ]);
+  }
+);
+
 it('includes only the explicitly named portable auth secret and can omit checkpoints', async () => {
   const { config, output } = await fixture();
   const manifest = await captureBackup(
@@ -181,7 +281,9 @@ it('reserves the write boundary, rejects a mutation race and cleans private stag
   const { root, config, db, output } = await fixture();
   const barrier = {
     async afterFilesStaged() {
-      const staging = (await readdir(root)).find((name) => name.startsWith('.mango-backup-'));
+      const staging = (await readdir(root)).find((name) =>
+        name.startsWith('.mango-backup-database-')
+      );
       expect(staging).toBeDefined();
       if (process.platform !== 'win32') {
         expect((await lstat(join(root, staging as string))).mode & 0o777).toBe(0o700);
@@ -198,13 +300,40 @@ it('reserves the write boundary, rejects a mutation race and cleans private stag
   };
   await expect(
     captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', barrier)
-  ).rejects.toThrow('changed during capture');
+  ).rejects.toThrow(
+    'Backup stopped at "uploads/media.txt": it changed during capture. Stop the programs'
+  );
   expect(
     (await readdir(root)).filter(
       (name) => name.startsWith('.mango-backup') || name.endsWith('.capture-lock')
     )
   ).toEqual([]);
   expect(await Bun.file(output).exists()).toBe(false);
+});
+
+it('keeps the unredacted database copy out of the destination folder', async () => {
+  const { root, config, output } = await fixture();
+  const destination = join(root, 'synced');
+  await mkdir(destination);
+  // What a capture that was killed left behind.
+  await mkdir(join(root, '.mango-backup-database-killed'));
+  await writeFile(join(root, '.mango-backup-database-killed', 'database-unredacted.sqlite'), 'old');
+  await captureBackup(
+    config,
+    { output: join(destination, basename(output)), checkpoints: true, includeSecrets: false },
+    'test',
+    {
+      async afterFilesStaged() {
+        const inDestination = await readdir(destination, { recursive: true });
+        expect(
+          inDestination.filter((name) => name.endsWith('.sqlite')),
+          'database files in the destination folder'
+        ).toEqual([]);
+        expect(await readdir(root)).not.toContain('.mango-backup-database-killed');
+      },
+    }
+  );
+  expect((await readdir(root)).filter((name) => name.startsWith('.mango-backup'))).toEqual([]);
 });
 
 it('cancels after staging without publishing or retaining temporary files', async () => {
@@ -227,24 +356,109 @@ it('cancels after staging without publishing or retaining temporary files', asyn
   expect((await readdir(root)).some((name) => name.startsWith('.mango-backup'))).toBe(false);
 });
 
-it.each(['database', 'config'])('refuses a hard-linked raw %s under uploads', async (source) => {
+it('refuses a database that has a second name under uploads', async () => {
   const { root, config, db, output } = await fixture();
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-  await writeFile(config.configFilePath, '[auth]\nsecret="raw-config-sensitive-fixture"');
-  const original = source === 'database' ? config.database.path : config.configFilePath;
-  const alias = join(config.uploads.dir, 'attachment.bin');
-  await fs.link(original, alias);
-  expect((await lstat(alias)).nlink).toBe(2);
+  await fs.link(config.database.path, join(config.uploads.dir, 'attachment.bin'));
 
   await expect(
     captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-  ).rejects.toThrow(
-    source === 'database' ? 'single-link regular database file' : 'multiply linked source files'
-  );
+  ).rejects.toThrow('single-link regular database file');
   expect(await Bun.file(output).exists()).toBe(false);
   expect((await readdir(root)).some((name) => name.startsWith('.mango-backup-'))).toBe(false);
-  expect((await lstat(original)).nlink).toBe(2);
+  expect((await lstat(config.database.path)).nlink).toBe(2);
 });
+
+it('leaves out a hard link to the configuration file, and lists it', async () => {
+  const { config, output } = await fixture();
+  await writeFile(config.configFilePath, '[auth]\nsecret="raw-config-sensitive-fixture"');
+  await fs.link(config.configFilePath, join(config.uploads.dir, 'attachment.bin'));
+
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: true, includeSecrets: false },
+    'test'
+  );
+
+  const files = await new Bun.Archive(await readFile(output)).files();
+  expect(files.has('uploads/attachment.bin')).toBe(false);
+  expect(manifest.skipped).toEqual([{ path: 'uploads/attachment.bin', reason: 'hard-link' }]);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'captures the rest around entries the archive cannot hold, and lists each with its reason',
+  async () => {
+    const { config, output } = await fixture();
+    const skill = join(config.skills.dir, 'mine');
+    await mkdir(join(skill, 'notes: draft'), { recursive: true });
+    await writeFile(join(skill, 'SKILL.md'), 'kept');
+    await writeFile(join(skill, 'notes: draft', 'inner.md'), 'inside a skipped folder');
+    await symlink(config.uploads.dir, join(skill, 'shared'), 'dir');
+    await symlink('nowhere', join(skill, 'dangling'));
+    expect(Bun.spawnSync(['mkfifo', join(skill, 'pipe')]).exitCode).toBe(0);
+
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: true, includeSecrets: false },
+      'test'
+    );
+
+    const files = await new Bun.Archive(await readFile(output)).files();
+    expect([...files.keys()].filter((path) => path.startsWith('skills/'))).toEqual([
+      'skills/mine/SKILL.md',
+    ]);
+    expect(manifest.skipped).toEqual([
+      { path: 'skills/mine/dangling', reason: 'symlink' },
+      { path: 'skills/mine/notes: draft', reason: 'unsupported-name' },
+      { path: 'skills/mine/pipe', reason: 'special-file' },
+      { path: 'skills/mine/shared', reason: 'symlink' },
+    ]);
+    expect(JSON.parse((await files.get('manifest.json')?.text()) ?? '')).toEqual(manifest);
+    expect(skippedEntryLines(manifest.skipped ?? [])).toEqual([
+      'WARNING: the archive is missing 4 of your files or folders, with everything inside them:',
+      '  "skills/mine/dangling": a symlink; copy its target into the folder to include it',
+      '  "skills/mine/notes: draft": a name some systems cannot store; rename it to include it',
+      '  "skills/mine/pipe": not a regular file',
+      '  "skills/mine/shared": a symlink; copy its target into the folder to include it',
+    ]);
+  }
+);
+
+// macOS and Windows fold case, so two such names cannot exist there.
+it.skipIf(process.platform !== 'linux')(
+  'keeps one of two names that differ only in case, and lists the other',
+  async () => {
+    const { config, output } = await fixture();
+    await writeFile(join(config.uploads.dir, 'Photo.png'), 'upper');
+    await writeFile(join(config.uploads.dir, 'photo.png'), 'lower');
+
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: true, includeSecrets: false },
+      'test'
+    );
+
+    expect(manifest.files.map(({ path }) => path)).toContain('uploads/Photo.png');
+    expect(manifest.skipped).toEqual([{ path: 'uploads/photo.png', reason: 'name-collision' }]);
+  }
+);
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'names the file it may not read, and what to do about it',
+  async () => {
+    const { config, output } = await fixture();
+    await mkdir(join(config.uploads.dir, 'album'));
+    const locked = join(config.uploads.dir, 'album', 'locked.png');
+    await writeFile(locked, 'private');
+    await fs.chmod(locked, 0o000);
+
+    await expect(
+      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+    ).rejects.toThrow(
+      'Backup stopped at "uploads/album/locked.png": it cannot be read (EACCES). Give your user access to it, or move it.'
+    );
+  }
+);
 
 it.skipIf(process.platform === 'win32')(
   'excludes the actual file read through the paired environment symlink',
@@ -374,7 +588,7 @@ it.each(['original archive', 'successor'])(
   }
 );
 
-it('opens the staged archive with write access for the publication flush', async () => {
+it('writes and flushes the archive through one exclusive descriptor', async () => {
   const { config, output } = await fixture();
   const open = fs.open;
   const flagsSeen: number[] = [];
@@ -388,7 +602,9 @@ it('opens the staged archive with write access for the publication flush', async
   try {
     await captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test');
     expect(flagsSeen).toHaveLength(1);
-    expect((flagsSeen[0] ?? 0) & constants.O_RDWR).toBe(constants.O_RDWR);
+    // Windows can flush only a descriptor that may write.
+    const expected = constants.O_RDWR | constants.O_CREAT | constants.O_EXCL;
+    expect((flagsSeen[0] ?? 0) & expected).toBe(expected);
     expect(await Bun.file(output).exists()).toBe(true);
   } finally {
     opener.mockRestore();
@@ -449,7 +665,9 @@ it.skipIf(process.platform === 'win32')(
     try {
       await expect(
         captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-      ).rejects.toThrow('Backup source is not a regular file');
+      ).rejects.toThrow(
+        'Backup stopped at "uploads/media.txt": it is not a regular file any more.'
+      );
       expect(captureFlags).toBeDefined();
       expect(Number(captureFlags) & constants.O_NONBLOCK).toBe(constants.O_NONBLOCK);
       expect(await Bun.file(output).exists()).toBe(false);
@@ -507,7 +725,7 @@ it.skipIf(process.platform === 'win32').each(['root', 'ancestor'])(
 
     await expect(
       captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-    ).rejects.toThrow('A data root overlaps the archive');
+    ).rejects.toThrow(/^Backup stopped at "uploads": the data root .* overlaps the archive/);
     expect(await Bun.file(output).exists()).toBe(false);
   }
 );
@@ -595,19 +813,36 @@ it.each(['COM¹', 'lpt².txt', 'COM³.tar.gz'])(
   }
 );
 
-it('rejects an already occupied destination before serializing the database', async () => {
+it('rejects an already occupied destination before staging anything', async () => {
   const { config, output } = await fixture();
   await writeFile(output, 'existing archive', { flag: 'wx' });
-  const serialize = spyOn(Database.prototype, 'serialize');
+  const stage = spyOn(fs, 'mkdtemp');
   try {
     await expect(
       captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
     ).rejects.toThrow('Backup destination already exists');
-    expect(serialize).not.toHaveBeenCalled();
+    expect(stage).not.toHaveBeenCalled();
     expect(await readFile(output, 'utf8')).toBe('existing archive');
   } finally {
-    serialize.mockRestore();
+    stage.mockRestore();
   }
+});
+
+it('names the database that is not there yet', async () => {
+  const { config, output } = await capturePaths();
+
+  await expect(
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+  ).rejects.toThrow(`there is no database at ${config.database.path}`);
+});
+
+it('names the destination folder that is not there', async () => {
+  const { config, root } = await fixture();
+  const output = join(root, 'no-such-folder', 'backup.tar.gz');
+
+  await expect(
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+  ).rejects.toThrow(`Backup destination folder does not exist: ${dirname(output)}`);
 });
 
 it('preserves a destination that appears after the early availability check', async () => {
@@ -628,14 +863,80 @@ it('preserves a destination that appears after the early availability check', as
   expect(await readFile(output, 'utf8')).toBe('competing archive');
 });
 
+/** A disk without hard links, as Linux reports it for exFAT. */
+function refuseHardLinks() {
+  return spyOn(fs, 'link').mockImplementation((from, to) =>
+    Promise.reject(
+      Object.assign(new Error(`EPERM: operation not permitted, link '${from}' -> '${to}'`), {
+        code: 'EPERM',
+      })
+    )
+  );
+}
+
+it('writes the archive to a disk without hard links', async () => {
+  const { root, config, output } = await fixture();
+  const links = refuseHardLinks();
+  try {
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: true, includeSecrets: false },
+      'test'
+    );
+    expect(links).toHaveBeenCalledTimes(1);
+    await expectVerifiedByTar(output, manifest.files);
+    if (process.platform !== 'win32') expect((await lstat(output)).mode & 0o777).toBe(0o600);
+    expect((await readdir(root)).filter((name) => name.startsWith('.mango-backup-'))).toEqual([]);
+  } finally {
+    links.mockRestore();
+  }
+});
+
+it('preserves a destination that appears late on a disk without hard links', async () => {
+  const { config, output } = await fixture();
+  const links = refuseHardLinks();
+  try {
+    await expect(
+      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', {
+        afterFilesStaged: () => writeFile(output, 'competing archive', { flag: 'wx' }),
+      })
+    ).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readFile(output, 'utf8')).toBe('competing archive');
+  } finally {
+    links.mockRestore();
+  }
+});
+
+it('leaves no file behind when the archive cannot take its name', async () => {
+  const { config, output } = await fixture();
+  const links = refuseHardLinks();
+  const renames = spyOn(fs, 'rename').mockRejectedValueOnce(
+    Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' })
+  );
+  try {
+    await expect(
+      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+    ).rejects.toMatchObject({ code: 'EIO' });
+    expect(await Bun.file(output).exists()).toBe(false);
+  } finally {
+    renames.mockRestore();
+    links.mockRestore();
+  }
+});
+
 it('refuses an oversized file before copying and preserves an existing destination', async () => {
   const { root, config, output } = await fixture();
   const large = join(config.uploads.dir, 'large.bin');
+  const mebibyte = 1024 * 1024;
   await writeFile(large, '');
-  await truncate(large, CAPTURE_LIMITS.fileBytes + 1);
+  await truncate(large, mebibyte + 1);
   await expect(
-    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-  ).rejects.toThrow('byte limit');
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', {
+      limits: { fileBytes: mebibyte },
+    })
+  ).rejects.toThrow(
+    'Backup stopped at "uploads/large.bin": it has 1.0 MiB, over the byte limit of 1.0 MiB per file. Move it out'
+  );
   await rm(large);
   await writeFile(output, 'existing archive');
   await expect(
@@ -645,8 +946,8 @@ it('refuses an oversized file before copying and preserves an existing destinati
   expect((await readdir(root)).some((name) => name.startsWith('.mango-backup'))).toBe(false);
 });
 
-it('refuses source links, overlapping output and nonportable names', async () => {
-  const { config, output } = await fixture();
+it('refuses overlapping output and nonportable names', async () => {
+  const { config } = await fixture();
   await expect(
     captureBackup(
       config,
@@ -658,12 +959,6 @@ it('refuses source links, overlapping output and nonportable names', async () =>
       'test'
     )
   ).rejects.toThrow('overlaps');
-  if (process.platform !== 'win32') {
-    await symlink(config.database.path, join(config.uploads.dir, 'escape'));
-    await expect(
-      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-    ).rejects.toThrow('symlinks');
-  }
   for (const name of ['CON.txt', 'a:b', '../x', 'end.', 'x\\y'])
     expect(portableBackupName(name)).toBe(false);
   expect(portableBackupName('portable-fixture.md')).toBe(true);
@@ -766,7 +1061,9 @@ it('refuses excessive nesting before publishing a partial archive', async () => 
   }
   await expect(
     captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-  ).rejects.toThrow('depth limit');
+  ).rejects.toThrow(
+    /^Backup stopped at "uploads(?:\/nested)+": it is nested deeper than the depth limit of 32 folders\. Move it/
+  );
   expect(await Bun.file(output).exists()).toBe(false);
 });
 
@@ -906,25 +1203,30 @@ it.skipIf(process.platform === 'win32')(
   }
 );
 
-it('refuses an oversized serialized image before deserializing it', async () => {
+it('refuses a database over the limit before copying it', async () => {
+  const { root, config, output } = await fixture();
+  await expect(
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', {
+      limits: { fileBytes: 4096 },
+    })
+  ).rejects.toThrow('Backup stopped at "database.sqlite": the database has 0.1 MiB');
+  expect((await readdir(root)).some((name) => name.startsWith('.mango-backup'))).toBe(false);
+});
+
+it.each([
+  {
+    limits: { totalBytes: 64 * 1024 },
+    message: /for all files\. Move large files.*--no-checkpoints/,
+  },
+  { limits: { files: 2 }, message: /there are more than 2 files and folders\./ },
+])('says which limit stopped it: $limits', async ({ limits, message }) => {
   const { config, output } = await fixture();
-  const serialize = Database.prototype.serialize;
-  const oversizedSerializer = spyOn(Database.prototype, 'serialize').mockImplementationOnce(
-    function (this: Database, name?: string) {
-      const image = serialize.call(this, name);
-      const oversized = Buffer.alloc(CAPTURE_LIMITS.fileBytes + 1);
-      image.copy(oversized);
-      return oversized;
-    }
-  );
-  try {
-    await expect(
-      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-    ).rejects.toThrow('serialized image');
-    expect(await Bun.file(output).exists()).toBe(false);
-  } finally {
-    oversizedSerializer.mockRestore();
-  }
+  await writeFile(join(config.uploads.dir, 'big.bin'), new Uint8Array(64 * 1024));
+  await writeFile(join(config.uploads.dir, 'second.bin'), 'second');
+  await expect(
+    captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', { limits })
+  ).rejects.toThrow(message);
+  expect(await Bun.file(output).exists()).toBe(false);
 });
 
 it.skipIf(process.platform === 'win32')(
@@ -933,24 +1235,162 @@ it.skipIf(process.platform === 'win32')(
     const { root, config, output } = await fixture();
     const target = join(root, 'outside-staging.txt');
     await writeFile(target, 'this is not an archive', { mode: 0o644 });
-    const originalMode = (await lstat(target)).mode & 0o777;
-    const writeArchive = Bun.Archive.write;
-    const substituteArchive = spyOn(Bun.Archive, 'write').mockImplementationOnce(
-      async (path, data, options) => {
-        await writeArchive(path, data, options);
-        await rm(path);
-        await symlink(target, path);
-      }
+    await using targetFile = await fs.open(target, 'r');
+    const originalMode = (await targetFile.stat()).mode & 0o777;
+    const substituteArchive = {
+      async afterFilesStaged() {
+        const staging = (await readdir(root)).find((name) =>
+          /^\.mango-backup-(?!database-)/.test(name)
+        );
+        const archive = join(root, staging as string, 'archive.tar.gz');
+        await rm(archive);
+        await symlink(target, archive);
+      },
+    };
+    await expect(
+      captureBackup(
+        config,
+        { output, checkpoints: true, includeSecrets: false },
+        'test',
+        substituteArchive
+      )
+    ).rejects.toThrow(/Backup archive .* was replaced while it was written/);
+    expect(await Bun.file(output).exists()).toBe(false);
+    expect((await targetFile.stat()).mode & 0o777).toBe(originalMode);
+    expect(await targetFile.readFile('utf8')).toBe('this is not an archive');
+  }
+);
+
+it('stops when a file changes size while it is read', async () => {
+  const { config, output } = await fixture();
+  const media = join(config.uploads.dir, 'media.txt');
+  const open = fs.open;
+  async function growBeforeOpen(...args: Parameters<typeof open>) {
+    if (args[0] === media) await writeFile(media, 'media fixture that grew');
+    return open(...args);
+  }
+  const opener = spyOn(fs, 'open').mockImplementation(growBeforeOpen);
+  try {
+    await expect(
+      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+    ).rejects.toThrow('Backup stopped at "uploads/media.txt": its size changed during capture.');
+  } finally {
+    opener.mockRestore();
+  }
+});
+
+it('captures files and a database over the old limits, with long and non-ASCII names', async () => {
+  const { config, db, output } = await fixture();
+  // Over the 32 MiB per file and 128 MiB in total that earlier versions allowed.
+  db.exec('CREATE TABLE user(id TEXT, bytes BLOB)');
+  db.query('INSERT INTO user VALUES (?, zeroblob(?))').run('large', 33 * 1024 * 1024);
+  const longName = `${'long-folder-name-'.repeat(6)}/${'é'.repeat(60)}.bin`;
+  await mkdir(join(config.uploads.dir, longName.split('/')[0] as string));
+  await writeFile(join(config.uploads.dir, longName), 'long name');
+  const big = new Uint8Array(33 * 1024 * 1024);
+  for (let index = 0; index < big.length; index += 4096) big[index] = index % 251;
+  for (const name of ['a.bin', 'b.bin', 'c.bin']) {
+    await writeFile(join(config.uploads.dir, name), big);
+  }
+
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: true, includeSecrets: false },
+    'test'
+  );
+
+  expect(manifest.files.map(({ path }) => path)).toContain(`uploads/${longName}`);
+  expect(manifest.files.reduce((sum, file) => sum + file.sizeBytes, 0)).toBeGreaterThan(
+    128 * 1024 * 1024
+  );
+  await expectVerifiedByTar(output, manifest.files);
+  // Hashing, compressing and unpacking 132 MiB took over 15 s on a Windows runner.
+}, 60_000);
+
+it('keeps skills and agents that are named like a runtime folder', async () => {
+  const { config, output } = await fixture();
+  const names = ['audit', 'cache', 'log', 'logs', 'run', 'mine'];
+  for (const name of names) {
+    await mkdir(join(config.skills.dir, name), { recursive: true });
+    await writeFile(join(config.skills.dir, name, 'SKILL.md'), `skill ${name}`);
+  }
+  await mkdir(join(config.agents.dir, 'audit'), { recursive: true });
+  await writeFile(join(config.agents.dir, 'audit', 'AGENT.md'), 'agent audit');
+
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: false, includeSecrets: false },
+    'test'
+  );
+
+  const captured = manifest.files.map((file) => file.path);
+  expect(captured.filter((path) => path.startsWith('skills/'))).toEqual(
+    [...names].sort().map((name) => `skills/${name}/SKILL.md`)
+  );
+  expect(captured).toContain('agents/audit/AGENT.md');
+});
+
+it('still skips secret names among skills, and runtime folders anywhere else', async () => {
+  const { config, output } = await fixture();
+  const skipped = [
+    [config.skills.dir, 'secrets'],
+    [config.skills.dir, '.git'],
+    [join(config.skills.dir, 'mine'), 'cache'],
+    [config.uploads.dir, 'logs'],
+  ] as const;
+  for (const [parent, name] of skipped) {
+    await mkdir(join(parent, name), { recursive: true });
+    await writeFile(join(parent, name, 'file.txt'), 'left out');
+  }
+
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: false, includeSecrets: false },
+    'test'
+  );
+
+  const expected = [
+    'uploads/.env',
+    'uploads/logs',
+    'skills/.git',
+    'skills/mine/cache',
+    'skills/secrets',
+  ];
+  expect(manifest.files.filter((file) => file.path.endsWith('/file.txt'))).toEqual([]);
+  expect(skippedPathLines(manifest.exclusions)).toEqual([
+    'Left out of the archive (5):',
+    ...expected.map((path) => `  "${path}"`),
+  ]);
+});
+
+it('prints no skipped paths when there are none, and shortens a long list', () => {
+  expect(skippedPathLines([])).toEqual([]);
+  const lines = skippedPathLines(Array.from({ length: 23 }, (_, index) => `skills/a${index}/.env`));
+  expect(lines).toHaveLength(22);
+  expect(lines.at(-1)).toBe("  and 3 more, listed in the archive's manifest.json");
+});
+
+it.skipIf(process.platform === 'win32')(
+  'unpacks the scripts of a skill as executable, and only those',
+  async () => {
+    const { config, output } = await fixture();
+    const skill = join(config.skills.dir, 'gh');
+    await mkdir(skill, { recursive: true });
+    await writeFile(join(skill, 'SKILL.md'), 'body', { mode: 0o644 });
+    await writeFile(join(skill, 'run.sh'), '#!/bin/sh', { mode: 0o755 });
+
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: false, includeSecrets: false },
+      '1.0.0'
     );
-    try {
-      await expect(
-        captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-      ).rejects.toThrow(/symbolic link|ELOOP/iu);
-      expect(substituteArchive).toHaveBeenCalledTimes(1);
-      expect(await Bun.file(output).exists()).toBe(false);
-      expect((await lstat(target)).mode & 0o777).toBe(originalMode);
-    } finally {
-      substituteArchive.mockRestore();
-    }
+
+    const unpacked = await expectVerifiedByTar(output, manifest.files);
+    const mode = async (path: string) =>
+      ((await lstat(join(unpacked, path))).mode & 0o777).toString(8);
+    expect({
+      'run.sh': await mode('skills/gh/run.sh'),
+      'SKILL.md': await mode('skills/gh/SKILL.md'),
+    }).toEqual({ 'run.sh': '700', 'SKILL.md': '600' });
   }
 );

@@ -8,14 +8,12 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RemoteError } from '@mangostudio/protocol';
 import { SNAPSHOT_CHUNK_MAX_BYTES } from '@mangostudio/shared/runtime-contract';
-import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
 import { getConfig } from '../../../../src/lib/config';
@@ -29,7 +27,8 @@ import { getRuntimeClient } from '../../../../src/services/runtime-client';
 import { executeMoveFile } from '../../../../src/services/tools/builtin/move-file';
 import { withMutationPersistence } from '../../../../src/services/tools/file-mutation-snapshot';
 import type { ToolContext } from '../../../../src/services/tools/types';
-import { type ChatFixture, insertTestChat, type UserFixture } from '../../../support/factories';
+import { insertCheckpointTurn } from '../../../support/checkpoint-turn';
+import { type ChatFixture, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
@@ -38,6 +37,7 @@ const MIB = 1024 * 1024;
 let tempDir: string;
 let chat: ChatFixture;
 let messageId: string;
+let turnContext: () => ToolContext;
 let user: UserFixture;
 
 beforeAll(async () => {
@@ -45,44 +45,15 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  tempDir = mkdtempSync(join(tmpdir(), 'large-file-checkpoints-test-'));
-  chat = await insertTestChat(user.id);
-  messageId = fixtures.uuid();
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: messageId,
-      chatId: chat.id,
-      role: 'ai',
-      text: '',
-      imageUrl: null,
-      referenceImage: null,
-      timestamp: Date.now(),
-      isGenerating: 0,
-      generationTime: null,
-      modelName: null,
-      styleParams: null,
-      interactionMode: 'chat',
-      parts: null,
-      providerState: null,
-    })
-    .execute();
+  ({ tempDir, chat, messageId, turnContext } = await insertCheckpointTurn(
+    user.id,
+    'large-file-checkpoints-test-'
+  ));
 });
 
 afterEach(() => {
   removeFixtureDirSync({ role: 'large-file-checkpoints', path: tempDir });
 });
-
-function turnContext(): ToolContext {
-  return {
-    userId: chat.userId,
-    chatId: chat.id,
-    assistantMessageId: messageId,
-    db: getDb(),
-    workdir: tempDir,
-    parameters: {},
-  };
-}
 
 function hashOf(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');

@@ -24,12 +24,14 @@
 
 import { afterAll, describe, expect, it } from 'bun:test';
 import { execFile } from 'node:child_process';
-import { access, constants } from 'node:fs/promises';
+import { access, constants, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import type { ContainerEngine, ContainerEnvironmentConfig } from '@mangostudio/shared/environments';
 import { CONTAINER_NAME_PREFIX } from '@mangostudio/shared/environments';
 
 import { connectContainerRuntime } from '../../../src/services/runtime-client/connect-container-runtime';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const SHELL_DEFAULTS = { kind: 'bash', timeoutMs: 20_000, maxOutputBytes: 65_536 } as const;
 
@@ -89,6 +91,8 @@ function open(config: Partial<ContainerEnvironmentConfig> = {}) {
     { resolveRuntimeBinary: () => Promise.resolve({ path: runtimeBinary, offlineCache: false }) }
   );
 }
+
+const mountedProject = useFixtureDirs('container-run-as');
 
 afterAll(async () => {
   if (!ready) return;
@@ -203,6 +207,35 @@ describe('connectContainerRuntime against a real engine', () => {
       } finally {
         await connection.close();
       }
+    },
+    180_000
+  );
+
+  // Not podman: rootless, as CI runs it, maps any id but root to one that cannot write the
+  // folder, which is why the setting is opt-in.
+  it.skipIf(!ready || engine === 'podman')(
+    'writes a mounted folder as the user the environment names, with a HOME that user can write',
+    async () => {
+      const project = mountedProject();
+      const { uid, gid } = await stat(project);
+      const connection = await open({
+        runAs: `${uid}:${gid}`,
+        mounts: [{ hostPath: project, containerPath: '/work' }],
+      });
+      try {
+        const result = await connection.client.shell.run({
+          ...SHELL_DEFAULTS,
+          command:
+            'printf %s written > /work/note.txt; printf x > "$HOME/probe" && printf %s home-writable',
+        });
+        expect(result.stdout).toContain('home-writable');
+      } finally {
+        await connection.close();
+      }
+      const note = join(project, 'note.txt');
+      expect(await readFile(note, 'utf8')).toBe('written');
+      const owner = await stat(note);
+      expect({ uid: owner.uid, gid: owner.gid }).toEqual({ uid, gid });
     },
     180_000
   );

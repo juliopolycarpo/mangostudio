@@ -188,7 +188,7 @@ describe('extractGeminiUsage', () => {
 // ---------------------------------------------------------------------------
 
 describe('describeAbandonedInteraction', () => {
-  it('describes each status the interaction cannot be continued from', () => {
+  it('describes each status that must not pass for a finished reply', () => {
     expect(describeAbandonedInteraction('failed')).toBe(
       'Gemini reported that the interaction failed.'
     );
@@ -198,9 +198,12 @@ describe('describeAbandonedInteraction', () => {
     expect(describeAbandonedInteraction('budget_exceeded')).toBe(
       'Gemini halted the interaction: the token budget was exceeded.'
     );
+    expect(describeAbandonedInteraction('incomplete')).toBe(
+      'The reply was cut short before it was finished. The provider gave no reason; the output token limit is a common one.'
+    );
   });
 
-  it.each(['in_progress', 'queued', 'requires_action', 'incomplete', 'completed'])(
+  it.each(['in_progress', 'queued', 'requires_action', 'completed'])(
     'returns undefined for the continuable status %s',
     (status) => {
       expect(describeAbandonedInteraction(status)).toBeUndefined();

@@ -1,7 +1,5 @@
-import type { SecretMetadataRow } from '@mangostudio/shared/types';
-
-import { parseStringArray } from '../../../utils/json';
-import { withModelCache } from '../core/model-cache';
+import { selectConnectorRowsForModel } from '../core/connector-model-rows';
+import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
 import { createProviderSecretService } from '../core/secret-service';
 import type {
@@ -16,7 +14,11 @@ import type {
 } from '../types';
 import { streamDeepSeekAgentTurn } from './agent-stream';
 import { createDeepSeekClient, validateDeepSeekApiKey } from './client';
-import { fetchDeepSeekModels, getDeepSeekFallbackModels } from './model-catalog';
+import {
+  fetchDeepSeekModels,
+  getDeepSeekFallbackModels,
+  toDeepSeekModelInfo,
+} from './model-catalog';
 import { normalizeDeepSeekBaseUrl } from './options';
 import { generateDeepSeekText, streamDeepSeekText } from './text-stream';
 
@@ -24,10 +26,13 @@ const secretService = createProviderSecretService({
   provider: 'deepseek',
   tomlSection: 'deepseek_api_keys',
   envVarPrefix: 'DEEPSEEK_API_KEY',
-  validateFn: (apiKey, fetchImpl) => validateDeepSeekApiKey({ apiKey, fetchImpl }),
 });
 
-async function resolveClientConfig(
+/**
+ * Key and base URL of the connector that serves `modelName`: one that has it
+ * switched on.
+ */
+export async function resolveClientConfig(
   userId: string,
   modelName?: string
 ): Promise<{
@@ -37,10 +42,7 @@ async function resolveClientConfig(
   await secretService.syncConfigFileConnectors(userId);
   const rows = await secretService.listMeta('deepseek', userId);
 
-  for (const row of rows) {
-    if (!row.configured) continue;
-    const enabled = parseStringArray(row.enabledModels);
-    if (modelName && enabled.length > 0 && !enabled.includes(modelName)) continue;
+  for (const row of selectConnectorRowsForModel(rows, modelName)) {
     const apiKey = await secretService.resolveSecretValue(row);
     if (!apiKey) continue;
     return { apiKey, baseUrl: normalizeDeepSeekBaseUrl(row.baseUrl) };
@@ -50,37 +52,19 @@ async function resolveClientConfig(
 }
 
 const listModelsWithCache = withModelCache(
-  async (userId: string): Promise<ModelInfo[]> => {
-    await secretService.syncConfigFileConnectors(userId);
-    const rows = await secretService.listMeta('deepseek', userId);
-    const configuredRows = rows.filter((row) => row.configured);
-    if (configuredRows.length === 0) return [];
-
-    const models = new Map<string, ModelInfo>();
-
-    for (const row of configuredRows) {
-      const apiKey = await secretService.resolveSecretValue(row);
-      if (!apiKey) continue;
-      const connectorModels = await listConnectorModels(row, apiKey);
-      for (const model of connectorModels) models.set(model.modelId, model);
-    }
-
-    return Array.from(models.values()).sort((a, b) => a.displayName.localeCompare(b.displayName));
-  },
+  async (userId: string): Promise<ModelInfo[]> =>
+    listModelsFromSources(
+      await secretService.listUsableConnectors(userId),
+      fetchDeepSeekModels,
+      ({ name }, err) => {
+        console.warn(`[deepseek] Failed to list models of connector "${name}":`, err);
+        return getDeepSeekFallbackModels();
+      }
+    ),
   { ttl: 3_600_000, fallback: [] }
 );
 
-async function listConnectorModels(row: SecretMetadataRow, apiKey: string): Promise<ModelInfo[]> {
-  try {
-    return await fetchDeepSeekModels({ apiKey, baseUrl: row.baseUrl });
-  } catch {
-    return getDeepSeekFallbackModels();
-  }
-}
-
 interface PreparedDeepSeekRuntime {
-  readonly apiKey: string;
-  readonly baseUrl: string;
   readonly client: ReturnType<typeof createDeepSeekClient>;
 }
 
@@ -88,19 +72,13 @@ async function loadPreparedRuntime(
   userId: string,
   modelName?: string
 ): Promise<PreparedDeepSeekRuntime> {
-  const { apiKey, baseUrl } = await resolveClientConfig(userId, modelName);
-  return {
-    apiKey,
-    baseUrl,
-    client: createDeepSeekClient({ apiKey, baseUrl }),
-  };
+  return { client: createDeepSeekClient(await resolveClientConfig(userId, modelName)) };
 }
 
 const lifecycle = createProviderLifecycle<PreparedDeepSeekRuntime>({
   provider: 'deepseek',
   loadPreparedRuntime,
   invalidateCachedModels: listModelsWithCache.invalidate,
-  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
 });
 
 const deepSeekProvider: AIProvider = {
@@ -131,28 +109,16 @@ const deepSeekProvider: AIProvider = {
     return listModelsWithCache(userId);
   },
 
+  isModelListIncomplete: listModelsWithCache.isIncomplete,
+  describeUnlistedModel: toDeepSeekModelInfo,
+
   invalidateModelCache: lifecycle.invalidateModelCache,
-  syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
+  invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
+  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
   warmup: lifecycle.warmup,
 
-  async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
-    if (!req.apiKey?.trim()) {
-      throw new Error('deepseek healthcheck requires an API key.');
-    }
-
-    await validateDeepSeekApiKey({
-      apiKey: req.apiKey.trim(),
-      baseUrl: req.baseUrl,
-    });
-  },
-
-  async validateApiKey(apiKey: string): Promise<void> {
-    await secretService.validateApiKey(apiKey);
-  },
-
-  async resolveApiKey(userId: string, modelName?: string): Promise<string> {
-    const { apiKey } = await resolveClientConfig(userId, modelName);
-    return apiKey;
+  healthcheck({ apiKey, baseUrl }: ProviderHealthcheckRequest): Promise<void> {
+    return validateDeepSeekApiKey({ apiKey, baseUrl });
   },
 };
 

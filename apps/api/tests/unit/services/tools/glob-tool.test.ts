@@ -135,7 +135,7 @@ describe('executeGlob', () => {
   it('falls back to absolute matches when no workdir anchors them', async () => {
     await seedTree();
     const result = await executeGlob({ pattern: '**/*.ts', cwd: tempDir }, makeContext());
-    const names = result.matches.sort();
+    const names = [...result.matches].sort();
     // Nothing to be relative to, and an unresolvable relative path is worse
     // than a verbose absolute one.
     expect(names).toEqual([
@@ -210,7 +210,7 @@ describe('executeGlob', () => {
     );
 
     expect(result.cwd).toBe(tempDir);
-    expect(result.matches.sort()).toEqual(['a.ts', 'b.ts']);
+    expect([...result.matches].sort()).toEqual(['a.ts', 'b.ts']);
   });
 
   it('skips dotfiles by default and includes them when enabled', async () => {
@@ -283,7 +283,7 @@ describe('executeGlob', () => {
       const result = await withTargetHome(tempDir, () =>
         executeGlob({ pattern: '*.ts', cwd: '~' }, { ...makeContext(), workdir: tempDir })
       );
-      expect(result.matches.sort()).toEqual(['a.ts', 'b.ts']);
+      expect([...result.matches].sort()).toEqual(['a.ts', 'b.ts']);
     }
   );
 
@@ -307,7 +307,7 @@ describe('executeGlob', () => {
     );
 
     expect(sentCwd).toBe(FAKE_TARGET_HOME);
-    expect(result.matches.sort()).toEqual(['a.ts', 'b.ts']);
+    expect([...result.matches].sort()).toEqual(['a.ts', 'b.ts']);
   });
 
   it('returns no matches when nothing matches the pattern', async () => {
@@ -349,7 +349,7 @@ describe('glob registry contract', () => {
     const result = await runGlob({ pattern: '**/*.ts' });
 
     expect(result.cwd).toBe(harness.dir);
-    expect(result.matches.sort()).toEqual(['a.ts', join('nested', 'b.ts')]);
+    expect([...result.matches].sort()).toEqual(['a.ts', join('nested', 'b.ts')]);
   });
 
   it('resolves an explicit relative cwd against the chat workdir', async () => {

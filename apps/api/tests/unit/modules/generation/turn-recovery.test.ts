@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 
 import {
   isTurnCheckpointPart,
@@ -9,6 +9,10 @@ import type { MessagePart } from '@mangostudio/shared/types';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../../src/db/database';
+import {
+  insertGeneratedImageArtifact,
+  listGeneratedImagesForGallery,
+} from '../../../../src/modules/generated-images/infrastructure/generated-image-repository';
 import {
   CHECKPOINT_MAX_INTERVAL_MS,
   CHECKPOINT_TEXT_INTERVAL_CHARS,
@@ -24,6 +28,7 @@ import {
   reconcileInterruptedMessageParts,
   reconcileStaleTurns,
   reserveInterruptedTurnResume,
+  sealUnresolvedToolCalls,
   STALE_TURN_CHECKPOINT_AGE_MS,
   TurnRecoveryConflictError,
   TurnRecoveryNotFoundError,
@@ -34,6 +39,14 @@ import {
 } from '../../../../src/modules/generation/infrastructure/conversation-persistence';
 import { insertMessage } from '../../../../src/modules/messages/infrastructure/message-repository';
 import { insertTestChat, insertTestUser } from '../../../support/factories';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../../../support/mocks/recording-realtime-bus';
+
+afterEach(() => {
+  restoreRealtimeBus();
+});
 
 function checkpoint(turnId: string, status: TurnCheckpointPart['status'] = 'active') {
   return {
@@ -146,6 +159,9 @@ describe('turn checkpoints', () => {
     expect(part.lastAssistantText).toHaveLength(8_000);
     expect(part.completedCalls).toHaveLength(50);
     expect(part.completedCalls[0]?.result).toHaveLength(2_000);
+    // The newest calls are the ones a resumed turn continues from.
+    expect(part.completedCalls.at(0)?.callId).toBe('call-10');
+    expect(part.completedCalls.at(-1)?.callId).toBe('call-59');
   });
 });
 
@@ -533,6 +549,60 @@ describe('interrupted turn recovery', () => {
     expect(payload.omittedCompletedCallCount).toBe(50 - keptCallIds.length);
   });
 
+  it('resumes a long turn from its newest calls and counts the older ones', async () => {
+    const { user, chat } = await createOwnedChat();
+    const messageId = crypto.randomUUID();
+    const part = checkpoint(messageId);
+    const parts: MessagePart[] = [part];
+    for (let index = 0; index < 60; index++) {
+      const toolCallId = `call-${index}`;
+      const name = index === 0 ? 'delete_database' : 'read_file';
+      parts.push({ type: 'tool_call', toolCallId, name, args: {} });
+      parts.push({ type: 'tool_result', toolCallId, content: 'ok' });
+    }
+    parts.push({ type: 'tool_call', toolCallId: 'call-open', name: 'read_file', args: {} });
+    refreshTurnCheckpointPart(part, { text: '', parts, providerState: null }, 2_000, {
+      force: true,
+      status: 'interrupted',
+      reasonCode: 'server_restart',
+    });
+    // Stored turns are sealed: the open call has an error result, but it did not complete.
+    sealUnresolvedToolCalls(parts);
+    await insertMessage(
+      {
+        id: messageId,
+        chatId: chat.id,
+        role: 'ai',
+        text: '',
+        timestamp: Date.now(),
+        isGenerating: false,
+        interactionMode: 'agent',
+        parts: JSON.stringify(parts),
+      },
+      getDb()
+    );
+
+    const { effectivePrompt } = await inspectInterruptedTurnResume(
+      {
+        chatId: chat.id,
+        userId: user.id,
+        recovery: { messageId, requestId: crypto.randomUUID(), retryCallIds: [] },
+      },
+      getDb()
+    );
+
+    const payload = parseRecoveryPrompt(effectivePrompt);
+    expect(
+      (payload.succeededCalls as Array<{ callId: string }>).map((call) => call.callId)
+    ).toEqual(Array.from({ length: 50 }, (_, index) => `call-${index + 10}`));
+    expect(payload).toMatchObject({
+      failedCalls: [],
+      omittedCompletedCallCount: 10,
+      omittedSucceededCallNames: ['delete_database', 'read_file'],
+      incompleteCalls: [expect.objectContaining({ callId: 'call-open' })],
+    });
+  });
+
   it('spends the completed-call budget on succeeded calls before failed ones', () => {
     const part = checkpoint('succeeded-priority-turn', 'interrupted');
     part.lastAssistantText = 'a'.repeat(8_000);
@@ -782,6 +852,35 @@ describe('interrupted turn recovery', () => {
     expect(row.parts).toBeNull();
   });
 
+  it('settles a row whose stored parts hold a damaged element, and keeps the cell', async () => {
+    const { chat } = await createOwnedChat();
+    const damagedId = crypto.randomUUID();
+    await insertMessage(
+      {
+        id: damagedId,
+        chatId: chat.id,
+        role: 'ai',
+        text: 'partial',
+        timestamp: Date.now(),
+        isGenerating: true,
+        interactionMode: 'chat',
+        parts: '[null]',
+      },
+      getDb()
+    );
+
+    expect(
+      await reconcileStaleTurns({ chatId: chat.id, reasonCode: 'server_restart' }, getDb())
+    ).toBe(1);
+
+    const row = await getDb()
+      .selectFrom('messages')
+      .select(['isGenerating', 'parts'])
+      .where('id', '=', damagedId)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ isGenerating: 0, parts: '[null]' });
+  });
+
   it('admits an external turn to the stop button, and nothing without a record', async () => {
     const { user, chat } = await createOwnedChat();
     const externalId = crypto.randomUUID();
@@ -829,6 +928,46 @@ describe('interrupted turn recovery', () => {
     await expect(
       assertTurnCanCancel({ chatId: chat.id, messageId: bareId, userId: user.id }, getDb())
     ).rejects.toBeInstanceOf(TurnRecoveryNotFoundError);
+  });
+
+  // A retried call reopens a message whose turn has ended, so its checkpoint is not active.
+  it('admits a running tool-call retry to the stop button, and not the ended turn around it', async () => {
+    const { user, chat } = await createOwnedChat();
+    const retryId = crypto.randomUUID();
+    const endedId = crypto.randomUUID();
+    const retryCall: MessagePart = {
+      type: 'tool_call',
+      toolCallId: 'call-2',
+      name: 'read_file',
+      args: {},
+      retryOf: 'call-1',
+      initiatedBy: 'user',
+    };
+    for (const [id, extra] of [
+      [retryId, [retryCall]],
+      [endedId, []],
+    ] as const) {
+      await insertMessage(
+        {
+          id,
+          chatId: chat.id,
+          role: 'ai',
+          text: 'done',
+          timestamp: Date.now(),
+          isGenerating: true,
+          interactionMode: 'agent',
+          parts: JSON.stringify([checkpoint(id, 'completed'), ...extra]),
+        },
+        getDb()
+      );
+    }
+
+    expect(
+      await assertTurnCanCancel({ chatId: chat.id, messageId: retryId, userId: user.id }, getDb())
+    ).toEqual({ kind: 'checkpointed' });
+    await expect(
+      assertTurnCanCancel({ chatId: chat.id, messageId: endedId, userId: user.id }, getDb())
+    ).rejects.toBeInstanceOf(TurnRecoveryConflictError);
   });
 
   it('finalizes the original assistant row once', async () => {
@@ -939,6 +1078,7 @@ describe('interrupted turn recovery', () => {
       getDb()
     );
 
+    const bus = installRecordingRealtimeBus();
     const registeredAssistantMessageIds: string[] = [];
     const reserved = await reserveInterruptedTurnResume(
       {
@@ -958,6 +1098,10 @@ describe('interrupted turn recovery', () => {
     );
 
     expect(registeredAssistantMessageIds).toEqual([reserved.assistantMessageId]);
+    expect(
+      bus.chatListFramesFor(user.id),
+      'expected one chats frame, so other tabs show the resumed reply'
+    ).toHaveLength(1);
 
     await expect(
       inspectInterruptedTurnResume({ chatId: chat.id, userId: user.id, recovery }, getDb())
@@ -1192,3 +1336,116 @@ async function deltaRowsFor(messageId: string): Promise<number> {
     .executeTakeFirstOrThrow();
   return result.count;
 }
+
+describe('images of a turn the hub did not finish', () => {
+  const finishedImage = (imageId: string): MessagePart => ({
+    type: 'generated_image',
+    imageId,
+    toolCallId: 'image-call',
+    status: 'completed',
+    prompt: 'A mango',
+    imageUrl: `/images/${imageId}.png`,
+    modelName: 'image-model',
+    generationTime: '2.0s',
+  });
+
+  async function insertCrashedMessage(parts: MessagePart[]) {
+    const { user, chat } = await createOwnedChat();
+    const messageId = crypto.randomUUID();
+    await insertMessage(
+      {
+        id: messageId,
+        chatId: chat.id,
+        role: 'ai',
+        text: '',
+        timestamp: 5_000,
+        isGenerating: true,
+        interactionMode: 'chat',
+        parts: JSON.stringify([checkpoint(messageId), ...parts]),
+      },
+      getDb()
+    );
+    return { user, chat, messageId };
+  }
+
+  const galleryOf = async (userId: string) =>
+    (await listGeneratedImagesForGallery(userId, {}, getDb())).map(({ item }) => item);
+
+  it('lists the finished ones in the gallery and not the others', async () => {
+    const imageId = crypto.randomUUID();
+    const { user, chat, messageId } = await insertCrashedMessage([
+      finishedImage(imageId),
+      {
+        type: 'generated_image',
+        imageId: crypto.randomUUID(),
+        toolCallId: 'image-call',
+        status: 'generating',
+        prompt: 'Never finished',
+      },
+    ]);
+
+    await reconcileStaleTurns({ chatId: chat.id, reasonCode: 'server_restart' }, getDb());
+
+    const rows = await getDb()
+      .selectFrom('generated_images')
+      .selectAll()
+      .where('userId', '=', user.id)
+      .execute();
+    expect(rows).toEqual([
+      {
+        id: imageId,
+        userId: user.id,
+        chatId: chat.id,
+        messageId,
+        toolCallId: 'image-call',
+        prompt: 'A mango',
+        imageUrl: `/images/${imageId}.png`,
+        modelName: 'image-model',
+        generationTime: '2.0s',
+        createdAt: 5_000,
+        metadataJson: null,
+      },
+    ]);
+    expect(await galleryOf(user.id)).toHaveLength(1);
+  });
+
+  it('keeps the row of an image that a finished turn had listed already', async () => {
+    const imageId = crypto.randomUUID();
+    const { user, chat, messageId } = await insertCrashedMessage([finishedImage(imageId)]);
+    // As after a crash during a retry, which opens a finished message again.
+    await insertGeneratedImageArtifact(
+      {
+        id: imageId,
+        userId: user.id,
+        chatId: chat.id,
+        messageId,
+        prompt: 'A mango',
+        imageUrl: `/images/${imageId}.png`,
+        createdAt: 4_000,
+      },
+      getDb()
+    );
+
+    expect(
+      await reconcileStaleTurns({ chatId: chat.id, reasonCode: 'server_restart' }, getDb())
+    ).toBe(1);
+
+    const rows = await getDb()
+      .selectFrom('generated_images')
+      .select(['id', 'createdAt'])
+      .where('messageId', '=', messageId)
+      .execute();
+    expect(rows).toEqual([{ id: imageId, createdAt: 4_000 }]);
+  });
+
+  it('settles a message whose stored image has no prompt', async () => {
+    const { user, chat } = await insertCrashedMessage([
+      { ...finishedImage(crypto.randomUUID()), prompt: null } as unknown as MessagePart,
+    ]);
+
+    expect(
+      await reconcileStaleTurns({ chatId: chat.id, reasonCode: 'server_restart' }, getDb())
+    ).toBe(1);
+    expect(await galleryOf(user.id)).toEqual([]);
+  });
+});

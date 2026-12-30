@@ -19,6 +19,8 @@ import {
 import { type Context, ElysiaStatus, StatusMap } from 'elysia';
 import Value from 'typebox/value';
 
+import { varyOn } from '../lib/http-cache';
+
 /**
  * Narrow a response value to a body that can be losslessly re-rendered.
  *
@@ -72,39 +74,6 @@ export function resolveStatus(responseValue: unknown, set: Context['set']): numb
 }
 
 /**
- * Add `Accept` to `Vary` without dropping or duplicating what is already there.
- *
- * The case-insensitive key lookup is the load-bearing part. CORS has already
- * written `Vary: Origin` by the time this runs, and adding a differently-cased
- * second key leaves both in the record — which Elysia faithfully emits as
- * `Vary: Origin, Origin, Accept`. Updating the existing key in place is what
- * keeps one well-formed header.
- *
- * The array arm is not reachable through today's CORS plugin, which writes a
- * plain string, but `HTTPHeaders` is `Record<string, string | number | string[]>`
- * and one plugin writing `['Origin']` would otherwise have its directive
- * replaced outright — a CORS-varying response cached under no `Vary: Origin` is
- * one a shared cache may hand to the wrong origin. Reading both spellings into
- * one directive list costs a line and removes the trap.
- */
-function varyOnAccept(headers: Context['set']['headers']): void {
-  const field = headers as Record<string, unknown>;
-  const key = Object.keys(field).find((name) => name.toLowerCase() === 'vary');
-  const existing = key ? field[key] : undefined;
-
-  const directives = (Array.isArray(existing) ? existing : [existing])
-    .flatMap((value) => (typeof value === 'string' ? value.split(',') : []))
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
-
-  // `Vary: *` already says the response varies on everything; narrowing it to
-  // `*, Accept` would only make the header worse.
-  if (directives.some((value) => value === '*' || value.toLowerCase() === 'accept')) return;
-
-  field[key ?? 'Vary'] = [...directives, 'Accept'].join(', ');
-}
-
-/**
  * Pick the representation for one response.
  *
  * Returns a problem document when the caller asked for one, and `undefined` to
@@ -128,7 +97,7 @@ export function negotiateErrorRepresentation(
   const body = asApiErrorResponse(payload);
   if (!body) return undefined;
 
-  varyOnAccept(set.headers);
+  varyOn(set.headers, 'Accept');
 
   if (!prefersProblemDetails(request.headers.get('accept'))) return undefined;
 

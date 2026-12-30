@@ -1,12 +1,13 @@
 import {
-  type Chat,
   CHAT_SEARCH_MAX_LENGTH,
+  type ChatActivityList,
+  type ChatActivityState,
   type ChatListPage,
   type MessagesPage,
   PAGE_LIMIT_DEFAULT,
   type UpdateChatBody,
 } from '@mangostudio/shared/chat';
-import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
+import { CHAT_ACTIVITY_TOPIC, CHATS_TOPIC } from '@mangostudio/shared/realtime';
 import {
   infiniteQueryOptions,
   keepPreviousData,
@@ -19,13 +20,13 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { invalidateAllGitScopes } from '@/features/workspace/hooks/use-git-state';
 import { client } from '@/lib/api-client';
 import { invalidateForSignal } from '@/lib/realtime/read-after-subscribe';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 import {
   type ChatListCache,
@@ -38,7 +39,15 @@ import {
   removeChatFromPages,
 } from './chat-list-pages';
 import { invalidateChatCapabilities } from './hooks/capability-invalidation';
-import { catchUpNewestPages, loadOlderPage, type MessagesCache } from './transcript-pages';
+import { withoutRefusedRows, withRefusedSend } from './lib/refused-sends';
+import { selectRunningReplyId } from './lib/running-reply';
+import {
+  catchUpNewestPages,
+  flattenTranscript,
+  loadOlderPage,
+  type MessagesCache,
+  withMissingRows,
+} from './transcript-pages';
 import { takeBackgroundRun } from './transcript-read-ahead';
 
 // ---------------------------------------------------------------------------
@@ -53,8 +62,10 @@ export const chatKeys = {
   // reach a search result, which holds a different set of chats.
   searches: () => [...chatKeys.all, 'search'] as const,
   search: (text: string) => [...chatKeys.searches(), text] as const,
+  overview: () => [...chatKeys.all, 'overview'] as const,
   details: () => [...chatKeys.all, 'detail'] as const,
   detail: (id: string) => [...chatKeys.details(), id] as const,
+  deletionPreview: (id: string) => [...chatKeys.all, 'deletion-preview', id] as const,
 };
 
 export type { ChatWithContext } from './chat-list-pages';
@@ -76,11 +87,9 @@ async function fetchChatListPage(request: {
     ...(request.cursor ? { cursor: request.cursor } : {}),
     ...(request.text ? { q: request.text } : {}),
   };
-  const { data, error } = await client.api.chats.get(
-    request.signal ? { query, fetch: { signal: request.signal } } : { query }
+  return unwrapApi(
+    client.api.chats.get(request.signal ? { query, fetch: { signal: request.signal } } : { query })
   );
-  if (error) throw new ApiError(error.value);
-  return data satisfies ChatListPage;
 }
 
 /**
@@ -163,11 +172,8 @@ export function useChatSearch(input: string): ChatSearchResult {
 export function useChatDetailQuery(chatId: string | null, enabled: boolean) {
   return useQuery({
     queryKey: chatKeys.detail(chatId ?? ''),
-    queryFn: async (): Promise<ChatWithContext> => {
-      const { data, error } = await client.api.chats({ id: chatId ?? '' }).get();
-      if (error) throw new ApiError(error.value);
-      return data satisfies Chat;
-    },
+    queryFn: (): Promise<ChatWithContext> =>
+      unwrapApi(client.api.chats({ id: chatId ?? '' }).get()),
     enabled: enabled && chatId !== null,
     // A 404 means the chat is gone; asking again cannot change that.
     retry: false,
@@ -233,27 +239,38 @@ export function useChatsQuery() {
 }
 
 /**
- * The chats loaded so far, as one list, for a reader that only displays them.
- * It does not subscribe to the realtime signal or ask for more: whoever mounts
- * `useChatsQuery` (the shell) owns both.
+ * Folders and weekly use over every chat of the account. The chat list holds
+ * only the pages loaded so far, so a total counted from it would be too low.
  */
-export function useLoadedChatsQuery() {
-  return useInfiniteQuery({ ...chatListQueryOptions(), select: flattenChatPages });
+export function useChatOverviewQuery() {
+  return useQuery({
+    queryKey: chatKeys.overview(),
+    queryFn: () => unwrapApi(client.api.chats.overview.get()),
+  });
+}
+
+/** What deleting the chat removes beyond its messages. Read anew each time the question is asked. */
+export function useChatDeletionPreviewQuery(chatId: string, enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: chatKeys.deletionPreview(chatId),
+    queryFn: () => unwrapApi(client.api.chats({ id: chatId })['deletion-preview'].get()),
+    staleTime: 0,
+    gcTime: 0,
+  });
 }
 
 export function useCreateChatMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (newChat: { title: string; model?: string; operationId?: string }) => {
-      const { data, error } = await client.api.chats.post(newChat);
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    mutationFn: (newChat: { title: string; model?: string; operationId?: string }) =>
+      unwrapApi(client.api.chats.post(newChat)),
     onSuccess: (chat) => {
       queryClient.setQueryData(chatKeys.detail(chat.id), chat);
       updateChatListCache(queryClient, (current) => insertChatAtHead(current, chat));
       // A new chat may match a cached search; which ones is the hub's to say.
       void queryClient.invalidateQueries({ queryKey: chatKeys.searches() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.overview() });
     },
   });
 }
@@ -261,11 +278,8 @@ export function useCreateChatMutation() {
 export function useUpdateChatMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, updates }: { id: string; updates: UpdateChatBody }) => {
-      const { data, error } = await client.api.chats({ id }).put(updates);
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    mutationFn: ({ id, updates }: { id: string; updates: UpdateChatBody }) =>
+      unwrapApi(client.api.chats({ id }).put(updates)),
     onSuccess: (_, variables) => {
       const previousEnvironmentId = queryClient.getQueryData<ChatWithContext>(
         chatKeys.detail(variables.id)
@@ -286,6 +300,7 @@ export function useUpdateChatMutation() {
       // The patch shows the edit at once; the refetch settles whether the chat
       // still matches the text it was found under.
       void queryClient.invalidateQueries({ queryKey: chatKeys.searches() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.overview() });
 
       const switchedEnvironment =
         variables.updates.environmentId !== undefined &&
@@ -313,21 +328,71 @@ export function useUpdateChatMutation() {
   });
 }
 
+const deleteChatMutationKey = ['delete-chat'] as const;
+
+/**
+ * Chats this page asked the hub to delete, answered or not. The hub announces a
+ * delete before it answers the request, while the chat may still be the open
+ * one, and reading any part of it then is a 404.
+ */
+export function deletedChatIds(queryClient: QueryClient): string[] {
+  return queryClient
+    .getMutationCache()
+    .findAll({ mutationKey: deleteChatMutationKey })
+    .filter(({ state }) => state.status !== 'error')
+    .map(({ state }) => state.variables as string);
+}
+
 export function useDeleteChatMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await client.api.chats({ id }).delete();
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    mutationKey: deleteChatMutationKey,
+    mutationFn: (id: string) => unwrapApi(client.api.chats({ id }).delete()),
     onSuccess: (_, chatId) => {
       queryClient.removeQueries({ queryKey: chatKeys.detail(chatId), exact: true });
       updateChatListCache(queryClient, (current) => removeChatFromPages(current, chatId), {
         searches: true,
       });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.overview() });
     },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Chat activity
+// ---------------------------------------------------------------------------
+
+/** Its own root: a chats-topic frame must not refetch it, nor this one the list. */
+const chatActivityKey = ['chat-activity'] as const;
+
+const activityByChat = (list: ChatActivityList): ReadonlyMap<string, ChatActivityState> =>
+  new Map(list.items.map((item) => [item.chatId, item.state]));
+
+/**
+ * Which chats are answering and which wait for the person, by chat id. A chat
+ * that is absent is doing neither. It covers every chat of the account, so a
+ * row on a later page or in a search has its state as soon as it is shown.
+ *
+ * @example
+ * const activity = useChatActivity();
+ * activity?.get(chat.id); // 'waiting' | 'answering' | undefined
+ */
+export function useChatActivity(): ReadonlyMap<string, ChatActivityState> | undefined {
+  const queryClient = useQueryClient();
+  useRealtimeInvalidation(CHAT_ACTIVITY_TOPIC, 'chat-activity', async (signal) => {
+    // A first read under way may predate this change, and invalidating would only join it.
+    if (signal.type !== 'subscribed') {
+      await queryClient.cancelQueries({ queryKey: chatActivityKey });
+    }
+    await invalidateForSignal(queryClient, signal, { queryKey: chatActivityKey });
+  });
+  return useQuery({
+    queryKey: chatActivityKey,
+    queryFn: ({ signal }) => unwrapApi(client.api.chats.activity.get({ fetch: { signal } })),
+    select: activityByChat,
+    // With the socket down nothing else says a turn ended.
+    refetchOnWindowFocus: 'always',
+  }).data;
 }
 
 // ---------------------------------------------------------------------------
@@ -355,11 +420,9 @@ async function fetchMessagesPage(
   const query = cursor
     ? { limit: MESSAGES_PAGE_SIZE, order: 'desc' as const, cursor }
     : { limit: MESSAGES_PAGE_SIZE, order: 'desc' as const };
-  const { data, error } = await client.api
-    .chats({ id: chatId })
-    .messages.get(signal ? { query, fetch: { signal } } : { query });
-  if (error) throw new ApiError(error.value);
-  return data satisfies MessagesPage;
+  return unwrapApi(
+    client.api.chats({ id: chatId }).messages.get(signal ? { query, fetch: { signal } } : { query })
+  );
 }
 
 /**
@@ -381,27 +444,52 @@ async function fetchMessagesPage(
  * describes a single-page query, but for an infinite one it is handed the
  * stock fetch of every page and returns the whole cache entry, hence the cast.
  */
+async function readTranscript(
+  chatId: string,
+  fetchEveryPage: () => Promise<MessagesCache>,
+  query: Query
+): Promise<MessagesCache> {
+  const readCache = () => query.state.data as MessagesCache | undefined;
+  const loadingOlder = query.state.fetchMeta?.fetchMore !== undefined;
+  if (loadingOlder) {
+    const background = takeBackgroundRun(query);
+    return await loadOlderPage(
+      readCache,
+      (cursor, signal) => fetchMessagesPage(chatId, cursor, signal),
+      background && {
+        signal: background.controller.signal,
+        isReaderWaiting: () => background.readerWaiting,
+        onFailure: () => {
+          background.failed = true;
+        },
+      }
+    );
+  }
+  const cached = readCache();
+  if (!cached || cached.pages.length < 2) return fetchEveryPage();
+  // The catch-up joins the hub's rows to the loaded ones by id: a row the hub does
+  // not have would read as one it deleted, and the older pages would be dropped.
+  const current = withoutRefusedRows(cached);
+  // A retried tool call reopens an old row, which the bounded read would never see settle.
+  const hasRunningOlderRow =
+    selectRunningReplyId({ ...current, pages: current.pages.slice(1) }) !== null;
+  if (hasRunningOlderRow) return fetchEveryPage();
+  return await catchUpNewestPages(current, (cursor) => fetchMessagesPage(chatId, cursor));
+}
+
+/** Every read of the transcript: bounded, and keeping the rows only this tab holds. */
 const boundedTranscriptRefetch = (chatId: string) =>
   (async (fetchEveryPage: () => Promise<MessagesCache>, _context: unknown, query: Query) => {
-    const readCache = () => query.state.data as MessagesCache | undefined;
-    const loadingOlder = query.state.fetchMeta?.fetchMore !== undefined;
-    if (loadingOlder) {
-      const background = takeBackgroundRun(query);
-      return await loadOlderPage(
-        readCache,
-        (cursor, signal) => fetchMessagesPage(chatId, cursor, signal),
-        background && {
-          signal: background.controller.signal,
-          isReaderWaiting: () => background.readerWaiting,
-          onFailure: () => {
-            background.failed = true;
-          },
-        }
-      );
+    const isFirstRead = query.state.data === undefined;
+    let transcript = await readTranscript(chatId, fetchEveryPage, query);
+    // A turn sent during the first read put its rows in the cache, and a read that began
+    // before the hub stored them lands without them: always in a chat that send created.
+    // With a running reply in it, the read has that turn under the hub's ids.
+    if (isFirstRead && selectRunningReplyId(transcript) === null) {
+      const sentMeanwhile = query.state.data as MessagesCache | undefined;
+      transcript = withMissingRows(transcript, flattenTranscript(sentMeanwhile));
     }
-    const current = readCache();
-    if (!current || current.pages.length < 2) return fetchEveryPage();
-    return await catchUpNewestPages(current, (cursor) => fetchMessagesPage(chatId, cursor));
+    return withRefusedSend(chatId, transcript);
   }) as unknown as QueryPersister<MessagesPage, ReturnType<typeof messageKeys.list>, string | null>;
 
 /**
@@ -413,9 +501,6 @@ export const messagesQueryOptions = (chatId: string) =>
     queryKey: messageKeys.list(chatId),
     queryFn: ({ pageParam }: { pageParam: string | null }) => fetchMessagesPage(chatId, pageParam),
     persister: boundedTranscriptRefetch(chatId),
-    // A persister makes TanStack default to `offlineFirst`; keep the default
-    // this query always had, so an offline tab waits instead of failing.
-    networkMode: 'online',
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
   });
@@ -439,4 +524,58 @@ export function useMessagesQuery(chatId: string | null, select?: (data: Messages
   // An absent `select` is the query's own identity default, so the unselected
   // overload returns the cache exactly as before.
   return useInfiniteQuery({ ...messagesQueryOptions(id), enabled: !!chatId, select });
+}
+
+/** How long a missed event can keep a reply another page started looking unfinished. */
+const FOLLOW_REFETCH_INTERVAL_MS = 15_000;
+
+/**
+ * The id of the reply `chatId` is writing, or null; see {@link selectRunningReplyId}.
+ *
+ * Unless this page streams that reply itself (`isStreamedHere`), it follows the
+ * reply through the transcript. The `chats` topic says when to read it again, and
+ * the interval here covers a lost socket. A hidden page does not poll; it reads
+ * once when it is shown again.
+ *
+ * @example
+ * const runningReplyId = useRunningReplyId(chatId, streamingChatId === chatId);
+ */
+export function useRunningReplyId(chatId: string | null, isStreamedHere: boolean): string | null {
+  const isFollowing = (query: { readonly state: { readonly data?: MessagesCache } }) =>
+    !isStreamedHere &&
+    query.state.data !== undefined &&
+    selectRunningReplyId(query.state.data) !== null;
+  const { data } = useInfiniteQuery({
+    ...messagesQueryOptions(chatId ?? ''),
+    enabled: !!chatId,
+    select: selectRunningReplyId,
+    refetchInterval: (query) => (isFollowing(query) ? FOLLOW_REFETCH_INTERVAL_MS : false),
+    refetchOnWindowFocus: (query) => (isFollowing(query) ? 'always' : false),
+  });
+  return chatId ? (data ?? null) : null;
+}
+
+/**
+ * Reads the open transcript when its turn starts or stops waiting for the
+ * person, so a page that does not stream the reply shows the approval or the
+ * question at once, and takes it away once it is answered elsewhere. A wait
+ * changes no chat, so the `chats` topic says nothing about it.
+ *
+ * @example
+ * useTranscriptFollowsWaits(chatId, activity.get(chatId) === 'waiting', isStreamedHere);
+ */
+export function useTranscriptFollowsWaits(
+  chatId: string | null,
+  isWaiting: boolean,
+  isStreamedHere: boolean
+): void {
+  const queryClient = useQueryClient();
+  const seen = useRef({ chatId, isWaiting: false });
+  useEffect(() => {
+    // A chat just opened counts as not waiting before: its cached rows may predate the wait.
+    const wasWaiting = seen.current.chatId === chatId && seen.current.isWaiting;
+    seen.current = { chatId, isWaiting };
+    if (!chatId || isStreamedHere || wasWaiting === isWaiting) return;
+    void queryClient.invalidateQueries({ queryKey: messageKeys.list(chatId), exact: true });
+  }, [chatId, isWaiting, isStreamedHere, queryClient]);
 }

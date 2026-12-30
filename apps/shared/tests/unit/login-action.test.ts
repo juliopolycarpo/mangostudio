@@ -2,31 +2,16 @@ import { expect, test } from 'bun:test';
 
 import { Value } from 'typebox/value';
 
-import {
-  externalAgentLoginAction,
-  externalAgentLoginCommand,
-} from '../../src/external-agents/login';
+import { externalAgentLoginCommand } from '../../src/external-agents/login';
 import login from '../../src/external-agents/login.json';
 import { RuntimeTerminalOpenParamsSchema } from '../../src/runtime-contract/methods/terminal';
 import { TerminalOpenBodySchema } from '../../src/terminal/schemas';
 
-test('old or unavailable peers keep copy commands without terminal extension fields', () => {
+test('the displayed login command is the descriptor the runtime launches', () => {
   for (const target of ['codex', 'cursor', 'claude', 'antigravity'] as const) {
-    for (const manifest of [
-      {},
-      { terminal: true },
-      { terminal: true, terminalLoginArgv: false },
-      { terminalLoginArgv: true },
-    ]) {
-      expect(externalAgentLoginAction(target, manifest)).toEqual({
-        kind: 'copy',
-        command: [login[target].program, ...login[target].args].join(' '),
-      });
-    }
-    expect(externalAgentLoginAction(target, { terminal: true, terminalLoginArgv: true })).toEqual({
-      kind: 'terminal',
-      loginTarget: target,
-    });
+    expect(externalAgentLoginCommand(target)).toBe(
+      [login[target].program, ...login[target].args].join(' ')
+    );
   }
 });
 
@@ -55,10 +40,7 @@ test('shell-only and descriptor-login requests preserve the public request contr
   expect(Value.Check(TerminalOpenBodySchema, { environmentId: 'workshop', shell: 'bash' })).toBe(
     true
   );
-  const action = externalAgentLoginAction('cursor', { terminal: true, terminalLoginArgv: true });
-  expect(action.kind).toBe('terminal');
-  if (action.kind !== 'terminal') throw new Error('expected a login terminal action');
-  const body = { environmentId: 'workshop', loginTarget: action.loginTarget };
-  expect(Value.Check(TerminalOpenBodySchema, body)).toBe(true);
-  expect(body).not.toHaveProperty('shell');
+  expect(
+    Value.Check(TerminalOpenBodySchema, { environmentId: 'workshop', loginTarget: 'cursor' })
+  ).toBe(true);
 });

@@ -25,8 +25,8 @@
  * disabled and the reason stated, which is the whole point of having an index.
  */
 
-import type { PropagationBackupSet, PropagationUndo } from '@mangostudio/shared/library';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { PropagationBackupSet } from '@mangostudio/shared/library';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Archive, ArrowLeft, Pin, Server, Timer, Trash2, Undo2 } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
@@ -39,25 +39,18 @@ import { formatBytes } from '@/features/environments/format';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage, formatRelativeTime } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
-import { purgeBackup, undoPropagation } from '../api';
 import { resourceKeyLabel } from '../format';
-import { backupUsageQueryOptions, libraryKeys } from '../queries';
+import { useBackupPurge } from '../hooks/use-backup-purge';
+import { backupTargetKey, type BackupUndoState, useBackupUndo } from '../hooks/use-backup-undo';
+import { backupUsageQueryOptions } from '../queries';
+import { UndoSkipped } from './BackupHandle';
 import { BackupSummary, formatBackupUsage } from './BackupSummary';
 import { InlineNote } from './InlineNote';
 import { LibraryPageState } from './LibraryPageState';
-
-/** One set on one machine. Backup ids are minted per store, so neither half identifies a row. */
-interface BackupTarget {
-  readonly backupId: string;
-  readonly environmentId: string;
-}
-
-function targetKey(target: BackupTarget): string {
-  return `${target.environmentId}\u001f${target.backupId}`;
-}
 
 /**
  * Sets per machine, in the order the response put them.
@@ -81,7 +74,6 @@ function groupByEnvironment(
 export function BackupList() {
   const { t, locale } = useI18n(libraryMessages);
   const l = t.library;
-  const queryClient = useQueryClient();
   const query = useQuery(backupUsageQueryOptions());
   // Names only. A row whose machine has since been deleted still lists — the
   // bytes outlive the configuration — and falls back to naming the id.
@@ -94,34 +86,26 @@ export function BackupList() {
   // rows happened to be pinned — was an accident of pinned rows being the only
   // rows, not a considered rule about which copies deserve one.
   const [confirming, setConfirming] = useState<string | null>(null);
-  const purge = useMutation({
-    mutationFn: (target: BackupTarget) => purgeBackup(target.backupId, target.environmentId),
-    onSettled: () => setConfirming(null),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: libraryKeys.backups() }),
+  const backupPurge = useBackupPurge({
+    // Only its own: another row's confirmation may have been opened meanwhile.
+    onSettled: (target) =>
+      setConfirming((current) => (current === backupTargetKey(target) ? null : current)),
   });
   // Restore needs no confirmation to match the purge: it refuses any destination
   // that changed since the apply, so the worst outcome is a no-op the row
   // reports. Restoring does not consume the set — the copy stays retained until
   // the user purges it.
-  const restore = useMutation({
-    mutationFn: (target: BackupTarget) => undoPropagation(target.backupId, target.environmentId),
-    // Resources are back on disk, so the matrix that said they were gone is now
-    // wrong; each set's size and pinning can move with it.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: libraryKeys.all }),
-  });
+  const restore = useBackupUndo();
 
   if (query.isPending) return <LibraryPageState variant="loading" />;
-  if (query.error) {
-    return <LibraryPageState variant="error" onRetry={() => void query.refetch()} />;
-  }
+  const loadError = query.error ? (
+    <LibraryPageState variant="error" onRetry={() => void query.refetch()} />
+  ) : null;
+  if (!query.data) return loadError;
 
   const usage = query.data;
   const pinnedCount = usage.sets.filter((set) => set.pinned).length;
   const machines = groupByEnvironment(usage.sets);
-  const pending = (target: BackupTarget) =>
-    purge.variables !== undefined && targetKey(purge.variables) === targetKey(target);
-  const restoring = (target: BackupTarget) =>
-    restore.variables !== undefined && targetKey(restore.variables) === targetKey(target);
 
   return (
     <div className="space-y-4" data-testid="backup-list">
@@ -139,6 +123,7 @@ export function BackupList() {
         <h2 className="font-semibold text-base text-fg">{l.backups.title}</h2>
         <p className="text-fg-muted text-sm">{l.backups.description}</p>
       </div>
+      {loadError}
 
       {/* What the sets cost and the rule that trims them is a note in its own
           right: stacked under the description at 4px it read as a fourth line of
@@ -207,29 +192,17 @@ export function BackupList() {
               const target = { backupId: set.backupId, environmentId };
               return (
                 <BackupRow
-                  key={targetKey(target)}
+                  key={backupTargetKey(target)}
                   set={set}
                   locale={locale}
-                  confirming={confirming === targetKey(target)}
-                  onConfirm={() => setConfirming(targetKey(target))}
+                  confirming={confirming === backupTargetKey(target)}
+                  onConfirm={() => setConfirming(backupTargetKey(target))}
                   onCancelConfirm={() => setConfirming(null)}
-                  onPurge={() => purge.mutate(target)}
-                  onRestore={() => restore.mutate(target)}
-                  purgePending={purge.isPending && pending(target)}
-                  purgeFailed={purge.isError && pending(target)}
-                  restorePending={restore.isPending && restoring(target)}
-                  restoreFailed={restore.isError && restoring(target)}
-                  // Keyed to the set the response names, not to the last row
-                  // clicked: the answer carries the machine and the id it acted
-                  // on, and a restore reported against the wrong row is worse
-                  // than none at all. Both halves are needed — backup ids are
-                  // minted per store, so two machines can hold the same one.
-                  result={
-                    restore.data?.backupId === set.backupId &&
-                    restore.data.environmentId === environmentId
-                      ? restore.data
-                      : undefined
-                  }
+                  onPurge={() => backupPurge.purge(target)}
+                  onRestore={() => restore.undo(target)}
+                  purgePending={backupPurge.stateOf(target) === 'pending'}
+                  purgeFailed={backupPurge.stateOf(target) === 'failed'}
+                  restoreState={restore.stateOf(target)}
                 />
               );
             })}
@@ -252,9 +225,7 @@ interface BackupRowProps {
   readonly onRestore: () => void;
   readonly purgePending: boolean;
   readonly purgeFailed: boolean;
-  readonly restorePending: boolean;
-  readonly restoreFailed: boolean;
-  readonly result?: PropagationUndo;
+  readonly restoreState: BackupUndoState | undefined;
 }
 
 function BackupRow({
@@ -267,12 +238,13 @@ function BackupRow({
   onRestore,
   purgePending,
   purgeFailed,
-  restorePending,
-  restoreFailed,
-  result,
+  restoreState,
 }: BackupRowProps) {
   const { t } = useI18n(libraryMessages);
+  const plural = usePlural();
   const l = t.library;
+  const restorePending = restoreState?.status === 'pending';
+  const result = restoreState?.status === 'done' ? restoreState.result : undefined;
   // Stated up front rather than discovered on click. A restore reads the
   // manifest on the machine that holds the bytes, so a machine that is away and
   // a set that lost its manifest are both "this button cannot work", and a
@@ -317,7 +289,10 @@ function BackupRow({
             */}
             {set.resourceKeys.length > 0
               ? set.resourceKeys.map((key) => resourceKeyLabel(key, l.kinds)).join(', ')
-              : formatMessage(l.backups.contentsUnknown, { count: String(set.entryCount) })}
+              : plural(
+                  { one: l.backups.contentsUnknownOne, other: l.backups.contentsUnknownOther },
+                  set.entryCount
+                )}
           </BackupFact>
         )}
         <BackupFact label={l.backups.columnSize} testId="backup-size">
@@ -413,16 +388,17 @@ function BackupRow({
         unless the counts are stated.
       */}
       {result && (
-        <p className="text-fg-muted text-sm" data-testid="restore-backup-result">
-          {formatMessage(l.result.undone, {
-            restored: String(result.restored.length),
-            removed: String(result.removed.length),
-          })}
-          {result.skipped.length > 0 &&
-            ` ${formatMessage(l.result.undoSkipped, { count: String(result.skipped.length) })}`}
-        </p>
+        <div className="space-y-2" data-testid="restore-backup-result">
+          <p className="text-fg-muted text-sm">
+            {formatMessage(l.result.undone, {
+              restored: String(result.restored.length),
+              removed: String(result.removed.length),
+            })}
+          </p>
+          <UndoSkipped skipped={result.skipped} />
+        </div>
       )}
-      {restoreFailed && (
+      {restoreState?.status === 'failed' && (
         <InlineNote tone="danger" data-testid="restore-backup-error">
           {l.backups.restoreError}
         </InlineNote>

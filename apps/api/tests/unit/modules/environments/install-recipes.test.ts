@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { lstatSync } from 'node:fs';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 
 import type { InstallPlatform } from '@mangostudio/shared/environments';
 import { AGENT_CLI_DEFINITIONS } from '@mangostudio/shared/environments/detection';
@@ -11,6 +14,7 @@ import {
   INSTALL_RECIPES,
   writesForPlatform,
 } from '../../../../src/modules/environments/domain/install-recipes';
+import { useFixtureDirs } from '../../../support/remove-fixture-dir';
 
 /**
  * The ids each detection service will answer for. A probe target outside these
@@ -43,13 +47,15 @@ function invokesWinget(recipe: (typeof INSTALL_RECIPES)[number]): boolean {
     );
     return argv[0] === 'winget';
   } catch {
-    // Not every recipe can build against a bare `winget` context (a
-    // downloaded script needs an `installerPath`); those never invoke winget.
+    // Not every recipe can build against a bare `winget` context (some need
+    // another tool's path); those never invoke winget.
     return false;
   }
 }
 
 describe('install recipes', () => {
+  const makeHome = useFixtureDirs('install-recipes');
+
   it('keeps ids unique, and every recipe carries a timeout and writes', () => {
     expect(new Set(INSTALL_RECIPES.map((recipe) => recipe.id)).size).toBe(INSTALL_RECIPES.length);
     for (const recipe of INSTALL_RECIPES) {
@@ -95,35 +101,25 @@ describe('install recipes', () => {
     }
   });
 
-  it('builds downloaded installers from a prepared local file only', () => {
+  it("ends a downloaded installer's argv where the runtime adds the script path", () => {
     const recipe = getInstallRecipe('bun.install.official');
-    const posixContext = { platform: 'linux' as const, binaryPaths: {} };
 
-    expect(() => recipe.argv?.({ kind: 'none' }, posixContext)).toThrow(
-      'Downloaded installer path is required.'
-    );
-    expect(
-      recipe.argv?.({ kind: 'none' }, { ...posixContext, installerPath: '/tmp/installer.sh' })
-    ).toEqual(['bash', '/tmp/installer.sh']);
+    expect(recipe.argv?.({ kind: 'none' }, { platform: 'linux', binaryPaths: {} })).toEqual([
+      'bash',
+    ]);
     expect(recipe.download?.linux?.url).toBe('https://bun.com/install');
   });
 
   it('runs a win32 downloaded installer through a locked-down powershell -File', () => {
     const recipe = getInstallRecipe('claude.install');
 
-    expect(
-      recipe.argv?.(
-        { kind: 'none' },
-        { platform: 'win32', binaryPaths: {}, installerPath: 'C:\\temp\\installer.ps1' }
-      )
-    ).toEqual([
+    expect(recipe.argv?.({ kind: 'none' }, { platform: 'win32', binaryPaths: {} })).toEqual([
       'powershell',
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
       'Bypass',
       '-File',
-      'C:\\temp\\installer.ps1',
     ]);
   });
 
@@ -179,33 +175,54 @@ describe('install recipes', () => {
 
   it('runs the fnm installer from the prepared file with --skip-shell and an explicit dir', () => {
     const recipe = getInstallRecipe('fnm.install.official');
-    const context = { platform: 'linux' as const, binaryPaths: {}, installerPath: '/tmp/i.sh' };
+    const context = { platform: 'linux' as const, binaryPaths: {} };
 
     const argv = recipe.argv?.({ kind: 'none' }, context) ?? [];
 
     expect(argv.slice(0, 2)).toEqual(['bash', '-c']);
-    // The installer path is a positional parameter, never spliced into the script text.
-    expect(argv.slice(3)).toEqual(['mangostudio-install', '/tmp/i.sh']);
+    // The runtime adds the installer path after $0, so the script reads it as "$1".
+    expect(argv.slice(3)).toEqual(['mangostudio-install']);
     const script = argv[2] ?? '';
-    expect(script).not.toContain('/tmp/i.sh');
+    expect(script).toContain('exec bash "$1"');
     expect(script).toContain('--skip-shell');
     expect(script).toContain('--install-dir "$dir"');
     expect(script).toContain('--release v1.39.0');
     // Without it the script hands macOS to Homebrew and fnm lands outside its root.
     expect(script).toContain('--force-install');
     // The dirs are the detector's candidate ladder, not XDG_DATA_HOME.
-    expect(script).toContain('"$HOME/.local/share/fnm"');
-    expect(script).toContain('"$HOME/Library/Application Support/fnm"');
     expect(script).not.toContain('XDG_DATA_HOME');
   });
 
-  it('refuses to build the fnm installer argv without a prepared installer path', () => {
-    expect(() =>
-      getInstallRecipe('fnm.install.official').argv?.(
-        { kind: 'none' },
-        { platform: 'linux', binaryPaths: {} }
-      )
-    ).toThrow('Downloaded installer path is required.');
+  it.skipIf(process.platform === 'win32').each([
+    { name: 'its default for a first install', folders: [], expected: '.local/share/fnm' },
+    { name: 'an older folder in use', folders: ['.fnm'], expected: '.fnm' },
+    {
+      name: 'the older macOS folder in use',
+      folders: ['Library/Application Support/fnm'],
+      expected: 'Library/Application Support/fnm',
+    },
+    {
+      name: 'the default over an older folder, as fnm does',
+      folders: ['.fnm', '.local/share/fnm'],
+      expected: '.local/share/fnm',
+    },
+    { name: 'FNM_DIR over all', folders: ['.fnm'], fnmDir: '/opt/fnm', expected: '/opt/fnm' },
+  ])('installs fnm into $name', async ({ folders, fnmDir = '', expected }) => {
+    const home = makeHome();
+    for (const folder of folders) await mkdir(join(home, folder), { recursive: true });
+    const installer = join(home, 'installer.sh');
+    await writeFile(installer, 'shift $(($# - 1)); printf "%s" "$1"');
+    const argv = getInstallRecipe('fnm.install.official').argv?.(
+      { kind: 'none' },
+      { platform: 'linux', binaryPaths: {} }
+    );
+
+    const { stdout, stderr } = Bun.spawnSync([...(argv ?? []), installer], {
+      env: { PATH: process.env.PATH, HOME: home, FNM_DIR: fnmDir },
+    });
+
+    expect(stderr.toString()).toBe('');
+    expect(stdout.toString()).toBe(resolve(home, expected));
   });
 
   it('copies the fnm install as a tagged, shell-untouching command', () => {
@@ -450,6 +467,14 @@ describe('install recipes', () => {
     });
   });
 
+  it.each(['codex.install', 'codex.update'] as const)('%s never asks a question', (id) => {
+    const env = INSTALL_RECIPES.find((recipe) => recipe.id === id)?.env;
+    expect(
+      env,
+      `(${id}): expected env: {"CODEX_NON_INTERACTIVE":"1"} | received: ${JSON.stringify(env)}`
+    ).toEqual({ CODEX_NON_INTERACTIVE: '1' });
+  });
+
   it('offers uninstall and update recipes as copy-only when no vendor shape exists', () => {
     for (const id of ['codex.uninstall', 'cursor.uninstall', 'antigravity.uninstall'] as const) {
       const recipe = getInstallRecipe(id);
@@ -457,6 +482,155 @@ describe('install recipes', () => {
       expect(recipe.unrunnableReason).toBe('vendor-undocumented');
       expect(recipe.copyCommand({ kind: 'none' }, 'linux').length).toBeGreaterThan(0);
     }
+  });
+
+  it('updates the Cursor CLI by the probed path, copied as `agent` and not the editor launcher', () => {
+    const recipe = getInstallRecipe('cursor.update');
+    expect(
+      recipe.argv?.(
+        { kind: 'none' },
+        { platform: 'linux', binaryPaths: { cursor: '/home/me/.local/bin/agent' } }
+      )
+    ).toEqual(['/home/me/.local/bin/agent', 'update']);
+    expect(recipe.copyCommand({ kind: 'none' }, 'linux')).toBe('agent update');
+    expect(recipe.binaryName, 'preview name while the CLI is unresolved').toBe('agent');
+  });
+
+  describe('copyable uninstall commands', () => {
+    const NONE = { kind: 'none' } as const;
+
+    async function writeHomeFile(home: string, path: string): Promise<void> {
+      await mkdir(dirname(join(home, path)), { recursive: true });
+      await writeFile(join(home, path), 'x');
+    }
+
+    /** `target` is relative to the home directory; the link itself is absolute, as installers write it. */
+    async function linkInBin(home: string, name: string, target: string): Promise<void> {
+      await mkdir(join(home, '.local/bin'), { recursive: true });
+      await symlink(join(home, target), join(home, '.local/bin', name));
+    }
+
+    /** Runs the command a user would paste, with `home` as the home directory. */
+    async function runInHome(command: string, home: string): Promise<void> {
+      const child = Bun.spawn(['sh', '-c', command], {
+        env: { HOME: home, PATH: process.env.PATH },
+        stderr: 'pipe',
+      });
+      const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()]);
+      expect({ exitCode, stderr }, command).toEqual({ exitCode: 0, stderr: '' });
+    }
+
+    /** Which of `paths` are still there; a dangling link counts as there. */
+    const remaining = (home: string, paths: readonly string[]) =>
+      paths.filter((path) => lstatSync(join(home, path), { throwIfNoEntry: false }) !== undefined);
+
+    it.skipIf(process.platform === 'win32')(
+      'removes the Cursor CLI and keeps its settings and worker data',
+      async () => {
+        const home = makeHome();
+        const program = '.local/share/cursor-agent/versions/2026.12.23-045d656/cursor-agent';
+        const kept = [
+          '.cursor/cli-config.json',
+          '.cursor/skills/review/SKILL.md',
+          '.local/share/cursor-agent/artifacts/recording.mp4',
+          '.local/bin/other-tool',
+        ];
+        await Promise.all([program, ...kept].map((path) => writeHomeFile(home, path)));
+        await linkInBin(home, 'agent', program);
+        await linkInBin(home, 'cursor-agent', program);
+
+        await runInHome(getInstallRecipe('cursor.uninstall').copyCommand(NONE, 'linux'), home);
+
+        expect(
+          remaining(home, [
+            '.local/bin/agent',
+            '.local/bin/cursor-agent',
+            '.local/share/cursor-agent/versions',
+            ...kept,
+          ])
+        ).toEqual(kept);
+      }
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      "keeps another vendor's `agent` command when it removes Cursor",
+      async () => {
+        const home = makeHome();
+        await writeHomeFile(home, '.grok/bin/agent-host');
+        await linkInBin(home, 'agent', '.grok/bin/agent-host');
+
+        await runInHome(getInstallRecipe('cursor.uninstall').copyCommand(NONE, 'linux'), home);
+
+        expect(remaining(home, ['.local/bin/agent'])).toEqual(['.local/bin/agent']);
+      }
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'removes both Codex commands and keeps its settings',
+      async () => {
+        const home = makeHome();
+        const release = '.codex/packages/standalone/current/bin';
+        await writeHomeFile(home, `${release}/codex`);
+        await writeHomeFile(home, `${release}/codex-code-mode-host`);
+        await writeHomeFile(home, '.codex/config.toml');
+        await linkInBin(home, 'codex', `${release}/codex`);
+        await linkInBin(home, 'codex-code-mode-host', `${release}/codex-code-mode-host`);
+
+        await runInHome(getInstallRecipe('codex.uninstall').copyCommand(NONE, 'linux'), home);
+
+        expect(
+          remaining(home, [
+            '.local/bin/codex',
+            '.local/bin/codex-code-mode-host',
+            '.codex/packages/standalone',
+            '.codex/config.toml',
+          ])
+        ).toEqual(['.codex/config.toml']);
+      }
+    );
+
+    it('names only program files of Cursor on Windows', () => {
+      const recipe = getInstallRecipe('cursor.uninstall');
+      expect(recipe.copyCommand(NONE, 'win32')).toBe(
+        'Get-ChildItem "$env:LOCALAPPDATA\\cursor-agent\\*" -File -Include agent.*, cursor-agent.* | Remove-Item -Force; ' +
+          'Remove-Item "$env:LOCALAPPDATA\\cursor-agent\\versions" -Recurse -Force'
+      );
+      expect(writesForPlatform(recipe.writes, 'win32')).toEqual([
+        '%LOCALAPPDATA%\\cursor-agent\\agent.*',
+        '%LOCALAPPDATA%\\cursor-agent\\cursor-agent.*',
+        '%LOCALAPPDATA%\\cursor-agent\\versions',
+      ]);
+    });
+
+    it.each(['cursor.install', 'cursor.update'] as const)(
+      '%s declares where the vendor scripts write',
+      (id) => {
+        const { writes } = getInstallRecipe(id);
+        expect(writesForPlatform(writes, 'linux')).toEqual([
+          '$HOME/.local/bin/agent',
+          '$HOME/.local/bin/cursor-agent',
+          '$HOME/.local/share/cursor-agent',
+        ]);
+        expect(writesForPlatform(writes, 'win32')).toEqual([
+          '%LOCALAPPDATA%\\cursor-agent',
+          'HKCU\\Environment (user PATH)',
+        ]);
+      }
+    );
+
+    // `writesForPlatform` falls back to the other platform's paths when a list
+    // has none for this one, so a missing spelling would name paths that do not
+    // exist on the machine.
+    it.each(INSTALL_RECIPES.filter((recipe) => recipe.action === 'uninstall'))(
+      '$id lists its own paths on every platform',
+      ({ writes, platforms }) => {
+        for (const platform of platforms) {
+          for (const write of writesForPlatform(writes, platform)) {
+            expect(write, platform).toMatch(platform === 'win32' ? /^%/ : /^\$HOME\//);
+          }
+        }
+      }
+    );
   });
 
   describe('antigravity recipes', () => {
@@ -479,31 +653,15 @@ describe('install recipes', () => {
 
     it('runs the prepared installer with no flag the vendor docs do not show for it', () => {
       const recipe = getInstallRecipe('antigravity.install');
-      expect(
-        recipe.argv?.(NONE, {
-          platform: 'linux',
-          binaryPaths: {},
-          installerPath: '/tmp/agy-install.sh',
-        })
-      ).toEqual(['bash', '/tmp/agy-install.sh']);
-      expect(
-        recipe.argv?.(NONE, {
-          platform: 'win32',
-          binaryPaths: {},
-          installerPath: 'C:\\temp\\agy-install.ps1',
-        })
-      ).toEqual([
+      expect(recipe.argv?.(NONE, { platform: 'linux', binaryPaths: {} })).toEqual(['bash']);
+      expect(recipe.argv?.(NONE, { platform: 'win32', binaryPaths: {} })).toEqual([
         'powershell',
         '-NoProfile',
         '-NonInteractive',
         '-ExecutionPolicy',
         'Bypass',
         '-File',
-        'C:\\temp\\agy-install.ps1',
       ]);
-      expect(() => recipe.argv?.(NONE, { platform: 'linux', binaryPaths: {} })).toThrow(
-        'Downloaded installer path is required.'
-      );
     });
 
     it('copies the documented one-liner for each platform', () => {
@@ -540,7 +698,7 @@ describe('install recipes', () => {
       expect(recipe.unrunnableReason).toBe('vendor-undocumented');
       expect(recipe.copyCommand(NONE, 'linux')).toBe('rm -f ~/.local/bin/agy');
       expect(recipe.copyCommand(NONE, 'win32')).toBe(
-        'Remove-Item "$env:LOCALAPPDATA\\agy" -Recurse -Force'
+        'Remove-Item "$env:LOCALAPPDATA\\agy\\bin" -Recurse -Force'
       );
       expect(recipe.writes.join(' ')).not.toContain('.gemini');
     });

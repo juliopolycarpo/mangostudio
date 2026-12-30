@@ -10,8 +10,7 @@ import { PROTOCOL_PATHS } from './protocol';
 /**
  * Files outside the protocol's own directories that decide what the suite
  * runs: the manifests and lockfile its dependencies resolve from, the Bun and
- * TypeScript configuration, the script library its launcher imports, and the
- * test support directory `bunfig.toml` preloads from.
+ * TypeScript configuration, and the script library its launcher imports.
  */
 const PROTOCOL_TEST_HOST_INPUTS = [
   'package.json',
@@ -20,7 +19,6 @@ const PROTOCOL_TEST_HOST_INPUTS = [
   'bunfig.toml',
   'tsconfig.json',
   'scripts/lib/**',
-  'scripts/tests/support/**',
 ] as const;
 
 /**

@@ -46,6 +46,12 @@ The model catalog combines a static ChatGPT baseline with best-effort discovery
 from the account. Availability still depends on the ChatGPT plan attached to
 the signed-in account, and plan rate limits are enforced by ChatGPT.
 
+The baseline names the models the Codex client offers, without those that
+[OpenAI has retired](https://learn.chatgpt.com/docs/models) for ChatGPT sign-in:
+GPT-5.3-Codex-Spark, GPT-5.4, GPT-5.5, and GPT-5.6 Sol and Terra. A chat on one
+of these keeps it while the connector has it enabled. When ChatGPT refuses the
+model, the error says to choose another one.
+
 If a model appears but the account cannot use it, the backend may reject the
 generation request. Reauthenticate after plan changes so MangoStudio can refresh
 account and plan metadata.

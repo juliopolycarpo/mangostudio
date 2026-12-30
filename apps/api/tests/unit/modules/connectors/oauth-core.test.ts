@@ -30,7 +30,7 @@ import {
   TOKEN_REQUEST_TIMEOUT_MS,
 } from '../../../../src/modules/connectors/infrastructure/oauth/token-client';
 import { createOAuthTokenService } from '../../../../src/modules/connectors/infrastructure/oauth/token-service';
-import type { SecretMetadataInput } from '../../../../src/services/secret-store/metadata';
+import type { SecretValidationOutcome } from '../../../../src/services/secret-store/metadata';
 import { makeJwt } from '../../../support/chatgpt';
 import { createMockSecretStore } from '../../../support/mocks/mock-secret-store';
 
@@ -345,7 +345,7 @@ describe('oauth token service with a second provider profile', () => {
         }),
       },
     ]);
-    const upserts: SecretMetadataInput[] = [];
+    const validations: Array<SecretValidationOutcome & { id: string }> = [];
 
     const service = createOAuthTokenService(
       { profile: acmeProfile, secretName, resolveAuthBaseUrl: () => AUTH_BASE_URL },
@@ -354,14 +354,14 @@ describe('oauth token service with a second provider profile', () => {
         now: () => NOW,
         // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
         fetchImpl: async () => options.tokenEndpoint?.() ?? jsonResponse(makeAcmeTokenResponse()),
-        upsertMetadata: (input) => {
-          upserts.push(input);
-          return Promise.resolve();
+        recordValidation: (id, outcome) => {
+          validations.push({ id, ...outcome });
+          return Promise.resolve(true);
         },
       }
     );
 
-    return { row, service, secretStore, secretName, upserts };
+    return { row, service, secretStore, secretName, validations };
   }
 
   it('refreshes near expiry and persists the rotation under the profile secret name', async () => {
@@ -387,9 +387,9 @@ describe('oauth token service with a second provider profile', () => {
     await expect(harness.service.ensureFreshTokens(harness.row)).rejects.toBeInstanceOf(
       AcmeReauthRequiredError
     );
-    expect(harness.upserts[0]).toMatchObject({
+    expect(harness.validations[0]).toMatchObject({
       id: harness.row.id,
-      lastValidationError: 'ACME_REAUTH_REQUIRED',
+      error: 'ACME_REAUTH_REQUIRED',
     });
   });
 });
@@ -500,6 +500,9 @@ describe('oauth session store', () => {
     store.cancelPendingForUser('user-1');
 
     expect(store.get('user-1', pending.session.id)).toBeUndefined();
+    expect(store.isPending(pending.session)).toBe(false);
+    expect(store.isPending(completed.session)).toBe(false);
+    expect(store.isPending(otherUser.session)).toBe(true);
     expect(pending.stops).toHaveLength(1);
     expect(store.get('user-1', completed.session.id)).toBe(completed.session);
     expect(store.get('user-2', otherUser.session.id)).toBe(otherUser.session);

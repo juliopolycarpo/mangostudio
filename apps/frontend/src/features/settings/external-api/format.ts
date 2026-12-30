@@ -1,18 +1,7 @@
 import { API_KEY_PREFIX, type ApiKeyScope, type ApiKeySummary } from '@mangostudio/shared/api-keys';
 import type { LoadedMessages, Locale } from '@mangostudio/shared/i18n';
 
-const dateFormatterCache = new Map<string, Intl.DateTimeFormat>();
-
-function dateFormatter(locale: Locale): Intl.DateTimeFormat {
-  const cached = dateFormatterCache.get(locale);
-  if (cached) return cached;
-  const formatter = new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
-  dateFormatterCache.set(locale, formatter);
-  return formatter;
-}
+import { formatDateTime } from '@/lib/i18n-format';
 
 /**
  * Whether Better Auth's stored `start` tells keys apart. It stores the bare
@@ -31,7 +20,7 @@ export function formatApiKeyDate(value: string | null, locale: Locale, emptyLabe
   if (!value) return emptyLabel;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return emptyLabel;
-  return dateFormatter(locale).format(date);
+  return formatDateTime(date, locale);
 }
 
 export function isKeyExpired(key: ApiKeySummary, now = Date.now()): boolean {

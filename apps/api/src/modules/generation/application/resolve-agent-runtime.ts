@@ -24,12 +24,6 @@ import {
   type ToolCapabilityCandidate,
 } from './resolve-capability-candidates';
 
-interface AgentRuntimeSourceMetadata {
-  readonly agentId: AgentId;
-  readonly source: AgentProfile['source'];
-  readonly kind: AgentProfile['kind'];
-}
-
 export interface ResolvedAgentRuntime {
   readonly profile: AgentProfile;
   readonly effectiveSystemPrompt: string | undefined;
@@ -37,7 +31,6 @@ export interface ResolvedAgentRuntime {
   readonly allowedToolNames: ReadonlySet<string>;
   readonly toolSettingsByName: ReadonlyMap<string, EffectiveToolSettings>;
   readonly runtimeSettings: ProviderRuntimeSettings;
-  readonly sourceMetadata: AgentRuntimeSourceMetadata;
   readonly runtimeHash: string;
   /** Every considered tool with its rejection reason — the inspector's input. */
   readonly toolCandidates: ReadonlyArray<ToolCapabilityCandidate>;
@@ -63,7 +56,7 @@ export async function resolveAgentRuntime(
   input: ResolveAgentRuntimeInput
 ): Promise<ResolvedAgentRuntime> {
   // Callers that own a chat resolve the agent against its persisted runner
-  // first (see `resolveRunnerAgentId`); this fallback only covers runtimes
+  // first (see `resolveRunnerAgentProfile`); this fallback only covers runtimes
   // resolved outside a chat, such as subagent delegation.
   const requestedAgentId = input.agentId ?? 'default';
   const profile =
@@ -73,6 +66,8 @@ export async function resolveAgentRuntime(
     listSavedToolSettings(input.db, input.userId),
     listTurnMcpServers(input, profile),
   ]);
+  // The order that decides a turn: a value set on a saved agent, then the
+  // request, then the provider's setting.
   const runtimeSettings = mergeProviderRuntimeSettings(input.provider, savedProviderSettings, {
     ...input.requestRuntimeSettings,
     ...getAgentRuntimeSettings(profile),
@@ -98,11 +93,6 @@ export async function resolveAgentRuntime(
     allowedToolNames,
     toolSettingsByName: toolSettings,
     runtimeSettings,
-    sourceMetadata: {
-      agentId: profile.id,
-      source: profile.source,
-      kind: profile.kind,
-    },
     runtimeHash,
     toolCandidates,
     mcpServerSnapshots,

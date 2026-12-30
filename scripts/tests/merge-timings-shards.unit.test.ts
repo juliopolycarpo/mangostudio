@@ -1,16 +1,12 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { mergeLaneSlices, mergeTimingsShards, type TimingsFile } from '../ci/merge-timings-shards';
 import { JUNIT_DIR, TIMINGS_DIR } from '../lib/test-lanes';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const temps: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
 
 const slice = (files: Record<string, number>): TimingsFile => ({ version: 1, files });
 
@@ -25,8 +21,7 @@ interface StagedShard {
 const stageShards = async (
   shards: readonly StagedShard[]
 ): Promise<{ root: string; out: string }> => {
-  const root = await mkdtemp(join(tmpdir(), 'timings-shards-'));
-  temps.push(root);
+  const root = makeScratchDir('timings-shards-');
   const out = join(root, 'merged');
   for (const shard of shards) {
     const shardRoot = join(root, 'shards', shard.name);

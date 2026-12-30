@@ -4,31 +4,11 @@ import {
   buildPersistedContextSnapshot,
   computeContextSnapshot,
   type ContextSnapshot,
-  estimateTokenCount,
   getContextSeverity,
   getModelContextLimit,
   parsePersistedContextSnapshot,
-  recommendContextAction,
 } from '../../../../src/services/providers/core/context-policy';
 import type { ChatTurnContext } from '../../../../src/services/providers/types';
-
-describe('estimateTokenCount', () => {
-  it('returns 0 for empty string', () => {
-    expect(estimateTokenCount('')).toBe(0);
-  });
-
-  it('estimates ~4 chars per token', () => {
-    expect(estimateTokenCount('abcd')).toBe(1);
-    expect(estimateTokenCount('abcde')).toBe(2);
-  });
-
-  it('returns reasonable value for a typical prompt', () => {
-    const text = 'Hello, how are you today?'; // 25 chars → ~7 tokens
-    const estimate = estimateTokenCount(text);
-    expect(estimate).toBeGreaterThan(0);
-    expect(estimate).toBeLessThan(text.length);
-  });
-});
 
 describe('getModelContextLimit', () => {
   it('returns 128k for gpt-4o models (curated exact limit, not 1M from legacy prefix)', () => {
@@ -81,15 +61,34 @@ describe('getModelContextLimit', () => {
     expect(getModelContextLimit('gpt-image-2')).toBe(128_000);
   });
 
-  it('returns the documented 1M for claude fable 5.1, opus 5.5 and sonnet 5.5', () => {
-    expect(getModelContextLimit('claude-fable-5-1')).toBe(1_000_000);
-    expect(getModelContextLimit('claude-opus-5-5')).toBe(1_000_000);
-    expect(getModelContextLimit('claude-sonnet-5-5')).toBe(1_000_000);
+  it.each([
+    'claude-opus-4-6',
+    'claude-sonnet-4-6',
+    'claude-opus-4-7',
+    'claude-opus-4-8',
+    'claude-opus-5',
+    'claude-opus-5-5',
+    'claude-opus-5-6',
+    'claude-sonnet-5',
+    'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
+    'claude-haiku-5-5',
+    'claude-fable-5',
+    'claude-fable-5-1',
+    'claude-fable-5-2',
+    'claude-mythos-5',
+    'claude-mythos-5-2',
+  ])('returns the documented 1M for %s', (model) => {
+    expect(getModelContextLimit(model)).toBe(1_000_000);
   });
 
-  it('keeps the conservative 200k for claude fable variants without a documented window', () => {
-    expect(getModelContextLimit('claude-fable-5')).toBe(200_000);
-  });
+  // Too low only warns early; too high lets a chat run into the vendor's limit.
+  it.each(['claude-unreleased-7', 'claude-opus-9', 'claude-next'])(
+    'returns the conservative 200k for %s, whose window is not documented',
+    (model) => {
+      expect(getModelContextLimit(model)).toBe(200_000);
+    }
+  );
 
   it('returns 200k for claude-3 models', () => {
     expect(getModelContextLimit('claude-3-opus-20240229')).toBe(200_000);
@@ -98,7 +97,7 @@ describe('getModelContextLimit', () => {
 
   it('returns 200k for claude-sonnet/opus/haiku aliases', () => {
     expect(getModelContextLimit('claude-sonnet-4-5')).toBe(200_000);
-    expect(getModelContextLimit('claude-opus-4-6')).toBe(200_000);
+    expect(getModelContextLimit('claude-opus-4-5')).toBe(200_000);
     expect(getModelContextLimit('claude-haiku-4-5')).toBe(200_000);
   });
 
@@ -139,7 +138,8 @@ describe('getModelContextLimit', () => {
     expect(getModelContextLimit('deepseek-chat')).toBe(65_536);
   });
 
-  it('returns 1M for DeepSeek V4 models', () => {
+  it('returns 1M for DeepSeek Flash and V4 models', () => {
+    expect(getModelContextLimit('deepseek-flash')).toBe(1_048_576);
     expect(getModelContextLimit('deepseek-v4-flash')).toBe(1_048_576);
     expect(getModelContextLimit('deepseek-v4-pro')).toBe(1_048_576);
   });
@@ -321,39 +321,6 @@ describe('computeContextSnapshot', () => {
     });
     expect(snapshot.estimatedInputTokens).toBe(10_000);
     expect(snapshot.providerReportedInputTokens).toBe(10_000);
-  });
-});
-
-describe('recommendContextAction', () => {
-  const makeSnapshot = (
-    ratio: number,
-    mode: 'stateful' | 'replay' = 'stateful'
-  ): ContextSnapshot => ({
-    estimatedInputTokens: Math.round(ratio * 1_000_000),
-    contextLimit: 1_000_000,
-    estimatedUsageRatio: ratio,
-    mode,
-  });
-
-  it('returns continue_stateful below 92% when stateful', () => {
-    expect(recommendContextAction(makeSnapshot(0.5))).toBe('continue_stateful');
-    expect(recommendContextAction(makeSnapshot(0.69))).toBe('continue_stateful');
-    expect(recommendContextAction(makeSnapshot(0.91))).toBe('continue_stateful');
-  });
-
-  it('returns continue_replay below 92% when replay mode', () => {
-    expect(recommendContextAction(makeSnapshot(0.5, 'replay'))).toBe('continue_replay');
-    expect(recommendContextAction(makeSnapshot(0.91, 'replay'))).toBe('continue_replay');
-  });
-
-  it('returns compact_then_continue between 92% and 96%', () => {
-    expect(recommendContextAction(makeSnapshot(0.92))).toBe('compact_then_continue');
-    expect(recommendContextAction(makeSnapshot(0.96))).toBe('compact_then_continue');
-  });
-
-  it('returns hard_stop at 97% and above', () => {
-    expect(recommendContextAction(makeSnapshot(0.97))).toBe('hard_stop');
-    expect(recommendContextAction(makeSnapshot(1.0))).toBe('hard_stop');
   });
 });
 

@@ -29,20 +29,19 @@ bun install
 
 # Copy and configure
 mkdir -p ~/.mango
-cp .mango/config.toml.example ~/.mango/config.toml
-cp .mango/.env.example ~/.mango/.env
+# -n keeps a config you already have
+cp -n .mango/config.toml.example ~/.mango/config.toml
+cp -n .mango/.env.example ~/.mango/.env
 # Edit ~/.mango/.env and add your API keys
 ```
+
+The [contributor quickstart](../docs/guides/contributor-quickstart.md) has the same steps for PowerShell.
 
 ## Development Workflow
 
 ```bash
 # Start the dev server (API and frontend together on :3001)
 bun run dev
-
-# Or start each workspace individually
-bun run dev --api
-bun run dev --frontend
 ```
 
 ## Documentation Map
@@ -178,11 +177,21 @@ Every PR also runs the repository security gates:
 
 ## Database Migrations
 
+If your change requires a schema migration, add the migration file under `apps/api/src/db/migrations/`, import and list it in `index.ts` there, and verify that it applies cleanly:
+
 ```bash
-bun run --filter @mangostudio/api migrate
+DATABASE_PATH=:memory: bun run --filter @mangostudio/api migrate
 ```
 
-If your change requires a schema migration, add the migration file under `apps/api/src/db/migrations/` and run the command above locally to verify it applies cleanly.
+In PowerShell:
+
+```powershell
+$env:DATABASE_PATH = ':memory:'
+bun run --filter @mangostudio/api migrate
+Remove-Item Env:DATABASE_PATH
+```
+
+`:memory:` applies every migration to an empty database and keeps nothing. Without `DATABASE_PATH` the command migrates your own database, by default `~/.mango/database.sqlite`, which older code then refuses to open.
 
 ## Security
 

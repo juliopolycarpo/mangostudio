@@ -72,7 +72,6 @@ function doneWith(report: UpgradeReport): UseUpgradeStreamResult {
     refusal: null,
     streamError: null,
     start: () => undefined,
-    reset: () => undefined,
   };
 }
 

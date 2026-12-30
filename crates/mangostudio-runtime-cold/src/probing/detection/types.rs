@@ -26,13 +26,7 @@ use serde::{Deserialize, Serialize};
 
 /// A parsed `major.minor.patch` version, always fully specified. Distinct
 /// from [`MinimumRuntimeVersion`], whose `patch` may be omitted to floor a
-/// whole minor line.
-///
-/// TypeScript carries two structurally identical copies of this shape
-/// (`binary-scan.ts`'s exported `SemVer` and `lts-policy.ts`'s private
-/// one) because they belong to modules that do not import from each other.
-/// Rust has no equivalent reason to duplicate it, so this is the one
-/// `SemVer` every module in this crate's port uses.
+/// whole minor line. The one `SemVer` every module here uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SemVer {
     /// The major version component.
@@ -390,50 +384,8 @@ pub struct ConsumerVersionRequirement {
     pub enabled: bool,
 }
 
-/// A `major`/`minor`/`patch` floor, shared by [`MinimumRuntimeVersion`] and
-/// [`ConsumerVersionRequirement`] so
-/// `crate::probing::detection::duplicate_analysis`'s private `is_below_floor`
-/// helper can compare a parsed [`SemVer`] against either without
-/// duplicating the comparison.
-pub trait VersionFloor {
-    /// The floor's major version.
-    fn major(&self) -> u32;
-    /// The floor's minor version.
-    fn minor(&self) -> u32;
-    /// The floor's patch version, defaulting to `0` when unset — mirroring
-    /// `apps/shared/src/environments/detection/duplicate-analysis.ts`'s
-    /// `right.patch ?? 0`.
-    fn patch(&self) -> u32 {
-        0
-    }
-}
-
-impl VersionFloor for MinimumRuntimeVersion {
-    fn major(&self) -> u32 {
-        self.major
-    }
-    fn minor(&self) -> u32 {
-        self.minor
-    }
-    fn patch(&self) -> u32 {
-        self.patch.unwrap_or(0)
-    }
-}
-
-impl VersionFloor for ConsumerVersionRequirement {
-    fn major(&self) -> u32 {
-        self.major
-    }
-    fn minor(&self) -> u32 {
-        self.minor
-    }
-    fn patch(&self) -> u32 {
-        self.patch.unwrap_or(0)
-    }
-}
-
 /// One binary [`crate::probing::detection::binary_scan::scan_runtime`]
-/// found (or the caller's configured path, probed regardless).
+/// found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeInstallation {
@@ -482,6 +434,51 @@ pub struct RuntimeFinding {
     /// This finding's severity. `None` reads as [`RuntimeFindingSeverity::Warn`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<RuntimeFindingSeverity>,
+}
+
+impl RuntimeFinding {
+    /// A finding with no severity of its own, which reads as
+    /// [`RuntimeFindingSeverity::Warn`].
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let finding = RuntimeFinding::new(RuntimeFindingCode::NotFound, &[("runtime", "node".into())]);
+    /// assert_eq!(finding.severity, None);
+    /// ```
+    pub(crate) fn new(code: RuntimeFindingCode, params: &[(&str, String)]) -> Self {
+        Self {
+            code,
+            params: finding_params(params),
+            severity: None,
+        }
+    }
+
+    /// The finding of a version manager with no install. Nobody has to have
+    /// one, so it is detail, unless a setting of this machine names its
+    /// directory. The warn severity is spelled out then: a reader takes an
+    /// unmarked absence of an optional tool for detail.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let finding = RuntimeFinding::absent_manager("nvm", false);
+    /// assert_eq!(finding.severity, Some(RuntimeFindingSeverity::Info));
+    /// ```
+    pub(crate) fn absent_manager(manager: &str, named_by_setting: bool) -> Self {
+        let severity = if named_by_setting {
+            RuntimeFindingSeverity::Warn
+        } else {
+            RuntimeFindingSeverity::Info
+        };
+        Self {
+            severity: Some(severity),
+            ..Self::new(
+                RuntimeFindingCode::NotFound,
+                &[("manager", manager.to_string())],
+            )
+        }
+    }
 }
 
 /// Why `auto` lands on the installation it does when a process is spawned.
@@ -593,7 +590,10 @@ pub struct VersionManagerStatus {
 mod tests {
     use regex::Regex;
 
-    use super::{LtsStatus, RuntimeId, SemVer, VersionManagerId, finding_params, wire_str};
+    use super::{
+        LtsStatus, RuntimeFinding, RuntimeFindingCode, RuntimeId, SemVer, VersionManagerId,
+        finding_params, wire_str,
+    };
 
     #[test]
     fn wire_str_spells_each_id_the_way_the_wire_does() {
@@ -625,6 +625,15 @@ mod tests {
         assert_eq!(params.len(), 2);
         assert_eq!(params["runtime"], "node");
         assert_eq!(params["path"], "/bin/node");
+    }
+
+    #[test]
+    fn a_new_finding_carries_its_params_and_no_severity() {
+        let finding =
+            RuntimeFinding::new(RuntimeFindingCode::NotFound, &[("runtime", "node".into())]);
+        assert_eq!(finding.code, RuntimeFindingCode::NotFound);
+        assert_eq!(finding.params.expect("always Some")["runtime"], "node");
+        assert_eq!(finding.severity, None);
     }
 
     #[test]

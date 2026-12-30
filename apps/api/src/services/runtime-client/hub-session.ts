@@ -56,11 +56,7 @@ import {
   RuntimeContractViolationError,
 } from './contract-violation';
 import { resolveLocalHubIdentity } from './hub-identity';
-import {
-  type EnvironmentWorkspacePolicy,
-  type HubWorkspaceBinding,
-  serveHubContract,
-} from './hub-workspace-authority';
+import { type HubWorkspaceBinding, serveHubContract } from './hub-workspace-authority';
 import { RuntimeRequestNoReplyError, RuntimeRequestNotSentError } from './request-not-sent';
 
 /** Name this hub announces itself under; the runtime's audit log records it. */
@@ -273,8 +269,6 @@ export interface OpenHubSessionOptions {
    * of waiting out `handshakeTimeoutMs` on a peer nobody is waiting for.
    */
   readonly signal?: AbortSignal;
-  /** Replaces the database policy behind `hub.workspace.authorize`; for tests. */
-  readonly workspacePolicy?: EnvironmentWorkspacePolicy;
 }
 
 /**
@@ -314,7 +308,7 @@ export async function openHubSession(
   });
   // Registered before the handshake settles: the runtime may ask as soon as
   // its first open arrives, and the handler lives as long as the session.
-  serveHubContract(session, options.workspaceBinding, options.workspacePolicy);
+  serveHubContract(session, options.workspaceBinding);
 
   // `closeNow` rejects `ready` and clears the handshake timer, so an abort
   // settles this call on the next tick and leaves no timer behind.

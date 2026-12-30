@@ -1,4 +1,3 @@
-import { RemoteError } from '@mangostudio/protocol';
 /**
  * Hub-side facade over the runtime's `gh.exec` / `gh.mutate` methods.
  *
@@ -11,7 +10,6 @@ import { RemoteError } from '@mangostudio/protocol';
  * the spawn moved to the runtime, exactly where `git` already runs, and this
  * file became the transport call and the error translation around it.
  */
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
   RUNTIME_CONTRACT,
   type RuntimeCapabilityManifest,
@@ -22,11 +20,9 @@ import {
 import { isEnvironmentUnavailable } from '../../../lib/environment-unavailable';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import {
-  detailBoolean,
-  detailExitCode,
-  detailString,
-  isAbortError,
-} from '../../../services/runtime-client/remote-error-details';
+  mapRuntimeCliFailure,
+  RuntimeCliError,
+} from '../../../services/runtime-client/runtime-cli-error';
 import { getRuntimeConnectionManager } from '../../../services/runtime-client/runtime-connection-manager';
 import { exceedsWindowsCommandLine } from '../domain/gh-command-line';
 import {
@@ -40,13 +36,8 @@ import { createEnvironmentProbeCache, type ProbeEnvironmentKey } from './environ
 const PROBE_TIMEOUT_MS = 5_000;
 const PROBE_CACHE_TTL_MS = 60_000;
 
-/** Which machine a `gh` call runs on. Defaults to this user's local runtime. */
+/** Which machine a `gh` call runs on, and for which user. */
 export type GhRuntimeSelection = ProbeEnvironmentKey;
-
-export const LOCAL_GH_SELECTION: GhRuntimeSelection = {
-  userId: 'local',
-  environmentId: LOCAL_ENVIRONMENT_ID,
-};
 
 export interface RunGhOptions {
   readonly cwd: string;
@@ -97,14 +88,7 @@ export class GhMutationDeniedError extends Error {
   }
 }
 
-export class GhCliError extends Error {
-  readonly exitCode: number | null;
-  readonly stderr: string;
-  readonly stdout: string;
-  readonly args: readonly string[];
-  /** True when the caller cancelled the request rather than gh failing. */
-  readonly aborted: boolean;
-
+export class GhCliError extends RuntimeCliError {
   constructor(
     args: readonly string[],
     exitCode: number | null,
@@ -112,14 +96,16 @@ export class GhCliError extends Error {
     aborted = false,
     stdout = ''
   ) {
-    const detail = stderr.trim() || stdout.trim() || 'GitHub CLI command failed.';
-    super(detail);
+    super('GitHub CLI', args, exitCode, stderr, aborted, stdout);
     this.name = 'GhCliError';
-    this.exitCode = exitCode;
-    this.stderr = stderr.trim();
-    this.stdout = stdout.trim();
-    this.args = [...args];
-    this.aborted = aborted;
+  }
+}
+
+/** A command the Windows machine it runs on cannot be given; `gh` never started. */
+export class GhCommandTooLongError extends GhCliError {
+  constructor(args: readonly string[]) {
+    super(args, null, 'The command is too long for the Windows machine it runs on.');
+    this.name = 'GhCommandTooLongError';
   }
 }
 
@@ -182,16 +168,12 @@ export async function runGh(
 ): Promise<GhCommandResult> {
   let result: RuntimeGhExecResult;
   try {
-    const runtime = await getRuntimeClient(options.userId, options.environmentId);
+    const runtime = await getRuntimeClient(options.userId, options.environmentId, options.signal);
     // Before the spawn, because after it there is nothing left to say: Windows
     // refuses the whole command line and `Bun.spawn` reports that as a failure
     // to start `gh`, with nothing in it about which argument was too long.
     if (runtime.manifest.pathStyle === 'win32' && exceedsWindowsCommandLine(args)) {
-      throw new GhCliError(
-        args,
-        null,
-        'This command is too long for the Windows machine it runs on. A pull request description of about 30,000 characters is the most `gh` can be given there; shorten it, or open the pull request with a shorter description and paste the rest as a comment.'
-      );
+      throw new GhCommandTooLongError(args);
     }
     // No consent pre-check against `runtime.manifest`: that is the handshake
     // copy, refreshed only on a timer, so a grant or a revocation made since
@@ -268,21 +250,19 @@ async function readFreshManifest(
  * the connection and its manifest, so a connected environment costs a map
  * lookup here.
  *
- * A runtime the hub cannot reach has no `gh` the hub can run, so an unreachable
- * environment is unavailable rather than probed again — any such probe would
- * travel through the connection that just failed. A runtime built before the
- * `gh` manifest key existed reports absent, which reads the same way: it ships
- * no `gh.*` handler either.
+ * An environment the hub cannot reach rejects with the connect refusal instead
+ * of answering `false`: whether that machine has `gh` is unknown, and "not
+ * installed" would send the user to install it. A runtime built before the `gh`
+ * manifest key existed does answer `false`: it ships no `gh.*` handler either.
  *
  * @example
  * if (!(await isGhAvailable({ userId, environmentId }))) return { state: 'gh-not-installed' };
  */
-export async function isGhAvailable(
-  selection: GhRuntimeSelection = LOCAL_GH_SELECTION
-): Promise<boolean> {
+export async function isGhAvailable(selection: GhRuntimeSelection): Promise<boolean> {
   try {
     return (await readFreshManifest(selection)).gh?.available ?? false;
-  } catch {
+  } catch (error) {
+    if (isEnvironmentUnavailable(error)) throw error;
     return false;
   }
 }
@@ -311,16 +291,14 @@ export function grantsGhMutate(manifest: RuntimeCapabilityManifest): boolean {
 /**
  * {@link grantsGhMutate} for a selected environment, read from the connected
  * runtime's manifest like {@link isGhAvailable}: no round trip to answer, never
- * memoized, and an unreachable runtime reads as unable. The flag only drives
+ * memoized. Unlike there, an unreachable runtime reads as unable. The flag only drives
  * what the panel offers; the runtime decides every write, so a flag that lags a
  * consent change by one freshness window costs a refused click, not a wrong write.
  *
  * @example
  * if (!(await canMutateGh({ userId, environmentId }))) hideWriteActions();
  */
-export async function canMutateGh(
-  selection: GhRuntimeSelection = LOCAL_GH_SELECTION
-): Promise<boolean> {
+export async function canMutateGh(selection: GhRuntimeSelection): Promise<boolean> {
   try {
     return grantsGhMutate(await readFreshManifest(selection));
   } catch {
@@ -451,23 +429,9 @@ function mapGhFailure(args: readonly string[], error: unknown): GhCliError {
   // and the sentence a user should read; re-wrapping it would replace all three
   // with `error.message` alone.
   if (error instanceof GhCliError) return error;
-  if (isAbortError(error)) {
-    return new GhCliError(args, null, 'GitHub CLI command aborted.', true);
-  }
-  if (error instanceof RemoteError && detailString(error, 'kind') === 'gh_execution') {
-    // The argv is the one this hub sent. The runtime echoes it back, but a
-    // refusal raised before launch (a missing cwd, a preparation timeout)
-    // echoes an empty list, and an older runtime may do the same.
-    return new GhCliError(
-      args,
-      detailExitCode(error),
-      detailString(error, 'stderr') ?? error.message,
-      detailBoolean(error, 'aborted'),
-      detailString(error, 'stdout') ?? ''
-    );
-  }
-  if (error instanceof Error) {
-    return new GhCliError(args, null, error.message);
-  }
-  return new GhCliError(args, null, 'GitHub CLI command failed.');
+  return mapRuntimeCliFailure(
+    { ErrorClass: GhCliError, kind: 'gh_execution', label: 'GitHub CLI' },
+    args,
+    error
+  );
 }

@@ -2,35 +2,42 @@
  * Parameter input field generated from a descriptor.
  */
 
-import type { ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
+import {
+  isValidToolParameterText,
+  type PathListItem,
+  type ToolParameterDescriptor,
+} from '@mangostudio/shared/tool-settings';
 import { Pencil, Trash2 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 
+import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
+import { CommitTextInput } from '@/components/settings/CommitTextInput';
 import { SettingsField } from '@/components/settings/SettingsField';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
-import { Textarea } from '@/components/ui/Textarea';
 import { ToggleSwitch } from '@/components/ui/Toggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useModelCatalog } from '@/hooks/use-model-catalog';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { isComposingKey } from '@/lib/keyboard';
+import { useCommitOnLeave } from '@/lib/page-leave';
 import { cn } from '@/lib/utils';
 
-import { CommitNumberInput } from './CommitNumberInput';
+import { toolParameterText } from '../lib/tool-text';
+import { StringListInput } from './StringListInput';
 
 interface ToolParameterFieldProps {
+  /** The tool the parameter belongs to. */
+  toolName: string;
   descriptor: ToolParameterDescriptor;
   value: unknown;
   onChange: (value: unknown) => void;
   disabled: boolean;
-}
-
-interface PathListItem {
-  path: string;
-  enabled: boolean;
 }
 
 function toSafeString(value: unknown): string {
@@ -38,6 +45,12 @@ function toSafeString(value: unknown): string {
     return String(value);
   }
   return '';
+}
+
+function toStringList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  const text = toSafeString(value);
+  return text === '' ? [] : [text];
 }
 
 /**
@@ -91,7 +104,7 @@ function PathListField({
   ariaLabel: string;
   hint?: string;
 }) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.tools.pathList;
 
   const items = isPathListItemArray(value) ? value : [];
@@ -135,6 +148,7 @@ function PathListField({
     setEditingIndex(null);
     setEditingPath('');
   };
+  useCommitOnLeave(saveEdit);
 
   const cancelEdit = () => {
     setEditingIndex(null);
@@ -151,6 +165,7 @@ function PathListField({
               value={newPath}
               onChange={(e) => setNewPath(e.target.value)}
               onKeyDown={(e) => {
+                if (isComposingKey(e.nativeEvent)) return;
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   handleAdd();
@@ -180,6 +195,7 @@ function PathListField({
                 checked={item.enabled}
                 onChange={() => handleToggle(index)}
                 disabled={disabled}
+                aria-label={item.path}
               />
               {editingIndex === index ? (
                 <div className="min-w-0 flex-1">
@@ -189,6 +205,7 @@ function PathListField({
                     onChange={(e) => setEditingPath(e.target.value)}
                     onBlur={saveEdit}
                     onKeyDown={(e) => {
+                      if (isComposingKey(e.nativeEvent)) return;
                       if (e.key === 'Enter') {
                         e.preventDefault();
                         saveEdit();
@@ -197,7 +214,7 @@ function PathListField({
                         cancelEdit();
                       }
                     }}
-                    aria-label={s.edit}
+                    aria-label={formatMessage(s.edit, { path: item.path })}
                     className="font-mono text-xs"
                   />
                 </div>
@@ -216,7 +233,7 @@ function PathListField({
                     size="icon-sm"
                     onClick={() => startEdit(index)}
                     disabled={disabled}
-                    aria-label={s.edit}
+                    aria-label={formatMessage(s.edit, { path: item.path })}
                   >
                     <Pencil size={ICON_SM} />
                   </Button>
@@ -225,8 +242,8 @@ function PathListField({
                     size="icon-sm"
                     onClick={() => handleDelete(index)}
                     disabled={disabled}
-                    aria-label={s.delete}
-                    title={s.delete}
+                    aria-label={formatMessage(s.delete, { path: item.path })}
+                    title={formatMessage(s.delete, { path: item.path })}
                   >
                     <Trash2 size={ICON_SM} />
                   </Button>
@@ -241,13 +258,14 @@ function PathListField({
 }
 
 export function ToolParameterField({
+  toolName,
   descriptor,
   value,
   onChange,
   disabled,
 }: ToolParameterFieldProps) {
   const fieldId = useId();
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { catalog } = useModelCatalog();
 
   const imageModels = useMemo(() => {
@@ -266,31 +284,7 @@ export function ToolParameterField({
     return { models, groups };
   }, [catalog.imageModels]);
 
-  const label = useMemo(() => {
-    if (descriptor.name === 'letAiDecideQuality') {
-      return t.settings.tools.letAiDecideQualityLabel;
-    }
-    if (descriptor.name === 'allowedPaths') {
-      return t.settings.tools.parameters.allowedPathsLabel;
-    }
-    if (descriptor.name === 'deniedPaths') {
-      return t.settings.tools.parameters.deniedPathsLabel;
-    }
-    return descriptor.label;
-  }, [descriptor.name, descriptor.label, t]);
-
-  const description = useMemo(() => {
-    if (descriptor.name === 'letAiDecideQuality') {
-      return t.settings.tools.letAiDecideQualityDescription;
-    }
-    if (descriptor.name === 'allowedPaths') {
-      return t.settings.tools.parameters.allowedPathsDescription;
-    }
-    if (descriptor.name === 'deniedPaths') {
-      return t.settings.tools.parameters.deniedPathsDescription;
-    }
-    return descriptor.description;
-  }, [descriptor.name, descriptor.description, t]);
+  const { label, description } = toolParameterText(toolName, descriptor, t.settings.tools);
 
   // A parameter's name is a field label like any other (14px/500), a weight step
   // under the tool's own 14px/600; the indented `stroke` rule carries the nesting,
@@ -358,6 +352,7 @@ export function ToolParameterField({
             value={descriptorValue === '' ? '' : Number(descriptorValue)}
             min={descriptor.min}
             max={descriptor.max}
+            clamp
             onCommit={onChange}
             disabled={disabled}
           />
@@ -389,23 +384,13 @@ export function ToolParameterField({
     }
 
     case 'string_list': {
-      const listValue = Array.isArray(descriptorValue)
-        ? descriptorValue.join('\n')
-        : toSafeString(descriptorValue);
       return (
         <SettingsField label={label} htmlFor={`${fieldId}-list`} hint={description}>
-          <Textarea
+          <StringListInput
             id={`${fieldId}-list`}
-            value={listValue}
-            onChange={(e) => {
-              const lines = e.target.value
-                .split('\n')
-                .map((s) => s.trim())
-                .filter((s) => s.length > 0);
-              onChange(lines);
-            }}
+            value={toStringList(descriptorValue)}
+            onChange={onChange}
             disabled={disabled}
-            rows={4}
           />
         </SettingsField>
       );
@@ -426,6 +411,7 @@ export function ToolParameterField({
     }
 
     default: {
+      const { format } = descriptor;
       return (
         <SettingsRow
           label={label}
@@ -434,13 +420,27 @@ export function ToolParameterField({
           layout="field"
           className="p-0"
         >
-          <Input
-            id={`${fieldId}-text`}
-            type="text"
-            value={toSafeString(descriptorValue)}
-            onChange={(e) => onChange(e.target.value)}
-            disabled={disabled}
-          />
+          {format ? (
+            <CommitTextInput
+              id={`${fieldId}-text`}
+              value={toSafeString(descriptorValue)}
+              problemWith={(text) =>
+                !text || isValidToolParameterText(format, text)
+                  ? undefined
+                  : formatMessage(t.settings.tools.invalidText[format], { value: text })
+              }
+              onCommit={onChange}
+              disabled={disabled}
+            />
+          ) : (
+            <Input
+              id={`${fieldId}-text`}
+              type="text"
+              value={toSafeString(descriptorValue)}
+              onChange={(e) => onChange(e.target.value)}
+              disabled={disabled}
+            />
+          )}
         </SettingsRow>
       );
     }

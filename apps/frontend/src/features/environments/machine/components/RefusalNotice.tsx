@@ -9,6 +9,7 @@
 import { useI18n } from '@/hooks/use-i18n';
 
 import { CopyLine } from '../../components/CopyLine';
+import { environmentsMessages } from '../../environments-i18n';
 
 interface RefusalNoticeProps {
   /** Already-localized prose; null when this refusal has nothing to say beyond the command. */
@@ -19,7 +20,7 @@ interface RefusalNoticeProps {
 }
 
 export function RefusalNotice({ reasonLine, command, testId }: RefusalNoticeProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   return (
     <div className="space-y-2" {...(testId ? { 'data-testid': testId } : {})}>
       {reasonLine && <p className="text-sm text-fg-muted">{reasonLine}</p>}

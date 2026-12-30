@@ -26,6 +26,8 @@ import {
   useState,
 } from 'react';
 
+import { useDismissable } from '@/hooks/use-dismissable';
+
 export interface ListboxOption {
   readonly value: string;
   /** What the row reads as, and what typeahead searches. */
@@ -49,6 +51,8 @@ export interface ListboxSelect<Option extends ListboxOption> {
   readonly setActiveIndex: Dispatch<SetStateAction<number>>;
   /** Attach to the element wrapping trigger and panel — closes on outside click. */
   readonly containerRef: React.RefObject<HTMLDivElement | null>;
+  /** Attach to the trigger: it keeps focus while the list is open, and gets it back after. */
+  readonly triggerRef: React.RefObject<HTMLButtonElement | null>;
   /**
    * Attach to a panel rendered outside `containerRef` — a portal, say — so a
    * click on one of its rows still counts as inside. Leave unattached when the
@@ -70,26 +74,12 @@ export function useListboxSelect<Option extends ListboxOption>({
 }: Params<Option>): ListboxSelect<Option> {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
+  // Its Escape handler stays unused: `handleKeyDown` below answers every key.
+  const { containerRef, triggerRef, panelRef } = useDismissable(open, () => setOpen(false));
   const typeahead = useRef({ query: '', at: 0 });
 
   const selected = options.find((option) => option.value === value);
   const selectedIndex = options.findIndex((option) => option.value === value);
-
-  useEffect(() => {
-    if (!open) return;
-    function handlePointerDown(event: MouseEvent) {
-      const target = event.target as Node;
-      // A portaled panel is not a descendant of the container, so without the
-      // second test the press that chooses a row would close the list before
-      // the click that commits it ever lands.
-      if (containerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
-      setOpen(false);
-    }
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [open]);
 
   // A list that changes under a closed menu — a catalog refetch between two
   // openings — must not leave the cursor pointing at whatever now sits at that
@@ -250,6 +240,7 @@ export function useListboxSelect<Option extends ListboxOption>({
     activeIndex,
     setActiveIndex,
     containerRef,
+    triggerRef,
     panelRef,
     selected,
     toggle,

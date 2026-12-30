@@ -50,9 +50,7 @@ export class FormatAdapterRegistry implements AdapterCatalog {
     const hasDeterministicStrategy = adapters.some((adapter) => adapter.strategy !== 'agent');
     return rankAdapterStrategies(
       adapters.flatMap((adapter) =>
-        adapter.strategy === 'agent' &&
-        (query.agentAvailable !== true ||
-          (hasDeterministicStrategy && query.agentRequested !== true))
+        adapter.strategy === 'agent' && (query.agentAvailable !== true || hasDeterministicStrategy)
           ? []
           : [adapter.strategy]
       )

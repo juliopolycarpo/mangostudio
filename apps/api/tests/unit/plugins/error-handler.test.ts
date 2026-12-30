@@ -20,6 +20,7 @@ import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors'
 import { Elysia, t } from 'elysia';
 import Value from 'typebox/value';
 
+import { DISK_FULL_MESSAGE } from '../../../src/lib/disk-full';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { GenerationDeadlineError } from '../../../src/services/providers/core/generation-deadline';
 
@@ -96,6 +97,21 @@ afterEach(() => {
 });
 
 describe('errorHandler status and body mapping', () => {
+  it('tells the caller that the disk is full, and nothing else about the fault', async () => {
+    capture = captureConsole();
+    const app = new Elysia().use(errorHandler).delete('/chat', () => {
+      throw Object.assign(new Error(INTERNAL_DETAIL), { code: 'SQLITE_FULL' });
+    });
+
+    const response = await app.handle(new Request('http://localhost/chat', { method: 'DELETE' }));
+
+    expect(response.status).toBe(500);
+    expect(await errorBody(response)).toEqual({
+      error: DISK_FULL_MESSAGE,
+      code: ERROR_CODES.INTERNAL,
+    });
+  });
+
   it('answers a file of the wrong type with 422', async () => {
     const response = await uploadApp().handle(
       uploadRequest(new TextEncoder().encode('plain text pretending to be a PNG'))
@@ -106,6 +122,27 @@ describe('errorHandler status and body mapping', () => {
     expect(response.status).toBe(422);
     expect(await errorBody(response)).toEqual({
       error: 'Unsupported file type',
+      code: ERROR_CODES.VALIDATION,
+    });
+  });
+
+  // Elysia names the limit only inside its own sentence, as the route wrote it.
+  it.each([
+    ['2k', 2 * 1024, '2 KB'],
+    ['1m', 1024 * 1024, '1 MB'],
+    [512 * 1024, 512 * 1024, '512 KB'],
+  ] as const)('names the limit a file broke when maxSize is %p', async (maxSize, bytes, limit) => {
+    const app = new Elysia()
+      .use(errorHandler)
+      .post('/avatar', { body: t.Object({ image: t.File({ maxSize }) }) }, () => ({ ok: true }));
+
+    const atLimit = await app.handle(uploadRequest(new Uint8Array(bytes)));
+    expect(atLimit.status).toBe(200);
+    const response = await app.handle(uploadRequest(new Uint8Array(bytes + 1)));
+
+    expect(response.status).toBe(422);
+    expect(await errorBody(response)).toEqual({
+      error: `The file is larger than the ${limit} limit.`,
       code: ERROR_CODES.VALIDATION,
     });
   });
@@ -128,6 +165,31 @@ describe('errorHandler status and body mapping', () => {
       error: 'Invalid request body',
       code: ERROR_CODES.VALIDATION,
     });
+  });
+
+  it('answers a content type the route does not read with 415, not as a server fault', async () => {
+    capture = captureConsole();
+    const app = new Elysia()
+      .use(errorHandler)
+      .post('/rename', { body: t.Object({ name: t.String() }) }, () => ({ ok: true }));
+
+    const response = await app.handle(
+      new Request('http://localhost/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: '{"name":"chat"}',
+      })
+    );
+
+    expect(
+      response.status,
+      `(POST with text/plain): expected status: 415 | received: ${response.status}`
+    ).toBe(415);
+    expect(await errorBody(response)).toEqual({
+      error: 'Unsupported content type',
+      code: ERROR_CODES.VALIDATION,
+    });
+    expect(capture.lines).toEqual([]);
   });
 
   it('answers a body that is not JSON with 400, and does not log the body', async () => {

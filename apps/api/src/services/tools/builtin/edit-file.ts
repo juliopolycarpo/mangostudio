@@ -3,18 +3,14 @@
  * Replaces exact text in an existing file without rewriting it from model output.
  */
 
-import { getRuntimeClient } from '../../runtime-client';
 import { getOptionalBoolean, getRequiredTextArg } from '../arg-parsing';
-import { snapshotCaptureParams, withMutationPersistence } from '../file-mutation-snapshot';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
+  fileToolPolicy,
   getRequiredPathArg,
-  normalizePathValidationSettings,
+  mutateSinglePath,
   pathPolicyParameterDescriptors,
-  type PathValidationSettings,
-  resolveAndValidatePath,
-  runtimePathPolicy,
 } from './_fs-utils';
 
 const EDIT_FILE_TOOL_NAME = 'edit_file';
@@ -33,13 +29,13 @@ export interface EditFileToolResult {
   firstChangedLine: number;
 }
 
-export type EditFileToolSettings = PathValidationSettings;
-
 const definition = {
   name: EDIT_FILE_TOOL_NAME,
   description:
     'Replaces exact text in an existing text file. The file must be read completely with ' +
-    'read_file first. oldString must match exactly, including whitespace and line endings. ' +
+    'read_file first. oldString must match exactly, including whitespace. ' +
+    'Plain line breaks also match in a file whose lines all end in CRLF, and are saved as CRLF; ' +
+    'if such a call is refused, send \\r\\n. ' +
     'It must occur at least once and be unique by default; set replaceAll to true to replace ' +
     'every non-overlapping occurrence.',
   parameters: {
@@ -51,7 +47,7 @@ const definition = {
       },
       oldString: {
         type: 'string',
-        description: 'Exact text to replace, including whitespace and line endings.',
+        description: 'Exact text to replace, including whitespace.',
       },
       newString: {
         type: 'string',
@@ -68,40 +64,19 @@ const definition = {
   },
 };
 
-export function normalizeEditFileToolSettings(
-  parameters: Record<string, unknown>
-): EditFileToolSettings {
-  return normalizePathValidationSettings(parameters);
-}
-
 export async function executeEditFile(
   args: EditFileToolArgs,
   context: ToolContext
 ): Promise<EditFileToolResult> {
-  const settings = normalizeEditFileToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
-  const resolvedPath = resolveAndValidatePath(args.path, options);
-
-  const snapshotParams = await snapshotCaptureParams(context);
-  const { result } = await withMutationPersistence(context, [resolvedPath], () =>
-    runtime.fs.editFile(
+  const { result } = await mutateSinglePath(context, args.path, (fs, params, callOptions) =>
+    fs.editFile(
       {
-        chatId: context.chatId,
-        inputPath: args.path,
-        resolvedPath,
+        ...params,
         oldString: args.oldString,
         newString: args.newString,
         ...(args.replaceAll !== undefined ? { replaceAll: args.replaceAll } : {}),
-        ...snapshotParams,
-        ...runtimePathPolicy(options),
       },
-      context.signal ? { signal: context.signal } : undefined
+      callOptions
     )
   );
   return result;
@@ -128,8 +103,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'confirmation_required',
-      requiredCapabilities: ['fsWrite'],
+      ...fileToolPolicy('write'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],

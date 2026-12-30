@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
-
 import { ALL_BINARY_TARGETS, releaseArchiveFileName } from './release-targets';
+import { sha256OfBytes } from './script-guards';
 
 // Keep in lockstep with verify-checksum.ts, archive-assets.ts, the Cargo launcher,
 // and the mangostudio.dev install scripts; see scripts/tests/support/SHA256SUMS.sample.
@@ -46,5 +45,5 @@ function parseChecksumAssetNames(manifest: string): string[] {
 }
 
 function createPlaceholderChecksum(assetName: string): string {
-  return createHash('sha256').update(`mangostudio-dry-run:${assetName}`).digest('hex');
+  return sha256OfBytes(`mangostudio-dry-run:${assetName}`);
 }

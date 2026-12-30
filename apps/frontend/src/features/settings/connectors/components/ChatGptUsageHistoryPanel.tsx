@@ -7,7 +7,9 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
 import { getChatGptUsageHistory } from '../api';
@@ -70,7 +72,7 @@ function UsageHistoryChart({
   locale: Locale;
   s: ConnectorMessages;
 }) {
-  const title = s.chatgptHistoryChartTitle.replace('{days}', String(HISTORY_DAYS));
+  const title = formatMessage(s.chatgptHistoryChartTitle, { days: String(HISTORY_DAYS) });
   const points = toChartPoints(samples, Date.now());
   const linePath = points.map((p) => `${p.x},${p.y}`).join(' ');
   const firstPoint = points[0];
@@ -121,9 +123,10 @@ function UsageHistoryChart({
             />
           ))}
         {points.map((point) => {
-          const label = s.chatgptHistoryPoint
-            .replace('{time}', formatSampleTime(point.sample.sampledAt, locale))
-            .replace('{percent}', String(Math.round(point.sample.usedPercent)));
+          const label = formatMessage(s.chatgptHistoryPoint, {
+            time: formatSampleTime(point.sample.sampledAt, locale),
+            percent: String(Math.round(point.sample.usedPercent)),
+          });
           return (
             <circle
               key={point.sample.sampledAt}
@@ -148,7 +151,7 @@ function UsageHistoryChart({
  * expanded on the metrics card; the snapshot is polled in the background.
  */
 export function ChatGptUsageHistoryPanel({ connectorId }: { connectorId: string }) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const historyQuery = useQuery({
     queryKey: historyQueryKey(connectorId),
@@ -165,16 +168,7 @@ export function ChatGptUsageHistoryPanel({ connectorId }: { connectorId: string 
         {s.chatgptHistoryToggle}
       </MicroLabel>
 
-      {historyQuery.isLoading ? (
-        <div
-          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-          role="status"
-          className="flex items-center gap-2 text-xs text-fg-muted"
-        >
-          <Spinner size="sm" />
-          {s.chatgptHistoryLoading}
-        </div>
-      ) : historyQuery.isError ? (
+      {historyQuery.isError ? (
         <Callout
           tone="danger"
           action={
@@ -186,7 +180,17 @@ export function ChatGptUsageHistoryPanel({ connectorId }: { connectorId: string 
         >
           {s.failedToLoad}
         </Callout>
-      ) : samples.length === 0 ? (
+      ) : null}
+      {historyQuery.isLoading ? (
+        <div
+          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
+          role="status"
+          className="flex items-center gap-2 text-xs text-fg-muted"
+        >
+          <Spinner size="sm" />
+          {s.chatgptHistoryLoading}
+        </div>
+      ) : !historyQuery.data ? null : samples.length === 0 ? (
         <p className="text-xs text-fg-muted">{s.chatgptHistoryEmpty}</p>
       ) : (
         <UsageHistoryChart samples={samples} locale={locale} s={s} />

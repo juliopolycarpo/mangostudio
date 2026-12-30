@@ -40,15 +40,13 @@ function ChatRoute() {
   return (
     <ChatPage
       chatId={app.currentChatId}
-      onSubmit={(prompt, attachmentIds) => void app.handleSubmit(prompt, attachmentIds)}
+      chatTitle={app.currentChatTitle}
+      onSubmit={(prompt, attachments) => app.handleSubmit(prompt, attachments)}
       disabled={app.isGenerating}
       isGenerating={app.isGenerating}
+      isReplyStreamedHere={app.isReplyStreamedHere}
       onStop={app.handleStop}
-      thinkingEnabled={app.settings.thinkingEnabled}
-      reasoningEffort={app.settings.reasoningEffort}
-      onThinkingToggle={app.settings.setThinkingEnabled}
-      onReasoningEffortChange={app.settings.setReasoningEffort}
-      reasoningVisible={reasoningVisible}
+      thinking={reasoningVisible ? app.thinking : null}
       contextInfo={app.contextInfo}
       threadUsage={app.threadUsage}
       fallbackNotice={app.fallbackNotice}
@@ -74,9 +72,7 @@ function ChatRoute() {
         modelCatalog: app.catalog,
         lockedProvider: app.lockedProvider,
         isModelSelectorDisabled: app.isModelSelectorDisabled,
-        onModelChange: (model) => {
-          if (app.currentChatId) void app.handleUpdateChatModel(app.currentChatId, model);
-        },
+        onModelChange: app.handleChangeModel,
         // What the composer's built-in `/clear` runs: the same action as the
         // sidebar's New chat button.
         onNewChat: app.handleNewChat,
@@ -114,7 +110,8 @@ function ChatRoute() {
       restrictToolsToWorkdirOverride={app.restrictToolsToWorkdirOverride}
       onRestrictToolsToWorkdirOverrideChange={
         app.currentChatId
-          ? (value) => app.updateChatRestrictToolsToWorkdir(app.currentChatId as string, value)
+          ? (restrictToolsToWorkdir) =>
+              app.handleChangeToolRestriction(app.currentChatId as string, restrictToolsToWorkdir)
           : undefined
       }
       onResumeInterruptedTurn={app.handleResumeInterruptedTurn}

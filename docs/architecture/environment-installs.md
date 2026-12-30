@@ -24,7 +24,7 @@ does not override the local-surface checks below.
 
 `POST /api/machine/config` is a one-click alternative to hand-editing the file: it writes
 `installs_enabled = true` into `config.toml` (creating the `[environments]` table if the file has
-none, preserving every other key), then reloads the config and reports the effective value. It is
+none, keeping every other key and the comments), then reloads the config and reports the effective value. It is
 gated by the same loopback-only guard as every other machine action (`evaluateMachineActionGuard`),
 so it is refused with 403 from anywhere but a browser on the hub's own machine. If `.env` or the
 process environment still overrides `installs_enabled` (`MANGO_ENV_INSTALLS_ENABLED`), the file is
@@ -99,9 +99,9 @@ nothing, and the two never share a platform. It runs the verified file as
 directory and the file path stays a positional argument:
 
 - `--skip-shell`: the script never appends to `.bashrc`, `.zshrc` or fish's `conf.d`.
-- `--install-dir`: a non-blank `FNM_DIR`, else an existing `~/.fnm`, else the platform default
-  (`~/Library/Application Support/fnm` on macOS, `~/.local/share/fnm` elsewhere). This is the same
-  ladder as `fnm_root_candidates` in the runtime's detector, so the next probe finds the binary
+- `--install-dir`: a non-blank `FNM_DIR`, else the first folder that exists of `~/.local/share/fnm`,
+  `~/.fnm` and `~/Library/Application Support/fnm`, else the first of them. This is the order of fnm
+  itself and of `fnm_root_candidates` in the runtime's detector, so the next probe finds the binary
   and its Node versions with no shell restart. The script's own default would also honour
   `XDG_DATA_HOME`, which detection never reads.
 - `--force-install`: on macOS the script otherwise runs `brew install fnm`, and the binary lands in
@@ -119,6 +119,11 @@ A recipe MangoStudio runs must have a vendor-documented shape; the audit row is 
 recipe whose vendor documents no such shape (`codex.uninstall`, `cursor.uninstall`, `antigravity.uninstall`) has no argv
 and is previewed with `runnable: false` and `unrunnableReason: 'vendor-undocumented'`: the
 copyable command is the whole offer, and `start` refuses it.
+
+The command removes the program and nothing else. Read the vendor's current install scripts before
+changing one: `~/.cursor`, `~/.codex` and `~/.gemini` hold settings and sign-ins, and Cursor workers
+keep their logs and artifacts next to the versions in `~/.local/share/cursor-agent`
+(`%LOCALAPPDATA%\cursor-agent` on Windows), so only `versions` and the commands go.
 
 ### Windows
 
@@ -155,14 +160,33 @@ Official script installers have a prepare step before execution:
    whose SHA-256 differs, naming both digests.
 4. Reject empty or implausibly small responses, oversized responses, HTML, and content without a
    shell shebang — or, for a PowerShell installer, without any PowerShell token.
-5. Store the bytes in a temporary file named by interpreter (`installer.sh` / `installer.ps1`) and
-   return the resolved origin URL, byte size, and SHA-256 digest for confirmation.
-6. Bind that temporary artifact to the authenticated user, recipe, and validated input for ten
-   minutes. Starting a different request cannot reuse it.
-7. Execute the local file as `bash <file>`, `sh <file>` or `powershell … -File <file>` and remove
-   it when the run finishes.
+5. Keep the bytes in the hub's memory and return the resolved origin URL, byte size, and SHA-256
+   digest for confirmation.
+6. Bind the script to the authenticated user, environment, platform, recipe, and validated input
+   for ten minutes. Starting a different request cannot reuse it.
+7. Send the script to the target's runtime in the `script` field of `install.run`, with its
+   extension (`sh` or `ps1`). Local takes the same path as every other environment.
+8. The runtime writes it to `mangostudio-installer-<random>/installer.<extension>` in its own temp
+   directory, readable only by its account, and adds that path to the argv as the last argument:
+   `bash <file>`, `sh <file>` or `powershell … -File <file>`. It removes the directory when the run
+   ends, whether by success, failure, cancellation or timeout. A runtime killed mid-run can leave
+   one behind.
+
+A script is at most 2 MiB (`INSTALL_SCRIPT_MAX_BYTES`): the hub stops the download there and the
+runtime refuses a bigger one, so the request stays far below the protocol's 16 MiB frame limit.
+
+The preview and the audit row show `<downloaded-installer>` where the path goes, because only the
+runtime knows it.
 
 MangoStudio never pipes a live network response into a shell.
+
+### Runtimes from before `installScript`
+
+A runtime that accepts `script` announces `installScript: true` in its manifest. An older one
+ignores the field and would start the interpreter with no script, so the hub never sends it. Every
+recipe with a download is then previewed with `runnable: false` and
+`unrunnableReason: 'runtime-outdated'`, `prepare` and `start` answer 409 with the command to copy,
+and the install relay checks the manifest once more before it sends the request.
 
 ## Where Execution Happens
 
@@ -182,8 +206,8 @@ offerable from a Windows hub when the environment is a WSL distribution; that is
 
 ## Execution Limits
 
-The runtime uses `Bun.spawn(argv)` with stdin disabled and stdout/stderr piped. It forwards only
-the runtime path/home/temp/XDG variables, proxy variables, the version-manager roots, and the
+The runtime starts the argv with stdin disabled and stdout/stderr piped. It forwards only the
+runtime path/home/temp/XDG variables, the proxy and certificate variables, the version-manager roots, and the
 small set of code-owned recipe overrides (nvm's `PROFILE`, Codex's `CODEX_NON_INTERACTIVE`) —
 read from _its_ environment, not the hub's. The `PATH` it starts from is the spawn environment
 described in [`environments.md`](../features/environments.md), so an installer sees the same Node
@@ -201,7 +225,7 @@ Each run has:
 - one active recipe per runtime per machine: while `bun.update` runs, `bun.uninstall` is refused with
   `409 INSTALL_RUNTIME_BUSY` and `details.{runtimeId,runningRecipeId,runningRunId}`, whichever tab asks;
 - raw line-by-line SSE output, followed by refreshed runtime, version-manager, or agent status;
-- a user-scoped audit record containing the exact argv, timestamps, terminal status, exit code,
+- a user-scoped audit record containing the argv the hub built, timestamps, terminal status, exit code,
   and truncation state.
 
 Audit metadata is stored in `environment_install_runs` on the hub. Bounded logs are written by the

@@ -117,7 +117,6 @@ describe('lightweight browser values', () => {
     expect(RuntimeValues.RUNTIME_CONSENT_PRESETS).toBe(Runtime.RUNTIME_CONSENT_PRESETS);
     expect(RuntimeValues.RUNTIME_CONSENT_PRESETS.readonly.shell).toBe(false);
     expect(RuntimeValues.RUNTIME_CONSENT_PRESETS.readonly.externalAgents).toBe(false);
-    expect(RuntimeValues.SHELL_TRUST_NOTICE).toBe(Runtime.SHELL_TRUST_NOTICE);
   });
 
   it('shares resource-kind schema and slug limits with the existing wire contract', () => {

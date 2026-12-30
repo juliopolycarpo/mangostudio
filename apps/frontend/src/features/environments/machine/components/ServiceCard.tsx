@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Callout } from '@/components/ui/Callout';
 import { useI18n } from '@/hooks/use-i18n';
 
+import { environmentsMessages } from '../../environments-i18n';
 import { supervisorLabel } from '../format';
 import { MachineActionButton } from './MachineActionButton';
 import { MachineCard, MachineFact, MachineFacts } from './MachineCard';
@@ -47,7 +48,7 @@ function Flag({
 }
 
 export function ServiceCard({ status, isPending, onInstall, onUninstall }: ServiceCardProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const m = t.environments.machine;
   const { service } = status;
   // The card's own notice says the supervisor could not be asked; the refusal under

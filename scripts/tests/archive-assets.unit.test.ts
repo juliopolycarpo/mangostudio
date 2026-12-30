@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { BUILD_STATE_FILE } from '@mangostudio/shared/utils/dist-files';
@@ -20,14 +19,12 @@ import {
   FIXTURE_STOP_TIMEOUT_MS,
   FixtureCommands,
 } from './support/fixture-command';
+import { useScratchDirs } from './support/scratch-dirs';
 
-let tempDirs: string[] = [];
 // A fixture plan creates up to two platform archives and one frontend archive.
 // The serial/parallel comparison executes that plan twice in one test body.
-const ARCHIVE_OPERATION_TIMEOUT_MS = 3 * FIXTURE_COMMAND_TIMEOUT_MS;
-const ARCHIVE_TEST_TIMEOUT_MS =
-  2 * (ARCHIVE_OPERATION_TIMEOUT_MS + FIXTURE_STOP_TIMEOUT_MS) + 5_000;
-const commands = new FixtureCommands(undefined, ARCHIVE_OPERATION_TIMEOUT_MS);
+const ARCHIVE_TEST_TIMEOUT_MS = 2 * (FIXTURE_COMMAND_TIMEOUT_MS + FIXTURE_STOP_TIMEOUT_MS) + 5_000;
+const commands = new FixtureCommands();
 
 async function runArchiveFixture(operation: 'archive' | 'extract', input: unknown): Promise<void> {
   const result = await commands.run(
@@ -47,20 +44,13 @@ const archiveReleaseAssets = (plan: ReleaseAssetPlan): Promise<void> =>
 const extractTargetArchive = (options: Parameters<typeof extractTarget>[0]): Promise<void> =>
   runArchiveFixture('extract', options);
 
-const makeTempDir = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-release-assets-'));
-  tempDirs.push(dir);
-  return dir;
-};
-
 afterEach(async () => {
   await commands.settle();
-  for (const dir of tempDirs) {
-    rmSync(dir, { force: true, recursive: true });
-  }
-
-  tempDirs = [];
 });
+
+// After the hook that settles the commands: hooks of one scope run in registration order.
+const makeScratchDir = useScratchDirs();
+const makeTempDir = (): string => makeScratchDir('mangostudio-release-assets-');
 
 // Save/restore per call (not via shared state) so nested or repeated use inside a
 // single test cannot leak the overridden value into later tests.

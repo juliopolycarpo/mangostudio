@@ -39,7 +39,6 @@ export {
   RuntimeCapabilityAllowSchema,
   type RuntimeSlot,
   RuntimeSlotSchema,
-  SHELL_TRUST_NOTICE,
 } from './choices';
 
 /** Where the bytes in this slot came from, which is what disambiguates `host`. */

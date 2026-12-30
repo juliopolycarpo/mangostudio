@@ -23,11 +23,28 @@ export const AddConnectorBodySchema = Type.Object({
 
 export type AddConnectorBody = Static<typeof AddConnectorBodySchema>;
 
+/**
+ * One model of a connector switched on or off. A change and not the whole list, so
+ * a client with an old copy of the list cannot undo a switch made elsewhere.
+ */
 export const UpdateConnectorModelsBodySchema = Type.Object({
-  enabledModels: Type.Array(Type.String()),
+  modelId: Type.String({ minLength: 1 }),
+  enabled: Type.Boolean(),
 });
 
 export type UpdateConnectorModelsBody = Static<typeof UpdateConnectorModelsBodySchema>;
+
+/**
+ * Why a new connector's key could not be verified, sent as `details.reason` of
+ * the refusal. `details.status` is the provider's HTTP status, when it answered.
+ */
+export const ConnectorKeyCheckReasonSchema = Type.Union([
+  Type.Literal('key-rejected'),
+  Type.Literal('request-refused'),
+  Type.Literal('provider-unavailable'),
+]);
+
+export type ConnectorKeyCheckReason = Static<typeof ConnectorKeyCheckReasonSchema>;
 
 /** One metered rate-limit window (5-hour, weekly, ...) of a ChatGPT plan. */
 const ChatGptUsageWindowSchema = Type.Object({
@@ -215,8 +232,6 @@ export type StartChatGptOAuthBody = Static<typeof StartChatGptOAuthBodySchema>;
 export const StartChatGptOAuthResponseSchema = Type.Object({
   sessionId: Type.String(),
   authorizeUrl: Type.String(),
-  /** Unix epoch ms when the OAuth session (and its loopback server) expires. */
-  expiresAt: Type.Number(),
 });
 
 export type StartChatGptOAuthResponse = Static<typeof StartChatGptOAuthResponseSchema>;

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'bun:test';
-import { access, mkdir, mkdtemp, open, rename, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access, mkdir, open, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { CHECK_RESULT_MAX_BYTES, type CheckResult } from '../../lib/check-result';
 import { completedCheckFixture, executedCheckTask } from '../../tests/support/check-result-fixture';
+import { useScratchDirs } from '../../tests/support/scratch-dirs';
 import { measure, type RunResult } from './support';
 import { collectToolingStats, readCheckReport } from './tooling';
+
+const makeDir = useScratchDirs();
 
 /** A local process fixture writes to the actual caller-selected report file. */
 const makeFakeCheck = (
@@ -36,7 +38,7 @@ const failure = { exitCode: 1, stdout: '', stderr: '' };
 
 describe('bounded Check report descriptor', () => {
   it('reads the checked descriptor when another file replaces its path', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mango-report-descriptor-'));
+    const directory = makeDir('mango-report-descriptor-');
     const path = join(directory, 'result.json');
     await writeFile(path, 'checked file');
     const file = await open(path, 'r');
@@ -65,12 +67,11 @@ describe('bounded Check report descriptor', () => {
       await expect(file.stat()).rejects.toThrow();
     } finally {
       await file.close();
-      await rm(directory, { recursive: true, force: true });
     }
   });
 
   it('bounds bytes read and closes the descriptor when a small checked file grows', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mango-report-growth-'));
+    const directory = makeDir('mango-report-growth-');
     const path = join(directory, 'result.json');
     await writeFile(path, '{}');
     const file = await open(path, 'r');
@@ -101,12 +102,11 @@ describe('bounded Check report descriptor', () => {
       await expect(file.stat()).rejects.toThrow();
     } finally {
       await file.close();
-      await rm(directory, { recursive: true, force: true });
     }
   });
 
   it('continues short reads on one descriptor and accepts exactly the byte cap', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mango-report-short-read-'));
+    const directory = makeDir('mango-report-short-read-');
     const path = join(directory, 'result.json');
     const text = 'x'.repeat(CHECK_RESULT_MAX_BYTES);
     await writeFile(path, text);
@@ -128,7 +128,6 @@ describe('bounded Check report descriptor', () => {
       await expect(file.stat()).rejects.toThrow();
     } finally {
       await file.close();
-      await rm(directory, { recursive: true, force: true });
     }
   });
 

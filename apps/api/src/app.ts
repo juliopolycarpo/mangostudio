@@ -10,8 +10,10 @@ import { REALTIME_WRITER_ID_HEADER } from '@mangostudio/shared/realtime';
 import { Elysia, NotFound } from 'elysia';
 import { websocket } from 'elysia/websocket';
 
+import { allowedBrowserOrigins } from './lib/browser-origins';
 import { getConfig } from './lib/config';
 import { createDiagnosticLogger } from './lib/logger';
+import { accountRoutes } from './modules/accounts/http/account-routes';
 import { activityRoutes } from './modules/activity/http/activity-routes';
 import { apiKeyRoutes } from './modules/api-keys/http/api-key-routes';
 import { chatRoutes } from './modules/chats/http/chat-routes';
@@ -118,6 +120,7 @@ const api = new Elysia({ prefix: '/api' })
     rateLimit({
       classify: classifyRateLimit,
       trustProxy: getConfig().security.trustProxy,
+      allowDirectLoopback: getConfig().security.allowDirectLoopback,
       resolveClientId: createRateLimitClientIdResolver(apiKeyVerifier),
     })
   )
@@ -134,6 +137,7 @@ const api = new Elysia({ prefix: '/api' })
   // Token-authenticated, loopback-only: the CLI's way to stop this hub where it has no signal.
   .use(hubControlRoutes)
   .use(apiKeyRoutes)
+  .use(accountRoutes)
   .use(realtimeRoutes)
   // A peer endpoint rather than a bus topic: paired runtimes dial in here with
   // a machine credential, not a session cookie.
@@ -192,7 +196,7 @@ export const app = new Elysia()
     }
   })
   // Enable CORS for frontend requests. The origin check is a function, not a
-  // snapshot of `getConfig().corsOrigins`: this module is evaluated once per
+  // snapshot of the allowed origins: this module is evaluated once per
   // process, and an array captured here would bind the CORS gate to whatever
   // config happened to be live at first import — under the shared-module-graph
   // test lane, that is whichever test file imported the app first. Entries are
@@ -203,10 +207,12 @@ export const app = new Elysia()
     cors({
       origin: (request) => {
         const requestOrigin = request.headers.get('Origin');
-        return requestOrigin !== null && getConfig().corsOrigins.includes(requestOrigin);
+        return (
+          requestOrigin !== null && allowedBrowserOrigins(request.headers).includes(requestOrigin)
+        );
       },
       credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       // The writer id header rides every app-settings save, so a split
       // deployment's preflight must allow it or the save never leaves the browser.
       allowedHeaders: [

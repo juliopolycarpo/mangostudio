@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { Message } from '@mangostudio/shared/chat';
 import type { MessagePart } from '@mangostudio/shared/types';
@@ -8,7 +8,7 @@ import {
   DEFAULT_CONTEXT_SETTINGS,
 } from '../../../src/hooks/use-global-settings';
 import { fireEvent, render, screen, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 // Held as its own handle rather than reached back through the module namespace:
 // `bun test` has no `jest.mocked`.
@@ -146,8 +146,6 @@ describe('interactive chat flow integration', () => {
   });
 });
 
-const fetchScenario = createFetchScenario();
-
 type GenerationOptions = Parameters<typeof useTextGeneration>[0];
 
 function TodoStreamHarness({ chatId }: { chatId: string }) {
@@ -157,18 +155,16 @@ function TodoStreamHarness({ chatId }: { chatId: string }) {
       currentChatId: chatId,
       currentChat: { id: chatId, title: 'Existing chat', createdAt: 1, updatedAt: 1 },
       createChat: jest.fn(),
-      updateChatTitle: jest.fn(),
+      updateChat: jest.fn(),
       loadChats: jest.fn(),
     } as unknown as GenerationOptions['chats'],
     getActiveModel: () => 'test-model',
-    systemPrompt: '',
     optimistic: {
       appendOptimisticMessages: jest.fn(),
       updateOptimisticMessage: jest.fn(),
     } as unknown as GenerationOptions['optimistic'],
     thinkingEnabled: true,
     reasoningEffort: 'medium',
-    maxToolIterations: 5,
     contextSettings: DEFAULT_CONTEXT_SETTINGS,
     chatTitleSettings: { ...DEFAULT_CHAT_TITLE_SETTINGS, autoRenameEnabled: false },
     currentChatId: chatId,
@@ -188,8 +184,9 @@ function TodoStreamHarness({ chatId }: { chatId: string }) {
 }
 
 describe('todo stream and reload integration', () => {
+  const fetchScenario = installFetchScenario();
+
   beforeEach(() => {
-    fetchScenario.install();
     respondStreamMock.mockReset();
     // The handle the factory was given, not `jest.mocked(respondTextStream)`:
     // that helper does not exist under `bun test`.
@@ -217,9 +214,11 @@ describe('todo stream and reload integration', () => {
     );
   });
 
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  /** Requests for a todo list; the hook under test also reads the transcript. */
+  const todoReads = () =>
+    fetchScenario.fetchMock.mock.calls.filter(([input]) =>
+      (input instanceof Request ? input.url : String(input)).endsWith('/todos')
+    ).length;
 
   it('updates the mounted todo query from SSE and reloads persisted state on chat switch', async () => {
     fetchScenario.respondWithJson('GET', '/api/chats/chat-1/todos', {
@@ -234,16 +233,21 @@ describe('todo stream and reload integration', () => {
         updatedAt: 2,
       },
     });
+    for (const chatId of ['chat-1', 'chat-2']) {
+      fetchScenario.respondWithJson('GET', `/api/chats/${chatId}/messages?limit=50&order=desc`, {
+        body: { messages: [], nextCursor: null },
+      });
+    }
 
     const { rerender } = render(<TodoStreamHarness chatId="chat-1" />);
     await waitFor(() => expect(screen.getByText('Initial task')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: 'Run stream' }));
     await waitFor(() => expect(screen.getByText('Streamed task')).toBeInTheDocument());
-    expect(fetchScenario.fetchMock).toHaveBeenCalledTimes(1);
+    expect(todoReads()).toBe(1);
 
     rerender(<TodoStreamHarness chatId="chat-2" />);
     await waitFor(() => expect(screen.getByText('Persisted task')).toBeInTheDocument());
-    expect(fetchScenario.fetchMock).toHaveBeenCalledTimes(2);
+    expect(todoReads()).toBe(2);
   });
 });

@@ -1,11 +1,7 @@
 import type { PathEnv } from '../runtime-env';
 import { type FsProbe, nearestExistingWritable } from './fs-probe';
-import {
-  getLibraryLocation,
-  type LibraryLocationLayout,
-  listLibraryTargetLocationIds,
-} from './registry';
-import type { LibraryLocationId, LibraryLocationStatus, LibraryTargetId } from './schemas';
+import { getLibraryLocation, type LibraryLocationLayout } from './registry';
+import type { LibraryLocationId, LibraryLocationStatus } from './schemas';
 
 /**
  * What describing a location needs from a filesystem. It is injected rather
@@ -15,14 +11,6 @@ import type { LibraryLocationId, LibraryLocationStatus, LibraryTargetId } from '
 export interface LocationFsProbe extends FsProbe {
   isReadable(path: string): boolean;
   countEntries(path: string, layout: Exclude<LibraryLocationLayout, 'single-file'>): number;
-}
-
-export function describeTargetLocations(
-  targetId: LibraryTargetId,
-  env: PathEnv,
-  fs: LocationFsProbe
-): LibraryLocationStatus[] {
-  return listLibraryTargetLocationIds(targetId).map((id) => describeLocation(id, env, fs));
 }
 
 export function describeLocation(

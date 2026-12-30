@@ -19,6 +19,11 @@ To run the wrapper with Bun explicitly, use
 `bun /path/to/mangostudio/bin/mangostudio.js <command>` (replace the path with the
 installed package path). Installing with Bun alone does not change the shebang.
 
+The wrapper stays running until `mangostudio` ends and exits the way it did, with its
+exit code or signal. On Linux and macOS, `SIGTERM` and `SIGHUP` sent to the wrapper
+reach the server, and so does `SIGINT` when the wrapper has no terminal. On a terminal,
+Ctrl+C already reaches both.
+
 ## Usage
 
 `mangostudio` is a CLI that manages one local server:
@@ -42,6 +47,7 @@ Configure it with environment variables:
 | `GEMINI_API_KEY`              | Google Gemini API key                                      |
 | `API_HOST`                    | Host to listen on (default: `localhost`)                   |
 | `API_PORT`                    | Port to listen on (default: `3001`)                        |
+| `ALLOW_SIGN_UP`               | `true` admits accounts after the first one                 |
 | `DATABASE_PATH`               | SQLite database path (default: `~/.mango/database.sqlite`) |
 | `UPLOADS_DIR`                 | Upload directory (default: `~/.mango/uploads`)             |
 | `MANGO_CHATGPT_AUTH_BASE_URL` | ChatGPT OAuth endpoint override for debugging              |
@@ -49,6 +55,10 @@ Configure it with environment variables:
 
 On first run, `mangostudio serve` can generate a strong auth secret and ask
 whether to store it in `~/.mango/.env` or `~/.mango/config.toml`.
+
+The first person to open the hub creates its account, and sign-up then closes. If you use
+`serve lan`, sign up right away: until you do, anyone on the network can take that first account
+and run commands on your machine.
 
 The database is created and migrated automatically on first run.
 

@@ -930,7 +930,7 @@ async function smokeTest(): Promise<void> {
     // the origin and CSRF checks are simply off and the same request answers
     // 200. An `expect(...).toBe(403)` written there passes nothing; a negative
     // one reads as a vulnerability that is not there. This binary is spawned
-    // with NODE_ENV=production above, which is what makes the gate live.
+    // without NODE_ENV, which is what makes the gate live.
     //
     // `sign-up` mounts `formCsrfMiddleware`, which escalates to
     // `validateOrigin(ctx, forceValidate = true)` as soon as any Origin,
@@ -979,8 +979,8 @@ async function smokeTest(): Promise<void> {
     // server's own origin is in `cfg.corsOrigins`, so the same middleware that
     // just rejected `attacker.example` has to let this through. Sending it on
     // the sign-up the suite already needs keeps the request count down —
-    // rate limiting is production-only too (`create-context.mjs:171` defaults
-    // `enabled` to `isProduction`), so it appears for the first time exactly
+    // a compiled hub always limits attempts, while a source one does so only
+    // with NODE_ENV=production, so the limit appears for the first time exactly
     // here, and a 429 after roughly four sign-ups would be misread as the
     // origin check firing.
     {
@@ -1007,6 +1007,22 @@ async function smokeTest(): Promise<void> {
       pass("POST /api/auth/sign-up/email with the server's own Origin → session created");
 
       const sessionCookie = buildSessionCookieHeader(signupResponse);
+
+      // Three attempts in ten seconds are Better Auth's limit for one address.
+      const attempts: number[] = [];
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const signIn = await fetch(`${authBaseUrl}/api/auth/sign-in/email`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: authBaseUrl },
+          body: JSON.stringify({ email: signupEmail, password: 'not-the-password' }),
+        });
+        attempts.push(signIn.status);
+      }
+      if (attempts.join() !== '401,401,401,429')
+        fail(
+          `expected wrong passwords: 401,401,401,429 | received: ${attempts.join()} — the compiled hub does not limit sign-in attempts`
+        );
+      pass('POST /api/auth/sign-in/email limits wrong passwords');
 
       console.log('\n🔌 Running deprecated Cursor connector smoke...');
       await smokeDeprecatedCursorConnector(PORT, sessionCookie, hub.errorText());

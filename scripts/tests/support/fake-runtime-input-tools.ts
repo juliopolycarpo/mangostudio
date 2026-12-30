@@ -72,8 +72,6 @@ export const MINIMAL_RUNTIME_TREE: readonly string[] = [
   '.gitattributes',
   'apps/shared/src/runtime-contract/generated/catalog.json',
   'apps/shared/src/runtime-contract/generated/hub-catalog.json',
-  'apps/shared/src/runtime-contract/generated/health.schema.json',
-  'apps/shared/src/runtime-contract/generated/install-output.schema.json',
   'apps/shared/src/runtime-contract/generated/manifest.schema.json',
   'apps/shared/src/runtime-contract/generated/runtime-home.schema.json',
   'apps/shared/src/runtime-contract/generated/strings.json',

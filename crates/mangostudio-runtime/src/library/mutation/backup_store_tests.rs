@@ -1,5 +1,4 @@
-//! Ports of `apps/api/tests/unit/modules/library/backup-store.test.ts` and
-//! `apps/shared/tests/unit/library/machine/backup-store.test.ts`, plus the
+//! The backup-store cases of the deleted TypeScript engine, plus the
 //! manifest-less retention rule this store adds (see the module docs).
 
 use std::path::Path;
@@ -53,6 +52,7 @@ fn entry(resource_key: &str) -> BackupEntry {
         backup_path: None,
         written_content_hash: "hash".into(),
         resource_key: Some(resource_key.into()),
+        link_target: None,
     }
 }
 
@@ -66,6 +66,7 @@ fn manifest(backup_id: &str, entries: Vec<BackupEntry>) -> BackupManifest {
         environment_id: None,
         pinned: None,
         last_copy_resource_keys: None,
+        shared_with: None,
     }
 }
 
@@ -342,7 +343,7 @@ fn prune_never_deletes_a_directory_not_shaped_like_a_set() {
 #[test]
 fn prune_and_listing_are_quiet_before_the_first_backup() {
     let fixture = fixture("backup-prune-empty");
-    assert_eq!(fixture.store.prune(None), Ok(()));
+    assert_eq!(fixture.store.prune(None), Ok(Vec::new()));
     assert_eq!(fixture.store.list(), Ok(Vec::new()));
 }
 
@@ -545,6 +546,20 @@ fn gc_purges_named_sets_and_reports_what_retention_took() {
         }
     );
     assert_eq!(ids(&fixture), vec!["b", "c"]);
+    for (index, id) in ["e", "f"].iter().enumerate() {
+        seed(
+            &fixture,
+            id,
+            10.0 + index as f64,
+            1,
+            Some(manifest(id, vec![])),
+        );
+    }
+    assert_eq!(
+        fixture.store.gc(&[]).unwrap().pruned,
+        vec!["c", "b"],
+        "every set retention took is reported, newest first"
+    );
     fixture.store.retention_count = 10.0;
     assert_eq!(
         fixture.store.gc(&[]).unwrap(),
@@ -557,8 +572,8 @@ fn gc_purges_named_sets_and_reports_what_retention_took() {
     );
 }
 
-/// `DEFAULT_RETENTION_COUNT` and `DEFAULT_RETENTION_BYTES` in
-/// `backup-store.ts`: ten sets, 512 MiB.
+/// Ten sets, 512 MiB: the budget older installs prune the same backup root
+/// with.
 #[test]
 fn retention_defaults_match_typescript() {
     assert_eq!(DEFAULT_RETENTION_COUNT, 10.0);
@@ -598,13 +613,120 @@ fn a_v2_manifest_reads_with_its_operation_and_keys() {
 fn a_fractional_timestamp_round_trips_unchanged() {
     let mut set = manifest("fraction", vec![]);
     set.created_at_ms = 1.5;
-    let text = set.to_json().to_pretty();
+    let text = set.to_pretty();
     assert!(
         text.contains("\"createdAtMs\": 1.5"),
         "expected createdAtMs 1.5 | received {text}"
     );
     set.created_at_ms = 42.0;
-    assert!(set.to_json().to_pretty().contains("\"createdAtMs\": 42,"));
+    assert!(set.to_pretty().contains("\"createdAtMs\": 42,"));
+}
+
+/// Stores on disk are shared with the TypeScript runtime, so the text is
+/// pinned byte for byte: member order per flow, absent members, escapes and
+/// empty lists.
+#[test]
+fn the_manifest_text_is_pinned_for_both_flows() {
+    let entry = BackupEntry {
+        location_id: "claude-skills".into(),
+        slug: "gh".into(),
+        kind: ResourceKind::Directory,
+        destination_path: "C:\\d \"q\"\n\u{1}é/\u{2028}".into(),
+        resolved_path: "/r".into(),
+        backup_path: Some("/b".into()),
+        written_content_hash: "h".into(),
+        resource_key: Some("skill:gh".into()),
+        link_target: None,
+    };
+    let bare = BackupEntry {
+        backup_path: None,
+        resource_key: None,
+        link_target: None,
+        ..entry.clone()
+    };
+    let mut set = BackupManifest {
+        version: 3,
+        backup_id: "id".into(),
+        created_at_ms: 42.0,
+        entries: vec![entry, bare],
+        operation: Some(SetOperation::Removal),
+        environment_id: Some("env".into()),
+        pinned: Some(true),
+        last_copy_resource_keys: Some(vec!["skill:gh".into()]),
+        shared_with: None,
+    };
+    let shared = "      \"locationId\": \"claude-skills\",
+      \"slug\": \"gh\",
+      \"kind\": \"directory\",
+      \"destinationPath\": \"C:\\\\d \\\"q\\\"\\n\\u0001é/\u{2028}\",
+      \"resolvedPath\": \"/r\",\n";
+    assert_eq!(
+        set.to_pretty(),
+        format!(
+            r#"{{
+  "version": 3,
+  "backupId": "id",
+  "createdAtMs": 42,
+  "entries": [
+    {{
+{shared}      "backupPath": "/b",
+      "resourceKey": "skill:gh",
+      "writtenContentHash": "h"
+    }},
+    {{
+{shared}      "writtenContentHash": "h"
+    }}
+  ],
+  "operation": "removal",
+  "environmentId": "env",
+  "pinned": true,
+  "lastCopyResourceKeys": [
+    "skill:gh"
+  ]
+}}"#
+        ),
+        "removal"
+    );
+
+    set.operation = Some(SetOperation::Propagation);
+    set.entries.truncate(1);
+    set.environment_id = None;
+    set.pinned = None;
+    set.last_copy_resource_keys = Some(vec![]);
+    assert_eq!(
+        set.to_pretty(),
+        format!(
+            r#"{{
+  "version": 3,
+  "backupId": "id",
+  "createdAtMs": 42,
+  "entries": [
+    {{
+{shared}      "writtenContentHash": "h",
+      "resourceKey": "skill:gh",
+      "backupPath": "/b"
+    }}
+  ],
+  "operation": "propagation",
+  "lastCopyResourceKeys": []
+}}"#
+        ),
+        "propagation"
+    );
+
+    set.operation = None;
+    set.entries.clear();
+    set.last_copy_resource_keys = None;
+    assert_eq!(
+        set.to_pretty(),
+        r#"{
+  "version": 3,
+  "backupId": "id",
+  "createdAtMs": 42,
+  "entries": []
+}"#,
+        "a set from before the operation field"
+    );
 }
 
 /// A foreign directory under the root — one holding a plain file, one

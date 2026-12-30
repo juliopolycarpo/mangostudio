@@ -1,6 +1,4 @@
-//! Node LTS classification, mirroring
-//! `apps/shared/src/environments/detection/lts-policy.ts`'s
-//! `classifyNodeLtsStatus`: a date-driven read of a Node version against a
+//! Node LTS classification: a date-driven read of a Node version against a
 //! release schedule, with staleness rules for when the schedule itself is
 //! too old to trust.
 //!
@@ -358,6 +356,37 @@ mod tests {
         }
     }
 
+    /// Checks the generated table by shape, so refreshing its data needs no
+    /// edit here.
+    #[test]
+    fn the_bundled_schedule_is_ordered_and_names_a_patch_for_every_released_line() {
+        use super::super::node_release_schedule::NODE_RELEASE_SCHEDULE;
+
+        let lines = NODE_RELEASE_SCHEDULE.lines;
+        assert!(!lines.is_empty(), "the bundled schedule has no lines");
+        for pair in lines.windows(2) {
+            assert_eq!(
+                pair[1].major,
+                pair[0].major + 1,
+                "expected consecutive majors"
+            );
+        }
+        for line in lines {
+            let released = line.start <= NODE_RELEASE_SCHEDULE.generated_at;
+            assert_eq!(
+                line.latest.is_some(),
+                released,
+                "Node {}: expected a latest patch only once the line has started | received: {:?}",
+                line.major,
+                line.latest
+            );
+            if let Some(latest) = line.latest {
+                let version = parse_exact_node_version(latest).expect("latest parses");
+                assert_eq!(version.major, line.major);
+            }
+        }
+    }
+
     #[test]
     fn an_early_patch_of_the_active_lts_line_is_outdated_not_current() {
         // At `generated_at` (2026-07-26), line 24 is already past its LTS
@@ -565,5 +594,20 @@ mod tests {
             classify_node_lts_status("24.17.0", &schedule(), &options(at(0))),
             LtsStatus::LtsOutdatedPatch
         );
+    }
+
+    #[test]
+    fn a_live_latest_older_than_the_bundled_one_is_ignored() {
+        // nvm's alias cache can be older than the bundled table.
+        let mut opts = options(at(0));
+        opts.latest_by_major.insert(24, "24.17.0".to_string());
+        let status = classify_node_lts_status("24.17.0", &schedule(), &opts);
+        assert_eq!(status, LtsStatus::LtsOutdatedPatch);
+    }
+
+    #[test]
+    fn a_major_below_an_oldest_line_still_supported_is_unknown() {
+        let status = classify_node_lts_status("14.21.3", &schedule(), &options(at(0)));
+        assert_eq!(status, LtsStatus::Unknown);
     }
 }

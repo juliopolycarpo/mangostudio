@@ -51,6 +51,12 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'Provider rejected the connector key',
   ],
   [
+    'CONNECTOR_KEY_NOT_REMOVED',
+    'https://mangostudio.dev/problems/connector-key-not-removed',
+    'Connector key not removed',
+  ],
+  ['SECRET_NOT_STORED', 'https://mangostudio.dev/problems/secret-not-stored', 'Secret not stored'],
+  [
     'ENVIRONMENT_UNAVAILABLE',
     'https://mangostudio.dev/problems/environment-unavailable',
     'Environment unavailable',
@@ -70,10 +76,41 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'https://mangostudio.dev/problems/amend-without-head',
     'Amend without a HEAD commit',
   ],
+  ['HEAD_CHANGED', 'https://mangostudio.dev/problems/head-changed', 'Latest commit changed'],
   ['SIGNING_FAILED', 'https://mangostudio.dev/problems/signing-failed', 'Commit signing failed'],
+  [
+    'SIGNING_KEY_LOCKED',
+    'https://mangostudio.dev/problems/signing-key-locked',
+    'Signing key locked',
+  ],
+  ['NOTHING_TO_STASH', 'https://mangostudio.dev/problems/nothing-to-stash', 'Nothing to stash'],
   ['STASH_CONFLICT', 'https://mangostudio.dev/problems/stash-conflict', 'Stash conflict'],
+  [
+    'GIT_OPERATION_UNFINISHED',
+    'https://mangostudio.dev/problems/git-operation-unfinished',
+    'Git operation not finished',
+  ],
+  [
+    'GIT_CONFLICTS_UNRESOLVED',
+    'https://mangostudio.dev/problems/git-conflicts-unresolved',
+    'Files in conflict',
+  ],
+  [
+    'CONFLICT_MARKERS',
+    'https://mangostudio.dev/problems/conflict-markers',
+    'Conflict markers left',
+  ],
+  ['STASH_CHANGED', 'https://mangostudio.dev/problems/stash-changed', 'Stash list changed'],
   ['CHECKOUT_BLOCKED', 'https://mangostudio.dev/problems/checkout-blocked', 'Checkout blocked'],
   ['BRANCH_NOT_MERGED', 'https://mangostudio.dev/problems/branch-not-merged', 'Branch not merged'],
+  ['BRANCH_CHANGED', 'https://mangostudio.dev/problems/branch-changed', 'Branch changed'],
+  ['WORKTREE_CHANGED', 'https://mangostudio.dev/problems/worktree-changed', 'Worktree changed'],
+  [
+    'WORKTREE_HAS_SUBMODULES',
+    'https://mangostudio.dev/problems/worktree-has-submodules',
+    'Worktree has submodules',
+  ],
+  ['DETACHED_COMMITS', 'https://mangostudio.dev/problems/detached-commits', 'Commits on no branch'],
   ['AUTH_REQUIRED', 'https://mangostudio.dev/problems/auth-required', 'Authentication required'],
   [
     'NON_FAST_FORWARD',
@@ -81,6 +118,7 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'Non-fast-forward update',
   ],
   ['HISTORY_DIVERGED', 'https://mangostudio.dev/problems/history-diverged', 'History diverged'],
+  ['REMOTE_CHANGED', 'https://mangostudio.dev/problems/remote-changed', 'Remote changed'],
   ['GIT_LOCKED', 'https://mangostudio.dev/problems/git-locked', 'Repository locked'],
   [
     'GIT_COMMAND_FAILED',
@@ -88,9 +126,21 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'Git command failed',
   ],
   [
+    'GITHUB_WRITE_FAILED',
+    'https://mangostudio.dev/problems/github-write-failed',
+    'GitHub change failed',
+  ],
+  [
     'LAST_COPY_UNACKNOWLEDGED',
     'https://mangostudio.dev/problems/last-copy-unacknowledged',
     'Last copy not acknowledged',
+  ],
+  ['SIGN_UP_CLOSED', 'https://mangostudio.dev/problems/sign-up-closed', 'Sign-up closed'],
+  ['WRONG_PASSWORD', 'https://mangostudio.dev/problems/wrong-password', 'Wrong password'],
+  [
+    'ACCOUNT_KEY_NOT_REMOVED',
+    'https://mangostudio.dev/problems/account-key-not-removed',
+    'Stored key not removed',
   ],
   [
     'EXTERNAL_API_DISABLED',
@@ -126,6 +176,11 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'EXTERNAL_SESSION_HELD',
     'https://mangostudio.dev/problems/external-session-held',
     'Vendor session already held',
+  ],
+  [
+    'EXTERNAL_SESSIONS_NEED_WORKSPACE',
+    'https://mangostudio.dev/problems/external-sessions-need-workspace',
+    'Session listing requires a folder',
   ],
   [
     'EXTERNAL_REVIEW_REQUIRES_GIT',

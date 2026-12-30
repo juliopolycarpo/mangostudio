@@ -15,6 +15,7 @@ import {
   malformedResponse,
 } from '../lib/github-retry';
 import { fetchArtifactZip } from '../lib/run-artifact';
+import { isGitHubRepository } from '../lib/script-guards';
 
 /** The reads of `CanaryGitHub` this script needs; tests pass a client over a named fake runner. */
 export type ApprovedMetadataReader = Pick<CanaryGitHub, 'getJson' | 'list'>;
@@ -75,7 +76,7 @@ async function main(): Promise<void> {
       'Cross-run distribution: expected runtime-profile=shipping and verify-attestation=true'
     );
   }
-  if (!/^[\w.-]+\/[\w.-]+$/.test(approval.repository)) {
+  if (!isGitHubRepository(approval.repository)) {
     throw new Error(
       `Distribution repository: expected owner/repo | received ${approval.repository}`
     );

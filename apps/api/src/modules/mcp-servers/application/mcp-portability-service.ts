@@ -4,8 +4,6 @@
  * preview response shapes.
  */
 
-import { createHash, timingSafeEqual } from 'node:crypto';
-
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type {
@@ -26,21 +24,25 @@ import type {
   PreviewMcpPortabilityImportBody,
 } from '@mangostudio/shared/mcp';
 import { MCP_SERVER_NAME_MAX_LENGTH, MCP_SERVER_SLUG_MAX_LENGTH } from '@mangostudio/shared/mcp';
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 import type { Kysely } from 'kysely';
 
-import type { Database, McpServerInsert, McpServerSelect } from '../../../db/types';
+import type { Database, McpSecretSlot, McpServerInsert, McpServerSelect } from '../../../db/types';
+import { compareText } from '../../../lib/compare-text';
+import {
+  findCredentialArguments,
+  hideCredentialArguments,
+} from '../../../lib/credential-arguments';
 import { disposeMcpServer } from '../../../services/mcp/connection-manager';
 import {
-  listMcpHeaderNames,
-  persistMcpHeaders,
-  removeMcpHeaders,
-} from '../../../services/mcp/header-secrets';
+  initialSecretSlot,
+  mcpEnvSecrets,
+  mcpHeaderSecrets,
+  removeMcpSecrets,
+} from '../../../services/mcp/mcp-secret-bundle';
 import { parseJsonStringArray, parseJsonStringRecord } from '../../../services/mcp/runtime-config';
-import {
-  listMcpSecretEnvNames,
-  persistMcpSecretEnv,
-  removeMcpSecretEnv,
-} from '../../../services/mcp/stdio-env-secrets';
+import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
+import { computeHash, constantTimeEquals, hashJson } from '../../../utils/hash';
 import { generateId } from '../../../utils/id';
 import { McpServerError } from '../domain/mcp-server';
 import {
@@ -55,6 +57,7 @@ import {
   assertUniquePostApplySlugs,
   findReplacementSlugBlocker,
 } from './mcp-portability-slug-validation';
+import { persistMcpSecrets } from './mcp-server-service';
 
 interface NormalizedServer {
   key: string;
@@ -66,6 +69,10 @@ interface NormalizedServer {
   env: Record<string, string>;
   url: string | null;
   enabled: boolean;
+  /** `enabled` as an imported source states it; absent when it says nothing. */
+  statedEnabled?: boolean;
+  /** An imported source gives a display name; `name` is otherwise its map key. */
+  statesName?: boolean;
   timeoutMs: number | null;
   secretEnvNames: string[];
   headerNames: string[];
@@ -74,6 +81,7 @@ interface NormalizedServer {
 
 interface ExistingServer extends NormalizedServer {
   id: string;
+  environmentId: string;
 }
 
 interface PortabilityPlanEntry {
@@ -95,8 +103,9 @@ interface SelectedOperation {
   server: NormalizedServer;
   newId: string;
   replaceId?: string;
-  secretEnv: Record<string, string>;
-  headers: Record<string, string>;
+  /** The values the server's transport uses. */
+  secrets: Record<string, string>;
+  secretSlot: McpSecretSlot;
 }
 
 const CONFLICT_KEY_ORDER: readonly McpPortabilityConflictKey[] = [
@@ -115,6 +124,7 @@ export async function exportMcpServers(
   const rows = await listMcpServerRows(db, userId);
   const selected = selectExportRows(rows, body);
   assertExportableUrls(selected);
+  assertExportableCommands(selected);
   const normalized = await Promise.all(selected.map((row) => normalizeExistingServer(row)));
   normalized.sort((left, right) => compareText(left.slug, right.slug));
 
@@ -159,21 +169,25 @@ export async function previewMcpPortabilityImport(
 export async function applyMcpPortabilityImport(
   db: Kysely<Database>,
   userId: string,
-  body: ApplyMcpPortabilityImportBody
+  body: ApplyMcpPortabilityImportBody,
+  writerId?: string
 ): Promise<McpPortabilityApplyResponse> {
   const source = loadMcpImportSource(body);
   const plan = await buildPortabilityPlan(db, userId, source);
-  if (!tokensEqual(plan.previewToken, body.previewToken)) {
+  if (!constantTimeEquals(plan.previewToken, body.previewToken)) {
     throw stalePreviewError();
   }
 
   const decisions = validateDecisions(plan.entries, plan.existing, body.decisions);
   const operations = buildSelectedOperations(plan.entries, decisions);
-  const stagedIds: string[] = [];
+  const staged: SelectedOperation[] = [];
+
+  const replacedIds = new Set(operations.map(({ replaceId }) => replaceId));
+  let replacedRows: McpServerSelect[] = [];
 
   try {
     for (const operation of operations) {
-      stagedIds.push(operation.newId);
+      staged.push(operation);
       await stageSecrets(operation);
     }
 
@@ -181,31 +195,39 @@ export async function applyMcpPortabilityImport(
       const transactionRows = await listMcpServerRows(trx, userId);
       if (hashStateRows(transactionRows) !== plan.stateHash) throw stalePreviewError();
 
+      replacedRows = transactionRows.filter(({ id }) => replacedIds.has(id));
       for (const operation of operations) {
         if (operation.replaceId) {
           await deleteMcpServerRow(trx, userId, operation.replaceId);
         }
       }
       for (const operation of operations) {
-        await insertMcpServerRow(trx, toInsertRow(userId, operation.newId, operation.server));
+        const replaced = replacedRows.find(({ id }) => id === operation.replaceId);
+        await insertMcpServerRow(trx, toInsertRow(userId, operation, replaced));
       }
     });
   } catch (error) {
-    await Promise.all(stagedIds.map((id) => removeSecretBundles(id)));
+    for (const { newId: id, server, secretSlot } of staged) {
+      await removeMcpSecrets({ id, transport: server.transport, secretSlot });
+    }
     throw error;
   }
 
-  const replacedIds = operations.flatMap((operation) =>
-    operation.replaceId ? [operation.replaceId] : []
-  );
-  await Promise.all(
-    replacedIds.map(async (id) => {
-      await disposeMcpServer(userId, id);
-      await removeSecretBundles(id);
-    })
-  );
+  let secretsLeft: StoredSecretsLeft | undefined;
+  for (const row of replacedRows) {
+    await disposeMcpServer(userId, row.id);
+    const left = await removeMcpSecrets(row);
+    if (!left) continue;
+    // One server nobody could check makes the whole list unconfirmed.
+    const entries = [...(secretsLeft?.entries ?? []), ...left.entries];
+    secretsLeft = { ...secretsLeft, ...left, entries };
+  }
 
-  return summarizeApply(plan.entries, decisions, operations);
+  if (operations.length > 0) publishSettingsInvalidation(userId, 'mcp', writerId);
+  return {
+    ...summarizeApply(plan.entries, decisions, operations),
+    ...(secretsLeft && { secretsLeft }),
+  };
 }
 
 async function buildPortabilityPlan(
@@ -255,8 +277,10 @@ async function buildPortabilityPlan(
         name: normalized.name,
         slug: normalized.slug,
         transport: normalized.transport,
-        ...(normalized.command !== null && { command: normalized.command }),
+        ...(normalized.command !== null &&
+          hideCredentialArguments(normalized.command, normalized.args)),
         ...(normalized.url !== null && { url: normalized.url }),
+        ...(normalized.statedEnabled !== undefined && { enabled: normalized.statedEnabled }),
         fingerprint: normalized.fingerprint,
         status: 'ready' as const,
         conflicts,
@@ -271,7 +295,7 @@ async function buildPortabilityPlan(
 
   const stateHash = hashStateRows(rows);
   const previewToken = hashJson({
-    sourceHash: hashText(source),
+    sourceHash: computeHash(source),
     stateHash,
     entries: entries.map((entry) => entry.preview),
   });
@@ -325,6 +349,8 @@ function normalizeParsedServer(entry: ParsedImportEntry): NormalizedServer | und
     env: stdio ? sortRecord(body.env ?? {}) : {},
     url: stdio ? null : canonicalizeUrl(body.url),
     enabled: body.enabled ?? true,
+    ...(body.enabled !== undefined && { statedEnabled: body.enabled }),
+    statesName: entry.statesName,
     timeoutMs: body.timeoutMs ?? null,
     secretEnvNames,
     headerNames,
@@ -336,9 +362,10 @@ async function normalizeExistingServer(row: McpServerSelect): Promise<ExistingSe
   const storedEnv = stdio ? parseJsonStringRecord(row.envJson) : {};
   const { publicEnv, credentialNames } = splitCredentialEnv(storedEnv);
   const analyzedUrl = !stdio && row.url !== null ? analyzeMcpHttpUrl(row.url) : undefined;
-  const storedHeaderNames = stdio ? [] : await listMcpHeaderNames(row.id);
+  const storedHeaderNames = stdio ? [] : await mcpHeaderSecrets.listNames(row);
   return {
     id: row.id,
+    environmentId: row.environmentId,
     ...withFingerprint({
       key: row.slug,
       name: row.name.trim(),
@@ -351,7 +378,7 @@ async function normalizeExistingServer(row: McpServerSelect): Promise<ExistingSe
       enabled: row.enabled !== 0,
       timeoutMs: row.timeoutMs,
       secretEnvNames: stdio
-        ? [...new Set([...(await listMcpSecretEnvNames(row.id)), ...credentialNames])].sort()
+        ? [...new Set([...(await mcpEnvSecrets.listNames(row)), ...credentialNames])].sort()
         : [],
       headerNames: stdio
         ? []
@@ -412,10 +439,32 @@ function findConflicts(
       slug: current.slug,
       keys: CONFLICT_KEY_ORDER.filter((key) => keys.includes(key)),
       exact: keys.includes('fingerprint'),
+      environmentId: current.environmentId,
+      enabled: current.enabled,
+      ...findRemovedSecretNames(incoming, current),
       ...(replaceBlockedBySlug !== undefined && { replaceBlockedBySlug }),
     });
   }
   return candidates.sort((left, right) => compareText(left.slug, right.slug));
+}
+
+/**
+ * The secrets of `current` that replacing it with `incoming` deletes: a replacement stores only
+ * what the source carries. `secretEnvNames` and `headerNames` of an incoming server list both its
+ * literal secrets and the references the user must fill in. Header names ignore case.
+ */
+function findRemovedSecretNames(
+  incoming: NormalizedServer,
+  current: ExistingServer
+): Pick<McpPortabilityConflictCandidate, 'removedSecretEnvNames' | 'removedHeaderNames'> {
+  const env = new Set([...incoming.secretEnvNames, ...Object.keys(incoming.env)]);
+  const headers = new Set(incoming.headerNames.map(normalizeSecretName));
+  return {
+    removedSecretEnvNames: current.secretEnvNames.filter((name) => !env.has(name)),
+    removedHeaderNames: current.headerNames.filter(
+      (name) => !headers.has(normalizeSecretName(name))
+    ),
+  };
 }
 
 function validateDecisions(
@@ -532,6 +581,10 @@ function buildSelectedOperations(
             slug: entry.preview.copySlug ?? entry.normalized.slug,
           })
         : entry.normalized;
+    const secrets =
+      server.transport === 'stdio'
+        ? { ...entry.parsed.secrets.secretEnv, ...(decision.secretEnv ?? {}) }
+        : { ...entry.parsed.secrets.headers, ...(decision.headers ?? {}) };
     return [
       {
         entry,
@@ -539,43 +592,42 @@ function buildSelectedOperations(
         server,
         newId: generateId(),
         ...(decision.decision === 'replace' && { replaceId: decision.targetServerId }),
-        secretEnv: { ...entry.parsed.secrets.secretEnv, ...(decision.secretEnv ?? {}) },
-        headers: { ...entry.parsed.secrets.headers, ...(decision.headers ?? {}) },
+        secrets,
+        secretSlot: initialSecretSlot(secrets),
       },
     ];
   });
 }
 
 async function stageSecrets(operation: SelectedOperation): Promise<void> {
-  if (operation.server.transport === 'stdio') {
-    await persistMcpSecretEnv(operation.newId, operation.secretEnv);
-    return;
-  }
-  await persistMcpHeaders(operation.newId, operation.headers);
+  const { newId: id, secretSlot, server, secrets } = operation;
+  if (secretSlot !== 'none') await persistMcpSecrets({ id, secretSlot }, server.transport, secrets);
 }
 
-async function removeSecretBundles(serverId: string): Promise<void> {
-  await Promise.all([removeMcpSecretEnv(serverId), removeMcpHeaders(serverId)]);
-}
-
-function toInsertRow(userId: string, id: string, server: NormalizedServer): McpServerInsert {
+function toInsertRow(
+  userId: string,
+  { newId: id, server, secretSlot }: SelectedOperation,
+  replaced: McpServerSelect | undefined
+): McpServerInsert {
   const now = Date.now();
   return {
     id,
     userId,
-    name: server.name,
+    // A source without a display name must not rename the server it replaces to its map key.
+    name: server.statesName ? server.name : (replaced?.name ?? server.name),
     slug: server.slug,
     transport: server.transport,
-    // A portable document describes a server, not a machine: an import lands
+    // A portable document describes a server, not a machine: a new entry lands
     // on Local and the user moves it from the settings card if it belongs
-    // elsewhere.
-    environmentId: LOCAL_ENVIRONMENT_ID,
+    // elsewhere. A replacement stays where the user put the server.
+    environmentId: replaced?.environmentId ?? LOCAL_ENVIRONMENT_ID,
     command: server.command,
     argsJson: JSON.stringify(server.args),
     envJson: JSON.stringify(server.env),
     url: server.url,
-    enabled: server.enabled ? 1 : 0,
-    timeoutMs: server.timeoutMs,
+    enabled: (server.statedEnabled ?? (replaced ? replaced.enabled !== 0 : true)) ? 1 : 0,
+    timeoutMs: server.timeoutMs ?? replaced?.timeoutMs ?? null,
+    secretSlot,
     createdAt: now,
     updatedAt: now,
   };
@@ -684,6 +736,28 @@ function assertExportableUrls(rows: McpServerSelect[]): void {
   }
 }
 
+/**
+ * The portable format has no reference for part of a command, so a credential
+ * there is refused, like one in a URL query. The message never has the value.
+ */
+function assertExportableCommands(rows: McpServerSelect[]): void {
+  for (const row of rows) {
+    if (row.transport !== 'stdio') continue;
+    const found = findCredentialArguments(
+      [row.command ?? '', ...parseJsonStringArray(row.argsJson)],
+      'export'
+    );
+    if (found.length === 0) continue;
+    const places = found.map(({ position, name }) => {
+      const place = position === 1 ? 'its command' : `argument ${position - 1}`;
+      return name === undefined ? place : `${place} (${name})`;
+    });
+    validationError(
+      `MCP server "${row.slug}" has a credential in ${places.join(', ')}. Move it to a write-only secret environment variable before export.`
+    );
+  }
+}
+
 function commandArgsKey(server: Pick<NormalizedServer, 'args' | 'command'>): string {
   return JSON.stringify([server.command, ...server.args]);
 }
@@ -728,27 +802,6 @@ function hashStateRows(rows: McpServerSelect[]): string {
       }))
       .sort((left, right) => compareText(left.id, right.id))
   );
-}
-
-/** Locale-independent ordering keeps serialized output stable across installations. */
-function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
-}
-
-function hashText(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
-}
-
-function hashJson(value: unknown): string {
-  return hashText(JSON.stringify(value));
-}
-
-function tokensEqual(left: string, right: string): boolean {
-  const leftBytes = Buffer.from(left, 'utf8');
-  const rightBytes = Buffer.from(right, 'utf8');
-  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
 }
 
 function stalePreviewError(): McpServerError {

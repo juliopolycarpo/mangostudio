@@ -116,17 +116,20 @@ every user of those channels. crates.io needs no gate at all: it excludes
 pre-release versions from `cargo install` resolution itself, so the version is
 published and only reachable by asking for it (`--version 0.2.0-rc.1`).
 
-Only the pre-release row sets the Latest marker explicitly. A stable release
-sends no `make_latest` at all, and the REST API defaults that to `true` for a
-newly published release — so **every stable tag takes the marker, in tag-push
-order, not in semver order**. `gh`'s own `--latest` help calls the default
-"automatic based on date and version"; that describes the `make_latest=legacy`
-value, which `gh release create` has no way to send (cli/cli#13828). The
-practical consequence is a backport: cutting `v1.2.4` after `v2.0.0` already
-shipped repoints `/releases/latest` at the older line. Nothing in this workflow
-guards that today — if the release train ever serves more than one line, the
-backport's `github-release` job needs `--latest=false` the way the pre-release
-row does.
+A stable tag moves Latest, the floating GHCR tags, the formula and the manifest only
+while no newer stable release is out. Each job asks GitHub right before it publishes
+(`scripts/release/newer-stable-release.sh`). A backport, or a re-run of a failed
+`v0.2.0` job after `v0.2.1` shipped, leaves them where they are and logs a notice, and
+`verify-homebrew` is skipped. npm needs a dist-tag for every publish and refuses an
+implicit `latest` below the highest published version, so `npm-publish` publishes such
+a release under `superseded`. `latest` does not move, and `verify-release` still finds
+the release because it installs the exact version.
+
+A stable release that is the newest sends no `make_latest` at all, and the REST API
+defaults that to `true` for a newly published release. `gh`'s own `--latest` help
+calls the default "automatic based on date and version"; that describes the
+`make_latest=legacy` value, which `gh release create` has no way to send
+(cli/cli#13828), so an older release has to pass `--latest=false` itself.
 
 That marker is the one thing every stable consumer agrees on:
 `scripts/install/install.sh` and `scripts/install/install.ps1` both resolve a
@@ -492,17 +495,17 @@ difference there is which pointers move, not which assets are built (see
 [Pre-release tags](#pre-release-tags)). Canary does not: it cuts a release from
 the latest green `main` commit once a day.
 
-| Channel             | Platform archives | Raw hub + runtime pairs                    |
-| ------------------- | ----------------- | ------------------------------------------ |
-| Stable release      | all 8 platforms   | all 8 platforms                            |
-| Canary (per commit) | all 8 platforms   | `linux-x64`, `darwin-arm64`, `windows-x64` |
+| Channel             | Platform archives | Raw runtimes    | Raw hubs                                   |
+| ------------------- | ----------------- | --------------- | ------------------------------------------ |
+| Stable release      | all 8 platforms   | all 8 platforms | all 8 platforms                            |
+| Canary (per commit) | all 8 platforms   | all 8 platforms | `linux-x64`, `darwin-arm64`, `windows-x64` |
 
 Archives stay at the full matrix on both channels because the Cargo launcher
 resolves an archive for whatever host it was built for, so narrowing them would
-strand canary launchers. Raw pairs are curated: `linux-arm64` is deliberately
-absent from canary — ARM Linux users are on stable, and the pair costs roughly
-190 MB per green commit to serve nobody. Stable publishes the full matrix and is
-one `mangostudio upgrade` away.
+strand canary launchers. Raw runtimes stay at the full matrix too: a canary hub
+starts them in containers, on machines that dial in and in live updates, whatever
+its own platform is. Raw hubs are curated, because the other five would add about
+400 MB per release and an archive holds the same binary.
 
 The canary set is chosen **by name** in `selectCanaryAssets`
 (`scripts/lib/release-assets.ts`) and staged by
@@ -512,8 +515,8 @@ unit test pins that. Widening the curated platform list is a one-line change to
 `CANARY_PAIR_PLATFORMS`.
 
 Narrowing it leaves nothing behind: each canary release carries only what that
-run staged, so a platform dropped from `CANARY_PAIR_PLATFORMS` simply stops
-appearing in the next release.
+run staged, so the raw hub of a platform dropped from `CANARY_PAIR_PLATFORMS`
+simply stops appearing in the next release.
 
 ### Per-commit identity and `canary-manifest.json`
 
@@ -586,7 +589,19 @@ functional qualification too; HTTP success alone is insufficient.
 
 The hub binary also embeds the same bytes
 (`apps/api/src/modules/updates/infrastructure/embedded-installers.ts`) and runs
-them locally for `--use`, `--prune`, and `--uninstall`.
+them locally for an upgrade, `--use`, `--prune`, and `--uninstall`.
+
+`MANGOSTUDIO_INSTALL_DIR` may name a directory other programs use, so `--uninstall`
+removes entries by name instead of the whole root: version directories that contain
+the hub binary, `current`, `install-origin.json`, and the lock and scratch entries of
+the scripts, the hub and the Cargo launcher. The root goes only when nothing else is
+left in it, and a root without an install is not touched. `install.ps1` also keeps the
+user PATH entry of a bin directory that still has other files in it. A new kind of
+entry in the root has to be added to `do_uninstall` and `Invoke-Uninstall`.
+`--prune`, which an upgrade also runs at its end, follows the same rule for version
+directories. A failed prune can leave one
+without its hub binary, so both actions also remove the directories the record lists
+under `prunePending`.
 
 ### How the binary upgrades itself
 
@@ -705,9 +720,9 @@ Two repository settings sit outside the workflow and decide whether it guards an
 CI calls `.github/workflows/release-dry-run.yml` on every PR, but a cheap
 `changes` job runs the actual dry-run lanes only for PRs that touch release
 workflows, release scripts, install scripts, binary build tooling, CLI packages,
-or Dockerfiles. Its `gate` job, named `Gate`, reports the PR API context
-`Release Dry Run / Gate`; both CI gates include the reusable workflow result.
-That context is not separately required by the current main ruleset (see
+or Dockerfiles. Its `gate-unique` job reports the PR API context
+`Release Dry Run / Release Dry Run Gate`, and `CI Gate` includes the reusable
+workflow result. The main ruleset requires both contexts (see
 [`ci.md`](./ci.md#branch-protection--required-checks)). It also runs weekly as a
 drift check and can be started manually with `workflow_dispatch`. (This is
 read-only and unrelated to the [Canary channel](#canary-channel), which actually
@@ -887,7 +902,9 @@ approval archive, all bound by the publisher-attested `SHA256SUMS`. This allows
 complete-version verification after Actions artifacts expire. Partial publication
 still needs its original missing payloads: if those are expired or manually
 deleted, fail and publish a new source version. A deleted reservation is never
-silently replaced with a later build. Superseded releases removed by the existing
+silently replaced with a later build. The search for a reservation covers the canary
+runs created since 35 days before the commit's first CI run: GitHub allows a re-run for
+30 days, and a re-run can select a commit newer than itself. Superseded releases removed by the existing
 keep-window are not recreated by stale retries. Frozen `v<root>-canary` rolling aliases
 are excluded from per-SHA channel ordering; source-stamped history still requires
 immutable releases and proven source ancestry.
@@ -973,8 +990,9 @@ substitution, because the manifest ships inside the same artifact.
 Release and canary publish jobs opt into `verify-attestation` on
 `download-distribution`, which runs `gh attestation verify` on the bundle
 **before** extraction. That makes build provenance load-bearing on every path
-that publishes to npm, GitHub Releases, Homebrew, or Scoop. Manifest checksum
-validation still runs after extract.
+that publishes to npm, GitHub Releases, or GHCR. Manifest checksum
+validation still runs after extract. The `homebrew` and `scoop` jobs take
+`SHA256SUMS` from the published release instead and run `gh attestation verify` on it.
 
 The manifest also records the `runtimeProfile` the bundle's runtimes were built
 with (`shipping` or `light`). A light bundle has the same names, layout and
@@ -1046,6 +1064,9 @@ health. Core checks (including the auth secret, embedded frontend and sibling
 runtime) must be present and healthy. Missing optional host runtimes, version
 managers and agent CLIs, plus zero Library locations in the empty home, are
 reported separately: the published package does not install these prerequisites.
+The script reads the row's keys (`env.label.tool` with `not-found` or
+`cli-not-installed`), so a new tool needs no edit there, and a tool that was found
+but does not work fails the lane.
 Unexpected failures, missing core checks, malformed output and crashes fail the
 lane. `deep_diagnostics` applies to both installations; provider, skills and MCP
 failures remain fatal. The CLI's ordinary `doctor` exit semantics are unchanged.
@@ -1060,8 +1081,8 @@ Deliberate boundaries:
 - A migration/recovery lane against an older database is deferred until a
   checked-in, non-secret fixture policy exists.
 
-Failures rely on the standard failed-scheduled-run notification (no auto-filed
-issues); npm debug logs and doctor JSON reports are uploaded only on failure and
+A failed scheduled run opens or updates [one tracking issue](./ci.md#scheduled-run-tracking-issues);
+npm debug logs and doctor JSON reports are uploaded only on failure and
 retained for 14 days.
 Reproduce a lane locally:
 
@@ -1113,10 +1134,10 @@ Releases are tag-driven. From an up-to-date `main`:
 A tag whose commit lacks the changelog section or a lockstep version fails in
 the `prepare` job before any artifact is produced, naming the fix
 (`bun run release:prepare`). The same job refuses to release a commit that is
-not an ancestor of `origin/main` or whose aggregate **`Gate` job in `ci.yml`** did
+not an ancestor of `origin/main` or whose aggregate **`CI Gate` job in `ci.yml`** did
 not conclude `success`. It resolves `ci.yml`'s own main-push run for the commit,
-then reads that run's `Gate` job. The bare API context `Gate` is also emitted by
-Cargo Shim and Protocol CI, so the context alone does not identify the producer.
+then reads that run's `CI Gate` job: a check name alone does not identify the
+workflow that reported it.
 A tag push cannot skip that provenance gate, and a still-running gate blocks it too —
 wait for CI on main to
 go green before pushing the tag. **`workflow_dispatch`** may set
@@ -1129,7 +1150,12 @@ step flakes: **Re-run failed jobs** is always safe because channel jobs are
 independent — one failing never blocks the others. Published npm versions are
 skipped, and a re-run against an already-published GitHub Release verifies its
 assets rather than re-uploading them — immutable releases mean nothing can be
-clobbered onto one. For extra durability: build artifacts retain for 30 days, the `docker` job retries each
+clobbered onto one. A second `workflow_dispatch` for the same tag, as the legacy-token
+recovery needs, builds the archives again with other bytes. The release keeps the first
+ones: `github-release` fails if an asset is missing, names the ones that differ in a
+warning, and the tap and the bucket get the checksums of the published release. Re-running
+a job of an older release does not move a current-version name back (see
+[Pre-release tags](#pre-release-tags)). For extra durability: build artifacts retain for 30 days, the `docker` job retries each
 multi-arch push against the verified distribution artifact, and the always-run
 `release-summary` job writes a per-channel ✅/❌ table naming the exact job to
 re-run, plus auth/provenance outcomes for npm and crates.io.
@@ -1139,15 +1165,15 @@ summary, listed here in workflow order:
 
 | Job               | What it does                                                                                                                                                                                                                                                                                                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `prepare`         | Resolves the release version and source SHA, verifies versions are in lockstep with the tag and that `CHANGELOG.md` carries the release section (`check:versions --expect`), and requires the tagged commit to be a green ancestor of `origin/main` (the `Gate` job of `ci.yml`'s main-push run for that commit) unless dispatch sets `allow_unverified_source=true`.                             |
+| `prepare`         | Resolves the release version and source SHA, verifies versions are in lockstep with the tag and that `CHANGELOG.md` carries the release section (`check:versions --expect`), and requires the tagged commit to be a green ancestor of `origin/main` (the `CI Gate` job of `ci.yml`'s main-push run for that commit) unless dispatch sets `allow_unverified_source=true`.                          |
 | `build`           | Builds the cargo runtime per target (`runtime-build.yml`), cross-compiles every hub binary and stages the runtimes beside them (`build.ts`), assembles the npm distribution (`pack-npm.ts`), and uploads binary archives plus `SHA256SUMS`.                                                                                                                                                       |
 | `verify-build`    | Smoke-tests the freshly built linux-x64 archive (`smoke-binary.sh`) before any channel publishes, so a broken binary fails the release early. Gates `github-release`, `docker`, and `npm-publish`.                                                                                                                                                                                                |
-| `github-release`  | Creates the GitHub Release with its assets in one call (`publish_release`); a re-run against an already-published release verifies its assets instead of re-uploading them, since immutable releases cannot be clobbered.                                                                                                                                                                         |
+| `github-release`  | Creates the GitHub Release with its assets in one call (`publish_release`); a re-run against an already-published release compares its assets by name and digest instead of re-uploading them, since immutable releases cannot be clobbered.                                                                                                                                                      |
 | `docker`          | Stages Linux glibc and musl archives into `docker-ctx/` (`stage-docker-ctx.ts`) and publishes Bookworm and Alpine images for amd64 and arm64. It uses only `GITHUB_TOKEN` with `packages: write`.                                                                                                                                                                                                 |
 | `verify-image`    | Pulls each published GHCR image (Bookworm and Alpine, amd64 and arm64) and boots it (`smoke-docker-image.sh`, which also checks the `tini` process model). Depends on `docker`; its matrix legs are non-blocking for the other channels.                                                                                                                                                          |
 | `npm-publish`     | Publishes the platform packages, then the `mangostudio` wrapper via npm Trusted Publishing (OIDC) by default; already-published versions are skipped, transient failures are retried, and provenance is **required** (never silently dropped). A legacy `NPM_TOKEN` path exists only when `workflow_dispatch` sets `allow_legacy_npm_token=true` and is labeled `legacy-explicit` in the summary. |
-| `homebrew`        | Renders `Formula/mangostudio.rb` from `SHA256SUMS` (`update-homebrew.ts`) and pushes it to `juliopolycarpo/homebrew-tap` (`push-dist-repo.ts`). No other job depends on it, so a tap failure never blocks npm or the Release.                                                                                                                                                                     |
-| `scoop`           | Renders `bucket/mangostudio.json` from `SHA256SUMS` (`update-scoop.ts`) and pushes it to `juliopolycarpo/scoop-bucket` (`push-dist-repo.ts`). No other job depends on it, so a bucket failure never blocks npm or the Release.                                                                                                                                                                    |
+| `homebrew`        | Renders `Formula/mangostudio.rb` from the published `SHA256SUMS` (`update-homebrew.ts`) and pushes it to `juliopolycarpo/homebrew-tap` (`push-dist-repo.ts`). No other job depends on it, so a tap failure never blocks npm or the Release.                                                                                                                                                       |
+| `scoop`           | Renders `bucket/mangostudio.json` from the published `SHA256SUMS` (`update-scoop.ts`) and pushes it to `juliopolycarpo/scoop-bucket` (`push-dist-repo.ts`). No other job depends on it, so a bucket failure never blocks npm or the Release.                                                                                                                                                      |
 | `cargo-publish`   | Publishes the `mangostudio` launcher crate (`crates/mangostudio-launcher`) to crates.io using Trusted Publishing OIDC. Already-published versions are skipped before minting credentials. A legacy `CARGO_REGISTRY_TOKEN` path exists only when `workflow_dispatch` sets `allow_legacy_cargo_token=true` and is labeled `legacy-explicit` in the summary. Non-blocking for other channels.        |
 | `verify-release`  | Installs `mangostudio@<version>` from npm on Ubuntu, macOS, and Windows; downloads the matching release tarball, verifies `SHA256SUMS`, and runs `mangostudio --version`. Windows arm64 is published but not verified.                                                                                                                                                                            |
 | `verify-cargo`    | Installs `mangostudio` from crates.io, points the launcher at the GitHub Release assets, and checks `mangostudio --version`. Depends on `cargo-publish`.                                                                                                                                                                                                                                          |
@@ -1156,7 +1182,7 @@ summary, listed here in workflow order:
 
 `workflow_dispatch` accepts an explicit `version` input for a manual run; it is
 validated against the committed version the same way. Optional boolean inputs:
-`allow_unverified_source` (skip main ancestry and `ci.yml` main-push `Gate` provenance —
+`allow_unverified_source` (skip main ancestry and `ci.yml` main-push `CI Gate` provenance —
 break-glass only), `allow_legacy_cargo_token` (legacy crates.io token when OIDC
 mint fails), and `allow_legacy_npm_token` (legacy npm token when Trusted
 Publishing fails). Point the dispatch at a
@@ -1204,7 +1230,7 @@ the `-alpine` version suffix:
 ```bash
 docker pull ghcr.io/juliopolycarpo/mangostudio:0.1.0
 docker run -p 3001:3001 -v mango-data:/data \
-  -e BETTER_AUTH_SECRET="change-me-to-32-plus-chars" \
+  -e BETTER_AUTH_SECRET="$(openssl rand -base64 32)" \
   ghcr.io/juliopolycarpo/mangostudio:0.1.0
 
 docker pull ghcr.io/juliopolycarpo/mangostudio:0.1.0-alpine
@@ -1352,8 +1378,7 @@ Design notes:
   PR targeting `main`, but a cheap `changes` job skips the toolchain
   when no Rust path changed. It builds and tests the locked workspace on Linux,
   macOS and Windows at the shared Rust 1.100.0 minimum, checks Windows ARM64, and resolves the
-  excluded fuzz workspace. Its legacy `gate` job, named `Gate`, reports the bare
-  API context `Gate`; its additive job reports `Cargo Shim Gate`. See
+  excluded fuzz workspace. Its `gate-unique` job reports `Cargo Shim Gate`. See
   [`ci.md`](./ci.md#branch-protection--required-checks) for the current required contexts.
 - The `cargo-publish` release job checks crates.io before publishing and
   re-checks between retries, so workflow re-runs converge instead of failing on

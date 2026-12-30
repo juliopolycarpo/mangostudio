@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  type CanarySource,
   canarySourceRunsQuery,
   canarySourceWindowStart,
+  sameCanarySource,
   selectCanarySource,
 } from '../lib/canary-source';
 
@@ -25,6 +27,36 @@ function run(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+const FROZEN_SOURCE: CanarySource = {
+  runId: 100,
+  runAttempt: 1,
+  runNumber: 10,
+  sourceSha: 'a'.repeat(40),
+  repository,
+  workflowId: 42,
+  workflowPath: '.github/workflows/ci.yml',
+  runUrl: 'https://github.com/owner/repo/actions/runs/100',
+};
+
+describe('sameCanarySource', () => {
+  test('accepts an equal source held in another object', () => {
+    expect(sameCanarySource(FROZEN_SOURCE, { ...FROZEN_SOURCE })).toBe(true);
+  });
+
+  test.each(Object.keys(FROZEN_SOURCE) as (keyof CanarySource)[])(
+    'refuses a source whose %s differs',
+    (field) => {
+      const value = FROZEN_SOURCE[field];
+      const changed = {
+        ...FROZEN_SOURCE,
+        [field]: typeof value === 'number' ? value + 1 : `${value}x`,
+      };
+      expect(sameCanarySource(FROZEN_SOURCE, changed)).toBe(false);
+      expect(sameCanarySource(changed, FROZEN_SOURCE)).toBe(false);
+    }
+  );
+});
 
 describe('frozen canary source', () => {
   test('retains run, attempt, workflow, repository and exact source identity', () => {

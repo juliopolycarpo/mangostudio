@@ -25,6 +25,8 @@ export interface RecordedGhCall {
   readonly params: unknown;
   readonly cwd: string;
   readonly selection: GhRuntimeSelection;
+  /** The abort signal the command ran under, when the caller tied it to one. */
+  readonly signal?: AbortSignal;
 }
 
 export interface FakeGithubCliOptions {
@@ -68,6 +70,7 @@ export class FakeGithubCli implements GithubCli {
       params,
       cwd: target.cwd,
       selection: target.selection,
+      ...(target.signal ? { signal: target.signal } : {}),
     };
     this.calls.push(call);
 

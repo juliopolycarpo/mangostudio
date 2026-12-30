@@ -95,7 +95,9 @@ describe('hub git CLI facade', () => {
 
     expect(result.stdout).toBe('remote status');
     expect(resolutions).toEqual([{ userId: 'user-1', environmentId: 'devbox' }]);
-    expect(executions).toEqual([{ args: ['status', '--short'], cwd: '/remote/repo' }]);
+    expect(executions).toEqual([
+      { args: ['-c', 'log.showSignature=false', 'status', '--short'], cwd: '/remote/repo' },
+    ]);
   });
 
   it('rejects a capture the runtime flagged incomplete instead of returning it', async () => {

@@ -8,11 +8,10 @@ use std::time::Duration;
 use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer};
 
-use crate::close::close_codes;
 use crate::transports::deadline::{ConnectDeadline, ConnectError, connect_within};
-use crate::transports::ndjson::{NdjsonPort, PortCloser};
+use crate::transports::ndjson::NdjsonPort;
 
-use super::PeerIdentity;
+use super::{IpcCloseOutcome, PeerIdentity};
 
 mod security;
 
@@ -36,176 +35,62 @@ pub(super) fn address_for(name: &str) -> PathBuf {
     PathBuf::from(format!(r"\\.\pipe\{name}"))
 }
 
-/// A listener on a named pipe, and the address it actually bound.
-///
-/// # Example
-///
-/// ```no_run
-/// # #[tokio::main(flavor = "current_thread")]
-/// # async fn main() -> std::io::Result<()> {
-/// use mango_protocol::transports::ipc::listen_ipc;
-///
-/// let mut listener = listen_ipc(r"\\.\pipe\mango-hub").await?;
-/// let (_port, _identity) = listener.accept().await?;
-/// listener.close().await;
-/// # Ok(())
-/// # }
-/// ```
+/// The half of an accepted connection that its port writes through.
+pub(super) type ServerWriter = WriteHalf<NamedPipeServer>;
+
+/// The named pipe behind an [`IpcListener`](super::IpcListener).
 #[derive(Debug)]
-pub struct IpcListener {
+pub(super) struct Acceptor {
     /// The instance waiting for the next client. A named pipe serves one
     /// client per instance, so accepting means handing this one over and
     /// creating the next.
     idle: NamedPipeServer,
+    /// The address every further instance is created on.
     path: PathBuf,
-    max_frame_bytes: Option<usize>,
-    /// Weak handles to the ports handed out, so shutting down can tell the
-    /// sessions still using them. Holding one never keeps a pipe alive.
-    accepted: Vec<PortCloser<WriteHalf<NamedPipeServer>>>,
 }
 
-impl IpcListener {
-    /// The address this listener bound.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # #[tokio::main(flavor = "current_thread")]
-    /// # async fn main() -> std::io::Result<()> {
-    /// use mango_protocol::transports::ipc::listen_ipc;
-    ///
-    /// let listener = listen_ipc(r"\\.\pipe\mango-hub").await?;
-    /// assert!(listener.path().to_string_lossy().ends_with("mango-hub"));
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
+impl Acceptor {
+    pub(super) async fn bind(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            idle: security::create_owner_only_instance(path, true)?,
+            path: path.to_path_buf(),
+        })
     }
 
-    /// Sets the frame limit every port this listener produces enforces.
-    ///
-    /// # Panics
-    ///
-    /// Panics when `max_frame_bytes` is below
-    /// [`crate::codec::ndjson::MIN_MAX_FRAME_BYTES`] or above
-    /// [`crate::validate::MAX_ANNOUNCED_FRAME_BYTES`], naming the violated bound.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # #[tokio::main(flavor = "current_thread")]
-    /// # async fn main() -> std::io::Result<()> {
-    /// use mango_protocol::transports::ipc::listen_ipc;
-    ///
-    /// let listener = listen_ipc(r"\\.\pipe\mango-hub")
-    ///     .await?
-    ///     .with_max_frame_bytes(1 << 20);
-    /// # let _ = listener;
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn with_max_frame_bytes(mut self, max_frame_bytes: usize) -> Self {
-        self.max_frame_bytes = Some(crate::codec::limits::check_max_frame_bytes(max_frame_bytes));
-        self
-    }
-
-    /// Waits for the next client and hands back its port and the identity the
-    /// pipe carries. Excess connections are closed while this call waits
-    /// for an available port.
-    ///
-    /// # Errors
-    ///
-    /// Whatever waiting for the client, or creating the instance that will
-    /// serve the one after it, failed with.
-    pub async fn accept(&mut self) -> io::Result<(IpcServerPort, PeerIdentity)> {
-        loop {
-            self.idle.connect().await?;
-            // The next client needs an instance of its own, created with the same
-            // restriction as the first: a second instance created without one
-            // would publish an address anybody could answer on.
-            let next = match security::create_owner_only_instance(&self.path, false) {
-                Ok(next) => next,
-                Err(error) => {
-                    // A client is already connected to the idle instance. Left
-                    // alone it would be neither served nor told, and the next
-                    // `accept` would hand it out as a fresh arrival, because
-                    // `connect` on an already-connected instance succeeds.
-                    let _ = self.idle.disconnect();
-                    return Err(error);
-                }
-            };
-            let connected = std::mem::replace(&mut self.idle, next);
-
-            self.accepted.retain(PortCloser::is_open);
-            if self.accepted.len() >= super::MAX_IPC_CONNECTIONS {
-                drop(connected);
-                tokio::task::yield_now().await;
-                continue;
+    /// The next client. Cancel-safe: its one await is the connect itself, and
+    /// `idle` is replaced only after it.
+    pub(super) async fn accept(
+        &mut self,
+    ) -> io::Result<(ReadHalf<NamedPipeServer>, ServerWriter, PeerIdentity)> {
+        self.idle.connect().await?;
+        // The next client needs an instance of its own, created with the same
+        // restriction as the first: a second instance created without one
+        // would publish an address anybody could answer on.
+        let next = match security::create_owner_only_instance(&self.path, false) {
+            Ok(next) => next,
+            Err(error) => {
+                // A client is already connected to the idle instance. Left
+                // alone it would be neither served nor told, and the next
+                // `accept` would hand it out as a fresh arrival, because
+                // `connect` on an already-connected instance succeeds.
+                let _ = self.idle.disconnect();
+                return Err(error);
             }
-            let identity = PeerIdentity {
-                process_id: security::client_process_id(&connected),
-                user: None,
-            };
-            let (reader, writer) = tokio::io::split(connected);
-            let port = self
-                .framed(reader, writer)
-                .with_first_hello_timeout(super::FIRST_HELLO_TIMEOUT);
-            self.accepted.push(port.closer());
-            return Ok((port, identity));
-        }
+        };
+        let connected = std::mem::replace(&mut self.idle, next);
+        let identity = PeerIdentity {
+            process_id: security::client_process_id(&connected),
+            user: None,
+        };
+        let (reader, writer) = tokio::io::split(connected);
+        Ok((reader, writer, identity))
     }
 
-    /// Tells every session still open on this listener why, then stops
-    /// accepting.
-    ///
-    /// local-socket.md: "A listener shutting down sends `close` `4000` to every
-    /// session first." The ports moved to whoever called
-    /// [`IpcListener::accept`], so this writes the farewell through the handle
-    /// kept for each of them.
-    pub async fn close(self) -> super::IpcCloseOutcome {
-        super::tell_accepted(self.accepted, close_codes::RELEASED, "listener closing").await;
+    /// Stops accepting. A pipe's name goes with its last instance.
+    pub(super) fn close(self, _path: PathBuf) -> IpcCloseOutcome {
         drop(self.idle);
-        super::IpcCloseOutcome::NoFilesystemPath
+        IpcCloseOutcome::NoFilesystemPath
     }
-
-    fn framed(
-        &self,
-        reader: ReadHalf<NamedPipeServer>,
-        writer: WriteHalf<NamedPipeServer>,
-    ) -> IpcServerPort {
-        let port = NdjsonPort::new(reader, writer);
-        match self.max_frame_bytes {
-            Some(limit) => port.with_max_frame_bytes(limit),
-            None => port,
-        }
-    }
-}
-
-/// Listens on a named pipe whose access control admits its owner alone.
-///
-/// local-socket.md records that the reference SDK's pipe "carries no per-user
-/// ACL: the socket API the reference SDK builds on cannot attach a security
-/// descriptor". That is a limit of Node's socket layer, not of Windows: this
-/// crate attaches one, so the address is no more reachable than the POSIX
-/// socket file's `0600` makes it. An application still authenticates a peer
-/// it has to trust with more than that.
-///
-/// # Errors
-///
-/// Whatever creating the first instance of the pipe failed with, including
-/// the address already being served by another process.
-pub async fn listen_ipc(path: impl AsRef<Path>) -> io::Result<IpcListener> {
-    let path = path.as_ref().to_path_buf();
-    let idle = security::create_owner_only_instance(&path, true)?;
-    Ok(IpcListener {
-        idle,
-        path,
-        max_frame_bytes: None,
-        accepted: Vec::new(),
-    })
 }
 
 /// Connects to a named pipe and returns the port for that connection.
@@ -241,30 +126,49 @@ pub async fn connect_ipc(
     Ok(NdjsonPort::new(reader, writer))
 }
 
+/// Addresses for this module's tests and the shared ones in `ipc.rs`.
 #[cfg(test)]
-mod tests {
-    use super::{ConnectDeadline, connect_ipc, listen_ipc};
-    use crate::frame::Frame;
-    use crate::port::{Inbound, Port, PortRx, PortTx};
-    use crate::transports::deadline::ConnectError;
-    use std::io;
+pub(super) mod test_address {
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
 
     static NEXT_ADDRESS: AtomicU64 = AtomicU64::new(0);
 
     /// A pipe name no other test, and no other run, is using.
-    fn address() -> String {
-        let unique = NEXT_ADDRESS.fetch_add(1, Ordering::Relaxed);
-        format!(r"\\.\pipe\mango-ipc-{}-{unique}", std::process::id())
+    pub(in super::super) struct Address(PathBuf);
+
+    impl Address {
+        pub(in super::super) fn new() -> Self {
+            let unique = NEXT_ADDRESS.fetch_add(1, Ordering::Relaxed);
+            let process = std::process::id();
+            Self(PathBuf::from(format!(
+                r"\\.\pipe\mango-ipc-{process}-{unique}"
+            )))
+        }
+
+        pub(in super::super) fn path(&self) -> PathBuf {
+            self.0.clone()
+        }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::listen_ipc;
+    use super::test_address::Address;
+    use super::{ConnectDeadline, connect_ipc};
+    use crate::frame::Frame;
+    use crate::port::{Inbound, Port, PortRx, PortTx};
+    use crate::transports::deadline::ConnectError;
+    use std::io;
+    use std::time::Duration;
 
     #[tokio::test]
     async fn the_owner_can_open_the_pipe_it_created() {
         // The whole point of the descriptor: narrow enough to exclude every
         // other account, wide enough that this one still gets through. A
         // descriptor that admitted nobody would fail exactly here.
-        let path = address();
+        let path = Address::new().path();
         let mut listener = listen_ipc(&path).await.expect("the address is free");
 
         let dial = tokio::spawn({
@@ -291,51 +195,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn accept_discards_excess_connections_and_recovers_when_a_port_drops() {
-        let path = address();
-        let mut listener = listen_ipc(&path).await.expect("the address is free");
-        let mut ports = Vec::new();
-        let mut clients = Vec::new();
-        for _ in 0..super::super::MAX_IPC_CONNECTIONS {
-            clients.push(
-                connect_ipc(&path, &ConnectDeadline::default())
-                    .await
-                    .unwrap(),
-            );
-            ports.push(listener.accept().await.unwrap().0);
-        }
-
-        let overflow = connect_ipc(&path, &ConnectDeadline::default())
-            .await
-            .unwrap();
-        let (_overflow_tx, mut overflow_rx) = overflow.split();
-        let (accepted, next) = tokio::time::timeout(Duration::from_secs(5), async {
-            let accepting = listener.accept();
-            tokio::pin!(accepting);
-            tokio::select! {
-                biased;
-                result = &mut accepting => panic!("accept returned at capacity: {result:?}"),
-                inbound = overflow_rx.recv() => {
-                    assert!(matches!(inbound, Some(Inbound::Closed(_))), "{inbound:?}");
-                }
-            }
-
-            drop(ports.pop().expect("one live accepted port to release"));
-            let next = connect_ipc(&path, &ConnectDeadline::default())
-                .await
-                .unwrap();
-            let (accepted, _) = accepting.await.expect("accept continues after overflow");
-            (accepted, next)
-        })
-        .await
-        .expect("the overflow closes and the same accept returns the next available port");
-        drop((accepted, next, ports, clients));
-        listener.close().await;
-    }
-
-    #[tokio::test]
     async fn listener_release_frees_the_pipe_with_the_terminal_reader_retained() {
-        let path = address();
+        let path = Address::new().path();
         let mut listener = listen_ipc(&path).await.expect("the address is free");
         let client = connect_ipc(&path, &ConnectDeadline::default())
             .await
@@ -371,7 +232,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_second_listener_on_the_same_address_is_refused() {
-        let path = address();
+        let path = Address::new().path();
         let first = listen_ipc(&path).await.expect("the address is free");
 
         let error = listen_ipc(&path)
@@ -384,19 +245,12 @@ mod tests {
 
     #[tokio::test]
     async fn dialling_an_address_with_no_listener_reports_the_system_error() {
-        let error = connect_ipc(address(), &ConnectDeadline::default())
+        let error = connect_ipc(Address::new().path(), &ConnectDeadline::default())
             .await
             .expect_err("nothing is listening");
         assert!(
             matches!(error, ConnectError::Io(_)),
             "expected an operating system error, got {error:?}"
         );
-    }
-
-    #[tokio::test]
-    #[should_panic(expected = "max_frame_bytes is 512; expected at least 4096")]
-    async fn with_max_frame_bytes_below_the_floor_panics_naming_both() {
-        let listener = listen_ipc(&address()).await.expect("the address is free");
-        let _ = listener.with_max_frame_bytes(512);
     }
 }

@@ -293,8 +293,8 @@ Reading limits, all verified against the pinned Bun:
   release lane is worse than a named error.
 
 The workflow consumers that run `unzip -p` on a GitHub artifact
-(`scripts/ci/load-canary-approval.ts`, `freeze-canary-source.ts`,
-`download-approved-distribution.ts`) are unchanged.
+(`scripts/lib/canary-approval-services.ts`, `scripts/ci/freeze-canary-source.ts`,
+`scripts/ci/download-approved-distribution.ts`) are unchanged.
 
 ## Runtime startup budgets
 
@@ -345,7 +345,9 @@ it shows:
 - **`hello` is most of a start.** The runtime builds its capability manifest — shells, Git,
   `gh`, feature flags — before it greets, and that is ~0.3s on both systems here.
 - **The child says nothing before it answers.** No run wrote a stderr byte before its first
-  response, and the wire has no frame ahead of `hello`. That is why the budget stays a wall
+  response, and the wire has no frame ahead of `hello`. Only a start that is still running
+  after 3, 10 and 25 seconds writes its steps with their times to stderr, for the message of
+  a failed connect. That is why the budget stays a wall
   clock: a liveness-keyed budget (#1055) needs a pre-`hello` progress signal from the runtime,
   which is a protocol change, not a hub change.
 

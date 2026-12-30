@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Select } from '@/components/ui/Select';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
 
 import { USAGE_ALERT_THRESHOLDS, type UsageAlertThreshold } from '../lib/usage-alerts';
@@ -33,7 +35,7 @@ export function ConnectorList({
   onDeleteConnector,
   onReauthenticatedConnector,
 }: ConnectorListProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const hasChatGpt = connectors.some((c) => c.provider === 'chatgpt');
   // The empty state carries its own Add, so the header's is not drawn beside it.
@@ -88,7 +90,7 @@ export function ConnectorList({
                 { value: 'off', label: s.chatgptAlertThresholdOff },
                 ...USAGE_ALERT_THRESHOLDS.map((percent) => ({
                   value: String(percent),
-                  label: s.chatgptAlertThresholdOption.replace('{percent}', String(percent)),
+                  label: formatMessage(s.chatgptAlertThresholdOption, { percent: String(percent) }),
                 })),
               ]}
             />

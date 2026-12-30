@@ -4,7 +4,7 @@
  * a disabled entry, announcing the cursor — is what these tests pin.
  */
 
-import { describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest, spyOn } from 'bun:test';
 
 import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -100,6 +100,26 @@ describe('ChipSelect', () => {
 
     expect(active).toBeTruthy();
     expect(document.getElementById(active as string)).toHaveTextContent('low');
+  });
+
+  it('scrolls the row under the keyboard cursor into view', () => {
+    const scrolled: (string | null)[] = [];
+    const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element
+    ) {
+      scrolled.push(this.textContent);
+    });
+    try {
+      renderSelect();
+      fireEvent.keyDown(trigger(), { key: 'ArrowDown' });
+      fireEvent.keyDown(trigger(), { key: 'ArrowDown' });
+      fireEvent.keyDown(trigger(), { key: 'ArrowDown' });
+
+      expect(scrolled).toEqual(['low', 'medium', 'high']);
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' });
+    } finally {
+      scrollIntoView.mockRestore();
+    }
   });
 
   it('closes on Escape without changing the selection', () => {

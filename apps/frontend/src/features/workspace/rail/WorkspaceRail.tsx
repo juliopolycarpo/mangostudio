@@ -23,13 +23,17 @@ import { Button } from '@/components/ui/Button';
 import { SELECTION_BAR } from '@/components/ui/selection-bar';
 import { Spinner } from '@/components/ui/Spinner';
 import { useChatTodos } from '@/features/chat/hooks/use-chat-todos';
+import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
+import { useMediaQuery } from '@/hooks/use-media-query';
+import { useResizableWidth } from '@/hooks/use-resizable-width';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { preloadWhenIdle } from '@/lib/idle-preload';
 
 import { getAvailableWorkspacePanels, type RailPanelDefinition } from './panel-registry';
 import { onRailPanelRequest, rejectRailPanelRequest } from './rail-panel-request';
-import { readRailCollapsed, writeRailCollapsed } from './rail-state';
+import { readRailCollapsed, readRailPanel, writeRailCollapsed, writeRailPanel } from './rail-state';
 import { RailPanel } from './RailPanel';
 
 const DESKTOP_RAIL_QUERY = '(min-width: 1024px)';
@@ -78,35 +82,38 @@ export function WorkspaceRail({
     () => getAvailableWorkspacePanels({ chatId, workdir, todoCount: todos.length }, settings),
     [chatId, settings, todos.length, workdir]
   );
-  // The panel the person asked for: the dock answers at once.
-  const [activePanelId, setActivePanelId] = useState<WorkspacePanelId | null>(
-    () => availablePanels[0]?.id ?? null
+  // Only what the person asked for, in this visit or an earlier one. While there is
+  // no such choice, or it is not on offer (todos not read yet), another stands in.
+  const [chosenPanelId, setChosenPanelId] = useState<WorkspacePanelId | null>(() =>
+    readRailPanel(chatId)
   );
-  // The panel whose body is on screen. It follows `activePanelId` in a
-  // transition when a body is already showing, so a chunk still on its way
-  // leaves the previous panel up instead of a spinner.
-  const [shownPanelId, setShownPanelId] = useState<WorkspacePanelId | null>(activePanelId);
+  // The first panel on offer, picked again for a new folder. An agent's first todo adds a
+  // panel too, but must not take away the one somebody is working in.
+  const [standIn, setStandIn] = useState({ workdir, panelId: availablePanels[0]?.id });
+  const standInPanel = availablePanels.find((panel) => panel.id === standIn.panelId);
+  if (standIn.workdir !== workdir || (!standInPanel && availablePanels[0])) {
+    setStandIn({ workdir, panelId: availablePanels[0]?.id });
+  }
+  // The previous panel, while its body stays up for one still loading. It is
+  // released in a transition, so a chunk still on its way leaves that body on
+  // screen instead of a spinner.
+  const [heldPanelId, setHeldPanelId] = useState<WorkspacePanelId | null>(null);
+  const activePanel =
+    availablePanels.find((panel) => panel.id === chosenPanelId) ??
+    standInPanel ??
+    availablePanels[0];
+  // The dock answers a click at once; the body follows once its chunk is in,
+  // and the panel that was showing stays up until then (or the spinner, once
+  // that takes longer than SLOW_PANEL_SWITCH_MS).
+  const shownPanel = availablePanels.find((panel) => panel.id === heldPanelId) ?? activePanel;
+  const shownPanelId = shownPanel?.id ?? null;
   const [slowSwitch, setSlowSwitch] = useState(false);
   const [collapsed, setCollapsedState] = useState(() => readRailCollapsed(chatId));
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [width, setWidth] = useState(settings.width);
-  const widthRef = useRef(width);
+  const { width, onResize, onResizeEnd } = useResizableWidth(settings.width, onWidthChange);
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileCloseRef = useRef<HTMLButtonElement>(null);
-  const isDesktop = useDesktopRail();
-
-  useEffect(() => {
-    setWidth(settings.width);
-    widthRef.current = settings.width;
-  }, [settings.width]);
-
-  useEffect(() => {
-    if (!availablePanels.some((panel) => panel.id === activePanelId)) {
-      const fallbackPanelId = availablePanels[0]?.id ?? null;
-      setActivePanelId(fallbackPanelId);
-      setShownPanelId(fallbackPanelId);
-    }
-  }, [activePanelId, availablePanels]);
+  const isDesktop = useMediaQuery(DESKTOP_RAIL_QUERY);
 
   // Warm the other panels' chunks once the page is quiet, so the first click
   // on one is not a fetch. Only this idle warm-up is skipped under a data-saver
@@ -125,15 +132,12 @@ export function WorkspaceRail({
     mobileTriggerRef.current?.focus();
   }, []);
 
+  // Escape and Tab go through the shared trap, so a dialog opened from a panel
+  // answers its own Escape instead of taking the drawer (and any draft) with it.
+  const mobileDrawerRef = useFocusTrap(closeMobile);
   useEffect(() => {
-    if (!mobileOpen) return;
-    mobileCloseRef.current?.focus();
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') closeMobile();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [closeMobile, mobileOpen]);
+    if (mobileOpen) mobileCloseRef.current?.focus();
+  }, [mobileOpen]);
 
   useEffect(() => {
     if (isDesktop) setMobileOpen(false);
@@ -156,13 +160,14 @@ export function WorkspaceRail({
         rejectRailPanelRequest(panelId);
         return;
       }
-      setActivePanelId(panelId);
+      setChosenPanelId(panelId);
+      writeRailPanel(chatId, panelId);
       // Only a body that is already showing is worth holding up while the next
       // one loads. Opening a collapsed rail or the drawer shows the requested
       // panel at once; holding back would mount the previous one first, with
       // its queries, for the length of the chunk fetch.
-      if (bodyOnScreen) startTransition(() => setShownPanelId(panelId));
-      else setShownPanelId(panelId);
+      setHeldPanelId(bodyOnScreen ? shownPanelId : null);
+      if (bodyOnScreen) startTransition(() => setHeldPanelId(null));
       // Selecting a panel is a request to *see* it, so a collapsed rail opens.
       // Written through the same storage as the collapse button rather than
       // through `setCollapsed`, which is declared below this callback.
@@ -173,7 +178,7 @@ export function WorkspaceRail({
       // cleared `collapsed` picked a panel nothing on screen showed.
       if (!isDesktop) setMobileOpen(true);
     },
-    [availablePanels, bodyOnScreen, chatId, isDesktop]
+    [availablePanels, bodyOnScreen, chatId, isDesktop, shownPanelId]
   );
 
   // The rail has no keyboard shortcut for switching panels, so the command
@@ -182,17 +187,7 @@ export function WorkspaceRail({
   // `selectPanel` rather than applied and then undone by the fallback effect.
   useEffect(() => onRailPanelRequest(selectPanel), [selectPanel]);
 
-  // EdgeResizeHandle already clamps and rounds against the same bounds.
-  const resize = (nextWidth: number) => {
-    widthRef.current = nextWidth;
-    setWidth(nextWidth);
-  };
-
-  const commitWidth = () => {
-    onWidthChange?.(widthRef.current);
-  };
-
-  const switching = shownPanelId !== activePanelId;
+  const switching = shownPanelId !== (activePanel?.id ?? null);
   useEffect(() => {
     if (!switching) return;
     const timer = setTimeout(() => setSlowSwitch(true), SLOW_PANEL_SWITCH_MS);
@@ -202,14 +197,8 @@ export function WorkspaceRail({
     };
   }, [switching]);
 
-  if (availablePanels.length === 0) return null;
+  if (!activePanel || !shownPanel) return null;
 
-  const activePanel =
-    availablePanels.find((panel) => panel.id === activePanelId) ?? availablePanels[0];
-  // The dock answers a click at once; the body follows once its chunk is in,
-  // and the panel that was showing stays up until then (or the spinner, once
-  // that takes longer than SLOW_PANEL_SWITCH_MS).
-  const shownPanel = availablePanels.find((panel) => panel.id === shownPanelId) ?? activePanel;
   const ActivePanelContent = shownPanel.component;
   // Set while a chosen panel's body is still on its way and the previous one is up.
   const loadingPanelId = shownPanel.id === activePanel.id ? null : activePanel.id;
@@ -269,8 +258,8 @@ export function WorkspaceRail({
             min={WORKSPACE_PANEL_WIDTH_MIN}
             max={WORKSPACE_PANEL_WIDTH_MAX}
             label={t.workspace.sidePanelResize}
-            onResize={resize}
-            onResizeEnd={commitWidth}
+            onResize={onResize}
+            onResizeEnd={onResizeEnd}
           />
         ) : null}
         <PanelDock
@@ -315,11 +304,13 @@ export function WorkspaceRail({
         <>
           <div aria-hidden="true" onClick={closeMobile} className="fixed inset-0 z-[45] bg-scrim" />
           <aside
+            ref={mobileDrawerRef}
             // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- This custom dialog owns its focus and dismissal behavior.
             role="dialog"
             aria-modal="true"
             aria-label={t.workspace.sidePanelTitle}
-            className="fixed inset-y-0 right-0 z-50 flex w-[min(92vw,24rem)] border-l border-stroke bg-surface"
+            tabIndex={-1}
+            className="fixed inset-y-0 right-0 z-50 flex w-[min(92vw,24rem)] border-l border-stroke bg-surface outline-none"
           >
             <PanelDock
               panels={availablePanels}
@@ -387,7 +378,7 @@ function PanelDock({
             // Warm the chunk while the pointer or the keyboard is on its way to the click.
             onPointerEnter={() => panel.lazyBody?.preload()}
             onFocus={() => panel.lazyBody?.preload()}
-            aria-label={switchLabel.replace('{panel}', title)}
+            aria-label={formatMessage(switchLabel, { panel: title })}
             aria-pressed={active}
             aria-busy={panel.id === loadingPanelId}
             title={title}
@@ -406,18 +397,4 @@ function PanelDock({
       })}
     </nav>
   );
-}
-
-function useDesktopRail(): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(DESKTOP_RAIL_QUERY).matches);
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia(DESKTOP_RAIL_QUERY);
-    const handleChange = () => setMatches(mediaQuery.matches);
-    mediaQuery.addEventListener('change', handleChange);
-    handleChange();
-    return () => mediaQuery.removeEventListener('change', handleChange);
-  }, []);
-
-  return matches;
 }

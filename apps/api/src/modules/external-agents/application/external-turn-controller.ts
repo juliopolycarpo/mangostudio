@@ -38,10 +38,12 @@ import {
   type ExternalAgentError,
   type ExternalAgentEvent,
   ExternalAgentEventSchema,
+  type ExternalAgentSteerResult,
   type ExternalAgentTargetId,
   type ExternalApprovalRequest,
   type ExternalConversationResetReason,
   type ExternalReviewTarget,
+  type ExternalSteerDeliveryUnknownResult,
   type ExternalSteerRejectionReason,
   type ExternalSteerResponse,
   type ExternalTurnTerminalReason,
@@ -60,6 +62,7 @@ import {
   isEnvironmentUnavailable,
 } from '../../../lib/environment-unavailable';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { isRequestNotSent } from '../../../services/runtime-client/request-not-sent';
 import { getRuntimeConnectionManager } from '../../../services/runtime-client/runtime-connection-manager';
 import { generateId } from '../../../utils/id';
@@ -69,13 +72,16 @@ import {
   type ActiveExternalTurn,
   findActiveTurnByChat,
   registerActiveTurn,
+  setTurnWait,
 } from '../../generation/application/active-turn-registry';
 import {
   finalizeCheckpointedAiResponse,
   persistTextTurnStart,
   updateChatAfterTurn,
 } from '../../generation/infrastructure/conversation-persistence';
+import { publishGitTurnCompletionInvalidation } from '../../git/application/git-realtime-service';
 import { isExpectedTailOfEndedTurn } from '../domain/external-event-sequencer';
+import { restateOnHubClock } from '../domain/external-hub-clock';
 import {
   openFailureCodeFor,
   openRefusalFor,
@@ -87,9 +93,9 @@ import { turnErrorRemedyFor } from '../domain/external-turn-error-remedy';
 import {
   classifySubmissionFailure,
   DEFAULT_RETRY_POLICY,
-  type RetryPolicy,
 } from '../domain/external-turn-retry-policy';
 import { ExternalTurnTranscript } from '../domain/external-turn-transcript';
+import { identifiedVendorAccount } from '../infrastructure/external-session-continuation-repository';
 import { sealAttemptsForMessage } from '../infrastructure/external-turn-attempt-repository';
 import { cacheExternalAccountLimitsBestEffort } from './external-account-limits';
 import {
@@ -265,7 +271,6 @@ interface ExternalTurnObserver {
     readonly status: 'accepted' | 'rejected' | 'delivery-unknown';
     readonly reasonCode?: ExternalSteerRejectionReason;
   }): void;
-  onTerminal?(reason: ExternalTurnTerminalReason, error?: ExternalAgentError): void;
   /**
    * The turn has waited longer than one backoff cap for the runtime to take it, for `cause`; or,
    * with `undefined`, it no longer is. Reported after the transcript recorded it, like every other
@@ -296,7 +301,10 @@ interface StartExternalTurnInput {
    * client-supplied path would be the vendor's working directory.
    */
   readonly canonicalWorkspacePath: string;
-  /** From discovery; absent when the adapter reported no account identity. */
+  /**
+   * From discovery; absent when the adapter reported no account identity, and
+   * `UNVERIFIED_VENDOR_ACCOUNT` when its account check failed.
+   */
   readonly vendorAccountFingerprint?: string | null;
   /**
    * The environment's attested credential home.
@@ -339,8 +347,6 @@ export interface ExternalTurnControllerDependencies {
   readonly steerTerminationGraceMs?: number;
   /** Overrides {@link DEFAULT_UNRECOGNIZED_EVENT_POLICY} field by field; a test's only hook for it. */
   readonly unrecognizedEventPolicy?: Partial<UnrecognizedEventPolicy>;
-  /** Backoff, cap and per-attempt deadline for resubmitting a turn. */
-  readonly retryPolicy?: RetryPolicy;
   /** The backoff wait; a test injects a fake clock here. */
   readonly sleep?: CancellableSleep;
   /** Jitter source in [0, 1). */
@@ -494,6 +500,8 @@ export interface ExternalTurnController {
    * than throwing, and the part is recorded `delivery-unknown`. The id keeps
    * that answer: the runtime drops its own steer receipt when the vendor call
    * fails, so dispatching the id again could deliver the steer twice.
+   *
+   * A refusal says whether the text was `recorded` in the transcript first.
    */
   steer(input: {
     readonly userId: string;
@@ -551,6 +559,12 @@ interface LiveExternalTurn {
    * saw the vendor event first would render an order a reload disagrees with.
    */
   readonly pendingSteerIds: Set<string>;
+  /**
+   * Steers sent to the runtime and not answered yet, by `clientMessageId`, with
+   * their text. The terminal path takes what is left when its grace ends, and
+   * whoever takes an entry out decides that steer's outcome.
+   */
+  readonly unansweredSteers: Map<string, string>;
   /** `onEvent` notifications held back by a non-empty {@link pendingSteerIds}, in arrival order. */
   readonly deferredEvents: Array<() => void>;
   /** Terminal delivery has begun; no new steering attempt may be recorded. */
@@ -578,6 +592,33 @@ function flushDeferredEvents(live: LiveExternalTurn | undefined): void {
   for (const emit of live.deferredEvents.splice(0)) emit();
 }
 
+/** Tells the live view which session runs the turn, and what it says about the conversation. */
+function announceSession(
+  observer: ExternalTurnObserver | undefined,
+  handle: ExternalSessionHandle,
+  conversationReset: ExternalConversationResetReason | undefined
+): void {
+  observer?.onSession?.({
+    sessionId: handle.sessionId,
+    targetId: handle.targetId,
+    resumed: handle.resumed,
+    ...(handle.fallbackReason ? { fallbackReason: handle.fallbackReason } : {}),
+    ...(conversationReset ? { conversationReset } : {}),
+  });
+}
+
+/**
+ * Asks the vendor to stop a turn the hub is done with, and only logs a refusal.
+ *
+ * Takes the handle rather than closing over the turn's: a reopen replaces that
+ * one, and the log must name the session the cancel was sent to.
+ */
+function cancelQuietly(handle: ExternalSessionHandle, nativeTurnId: string | undefined): void {
+  void handle.cancel(nativeTurnId).catch((error: unknown) => {
+    logger.warn('cancel_failed', { sessionId: handle.sessionId, error: String(error) });
+  });
+}
+
 export function createExternalTurnController(
   dependencies: ExternalTurnControllerDependencies = {}
 ): ExternalTurnController {
@@ -592,7 +633,6 @@ export function createExternalTurnController(
     ...DEFAULT_UNRECOGNIZED_EVENT_POLICY,
     ...dependencies.unrecognizedEventPolicy,
   };
-  const retryPolicy = dependencies.retryPolicy ?? DEFAULT_RETRY_POLICY;
   const sleep = dependencies.sleep ?? sleepUnlessAborted;
   const random = dependencies.random ?? Math.random;
   const isTerminalConnectFailure =
@@ -631,16 +671,7 @@ export function createExternalTurnController(
 
     const targetId = chat.runner.targetId;
     const handle = await sessions
-      .ensureSession({
-        userId: input.userId,
-        chatId: input.chatId,
-        environmentId: chat.environmentId,
-        targetId,
-        canonicalWorkspacePath: input.canonicalWorkspacePath,
-        vendorAccountFingerprint: input.vendorAccountFingerprint ?? null,
-        credentialHomeFingerprint: input.credentialHomeFingerprint,
-        configuration: input.configuration,
-      })
+      .ensureSession(sessionInputFor(input, chat.environmentId, targetId))
       .catch((error: unknown) => {
         // The open found the agent signed out, gone, outdated or denied: the cached descriptor is
         // stale, so tell the cache the way a turn that ended signed out does. The refusal itself
@@ -663,13 +694,7 @@ export function createExternalTurnController(
     // Taken, not read: the open's reset describes the send that first uses the session, and a
     // later turn on the same session continues the conversation this one started.
     const conversationReset = handle.takeConversationReset();
-    input.observer?.onSession?.({
-      sessionId: handle.sessionId,
-      targetId,
-      resumed: handle.resumed,
-      ...(handle.fallbackReason ? { fallbackReason: handle.fallbackReason } : {}),
-      ...(conversationReset ? { conversationReset } : {}),
-    });
+    announceSession(input.observer, handle, conversationReset);
 
     // The single-flight above can hand the same session to two sends that both
     // passed the check before either registered. Re-checking after the await is
@@ -679,7 +704,7 @@ export function createExternalTurnController(
     return runTurn({ input, db, chat, targetId, handle, conversationReset });
   }
 
-  /** The session inputs `start` opened with, so a resubmission reopens the same binding. */
+  /** What `start` opens with, and what a resubmission reopens, so both name the same binding. */
   function sessionInputFor(
     input: StartExternalTurnInput,
     environmentId: string,
@@ -754,6 +779,7 @@ export function createExternalTurnController(
       review: input.review !== undefined,
       steerAttempts: new Map(),
       pendingSteerIds: new Set(),
+      unansweredSteers: new Map(),
       deferredEvents: [],
       terminating: false,
       terminate,
@@ -787,6 +813,12 @@ export function createExternalTurnController(
       const grace = delay(steerTerminationGraceMs);
       void Promise.race([Promise.allSettled(attempts), grace.promise]).then(() => {
         grace.cancel();
+        // Recorded `accepted` before it was sent, and nobody confirmed it.
+        for (const [clientMessageId, text] of live?.unansweredSteers ?? []) {
+          transcript.resolveSteerDeliveryUnknown(clientMessageId);
+          live?.observer?.onSteer?.({ clientMessageId, text, status: 'delivery-unknown' });
+        }
+        live?.unansweredSteers.clear();
         // Whatever the race waited for, no vendor event the durable transcript
         // already holds may stay unreported — including one a steer that
         // never got the chance to resolve was holding back.
@@ -807,9 +839,7 @@ export function createExternalTurnController(
      */
     function cancelVendorAfter(reason: ExternalTurnTerminalReason): void {
       if (reason !== 'limit-exceeded' && reason !== 'sequence-gap') return;
-      void handle.cancel(external.nativeTurnId).catch((error: unknown) => {
-        logger.warn('cancel_failed', { sessionId: handle.sessionId, error: String(error) });
-      });
+      cancelQuietly(handle, external.nativeTurnId);
     }
 
     /**
@@ -876,7 +906,8 @@ export function createExternalTurnController(
             userId: input.userId,
             environmentId: context.chat.environmentId,
             targetId,
-            vendorAccountFingerprint: input.vendorAccountFingerprint ?? null,
+            // Filed as "no account identity" when the account check failed, where the client looks.
+            vendorAccountFingerprint: identifiedVendorAccount(input.vendorAccountFingerprint),
           },
           event.limits,
           { sessionId: handle.sessionId }
@@ -902,7 +933,12 @@ export function createExternalTurnController(
         );
       }
 
-      if (application.approvalRequested) bindApproval(application.approvalRequested);
+      if (application.approvalRequested) {
+        bindApproval(application.approvalRequested);
+        setTurnWait(input.chatId, application.approvalRequested.requestId, true);
+      }
+      // The vendor's own end of a request: answered, expired or withdrawn.
+      if (event.type === 'approval_resolved') setTurnWait(input.chatId, event.requestId, false);
 
       void writer.write({ force: application.durable });
       if (application.terminal) {
@@ -1046,9 +1082,7 @@ export function createExternalTurnController(
         lastSequence
       );
       if (!options.cancelVendor) return;
-      void handle.cancel(external.nativeTurnId).catch((error: unknown) => {
-        logger.warn('cancel_failed', { sessionId: handle.sessionId, error: String(error) });
-      });
+      cancelQuietly(handle, external.nativeTurnId);
     }
 
     /**
@@ -1144,7 +1178,10 @@ export function createExternalTurnController(
 
         // Any event the hub understands shows the vendor is still working.
         disarmUnrecognizedEventWatchdog();
-        applyVendorEvent(envelope.event, envelope.sequence);
+        applyVendorEvent(
+          restateOnHubClock(envelope.event, envelope.emittedAtMs, now()),
+          envelope.sequence
+        );
       },
 
       onTeardown(reason) {
@@ -1153,17 +1190,16 @@ export function createExternalTurnController(
       },
     };
     let unsubscribe = handle.subscribe(consumer);
-    const releaseHold = submitting
-      ? sessions.holdChat(
-          {
-            chatId: input.chatId,
-            userId: input.userId,
-            environmentId: context.chat.environmentId,
-            targetId,
-          },
-          (reason) => terminate(reason)
-        )
-      : () => undefined;
+    const releaseHold = sessions.holdChat(
+      {
+        chatId: input.chatId,
+        userId: input.userId,
+        environmentId: context.chat.environmentId,
+        targetId,
+        credentialHomeFingerprint: input.credentialHomeFingerprint,
+      },
+      (reason) => terminate(reason)
+    );
 
     /** The runtime said the stored conversation cannot take further turns, so the next open is new. */
     let replacedAsNonresumable = false;
@@ -1205,13 +1241,7 @@ export function createExternalTurnController(
       }
       // The first announcement named the session that has since been replaced. Naming the one that
       // runs the turn keeps the live view and a reload on the same session and the same notice.
-      input.observer?.onSession?.({
-        sessionId: handle.sessionId,
-        targetId,
-        resumed: handle.resumed,
-        ...(handle.fallbackReason ? { fallbackReason: handle.fallbackReason } : {}),
-        ...(conversationReset ? { conversationReset } : {}),
-      });
+      announceSession(input.observer, handle, conversationReset);
       return handle;
     }
 
@@ -1225,12 +1255,7 @@ export function createExternalTurnController(
         // pressed stop, and a cancel the vendor never answers must not leave the
         // transcript running.
         terminate(reason);
-        void handle.cancel(external.nativeTurnId).catch((error: unknown) => {
-          logger.warn('cancel_failed', {
-            sessionId: handle.sessionId,
-            error: String(error),
-          });
-        });
+        cancelQuietly(handle, external.nativeTurnId);
       },
     });
 
@@ -1338,7 +1363,7 @@ export function createExternalTurnController(
             environmentId: context.chat.environmentId,
           }),
         signal: stop.signal,
-        policy: retryPolicy,
+        policy: DEFAULT_RETRY_POLICY,
         now,
         newId,
         random,
@@ -1357,14 +1382,7 @@ export function createExternalTurnController(
           void writer.write({ force: true });
           input.observer?.onWaiting?.(cause);
         },
-        onLateAcceptance: (lateHandle, nativeTurnId) => {
-          void lateHandle.cancel(nativeTurnId).catch((error: unknown) => {
-            logger.warn('cancel_failed', {
-              sessionId: lateHandle.sessionId,
-              error: String(error),
-            });
-          });
-        },
+        onLateAcceptance: cancelQuietly,
       });
       dependencies.observeSubmission?.(assistantMessageId, submission);
       submission.then(
@@ -1433,6 +1451,12 @@ export function createExternalTurnController(
       releaseHold();
       unsubscribe();
       releaseActiveTurn();
+      // The agent changes files with its own tools, which the hub does not see one by one.
+      publishGitTurnCompletionInvalidation({
+        userId: input.userId,
+        chatId: input.chatId,
+        environmentId: context.chat.environmentId,
+      });
       if (liveTurns.get(input.chatId)?.transcript === transcript) liveTurns.delete(input.chatId);
     }
   }
@@ -1461,17 +1485,11 @@ export function createExternalTurnController(
       nativeTurnId !== undefined
     );
 
-    const abandonedSource = reason === 'cancelled-by-user' ? 'cancelled' : 'expired';
+    // The transcript settled its own unanswered approvals when it ended the turn; this closes the
+    // registry to late answers.
     if (nativeTurnId) {
       handle.endTurn(nativeTurnId);
-      approvals.resolvePending(input.chatId, nativeTurnId, abandonedSource, at);
-    }
-    // An approval outstanding when the turn ends is dead. Recording it on the
-    // transcript is what makes the reloaded card inert instead of a control that
-    // will never resolve — and it is driven from the transcript rather than the
-    // registry, so a request that never reached the registry is sealed too.
-    for (const requestId of transcript.pendingApprovalIds()) {
-      transcript.resolveApproval(requestId, { source: abandonedSource, at });
+      approvals.resolvePending(input.chatId, nativeTurnId);
     }
 
     await context.writer.flush();
@@ -1517,8 +1535,6 @@ export function createExternalTurnController(
     if (reason === 'completed') {
       void recordTurnCompletedActivity(input.userId, input.chatId, db);
     }
-
-    input.observer?.onTerminal?.(reason, transcript.turnPart.error);
 
     return {
       userMessageId: context.userMessageId,
@@ -1575,6 +1591,7 @@ export function createExternalTurnController(
         ...(live?.external.nativeTurnId ? { nativeTurnId: live.external.nativeTurnId } : {}),
       });
       if (result.status !== 'accepted') return result;
+      setTurnWait(input.chatId, input.requestId, false);
       // The vendor's `approval_resolved` echo is optional, and a turn that ends
       // without one would leave the card pending for `finish` to seal as
       // expired — a durable record contradicting the authorization that was
@@ -1592,18 +1609,22 @@ export function createExternalTurnController(
     async steer(input) {
       const live = liveTurns.get(input.chatId);
       if (!live || live.terminating || live.transcript.terminated || live.userId !== input.userId) {
-        return { accepted: false, reasonCode: 'turn-already-completed' };
+        return { accepted: false, reasonCode: 'turn-already-completed', recorded: false };
       }
       // Before any durable record: a steer that cannot be delivered must not
       // leave "you, mid-turn" in a transcript nobody steered.
-      if (live.review) return { accepted: false, reasonCode: 'turn-not-steerable' };
+      if (live.review) {
+        return { accepted: false, reasonCode: 'turn-not-steerable', recorded: false };
+      }
 
       const existing = live.steerAttempts.get(input.clientMessageId);
       if (existing) {
         // Same id, different text: not the lost-acknowledgement retry this
         // cache exists for, but a composer edit reusing a stale id. Answering
         // from the earlier attempt's outcome would silently discard the edit.
-        if (existing.text !== input.text) return { accepted: false, reasonCode: 'id-reused' };
+        if (existing.text !== input.text) {
+          return { accepted: false, reasonCode: 'id-reused', recorded: false };
+        }
         return await existing.promise;
       }
 
@@ -1612,6 +1633,7 @@ export function createExternalTurnController(
         // reported as durably-after it, so `onEnvelope` holds them back
         // instead of notifying a live listener out of the durable order.
         live.pendingSteerIds.add(input.clientMessageId);
+        let isStored = false;
         try {
           // Durable *and awaited* before any vendor call is attempted: a write
           // still queued when the process died would be exactly the acknowledgement
@@ -1632,21 +1654,12 @@ export function createExternalTurnController(
           await live.writer.writeRequired(() =>
             live.transcript.resolveSteerRejected(input.clientMessageId, 'turn-not-steerable')
           );
-          if (recorded.terminal) {
-            // This steer is what pushed the transcript past its byte or event
-            // budget. It is already durably kept, matching how `apply` treats
-            // the vendor event that does the same — but no vendor call follows
-            // it: the turn is over, the same as any other budget breach.
-            live.terminate(recorded.terminal);
-            live.cancelVendorAfter(recorded.terminal);
-            return { accepted: false, reasonCode: 'turn-already-completed' };
-          }
-
+          isStored = true;
           // The entry guard held when the write started, not when it resolved:
           // a cancel or any other terminal path can land while it was awaited.
           // The correction is in-memory only — the turn's final write is still
           // to come and carries it.
-          if (hasEnded(live, input.chatId)) {
+          if (recorded.terminal || hasEnded(live, input.chatId)) {
             live.transcript.resolveSteerRejected(input.clientMessageId, 'turn-already-completed');
             live.observer?.onSteer?.({
               clientMessageId: input.clientMessageId,
@@ -1654,10 +1667,24 @@ export function createExternalTurnController(
               status: 'rejected',
               reasonCode: 'turn-already-completed',
             });
-            return { accepted: false, reasonCode: 'turn-already-completed' };
+            if (recorded.terminal) {
+              // This steer is what pushed the transcript past its byte or event
+              // budget. Its text is durably kept, matching how `apply` treats
+              // the vendor event that does the same, but no vendor call follows
+              // it: the turn is over, the same as any other budget breach.
+              live.terminate(recorded.terminal);
+              live.cancelVendorAfter(recorded.terminal);
+            }
+            return { accepted: false, reasonCode: 'turn-already-completed', recorded: true };
           }
 
+          live.unansweredSteers.set(input.clientMessageId, input.text);
           const outcome = await resolveSteerOutcome(live, input);
+          // The turn ended first and recorded this steer as unknown. A late answer
+          // must not tell the caller something else than the transcript says.
+          if (!live.unansweredSteers.delete(input.clientMessageId)) {
+            return { accepted: false, deliveryUnknown: true };
+          }
           if ('deliveryUnknown' in outcome) {
             live.transcript.resolveSteerDeliveryUnknown(input.clientMessageId);
             // Best effort, unlike the rejection below: the answer is already
@@ -1682,10 +1709,12 @@ export function createExternalTurnController(
             status: outcome.accepted ? 'accepted' : 'rejected',
             ...(outcome.accepted ? {} : { reasonCode: outcome.reasonCode }),
           });
-          return outcome;
+          return outcome.accepted ? outcome : { ...outcome, recorded: true };
         } finally {
           live.pendingSteerIds.delete(input.clientMessageId);
           if (live.pendingSteerIds.size === 0) flushDeferredEvents(live);
+          // A page that does not stream this turn reads the text from the transcript.
+          if (isStored) publishChatListInvalidation(input.userId);
         }
       })();
       // Cached before it settles, and never deleted: a concurrent repeat
@@ -1711,7 +1740,7 @@ export function createExternalTurnController(
 async function resolveSteerOutcome(
   live: { readonly handle: ExternalSessionHandle; readonly external: ActiveExternalTurn },
   input: { readonly clientMessageId: string; readonly text: string }
-): Promise<ExternalSteerResponse> {
+): Promise<ExternalAgentSteerResult | ExternalSteerDeliveryUnknownResult> {
   if (!live.handle.capabilities.steering) return { accepted: false, reasonCode: 'not-supported' };
   const nativeTurnId = live.external.nativeTurnId;
   if (!nativeTurnId) return { accepted: false, reasonCode: 'turn-already-completed' };

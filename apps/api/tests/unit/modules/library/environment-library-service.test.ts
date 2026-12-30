@@ -12,6 +12,7 @@ import {
   resetLibraryCachesForEnvironments,
 } from '../../../../src/modules/library/application/environment-library-service';
 import type { RuntimeClient } from '../../../../src/services/runtime-client/runtime-client';
+import { waitUntil } from '../../../support/wait-until';
 
 type FixturePathStyle = 'posix' | 'win32';
 
@@ -40,6 +41,173 @@ function makeManifest(
   };
 }
 
+interface HeldScan {
+  /** Answers the scan with one skill named `slug`. */
+  finish(slug: string): void;
+  readonly params: { readonly sharing?: boolean };
+}
+
+/**
+ * A service whose scans stay open until the test answers them, in any order.
+ * `scanAt(n)` waits for the nth scan to reach the runtime.
+ */
+function serviceWithHeldScans() {
+  const started: HeldScan[] = [];
+  const client = {
+    manifest: makeManifest('held'),
+    library: {
+      scan: (params: HeldScan['params']) => {
+        const answer = Promise.withResolvers<unknown>();
+        started.push({
+          params,
+          finish: (slug) =>
+            answer.resolve({
+              entries: [
+                {
+                  ref: { kind: 'skill', slug },
+                  instance: {
+                    locationId: 'mango-skills',
+                    path: `/tmp/held/skills/${slug}`,
+                    modifiedAtMs: 1,
+                    format: 'markdown-frontmatter',
+                    title: slug,
+                    description: slug,
+                    valid: true,
+                    contentHash: slug,
+                    sizeBytes: 1,
+                  },
+                },
+              ],
+              unreadableEntries: [],
+            }),
+        });
+        return answer.promise;
+      },
+    },
+  } as unknown as RuntimeClient;
+  const service = createEnvironmentLibraryService({
+    resolveClient: () => Promise.resolve(client),
+    resetLocationCache: () => undefined,
+    now: () => 1_000,
+    cacheTtlMs: 60_000,
+  });
+  return {
+    service,
+    scanCount: () => started.length,
+    async scanAt(index: number): Promise<HeldScan> {
+      await waitUntil(() => started.length > index, `scan ${index} to start`);
+      return started[index] as HeldScan;
+    },
+    async discoverSlugs(
+      environmentId: string,
+      options?: { readonly force?: boolean; readonly sharing?: boolean }
+    ) {
+      const scan = await service.discover(
+        getDb(),
+        { userId: 'library-held-scan-user', environmentId },
+        options
+      );
+      return scan.resources.map((resource) => resource.ref.slug);
+    },
+  };
+}
+
+describe('library scan cache under interleaving', () => {
+  it('keeps the forced scan when an older one finishes after it', async () => {
+    const held = serviceWithHeldScans();
+    const older = held.discoverSlugs('box');
+    const olderScan = await held.scanAt(0);
+    const forced = held.discoverSlugs('box', { force: true });
+    (await held.scanAt(1)).finish('fresh');
+    expect(await forced).toEqual(['fresh']);
+
+    olderScan.finish('stale');
+    expect(await older).toEqual(['stale']);
+
+    expect(await held.discoverSlugs('box')).toEqual(['fresh']);
+    expect(held.scanCount()).toBe(2);
+  });
+
+  // The report that a preview asks for also reads the switched-off locations.
+  it('does not make a plain scan wait for the one a preview started', async () => {
+    const held = serviceWithHeldScans();
+    const preview = held.discoverSlugs('box', { force: true, sharing: true });
+    const previewScan = await held.scanAt(0);
+    const page = held.discoverSlugs('box');
+    const pageScan = await held.scanAt(1);
+    pageScan.finish('page');
+    expect(await page).toEqual(['page']);
+    previewScan.finish('preview');
+    expect(await preview).toEqual(['preview']);
+
+    expect([previewScan.params.sharing, pageScan.params.sharing]).toEqual([true, undefined]);
+  });
+
+  it('does not cache an older scan that finishes while the forced one runs', async () => {
+    const held = serviceWithHeldScans();
+    const older = held.discoverSlugs('box');
+    const olderScan = await held.scanAt(0);
+    const forced = held.discoverSlugs('box', { force: true });
+    const forcedScan = await held.scanAt(1);
+
+    olderScan.finish('stale');
+    expect(await older).toEqual(['stale']);
+    // Joins the forced scan: neither the stale answer nor a third scan.
+    const joined = held.discoverSlugs('box');
+    forcedScan.finish('fresh');
+
+    expect(await joined).toEqual(['fresh']);
+    expect(await forced).toEqual(['fresh']);
+    expect(held.scanCount()).toBe(2);
+  });
+
+  it.each([
+    { reset: 'its environment', environmentId: 'box' },
+    { reset: 'every environment', environmentId: undefined },
+  ])('does not cache a scan that a reset of $reset overtook', async ({ environmentId }) => {
+    const held = serviceWithHeldScans();
+    const older = held.discoverSlugs('box');
+    const olderScan = await held.scanAt(0);
+    held.service.resetCache(environmentId);
+    olderScan.finish('stale');
+    expect(await older).toEqual(['stale']);
+
+    const next = held.discoverSlugs('box');
+    (await held.scanAt(1)).finish('fresh');
+    expect(await next).toEqual(['fresh']);
+  });
+
+  it('keeps the scan started after a reset when the one before it finishes last', async () => {
+    const held = serviceWithHeldScans();
+    const older = held.discoverSlugs('box');
+    const olderScan = await held.scanAt(0);
+    held.service.resetCache('box');
+    const next = held.discoverSlugs('box');
+    (await held.scanAt(1)).finish('fresh');
+    expect(await next).toEqual(['fresh']);
+
+    olderScan.finish('stale');
+    await older;
+
+    expect(await held.discoverSlugs('box')).toEqual(['fresh']);
+    expect(held.scanCount()).toBe(2);
+  });
+
+  it('caches a running scan when a different environment is reset', async () => {
+    const held = serviceWithHeldScans();
+    const running = held.discoverSlugs('box');
+    const runningScan = await held.scanAt(0);
+    held.service.resetCache('other-box');
+    runningScan.finish('only');
+    expect(await running).toEqual(['only']);
+
+    // A second scan would never be answered, so count instead of waiting on it.
+    void held.discoverSlugs('box');
+    await Bun.sleep(20);
+    expect(held.scanCount()).toBe(1);
+  });
+});
+
 describe('createEnvironmentLibraryService', () => {
   it('preserves the absence of diagnostics from a legacy runtime', async () => {
     const service = createEnvironmentLibraryService({
@@ -55,6 +223,47 @@ describe('createEnvironmentLibraryService', () => {
     });
     expect(result.locationDiagnostics).toBeUndefined();
     expect(result.resources).toEqual([]);
+  });
+
+  it('reports a rule whose text could not be read, so the scan is not taken as complete', async () => {
+    const client = {
+      manifest: makeManifest('rule-link-lost'),
+      library: {
+        scan: () =>
+          Promise.resolve({
+            entries: [
+              {
+                ref: { kind: 'instruction', slug: 'global' },
+                instance: {
+                  locationId: 'cursor-rules',
+                  path: '/tmp/rule-link-lost/.cursor/rules/global.mdc',
+                  modifiedAtMs: 1,
+                  format: 'mdc',
+                  valid: true,
+                  contentHash: 'rule-link-lost',
+                  sizeBytes: 1,
+                },
+              },
+            ],
+            unreadableEntries: [],
+          }),
+        read: () => Promise.reject(new Error('link down')),
+      },
+    } as unknown as RuntimeClient;
+    const service = createEnvironmentLibraryService({
+      resolveClient: () => Promise.resolve(client),
+      resetLocationCache: () => undefined,
+    });
+
+    const scan = await service.discover(getDb(), {
+      userId: 'library-rule-link-user',
+      environmentId: 'rule-link-lost',
+    });
+
+    expect(scan.resources.map(({ key }) => key)).toEqual(['instruction:global']);
+    expect(scan.locationDiagnostics).toEqual([
+      { locationId: 'cursor-rules', reason: 'unreadable' },
+    ]);
   });
 
   it('keeps scan results partitioned by environment id', async () => {
@@ -188,7 +397,6 @@ describe('createEnvironmentLibraryService', () => {
     });
 
     const content = await service.readContent(
-      getDb(),
       { userId, environmentId: 'remote-b' },
       resource,
       'mango-skills'
@@ -256,7 +464,6 @@ describe('createEnvironmentLibraryService', () => {
     });
 
     await service.readContent(
-      getDb(),
       { userId: `library-env-path-style-${style}-user`, environmentId },
       resource,
       'mango-skills'
@@ -307,7 +514,7 @@ describe('createEnvironmentLibraryService', () => {
 
     const content = await createEnvironmentLibraryService({
       resolveClient: () => Promise.resolve(client),
-    }).readContent(getDb(), { userId, environmentId: 'remote-c' }, resource, 'mango-instructions');
+    }).readContent({ userId, environmentId: 'remote-c' }, resource, 'mango-instructions');
 
     expect(content?.content).toBe('# Agents');
   });
@@ -342,7 +549,7 @@ describe('createEnvironmentLibraryService', () => {
       },
     });
 
-    const locations = await service.listLocations(getDb(), {
+    const locations = await service.listLocations({
       userId: 'library-env-locations-user',
       environmentId: 'remote-d',
     });

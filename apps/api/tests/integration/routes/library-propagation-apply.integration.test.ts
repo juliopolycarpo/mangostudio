@@ -3,11 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  DEFAULT_APP_SETTINGS,
-  libraryLocationsFor,
-  withLibraryLocations,
-} from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS, libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import type {
   LibraryLocationId,
   LibraryResource,
@@ -19,13 +15,14 @@ import type {
 } from '@mangostudio/shared/library';
 import { directoryHashDomainVersion, enabledLibraryLocations } from '@mangostudio/shared/library';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
-import type { RuntimeLibraryApplyParams } from '@mangostudio/shared/runtime-contract';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../src/db/database';
 import { listDivergenceAcks } from '../../../src/modules/library/application/conflict-resolution';
 import { discoverLibraryResources } from '../../../src/modules/library/application/library-discovery';
 import {
   applyLibraryPropagation,
+  type LibraryApplyBatch,
   type PropagationApplyDeps,
 } from '../../../src/modules/library/application/propagation-apply';
 import { previewLibraryPropagation } from '../../../src/modules/library/application/propagation-preview';
@@ -154,6 +151,7 @@ function preview(
         request.targetLocationIds.map((id) => [id, describeLocation(id, env)] as const)
       ),
       directoryHashDomain: directoryHashDomainVersion(),
+      sharing: { copies: [], folders: [], unreadable: [] },
     }),
     // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
     enabledLocationIds: async () => enabledLibraryLocations(libraryLocationsFor(enabled), 'home'),
@@ -214,7 +212,9 @@ function onlyEntry(taken: PropagationPreview): PropagationPreviewEntry {
 }
 
 function winnerFrom(entry: PropagationPreviewEntry, locationId: LibraryLocationId): string {
-  const group = entry.sourceGroups.find((candidate) => candidate.locationIds.includes(locationId));
+  const group = entry.sourceGroups.find((candidate) =>
+    candidate.placements.some((placed) => placed.locationId === locationId)
+  );
   if (!group) throw new Error(`No source group holds ${locationId}`);
   return group.contentHash;
 }
@@ -268,7 +268,7 @@ describe('propagation apply — file-backed resources', () => {
     mkdirSync(join(home, '.codex'), { recursive: true });
 
     const { taken, request, entry } = await previewInstruction();
-    let sent: RuntimeLibraryApplyParams | undefined;
+    let sent: LibraryApplyBatch | undefined;
     await applyLibraryPropagation(
       userId(),
       toRequest(taken, request, [adoptAll(entry, winnerFrom(entry, 'claude-instructions'))]),
@@ -425,6 +425,7 @@ describe('propagation apply — request validation', () => {
     };
     const taken = await preview(request);
     const entry = onlyEntry(taken);
+    // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
     rmSync(skillPath('mango-skills'), { recursive: true });
 
     await expect(
@@ -613,7 +614,7 @@ describe('propagation apply — decisions', () => {
     if (!gh || !other)
       throw new Error(`Expected two preview entries, received ${taken.entries.length}.`);
 
-    const writes: RuntimeLibraryApplyParams[] = [];
+    const writes: LibraryApplyBatch[] = [];
     const acknowledged: unknown[] = [];
     const failure = applyLibraryPropagation(
       userId(),
@@ -692,7 +693,7 @@ describe('propagation apply — decisions', () => {
     if (!gh || !other)
       throw new Error(`Expected two preview entries, received ${taken.entries.length}.`);
 
-    const writes: RuntimeLibraryApplyParams[] = [];
+    const writes: LibraryApplyBatch[] = [];
     const failure = applyLibraryPropagation(
       userId(),
       toRequest(taken, request, [
@@ -848,6 +849,7 @@ function previewRemoteMachines(
           request.targetLocationIds.map((id) => [id, describeLocation(id, env)] as const)
         ),
         directoryHashDomain: machines.hashDomains?.[environmentId] ?? directoryHashDomainVersion(),
+        sharing: { copies: [], folders: [], unreadable: [] },
       };
     },
     // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.

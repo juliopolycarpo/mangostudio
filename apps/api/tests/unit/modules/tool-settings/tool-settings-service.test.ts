@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { getDb } from '../../../../src/db/database';
 import {
@@ -6,33 +6,14 @@ import {
   ToolSettingsError,
   updateToolSettingsDescriptor,
 } from '../../../../src/modules/tool-settings/application/tool-settings-service';
-import { clearRegistry, getAllTools, registerTool } from '../../../../src/services/tools/registry';
-import type { RegisteredTool } from '../../../../src/services/tools/types';
+import { registerTool } from '../../../../src/services/tools/registry';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 const USER_ID = 'user-tool-settings-test';
 // Distinct ids per write test keep saved-settings rows from leaking across the
 // shared in-memory DB (only the registry is reset between tests, not the DB).
 const PARAM_UPDATE_USER_ID = 'user-tool-settings-param-test';
 const DISABLE_USER_ID = 'user-tool-settings-disable-test';
-
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => ({
-    definition: { ...tool.definition },
-    settings: {
-      ...tool.settings,
-      parameterDescriptors: [...tool.settings.parameterDescriptors],
-    },
-    execute: tool.execute,
-    buildDefinition: tool.buildDefinition,
-  }));
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
 
 function registerTestTools(): void {
   registerTool({
@@ -75,17 +56,7 @@ function registerTestTools(): void {
 }
 
 describe('tool-settings-service', () => {
-  let snapshot: RegisteredTool[];
-
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-    registerTestTools();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
+  useIsolatedToolRegistry(registerTestTools);
 
   describe('listToolSettingsDescriptors', () => {
     it('returns descriptors for all registered tools with defaults when no saved settings', async () => {

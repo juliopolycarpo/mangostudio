@@ -7,11 +7,12 @@
  * per connector id, and the rotated bundle is persisted before it is returned.
  */
 
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 import type { SecretMetadataRow } from '@mangostudio/shared/types';
 
-import { upsertSecretMetadata } from '../../../../services/secret-store/metadata';
+import { recordSecretValidation } from '../../../../services/secret-store/metadata';
+import { removeStoredSecrets } from '../../../../services/secret-store/remove-stored-secrets';
 import { bunSecretStore, type SecretStore } from '../../../../services/secret-store/store';
-import { parseStringArray } from '../../../../utils/json';
 import {
   type FetchLike,
   type OAuthProviderProfile,
@@ -37,7 +38,7 @@ export interface OAuthTokenServiceDeps {
   secretStore?: SecretStore;
   fetchImpl?: FetchLike;
   now?: () => number;
-  upsertMetadata?: typeof upsertSecretMetadata;
+  recordValidation?: typeof recordSecretValidation;
 }
 
 export interface OAuthTokenService<TIdentity extends object> {
@@ -52,8 +53,8 @@ export interface OAuthTokenService<TIdentity extends object> {
   readBundle(connectorId: string): Promise<OAuthTokenBundle<TIdentity>>;
   /** Persists a bundle for a connector id. */
   persistBundle(connectorId: string, bundle: OAuthTokenBundle<TIdentity>): Promise<void>;
-  /** Deletes the persisted bundle for a connector id. */
-  deleteBundle(connectorId: string): Promise<boolean>;
+  /** Deletes the persisted bundle for a connector id, and says what is left if that fails. */
+  deleteBundle(connectorId: string): Promise<StoredSecretsLeft | undefined>;
 }
 
 /** Flags the connector row so the UI can surface a "sign in again" state. */
@@ -62,21 +63,13 @@ export async function markConnectorReauthRequired(
   reauthErrorCode: string,
   options: {
     now?: () => number;
-    upsertMetadata?: typeof upsertSecretMetadata;
+    recordValidation?: typeof recordSecretValidation;
   } = {}
 ): Promise<void> {
   const now = options.now ?? (() => Date.now());
-  const upsertMetadata = options.upsertMetadata ?? upsertSecretMetadata;
-  const timestamp = now();
+  const recordValidation = options.recordValidation ?? recordSecretValidation;
   try {
-    await upsertMetadata({
-      ...connector,
-      configured: true,
-      updatedAt: timestamp,
-      lastValidatedAt: timestamp,
-      lastValidationError: reauthErrorCode,
-      enabledModels: parseStringArray(connector.enabledModels),
-    });
+    await recordValidation(connector.id, { validatedAt: now(), error: reauthErrorCode });
   } catch {
     // Best-effort status metadata must not mask the re-auth error itself.
   }
@@ -90,7 +83,7 @@ export function createOAuthTokenService<TIdentity extends object>(
   const secretStore = deps.secretStore ?? bunSecretStore;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? (() => Date.now());
-  const upsertMetadata = deps.upsertMetadata ?? upsertSecretMetadata;
+  const recordValidation = deps.recordValidation ?? recordSecretValidation;
 
   const inflightRefreshes = new Map<string, Promise<OAuthTokenBundle<TIdentity>>>();
 
@@ -115,12 +108,11 @@ export function createOAuthTokenService<TIdentity extends object>(
     );
   };
 
-  const deleteBundle = (connectorId: string): Promise<boolean> => {
-    return secretStore.deleteSecret({
-      service: 'mangostudio',
-      name: config.secretName(connectorId),
-    });
-  };
+  const deleteBundle = (connectorId: string): Promise<StoredSecretsLeft | undefined> =>
+    removeStoredSecrets(
+      [{ service: 'mangostudio', name: config.secretName(connectorId), recorded: 'stored' }],
+      secretStore
+    );
 
   const refreshAndPersist = async (
     connector: SecretMetadataRow,
@@ -135,19 +127,17 @@ export function createOAuthTokenService<TIdentity extends object>(
       });
     } catch (error) {
       if (error instanceof OAuthReauthRequiredError) {
-        await markConnectorReauthRequired(connector, error.code, { now, upsertMetadata });
+        await markConnectorReauthRequired(connector, error.code, { now, recordValidation });
       }
       throw error;
     }
     await persistBundle(connector.id, rotated);
-    await upsertMetadata({
-      ...connector,
-      configured: true,
-      updatedAt: now(),
-      lastValidatedAt: now(),
-      lastValidationError: null,
-      enabledModels: parseStringArray(connector.enabledModels),
+    const connectorExists = await recordValidation(connector.id, {
+      validatedAt: now(),
+      error: null,
     });
+    // Removed during the refresh: the token just stored would outlive it.
+    if (!connectorExists) await deleteBundle(connector.id);
     return rotated;
   };
 

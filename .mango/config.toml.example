@@ -6,6 +6,10 @@
 # 2. .env              — stored next to this config.toml
 # 3. config.toml       — ~/.mango/config.toml
 # 4. Built-in defaults — hardcoded in the application
+#
+# The hub does not start on a file it cannot parse. In a path, `~` is your home
+# folder, and a relative path starts at the folder of this file (at the
+# repository root when the hub runs from source).
 
 [server]
 host = "localhost"
@@ -48,17 +52,23 @@ dir = ""
 dir = ""
 
 [auth]
-# Minimum 32 characters. If empty, `mangostudio serve` can generate and store one.
-secret = "your-secret-key-here-min-32-chars"
+# Signs the login sessions, so it must be random and yours alone. Leave it empty
+# and `mangostudio serve`, run in a terminal, generates and stores one. To set it
+# yourself, use at least 32 characters, for example from: openssl rand -base64 32
+secret = ""
 # Empty = derived from server host:port
 url = ""
 
 [security]
-# Trust proxy headers (X-Forwarded-For / X-Real-IP / CF-Connecting-IP) when
-# resolving the client IP for rate limiting. Enable ONLY behind a reverse proxy
-# that overwrites these headers (nginx, a load balancer, Docker behind a proxy);
-# otherwise clients can spoof their IP. Default: false.
+# Take the caller's address from the last X-Forwarded-For entry, for rate limits
+# and for deciding whether a browser is on this machine. Enable ONLY behind a
+# reverse proxy that writes that entry (nginx, a load balancer, Docker behind a
+# proxy); otherwise clients can spoof their IP. Default: false.
 # trustProxy = false
+# Whether anyone who can open this hub may create an account once it has one.
+# The first account can always be created. An account can run commands on this
+# machine, so open this only while people you trust sign up. Default: false.
+# allowSignUp = false
 
 [updates]
 # Whether the hub checks GitHub for a newer release in the background and

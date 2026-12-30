@@ -1,4 +1,5 @@
 import { parseGitHubTimestamp } from './github-timestamp';
+import { isCommitSha } from './script-guards';
 
 /** Frozen identity supplied by the source-selection job. */
 export interface ApprovedArtifact {
@@ -83,7 +84,7 @@ export function validateArtifactEvidence(
   })) {
     if (!Number.isSafeInteger(value) || value < 1) fail(field, value, 'positive safe integer');
   }
-  if (!/^[a-f0-9]{40}$/.test(approval.sourceSha))
+  if (!isCommitSha(approval.sourceSha))
     fail('source SHA', approval.sourceSha, 'full lowercase SHA');
   if (!/^sha256:[a-f0-9]{64}$/.test(approval.digest))
     fail('digest', approval.digest, 'sha256:<64 lowercase hex>');

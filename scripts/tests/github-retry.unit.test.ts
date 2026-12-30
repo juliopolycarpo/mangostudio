@@ -5,6 +5,7 @@ import {
   ARTIFACT_DOWNLOAD_RETRY_POLICY,
   GitHubHttpFailure,
   GitHubNetworkFailure,
+  githubRequestHeaders,
   GitHubRetriesExhausted,
   GitHubRetry,
   IncompleteListing,
@@ -636,5 +637,30 @@ describe('GitHubRetry.waitedMs', () => {
       return Promise.resolve('ok');
     });
     expect(retry.waitedMs).toBe(10_000);
+  });
+});
+
+describe('githubRequestHeaders', () => {
+  test('carries the token and the API version', () => {
+    expect(githubRequestHeaders('owner/repo', 'token', '2022-11-28')).toEqual({
+      accept: 'application/vnd.github+json',
+      authorization: 'Bearer token',
+      'x-github-api-version': '2022-11-28',
+    });
+  });
+
+  test.each(['', 'owner', '../../invalid', 'owner/repo/extra', 'owner/repo?x=1'])(
+    'refuses the repository "%s"',
+    (repository) => {
+      expect(() => githubRequestHeaders(repository, 'token', '2022-11-28')).toThrow(
+        `Invalid repository ${JSON.stringify(repository)}; expected owner/repo`
+      );
+    }
+  );
+
+  test('refuses an empty token', () => {
+    expect(() => githubRequestHeaders('owner/repo', '', '2022-11-28')).toThrow(
+      'Invalid GITHUB_TOKEN ""; expected a nonempty Actions token'
+    );
   });
 });

@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mango_agent_acp::AcpHarness;
+use mango_agent_acp::{AcpHarness, AcpProfile, SessionModeIds, builtin_profile};
 use mango_agent_claude::ClaudeHarness;
 use mango_agent_codex::CodexHarness;
 use mango_agent_codex::account::{AccountFingerprintKey, CodexAccount};
@@ -50,6 +50,34 @@ pub(crate) fn acp_profile(target: TargetId) -> Option<&'static str> {
         TargetId::Cursor => Some("cursor"),
         TargetId::Antigravity => Some("antigravity"),
         TargetId::Claude | TargetId::Codex => None,
+    }
+}
+
+/// The session modes an ACP target runs each permission level in.
+///
+/// Cursor's are `agent`, `plan` and `ask` (<https://cursor.com/docs/cli/acp>), and both
+/// `session/new` and `session/load` list them. The SDK's built-in profile leaves them out, and
+/// without them read-only is only a refusal to answer: what Cursor does without asking, such as
+/// a command on the person's own allowlist, still ran. `agent` is named as well, because
+/// nothing else ends plan mode in a session that is kept or loaded.
+///
+/// Antigravity documents none of the modes it lists, so it has no entry (see
+/// `docs/architecture/external-agents.md`).
+///
+/// # Example
+///
+/// ```ignore
+/// assert_eq!(session_modes(TargetId::Cursor).read_only, Some("plan"));
+/// assert_eq!(session_modes(TargetId::Antigravity), SessionModeIds::UNKNOWN);
+/// ```
+pub(crate) fn session_modes(target: TargetId) -> SessionModeIds {
+    match target {
+        TargetId::Cursor => SessionModeIds {
+            read_only: Some("plan"),
+            default: Some("agent"),
+            full_access: None,
+        },
+        TargetId::Antigravity | TargetId::Claude | TargetId::Codex => SessionModeIds::UNKNOWN,
     }
 }
 
@@ -124,15 +152,41 @@ pub(crate) fn harness_for(target: TargetId, executable: Option<PathBuf>) -> Arc<
         }
         TargetId::Codex => Arc::new(codex_harness(executable)),
         TargetId::Cursor | TargetId::Antigravity => {
-            let profile = acp_profile(target).expect("an ACP target names its profile");
-            let harness = AcpHarness::builtin(profile)
-                .unwrap_or_else(|| panic!("mango-agent-acp ships the {profile} profile"));
-            Arc::new(match executable {
-                Some(path) => harness.with_executable(sdk::ExecutablePath::resolved(path)),
-                None => harness,
-            })
+            Arc::new(acp_harness(target, executable, session_modes(target)))
         }
     }
+}
+
+/// The harness of an ACP target that sets `modes`, or no mode at all with
+/// [`SessionModeIds::UNKNOWN`].
+///
+/// # Example
+///
+/// ```ignore
+/// let modeless = acp_harness(TargetId::Cursor, None, SessionModeIds::UNKNOWN);
+/// ```
+pub(crate) fn acp_harness(
+    target: TargetId,
+    executable: Option<PathBuf>,
+    modes: SessionModeIds,
+) -> AcpHarness {
+    let profile = acp_profile(target).expect("an ACP target names its profile");
+    let profile = builtin_profile(profile)
+        .unwrap_or_else(|| panic!("mango-agent-acp ships the {profile} profile"));
+    let harness = AcpHarness::new(AcpProfile::clone(&profile).with_modes(modes).into());
+    match executable {
+        Some(path) => harness.with_executable(sdk::ExecutablePath::resolved(path)),
+        None => harness,
+    }
+}
+
+/// Whether an open failed only because the agent does not list the mode of the requested level.
+///
+/// The SDK decides this while the session opens and has no error of its own for it, so this reads
+/// its sentence; `cursor_mode_tests` fails if that changes.
+pub(crate) fn lacks_the_mode(error: &sdk::Error) -> bool {
+    matches!(error.cause(), sdk::Error::Protocol { expected, .. }
+        if expected == "an agent advertising the mode this profile maps the requested level to")
 }
 
 /// The Codex harness, concretely: discovery needs
@@ -529,12 +583,11 @@ fn acp_no_auto_review_key(target: TargetId) -> Option<&'static str> {
     }
 }
 
-/// The i18n key for one refused cell, or `None` when the TypeScript adapter
-/// had no key for this combination of facts.
+/// The i18n key for one refused cell, or `None` when no key describes this
+/// combination of facts.
 ///
-/// Derived cell by cell from `claude/permissions.ts` and
-/// `cursor/permissions.ts` against `mango_agent_claude::permissions::matrix`
-/// and `mango_agent_acp::profile::matrix`. Codex's SDK matrix refuses nothing
+/// The refusals are the ones `mango_agent_claude::permissions::matrix` and
+/// `mango_agent_acp::profile::matrix` make. Codex's SDK matrix refuses nothing
 /// per cell, so Codex has no row here; its only keys come from the gate.
 ///
 /// # Example
@@ -615,9 +668,9 @@ fn auth_facts(
     }
 }
 
-/// The plan and fingerprint a Codex probe reported, as `codex/adapter.ts`'s
-/// `mapAccount` shipped them: both optional, the fingerprint already the
-/// 32-hex-character keyed digest the TypeScript adapter stored.
+/// The plan and fingerprint a Codex probe reported: both optional, the
+/// fingerprint already the 32-hex-character keyed digest that continuations
+/// saved by older installs hold.
 fn with_codex_account(account: &mut wire::Account, facts: &CodexAccount) {
     account.plan_type = facts.plan_type.clone().filter(|plan| !plan.is_empty());
     account.fingerprint = facts
@@ -627,8 +680,6 @@ fn with_codex_account(account: &mut wire::Account, facts: &CodexAccount) {
 }
 
 /// The account label the owner recognises, never an email or organisation.
-/// The same strings `claude/auth.ts`, `codex/adapter.ts` and `cursor/adapter.ts`
-/// produced.
 fn account_label(target: TargetId, mode: &sdk::AuthMode) -> &'static str {
     match (target, mode) {
         (TargetId::Claude, sdk::AuthMode::Subscription) => "Claude account",
@@ -678,11 +729,8 @@ fn wire_model(target: TargetId, model: &sdk::Model) -> wire::Model {
                 model.is_default.then_some(true)
             }
         },
-        hidden: None,
-        input_modalities: None,
         supported_reasoning_efforts: (!efforts.is_empty()).then_some(efforts),
         default_reasoning_effort: model.default_reasoning_effort.clone(),
-        service_tiers: None,
     }
 }
 
@@ -777,13 +825,12 @@ fn keep_or_set(value: Option<String>) -> sdk::ConfigurationChange<String> {
 /// # Example
 ///
 /// ```ignore
-/// let result = open_result(&params.configuration, &session.snapshot(), None);
+/// let result = open_result(&params.configuration, &session.snapshot());
 /// assert_eq!(result.native_session_id, session.snapshot().ids.native_session_id);
 /// ```
 pub(crate) fn open_result(
     requested: &wire::Configuration,
     snapshot: &sdk::SessionSnapshot,
-    account_limits: Option<wire::AccountLimits>,
 ) -> wire::OpenResult {
     let accepted = &snapshot.configuration.accepted;
     wire::OpenResult {
@@ -798,7 +845,6 @@ pub(crate) fn open_result(
             workspace_roots: requested.workspace_roots.clone(),
         },
         capabilities: capabilities(snapshot.capabilities.capabilities()),
-        account_limits,
     }
 }
 
@@ -842,8 +888,8 @@ fn routing_to_wire(routing: sdk::ApprovalRouting) -> wire::ApprovalRouting {
 /// duration and reset time, the plan name, credits, spend control and reset
 /// credits. Times become epoch milliseconds, an absent fact stays absent, and
 /// empty vendor text is dropped rather than sent where the wire needs a
-/// non-empty value. Per-limit buckets and `reachedType`, which
-/// `codex/rate-limits.ts` also produced, have no SDK source and stay absent.
+/// non-empty value. The wire's per-limit buckets and `reachedType` have no SDK
+/// source and stay absent.
 ///
 /// # Example
 ///
@@ -868,12 +914,10 @@ pub(crate) fn account_limits(
                 resets_at_ms: window.resets_at.and_then(epoch_ms),
             })
             .collect(),
-        by_limit_id: None,
         credits: limits.credits.as_ref().map(credits),
         spend_control: limits.spend_control.as_ref().map(spend_control),
         reset_credits: limits.reset_credits.as_ref().map(reset_credits),
         plan_type: limits.plan_type.clone(),
-        reached_type: None,
         observed_at_ms: epoch_ms(observed_at).unwrap_or(0),
     }
 }
@@ -1113,7 +1157,7 @@ fn external(code: &str, message: String, kind: &str) -> RemoteError {
 /// The outermost `Operation` wrapper's dispatch, when there is one. The SDK's
 /// own `Error::dispatch` defaults to `AcceptanceUnknown`, which would state a
 /// fact nobody observed.
-fn dispatch_of(error: &sdk::Error) -> Option<sdk::Dispatch> {
+pub(super) fn dispatch_of(error: &sdk::Error) -> Option<sdk::Dispatch> {
     match error {
         sdk::Error::Operation { dispatch, .. } => Some(*dispatch),
         sdk::Error::CleanupRequired { source, .. } => dispatch_of(source),

@@ -64,7 +64,7 @@ describe('gate result evaluation', () => {
     expect(verdict.ok).toBe(true);
   });
 
-  test.each(['failure', 'cancelled', 'skipped'] as const)(
+  test.each(['failure', 'cancelled', 'skipped', 'abandoned'])(
     'fails when a mandatory dependency result is %s',
     (result) => {
       const verdict = evaluateGate({ check: 'success', test: result }, new Set());
@@ -113,8 +113,20 @@ describe('gate result evaluation', () => {
     expect(() => parseNeeds(undefined)).toThrow('NEEDS is required');
     expect(() => parseNeeds('not json')).toThrow('not valid JSON');
     expect(() => parseNeeds('[]')).toThrow('JSON object form');
-    expect(() => parseNeeds('{"check":{}}')).toThrow('unrecognized result');
-    expect(() => parseNeeds('{"check":{"result":"green"}}')).toThrow('unrecognized result');
+    for (const entry of ['{}', '{"result":""}', '{"result":1}']) {
+      expect(() => parseNeeds(`{"check":${entry}}`)).toThrow('expected a nonempty string');
+    }
+  });
+
+  test('a result GitHub does not document still names every lane that failed', () => {
+    const needs = parseNeeds('{"check":{"result":"abandoned"},"test":{"result":"failure"}}');
+    expect(evaluateGate(needs, new Set())).toMatchObject({
+      ok: false,
+      lines: [
+        'check: abandoned — mandatory job did not succeed',
+        'test: failure — mandatory job did not succeed',
+      ],
+    });
   });
 });
 

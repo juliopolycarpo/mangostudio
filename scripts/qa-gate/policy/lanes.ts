@@ -23,8 +23,8 @@ const plural = (count: number, singular: string): string =>
   `${formatNumber(count)} ${singular}${count === 1 ? '' : 's'}`;
 
 /**
- * One attention item naming every lane with a failed test or a watchdog kill,
- * or null when none has. Counts of a partial lane are a lower bound but real.
+ * One attention item naming every lane with an unhandled error, a failed test or a
+ * watchdog kill, or null when none has. Counts of a partial lane are a lower bound but real.
  * // Usage: laneFailureItem(head) // 'test lanes failing: `api-unit` 2 failed tests'
  */
 export const laneFailureItem = (head: Metrics): string | null => {
@@ -33,6 +33,7 @@ export const laneFailureItem = (head: Metrics): string | null => {
     const lane = presentValue(row.cell);
     if (!lane) continue;
     const bits: string[] = [];
+    if (lane.errors) bits.push(plural(lane.errors, 'unhandled error'));
     if (lane.failed > 0) bits.push(plural(lane.failed, 'failed test'));
     if (lane.timedOut > 0) bits.push(`timed out in ${plural(lane.timedOut, 'shard')}`);
     if (bits.length > 0) parts.push(`${inlineCode(row.laneId)} ${bits.join(', ')}`);

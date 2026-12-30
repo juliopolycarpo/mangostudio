@@ -122,7 +122,7 @@ describe('default format adapter registry', () => {
     ).toEqual(['verbatim']);
   });
 
-  it('hides an agent alternative when a deterministic adapter exists unless requested', () => {
+  it('hides an agent alternative when a deterministic adapter exists', () => {
     const registry = new FormatAdapterRegistry()
       .register(testAdapter('mechanical'))
       .register(testAdapter('agent'));
@@ -134,10 +134,6 @@ describe('default format adapter registry', () => {
     };
 
     expect(registry.strategiesFor(query)).toEqual(['mechanical']);
-    expect(registry.strategiesFor({ ...query, agentRequested: true })).toEqual([
-      'mechanical',
-      'agent',
-    ]);
   });
 
   it('marks every reachable same-kind format pair supported or explicitly unsupported', () => {

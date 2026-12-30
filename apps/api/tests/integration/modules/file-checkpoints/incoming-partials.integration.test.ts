@@ -8,24 +8,25 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, open, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
 import { getConfig } from '../../../../src/lib/config';
+import { enforceChatRetention } from '../../../../src/modules/file-checkpoints/application/enforce-chat-retention';
 import {
+  hashCheckpointBytes,
   INCOMING_STALE_AFTER_MS,
   storeCheckpointBlob,
   storeCheckpointBlobStream,
   sweepStaleIncomingBlobs,
 } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
-import {
-  enforceChatRetention,
-  insertCheckpointRow,
-} from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
-import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { insertCheckpointRow } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
+import { finishPendingRemovals } from '../../../../src/modules/removals/application/pending-removals';
+import { insertTestChat, insertTestMessage, insertTestUser } from '../../../support/factories';
+import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 
 let incomingDir: string;
 let created: string[];
@@ -101,30 +102,62 @@ describe('a blob stream', () => {
   });
 });
 
+describe('a truncated file under a blob name', () => {
+  /** Leaves what a hub that died mid-write left: the right name, half the bytes. */
+  async function plantTruncatedBlob(bytes: Uint8Array): Promise<string> {
+    const blobKey = hashCheckpointBytes(bytes);
+    const path = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, bytes.subarray(0, Math.floor(bytes.byteLength / 2)));
+    created.push(path);
+    return path;
+  }
+
+  it('is replaced when the same bytes are stored again', async () => {
+    const bytes = new TextEncoder().encode(randomUUID());
+    const path = await plantTruncatedBlob(bytes);
+
+    await storeCheckpointBlob(bytes);
+
+    expect(new Uint8Array(await readFile(path))).toEqual(bytes);
+  });
+
+  it('is replaced when the same bytes are streamed again', async () => {
+    const bytes = new TextEncoder().encode(randomUUID());
+    const path = await plantTruncatedBlob(bytes);
+
+    await storeCheckpointBlobStream([bytes]);
+
+    expect(new Uint8Array(await readFile(path))).toEqual(bytes);
+  });
+});
+
+describe('storing bytes', () => {
+  it('leaves nothing under the blob name when the write is interrupted', async () => {
+    const bytes = new TextEncoder().encode(randomUUID());
+    const blobKey = hashCheckpointBytes(bytes);
+    const path = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
+    created.push(path);
+    // `.incoming` as a file refuses the temporary file, so the store fails
+    // before its rename; a store that skips the temporary file would succeed.
+    await removeFixtureDir({ role: 'incoming-partials', path: incomingDir });
+    await writeFile(incomingDir, '');
+    try {
+      await expect(storeCheckpointBlob(bytes)).rejects.toThrow(/EEXIST|ENOTDIR/);
+    } finally {
+      await rm(incomingDir, { force: true });
+    }
+
+    expect(existsSync(path), `expected no blob after a failed store | path: ${path}`).toBe(false);
+  });
+});
+
 describe('retention', () => {
   it('deletes the blobs it evicts and leaves a partial stream untouched', async () => {
     const user = await insertTestUser();
     const chat = await insertTestChat(user.id);
     const messageId = fixtures.uuid();
-    await getDb()
-      .insertInto('messages')
-      .values({
-        id: messageId,
-        chatId: chat.id,
-        role: 'ai',
-        text: '',
-        imageUrl: null,
-        referenceImage: null,
-        timestamp: Date.now(),
-        isGenerating: 0,
-        generationTime: null,
-        modelName: null,
-        styleParams: null,
-        interactionMode: 'chat',
-        parts: null,
-        providerState: null,
-      })
-      .execute();
+    await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
     // 300 MiB of sparse blob is past the 256 MiB per-chat budget, so retention evicts it.
     const blobKey = randomUUID().replaceAll('-', '').padEnd(64, '0');
     const blobPath = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
@@ -146,7 +179,7 @@ describe('retention', () => {
     });
     const partial = await plantIncoming(`${randomUUID()}.part`, 10 * INCOMING_STALE_AFTER_MS);
 
-    await enforceChatRetention(getDb(), chat.id);
+    await enforceChatRetention(getDb(), chat.id, () => false);
 
     expect(existsSync(blobPath), `expected retention to evict the blob | path: ${blobPath}`).toBe(
       false
@@ -154,5 +187,86 @@ describe('retention', () => {
     expect(existsSync(partial), `expected retention to leave the partial | path: ${partial}`).toBe(
       true
     );
+  });
+
+  it('evicts the turn stored first, also after the clock is set back', async () => {
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+    const messageIds: string[] = [];
+    // One past the 50 messages a chat keeps, each stamped earlier than the one before.
+    for (let index = 0; index < 51; index += 1) {
+      const messageId = fixtures.uuid();
+      messageIds.push(messageId);
+      await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
+      await insertCheckpointRow(getDb(), {
+        chatId: chat.id,
+        messageId,
+        environmentId: 'local',
+        path: `/work/${index}.txt`,
+        op: 'edit',
+        beforeHash: null,
+        afterHash: 'a'.repeat(64),
+        movedTo: null,
+        blobKey: null,
+      });
+      await getDb()
+        .updateTable('file_checkpoints')
+        .set({ createdAt: 1_000 - index })
+        .where('messageId', '=', messageId)
+        .execute();
+    }
+
+    await enforceChatRetention(getDb(), chat.id, () => false);
+
+    const kept = await getDb()
+      .selectFrom('file_checkpoints')
+      .select('messageId')
+      .where('chatId', '=', chat.id)
+      .execute();
+    expect(kept.map((row) => row.messageId).sort()).toEqual(messageIds.slice(1).sort());
+  });
+
+  it('tries a blob it could not remove again', async () => {
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+    // Past the 50 messages a chat keeps, so the first one goes.
+    const blobKeys: string[] = [];
+    for (let index = 0; index < 51; index += 1) {
+      const messageId = fixtures.uuid();
+      await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
+      const blobKey = randomUUID().replaceAll('-', '').padEnd(64, '1');
+      blobKeys.push(blobKey);
+      await insertCheckpointRow(getDb(), {
+        chatId: chat.id,
+        messageId,
+        environmentId: 'local',
+        path: `/work/${index}.txt`,
+        op: 'edit',
+        beforeHash: blobKey,
+        afterHash: 'a'.repeat(64),
+        movedTo: null,
+        blobKey,
+      });
+      await getDb()
+        .updateTable('file_checkpoints')
+        .set({ createdAt: index })
+        .where('messageId', '=', messageId)
+        .execute();
+    }
+    const [oldest = ''] = blobKeys;
+    const blobPath = join(getConfig().checkpoints.dir, oldest.slice(0, 2), oldest);
+    // A folder in its place is something `rm` refuses, on every platform.
+    await mkdir(blobPath, { recursive: true });
+    created.push(blobPath);
+
+    await enforceChatRetention(getDb(), chat.id, () => false);
+    const pending = await getDb().selectFrom('pending_removals').select('leftoversJson').execute();
+    expect(JSON.stringify(pending), 'names still to remove').toContain(oldest);
+
+    await removeFixtureDir({ role: 'blob-in-the-way', path: blobPath });
+    await writeFile(blobPath, 'old contents');
+    await finishPendingRemovals(getDb());
+
+    expect(existsSync(blobPath), `expected a second try to remove | path: ${blobPath}`).toBe(false);
   });
 });

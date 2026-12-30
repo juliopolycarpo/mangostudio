@@ -5,7 +5,9 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useI18n } from '@/hooks/use-i18n';
+import { hubFileUrl } from '@/lib/api-base-url';
 import { triggerImageDownload } from '@/lib/download-image';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
 import { ImageActionBar } from './ImageActionBar';
@@ -27,7 +29,7 @@ export function McpMediaPartBlock({ part }: Props) {
   if (part.kind !== 'image') {
     return (
       <a
-        href={part.url}
+        href={hubFileUrl(part.url)}
         target="_blank"
         rel="noreferrer"
         className="inline-flex max-w-md items-center gap-3 rounded-md border border-stroke bg-control px-4 py-3 transition-colors hover:bg-control-hover"
@@ -38,7 +40,7 @@ export function McpMediaPartBlock({ part }: Props) {
             {part.uri ?? t.chat.feed.mcpResourceFile}
           </span>
           <span className="block truncate font-mono text-micro text-fg-subtle">
-            {t.chat.feed.mcpMediaSource.replace('{source}', sourceLabel)} · {part.mimeType}
+            {formatMessage(t.chat.feed.mcpMediaSource, { source: sourceLabel })} · {part.mimeType}
           </span>
         </span>
         <Download size={ICON_SM} className="shrink-0 text-fg-muted" />
@@ -61,7 +63,7 @@ export function McpMediaPartBlock({ part }: Props) {
       <div className="flex h-8 items-center gap-2 px-3">
         <Plug size={ICON_SM} className="shrink-0 text-fg-muted" />
         <span className="flex-1 truncate text-left text-xs text-fg-muted">
-          {t.chat.feed.mcpMediaSource.replace('{source}', sourceLabel)}
+          {formatMessage(t.chat.feed.mcpMediaSource, { source: sourceLabel })}
         </span>
       </div>
       <div className="group relative">

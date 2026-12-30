@@ -11,6 +11,7 @@ import {
   RPC_DISCOVER_MINOR,
 } from './schemas/common';
 import {
+  assertFrame,
   type ErrorPayload,
   type EventFrame,
   type Frame,
@@ -285,7 +286,8 @@ export class Session {
       MIN_OPEN_STREAM_KEYS
     );
     this.#handlerGraceMs = options.handlerGraceMs ?? DEFAULT_HANDLER_GRACE_MS;
-    this.#requestIdPrefix = options.requestIdPrefix ?? 'r';
+    // The codec replaces lone surrogates, and the answer has to match the id kept here.
+    this.#requestIdPrefix = (options.requestIdPrefix ?? 'r').replace(/\p{Surrogate}/gu, '\ufffd');
     for (const [method, handler] of Object.entries(options.handlers ?? {})) {
       this.#handlers.set(method, handler);
     }
@@ -764,11 +766,28 @@ export class Session {
       });
       return;
     }
-    this.#trySend(frame);
+    if (this.#state === 'closed') return;
+    try {
+      this.#port.send(frame);
+    } catch (cause) {
+      this.#respondError(id, unsendableAnswer('The result', cause));
+    }
   }
 
+  /**
+   * Answers with `error`, or with the reason it cannot be sent. §6.2 owes the
+   * peer one answer per request, and nobody else reports a refused `err` frame.
+   */
   #respondError(id: string, error: ErrorPayload): void {
-    this.#trySend({ type: 'err', id, error });
+    if (this.#state === 'closed') return;
+    const frame: Frame = { type: 'err', id, error };
+    try {
+      assertFrame(frame);
+      this.#assertFits(frame, 'The error answer');
+      this.#port.send(frame);
+    } catch (cause) {
+      this.#trySend({ type: 'err', id, error: unsendableAnswer('The error answer', cause) });
+    }
   }
 
   #settle(id: string, settle: (pending: PendingRequest) => void): void {
@@ -881,15 +900,17 @@ export class Session {
   }
 }
 
+function errorPayloadOf(error: RemoteError): ErrorPayload {
+  return {
+    code: error.code,
+    message: error.message,
+    ...(error.details !== undefined ? { details: { ...error.details } } : {}),
+  };
+}
+
 /** Maps what a handler threw onto the wire error payload. */
 function errorPayloadFor(error: unknown, signal: AbortSignal): ErrorPayload {
-  if (error instanceof RemoteError) {
-    return {
-      code: error.code,
-      message: error.message,
-      ...(error.details !== undefined ? { details: { ...error.details } } : {}),
-    };
-  }
+  if (error instanceof RemoteError) return errorPayloadOf(error);
   // CANCELLED is the refusal the handler threw, or a failure after the cancel
   // arrived. A mutation that continued past its last refusal point can still
   // fail, and that failure is what the caller has to recover from.
@@ -903,6 +924,20 @@ function errorPayloadFor(error: unknown, signal: AbortSignal): ErrorPayload {
   return {
     code: RESERVED_ERROR_CODES.INTERNAL,
     message: error instanceof Error && error.message ? error.message : 'The handler failed.',
+  };
+}
+
+/** Longest refusal text quoted, so the replacement always fits the lowest frame limit. */
+const MAX_REFUSAL_REASON_CHARS = 512;
+
+/** The error sent instead of an answer the session or its port refused. */
+function unsendableAnswer(what: string, cause: unknown): ErrorPayload {
+  if (cause instanceof RemoteError) return errorPayloadOf(cause);
+  const reason = describe(cause);
+  const quoted = reason !== '' && reason.length <= MAX_REFUSAL_REASON_CHARS ? `: ${reason}` : '.';
+  return {
+    code: RESERVED_ERROR_CODES.INTERNAL,
+    message: `${what} failed to encode${quoted}`,
   };
 }
 

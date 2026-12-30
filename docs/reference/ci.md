@@ -348,27 +348,6 @@ toolchain (1.100.0) and workspace-wide feature unification
 replace default-feature or launcher-only checks against the committed lock. A higher minimum
 does not resolve a duplicate-crate dependency-policy failure.
 
-## QA collector timings
-
-`qa-metrics.yml` retains a separate `qa-collector-timings` artifact for seven
-days. To collect the same receipt locally, pass
-`--timings .mango/artifacts/qa-collector-timings.json` to
-`bun scripts/qa-gate/collect.ts`; stdout still contains only the metrics
-envelope. Collection remains serial. The receipt records component LoC,
-available TypeScript/coverage collectors and the remaining collector durations,
-the actual checkout SHA, envelope provenance, Bun/host and runner image.
-Nested spans overlap and must not be added together. `returned` means the
-function returned, including a partial measurement; it is not a passing QA
-verdict. A thrown collector retains its ordinary unavailable/error behavior.
-
-RSS values are snapshots of the parent collector at span boundaries. They do
-not measure child processes, peak runner memory or CPU contention. Scheduling
-adoption still needs five comparable first-attempt serial/bounded observations,
-full envelope parity, subtree/runner resource measurements and critical-path
-costs. This instrumentation makes no performance claim. Timing file or upload
-failure does not change collection, and the privileged report consumer reads
-only `qa-metrics`.
-
 ## Rust coverage
 
 The Ubuntu Rust test run is `.github/workflows/rust-coverage.yml`, called from
@@ -500,59 +479,69 @@ sat on the merge refs of closed pull requests.
   a 10-minute timeout. The step retries the state read, the count and the delete
   up to three attempts, 5 s then 10 s apart, the budget of
   `scripts/lib/github-retry.ts`, and each retry lists again.
-- **What `gh` does not do.** The script this replaced matched the ref again on
-  every listed entry, read every page against `total_count`, treated a 404 on
-  delete as already gone and reported progress when it stopped. `gh` stops at
-  the first failed delete (a 404 from a concurrent sweep included, which the
-  retry absorbs by listing again) and prints nothing in a non-TTY step. So the
-  step lists the ref with `gh cache list` first, writes the count to the job
-  summary and stops before deleting if any listed entry is on another ref. That
-  check is detection only: `gh cache delete --all` lists again and trusts the
-  same API `ref` filter. A close-time run that still fails after its retries
-  leaves the caches until GitHub's 7-day eviction or the next sweep.
+- **What `gh` does not do.** `gh` stops at the first failed delete (a 404 for a
+  cache that is already gone included, which the retry absorbs by listing again)
+  and prints nothing in a non-TTY step. So the step lists the ref with
+  `gh cache list` first, writes the count to the job summary and stops before
+  deleting if any listed entry is on another ref. That check is detection only:
+  `gh cache delete --all` lists again and trusts the same API `ref` filter.
 - **Flags.** `gh cache delete --all`, `--ref` and `--succeed-on-no-caches` exist
   in `gh` 2.105.0, the version the Ubuntu 24.04 and 26.04 runner images list. The
   step prints `gh --version` so the first run records it.
-- **Backlog sweep.** Run the workflow by hand (`workflow_dispatch`, `main` only).
-  It still runs `scripts/ci/pr-cache-cleanup.ts` from a checkout of `main`, and
-  covers a pull request into a branch that lacks the workflow and a close-time
-  run that failed. It lists every cache, asks the pulls API which pull requests are closed and
-  deletes only those merge-ref caches. Open pull requests and numbers GitHub
-  does not know keep theirs. Other jobs save and delete caches while it reads, so
-  a listing that moves between pages is read again, up to three attempts. It is a dry run unless the `delete` input is set.
-  The sweep is idempotent and resumable: a failed run reports how many caches it
-  deleted, and a re-run lists only what remains. The workflow token's limit is
-  1,000 requests per hour per repository, and the 1,022-cache backlog needs about
-  1,240, so expect several runs or run the script locally with a personal token.
 
-Run the script locally with `GITHUB_REPOSITORY` and `GITHUB_TOKEN` set:
-`bun ./scripts/ci/pr-cache-cleanup.ts --pr <N>` or `--all-closed`. Both preview
-by default and print counts and bytes per pull request; add `--delete` to delete.
-`scripts/tests/pr-cache-cleanup.unit.test.ts` pins the exact-ref selection, the
-number validation, the workflow's trigger, checkout and `env` rules, and runs the
-close-time step against a fake `gh` (reopened, failing and retried calls). The Rust
-build caches on `main` follow a different policy; see "Rust cache generations"
-in [testing.md](./testing.md).
+A close-time run that still fails after its retries, or a pull request into a
+branch that lacks the workflow, leaves the caches until GitHub's 7-day eviction.
+To delete them sooner, check that pull request `<N>` is closed and run:
+
+```bash
+gh cache delete --all --ref refs/pull/<N>/merge --succeed-on-no-caches
+```
+
+`gh cache list --ref refs/pull/<N>/merge` shows what that deletes. The token needs
+the `repo` scope.
+
+`scripts/tests/pr-cache-cleanup.unit.test.ts` pins the workflow's trigger,
+permissions and `env` rules, and runs the close-time step against a fake `gh`
+(invalid numbers, a reopened pull request, failing and retried calls, a listing
+with another ref). The Rust build caches on `main` follow a different policy; see
+"Rust cache generations" in [testing.md](./testing.md).
 
 ## Native Bun qualification
 
 `.github/workflows/native-bun-qualification.yml` runs the complete
-`bun run check` and `bun run test` commands on hosted Linux, macOS and Windows
-x64 runners. Changes to the qualification producer or workflow-analysis tools
+`bun run check`, `bun run test --unit` and `bun run test --integration` commands on hosted
+Linux, macOS and Windows x64 runners. The two test commands cover what `bun run test` runs and
+are separate so that a failed unit phase cannot hide the integration results. Changes to the qualification producer or workflow-analysis tools
 run both the untouched PR base and the candidate. Other PRs retain the existing
 CI gates without repeating these full native suites.
 
 A scheduled run (daily, 08:43 UTC) qualifies `main` alone, candidate side only, on all
 three hosts. It is skipped when `main` has not moved since the last successful scheduled
-run (`scripts/ci/native-platform-watch.ts gate`). After the jobs finish, the `report` job,
-the only one with `issues: write`, opens a `type: ci` issue naming the failing jobs and the
-run URL, or comments on the open one rather than opening a second, and closes it with a
-comment on the next green run. A native job that reaches its timeout is reported by Actions
-as `cancelled`, so a cancelled job counts as a failure and is listed; a run cancelled by a
-person skips the report step and leaves the issue alone.
+run (`scripts/ci/native-platform-watch.ts gate`).
 
-Only scheduled runs and rehearsals write the issue; a manual dispatch of the native
-qualification reports nothing, so a branch never leaves an issue behind. `workflow_dispatch`
+### Scheduled run tracking issues
+
+`native-bun-qualification.yml`, `nightly-distribution-health.yml`,
+`randomized-order-nightly.yml` and `protocol-fuzz.yml` each keep one tracking issue. After the jobs finish, the
+`report` job, the only one with `issues: write`, opens a `type: ci` issue naming the failing
+jobs and the run URL, or comments on the open one rather than opening a second, and closes it
+with a comment on the next green run. A job that reaches its timeout is reported by Actions as
+`cancelled`, so every result except `success` and `skipped` counts as a failure and is listed
+as GitHub wrote it; a run cancelled by a person skips the report step and leaves the issue
+alone. GitHub also cancels a job it found no runner for, which happens to macOS jobs. When those
+are the only failing jobs, the run stays red but the report only logs a warning, because no
+check failed and none passed.
+
+The native report also names what broke. Each native job uploads its `receipt.json` as a
+separate `native-receipt-*` artifact, which the `report` job downloads. For every failing job it
+lists up to 20 failing tests (new ones first) with a count of the rest, the lanes that did not
+run and the lanes without a complete result. A failure is marked new when the previous report had
+a complete result for its lane and did not list it; the comparison reads a hidden line in that
+report, so nothing is stored elsewhere. Names are printed inside code spans, where GitHub renders
+no mention or link. A job with no readable receipt is listed as such.
+
+Only scheduled runs and native rehearsals write an issue; any other manual dispatch reports
+nothing, so a branch never leaves an issue behind. The native qualification's `workflow_dispatch`
 accepts `dry_run` (log the issue action only) and `rehearse` (`failure` or `success`: skip
 the native jobs and report that verdict). A rehearsal on another ref tracks its own issue and
 never touches the one for `main`; on `main` it is refused unless `dry_run` is set.
@@ -560,17 +549,21 @@ never touches the one for `main`; on `main` it is refused unless `dry_run` is se
 GitHub disables scheduled workflows in a repository with no activity for 60 days. If the daily
 run stops appearing, re-enable it in the Actions tab.
 
+### Qualify a branch
+
 To qualify a branch after rebasing it, dispatch the workflow at that branch:
 
 ```sh
 gh workflow run native-bun-qualification.yml --ref <branch>
 ```
 
-The optional `baseline_sha` input adds a baseline at a full commit SHA. Every
-run records immutable source identity, toolchains, separate default-runtime and
-fake-vendor builds, binary hashes, setup/check/test results, case outcomes and
-scoped terminal process observations. Each native job owns its source checkout
-and two Cargo targets; it restores no test-result or Cargo-target cache.
+The optional `baseline_sha` input adds a baseline at a full commit SHA. That
+commit must have a `.bun-version` and the `test:scripts:workers` script; the
+qualification refuses an older source as `setup-failed`. Every run records
+immutable source identity, toolchains, separate default-runtime and fake-vendor
+builds, binary hashes, setup/check/test results, case outcomes and scoped
+terminal process observations. Each native job owns its source checkout and two
+Cargo targets; it restores no test-result or Cargo-target cache.
 
 The tooling checkout starts the producer with `bun --no-install`. The producer
 runs a frozen install in the source checkout and keeps Bun and Cargo downloads
@@ -609,8 +602,10 @@ verdict its command line gave. A bounded native Windows probe gate
 checks orphan, pipe, PID reuse and crash behavior before full qualification.
 
 Baseline failures remain visible in the receipts and logs. Candidate failures
-fail the job. A check failure still permits the complete test command to run,
-so workflow-tool setup cannot hide test failures. Hosted native results cover
+fail the job. A check failure still permits both test commands to run, and a unit
+failure still permits the integration command, so neither can hide later test
+failures. The unit command has 900 s and the integration command 600 s, both
+inside the producer's 55-minute bound. Hosted native results cover
 these producers and their observed process settlement; interactive Ctrl-C,
 local hardware and live vendors require their own evidence.
 

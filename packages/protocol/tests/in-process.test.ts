@@ -44,6 +44,20 @@ describe('in-process transport (validate mode)', () => {
     expect(seen).toEqual(['ping', 'pong']);
   });
 
+  it('holds frames and the closure behind them until someone listens', async () => {
+    const { a, b } = createInProcessPortPair();
+    a.send({ type: 'ping' });
+    a.send({ type: 'pong' });
+    a.close(4000, 'released');
+    await Promise.resolve();
+
+    const seen: string[] = [];
+    b.onFrame((frame) => seen.push(frame.type));
+    b.onClosed((closure) => seen.push(`closure:${closure.code}`));
+    await Promise.resolve();
+    expect(seen).toEqual(['ping', 'pong', 'closure:4000']);
+  });
+
   it('refuses a frame ceiling below the floor of the wire', () => {
     // The pair round-trips every frame through the byte codec, which enforces
     // the floor; the port itself must refuse the same value at construction

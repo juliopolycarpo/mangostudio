@@ -5,6 +5,10 @@ import { join } from 'node:path';
 
 import { $ } from 'bun';
 
+import {
+  defaultRemovalRetryDependencies,
+  removeDirectoryWithRetry,
+} from '../github-fixture-cleanup';
 import { isProcessAbsent, type ProcessLivenessProbe } from '../process-liveness';
 import { createReleaseDiagnostics, readRootIdentity } from './managed-process-diagnostics';
 
@@ -52,6 +56,31 @@ export interface ManagedProcessFixture {
   diagnostics(): string;
   cleanup(): Promise<void>;
   assertReleased(): Promise<void>;
+}
+
+/**
+ * Bun's fs.rm can resolve early when a child disappears during its walk (oven-sh/bun#35800).
+ * The shell builtin continues that walk, but reports a refusal only as text.
+ */
+async function removeWithShell(path: string): Promise<void> {
+  // eslint-disable-next-line no-restricted-syntax -- the shell removal the comment above needs.
+  const { exitCode, stderr } = await $`rm -rf ${path}`.nothrow().quiet();
+  if (exitCode !== 0) throw shellRemovalError(stderr.toString());
+}
+
+/**
+ * The shell's refusal with the errno `fs.rm` would have given it, where a retry can help.
+ *
+ * @example
+ * shellRemovalError('rm: a.tmp: Device or resource busy').code; // 'EBUSY'
+ */
+export function shellRemovalError(stderr: string): NodeJS.ErrnoException {
+  const code = [
+    ['Device or resource busy', 'EBUSY'],
+    ['Operation not permitted', 'EPERM'],
+    ['Directory not empty', 'ENOTEMPTY'],
+  ].find(([text = '']) => stderr.includes(text))?.[1];
+  return Object.assign(new Error(stderr.trim()), code ? { code } : {});
 }
 
 /** Allocates an OS-selected loopback port and releases the reservation immediately. */
@@ -102,7 +131,8 @@ export async function createManagedProcessFixture(options: {
     if (readRootIdentity(tempDir)) {
       throw new Error(`Fixture temp directory still exists: ${tempDir}`);
     }
-    await assertPortAvailable(port);
+    // Without a child nothing here ever listened, and another test may have the port by now.
+    if (child) await assertPortAvailable(port);
   };
 
   const releaseError = (message: string, cause: unknown): Error =>
@@ -256,13 +286,12 @@ export async function createManagedProcessFixture(options: {
             await Promise.all([stdoutCapture, stderrCapture]);
           }
           releaseDiagnostics.beforeRemoval();
-          if (options.removeTempDir) {
-            await options.removeTempDir(tempDir);
-          } else {
-            // Bun's fs.rm can resolve early when a child disappears during its
-            // walk (oven-sh/bun#35800). The shell builtin continues that walk.
-            await $`rm -rf ${tempDir}`.quiet();
-          }
+          // On Windows a program the server started, such as `gh`, can hold a file here for a
+          // moment after the server is gone.
+          await removeDirectoryWithRetry(tempDir, undefined, {
+            ...defaultRemovalRetryDependencies,
+            remove: options.removeTempDir ?? removeWithShell,
+          });
           await assertResourcesReleased();
         } catch (error) {
           throw releaseError('Fixture cleanup failed', error);

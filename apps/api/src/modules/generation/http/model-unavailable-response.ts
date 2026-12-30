@@ -30,7 +30,7 @@ export function modelUnavailableResponse(
 ): ModelUnavailableHttpResponse {
   const deprecated = error.details.reason === 'provider-deprecated';
   return {
-    // Both arms are 503: in both, the request is well-formed and the server has
+    // Every arm is 503: the request is well-formed and the server has
     // no model to serve it with. What separates them is the code and the
     // details, which is what the client branches on.
     status: 503,
@@ -39,7 +39,7 @@ export function modelUnavailableResponse(
       code: deprecated ? ERROR_CODES.MODEL_PROVIDER_DEPRECATED : ERROR_CODES.PROVIDER_ERROR,
       // `details` is a string map on the wire and every field here is a string,
       // so the typed contract travels without widening the error envelope.
-      ...(deprecated ? { details: { ...error.details } } : {}),
+      ...(error.details.reason !== 'not-configured' ? { details: { ...error.details } } : {}),
     },
   };
 }

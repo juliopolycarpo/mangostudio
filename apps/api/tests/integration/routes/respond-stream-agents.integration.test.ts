@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
-import type { AgentTurnRequest } from '../../../src/services/providers/types';
+import type { AgentEvent, AgentTurnRequest } from '../../../src/services/providers/types';
 import { insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
@@ -35,6 +35,21 @@ afterEach(() => {
   restoreAuth = null;
   resetStreamTestState();
 });
+
+/**
+ * An agent stream that asks for a tool on every call, so the turn ends only at
+ * its tool iteration limit. `configs` gets one entry per provider call.
+ */
+function askForToolsForever(configs: Array<AgentTurnRequest['generationConfig']>) {
+  return async function* (req: AgentTurnRequest): AsyncIterable<AgentEvent> {
+    await Promise.resolve();
+    configs.push(req.generationConfig);
+    const callId = `call-${configs.length}`;
+    yield { type: 'tool_call_started', callId, name: 'unknown_tool' };
+    yield { type: 'tool_call_completed', callId, name: 'unknown_tool', arguments: '{}' };
+    yield { type: 'turn_completed' };
+  };
+}
 
 describe('POST /respond/stream — agent resolution', () => {
   it('defaults to the Default agent when no agentId is given', async () => {
@@ -107,6 +122,48 @@ describe('POST /respond/stream — agent resolution', () => {
 
     expect(requestedAgentIds).toEqual(['user:deleted', 'default']);
     expect(response.status).not.toBe(404);
+  });
+
+  // The page always sends the chat's stored agent, so naming it is not an override.
+  it("falls back to Default when the request names the chat's own deleted agent", async () => {
+    const requestedAgentIds: string[] = [];
+    await mockVerifiedChatOwnership(null, { kind: 'mangostudio', agentId: 'user:deleted' });
+    mockAgentSettings(() => ({
+      getAgentProfile: (_db: unknown, _userId: string, agentId: string) => {
+        requestedAgentIds.push(agentId);
+        if (agentId !== 'default') {
+          return Promise.reject(new AgentSettingsError('Agent not found.', 404, 'NOT_FOUND'));
+        }
+        return Promise.resolve({ id: 'default' });
+      },
+    }));
+
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      buildRespondStreamRequest({ chatId: 'chat-1', prompt: 'Hello', agentId: 'user:deleted' })
+    );
+
+    expect(requestedAgentIds).toEqual(['user:deleted', 'default']);
+    expect(response.status).not.toBe(404);
+  });
+
+  it('returns 404 for a missing agent other than the one stored on the chat', async () => {
+    await mockVerifiedChatOwnership(null, { kind: 'mangostudio', agentId: 'user:deleted' });
+    mockAgentSettings(() => ({
+      getAgentProfile: () =>
+        Promise.reject(new AgentSettingsError('Agent not found.', 404, 'NOT_FOUND')),
+    }));
+
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      buildRespondStreamRequest({ chatId: 'chat-1', prompt: 'Hello', agentId: 'user:other' })
+    );
+
+    expect(response.status).toBe(404);
   });
 
   it('sends the selected agent system prompt to the provider', async () => {
@@ -228,7 +285,7 @@ describe('POST /respond/stream — agent resolution', () => {
     expect(typeof contextInfo?.estimatedInputTokens).toBe('number');
 
     const contextUpdate = dbMock.chatSetCalls.find((u) => typeof u.lastContextState === 'string');
-    expect(contextUpdate?.lastProviderState).toBeNull();
+    expect(contextUpdate).toBeDefined();
 
     const persistedContext = parsePersistedRecord(contextUpdate?.lastContextState);
     expect(persistedContext).toMatchObject({ mode: 'replay', severity: 'normal' });
@@ -236,7 +293,7 @@ describe('POST /respond/stream — agent resolution', () => {
   });
 
   it('uses selected agent runtime settings when request fields are absent', async () => {
-    let capturedConfig: AgentTurnRequest['generationConfig'];
+    const configs: Array<AgentTurnRequest['generationConfig']> = [];
 
     await mockVerifiedChatOwnership();
 
@@ -265,15 +322,7 @@ describe('POST /respond/stream — agent resolution', () => {
         ),
     }));
 
-    await mockProviderRegistry(
-      async function* streamWithRuntimeSettings(req: AgentTurnRequest) {
-        await Promise.resolve();
-        capturedConfig = req.generationConfig;
-        yield { type: 'assistant_text_delta', text: 'Hi' };
-        yield { type: 'turn_completed', providerState: null };
-      },
-      { providerType: 'deepseek' }
-    );
+    await mockProviderRegistry(askForToolsForever(configs), { providerType: 'deepseek' });
 
     await mockNoopTools();
 
@@ -288,15 +337,12 @@ describe('POST /respond/stream — agent resolution', () => {
     await response.text();
 
     expect(response.status).toBe(200);
-    expect(capturedConfig).toMatchObject({
-      thinkingEnabled: true,
-      reasoningEffort: 'max',
-      maxToolIterations: 3,
-    });
+    expect(configs[0]).toMatchObject({ thinkingEnabled: true, reasoningEffort: 'max' });
+    expect(configs, 'provider calls until the tool iteration limit').toHaveLength(3);
   });
 
   it('lets agent runtime settings override request settings for one turn', async () => {
-    let capturedConfig: AgentTurnRequest['generationConfig'];
+    const configs: Array<AgentTurnRequest['generationConfig']> = [];
 
     await mockVerifiedChatOwnership();
 
@@ -325,15 +371,7 @@ describe('POST /respond/stream — agent resolution', () => {
         ),
     }));
 
-    await mockProviderRegistry(
-      async function* streamWithAgentOverrides(req: AgentTurnRequest) {
-        await Promise.resolve();
-        capturedConfig = req.generationConfig;
-        yield { type: 'assistant_text_delta', text: 'Hi' };
-        yield { type: 'turn_completed', providerState: null };
-      },
-      { providerType: 'deepseek' }
-    );
+    await mockProviderRegistry(askForToolsForever(configs), { providerType: 'deepseek' });
 
     await mockNoopTools();
 
@@ -355,10 +393,7 @@ describe('POST /respond/stream — agent resolution', () => {
     await response.text();
 
     expect(response.status).toBe(200);
-    expect(capturedConfig).toMatchObject({
-      thinkingEnabled: true,
-      reasoningEffort: 'max',
-      maxToolIterations: 4,
-    });
+    expect(configs[0]).toMatchObject({ thinkingEnabled: true, reasoningEffort: 'max' });
+    expect(configs, 'provider calls until the tool iteration limit').toHaveLength(4);
   });
 });

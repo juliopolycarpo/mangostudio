@@ -66,6 +66,28 @@ function baseDeps(overrides: Partial<Omit<ServiceDeps, 'manager'>> = {}): Partia
   };
 }
 
+describe('runService with a configuration that cannot be loaded', () => {
+  const broken = () => {
+    throw new CliError('Cannot parse config file /home/test/.mango/config.toml');
+  };
+
+  it.each(['start', 'restart'] as const)('refuses to %s the unit', async (action) => {
+    const d = baseDeps({ assertConfig: broken });
+
+    await expect(runService({ action, json: false }, d)).rejects.toThrow(/Cannot parse/);
+
+    expect(d.manager.calls).toEqual([]);
+  });
+
+  it('still stops the unit', async () => {
+    const d = baseDeps({ assertConfig: broken });
+
+    await runService({ action: 'stop', json: false }, d);
+
+    expect(d.manager.calls).toEqual(['stop']);
+  });
+});
+
 describe('runService install', () => {
   it('writes a unit that runs serve through the current pointer, without secrets', async () => {
     const d = baseDeps();
@@ -196,7 +218,7 @@ describe('runService install', () => {
     });
 
     await expect(runService({ action: 'install', json: false }, d)).rejects.toThrow(
-      /is installed, but the instance started outside it \(PID 42\) did not stop within 10s/
+      /is installed, but the instance started outside it \(PID 42\) did not stop within 15\.5s/
     );
     expect(d.manager.calls).toEqual(['install']);
   });
@@ -254,6 +276,19 @@ describe('runService other actions', () => {
     json.manager.setStatus(installedAndRunning());
     await runService({ action: 'status', json: true }, json);
     expect(JSON.parse(json.lines.join('\n'))).toMatchObject({ installed: true, running: true });
+  });
+
+  it('says why the unit is not running when the configuration cannot be loaded', async () => {
+    const configProblem = () => 'Cannot parse config file /x/config.toml';
+    const stopped = { ...baseDeps(), configProblem };
+    stopped.manager.setStatus({ ...installedAndRunning(), running: false });
+    await runService({ action: 'status', json: false }, stopped);
+    expect(stopped.lines.at(-1)).toBe('Config:    Cannot parse config file /x/config.toml');
+
+    const running = { ...baseDeps(), configProblem };
+    running.manager.setStatus(installedAndRunning());
+    await runService({ action: 'status', json: false }, running);
+    expect(running.lines.join('\n')).not.toContain('Config:');
   });
 
   it.each(['uninstall', 'start', 'stop', 'restart'] as const)(

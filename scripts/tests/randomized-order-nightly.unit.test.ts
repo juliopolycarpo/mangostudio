@@ -50,6 +50,36 @@ const matrixEntry = (lane: string): string => {
   return entry;
 };
 
+/** A matrix key's value for one lane, '' when the entry leaves it out. */
+const matrixValue = (lane: string, key: string): string =>
+  new RegExp(`^ +${key}: (.*)$`, 'm').exec(matrixEntry(lane))?.[1].replaceAll('"', '') ?? '';
+
+/**
+ * The arguments the workflow's own shell builds for one lane, from running the
+ * lines between `args=(` and the reproduction notice.
+ * // Usage: laneArguments('api');
+ */
+const laneArguments = (lane: string): string[] => {
+  const script = /^ +args=\([\s\S]*?(?=^ +# Carries the env)/m.exec(WORKFLOW)?.[0];
+  if (!script) throw new Error(`No 'args=(' block in ${WORKFLOW_PATH}.`);
+  const child = Bun.spawnSync({
+    cmd: ['bash', '-euo', 'pipefail', '-c', `${script}\nprintf '%s\\n' "\${args[@]}"`],
+    env: {
+      ...process.env,
+      SEED: '7',
+      ISOLATION: matrixValue(lane, 'isolation'),
+      LANE_CONFIG: matrixValue(lane, 'config'),
+      LANE_PATH: matrixValue(lane, 'path'),
+    },
+  });
+  if (child.exitCode !== 0) {
+    throw new Error(
+      `(${lane} arguments): expected exit 0 | received: ${child.exitCode} ${child.stderr.toString()}`
+    );
+  }
+  return child.stdout.toString().trimEnd().split('\n');
+};
+
 describe('randomized order nightly workflow', () => {
   test('randomizes every lane and stays off the merge gate', () => {
     expect(WORKFLOW).toContain('--randomize');
@@ -69,9 +99,7 @@ describe('randomized order nightly workflow', () => {
   // whole-workspace one and the `api` lane could be deleted unnoticed.
   test('covers every workspace that owns a Bun test lane', () => {
     const workspaces = new Set(
-      TEST_LANES.filter((lane) => lane.workspace !== 'root' && lane.workspace !== 'frontend').map(
-        (lane) => lane.workspace
-      )
+      TEST_LANES.filter((lane) => lane.workspace !== 'root').map((lane) => lane.workspace)
     );
     const wholeSuite = matrixEntries()
       .filter((entry) => entry.includes('path: ""'))
@@ -103,6 +131,40 @@ describe('randomized order nightly workflow', () => {
     // a test that patches `globalThis` and never restores it.
     expect(matrixEntry('api')).toContain('isolation: "--parallel=1 --isolate=modules"');
     expect(matrixEntry('shared')).toContain('isolation: "--parallel=1"');
+    expect(matrixEntry('frontend')).toContain('isolation: "--parallel=1 --isolate=modules"');
+  });
+
+  // The api lane was red every night on `--parallel expects a positive integer,
+  // received "1 --isolate=modules"`, before a single test ran.
+  test('hands every flag to bun test as its own argument, and no empty one', () => {
+    const seeded = ['--timeout', '15000', '--randomize', '--seed=7'];
+
+    expect(laneArguments('api')).toEqual([...seeded, '--parallel=1', '--isolate=modules']);
+    expect(laneArguments('api-integration')).toEqual([...seeded, 'tests/integration']);
+    expect(laneArguments('shared')).toEqual([...seeded, '--parallel=1']);
+    expect(laneArguments('frontend')).toEqual([
+      ...seeded,
+      '--parallel=1',
+      '--isolate=modules',
+      '--tsconfig-override=./tsconfig.test.json',
+    ]);
+  });
+
+  // On seed 123 every api test had finished, in 425 s, when the watchdog reported a hang at
+  // 420 s and ran the whole lane a second time.
+  test('gives the slowest lane room to finish, and the step and job room for a retry', () => {
+    const SLOWEST_RUN_SECONDS = 427;
+    const seconds = (pattern: RegExp, unit: number): number =>
+      Number(pattern.exec(WORKFLOW)?.[1]) * unit;
+    const attempt = seconds(/^ +--timeout-seconds=(\d+)/m, 1);
+    const step = seconds(/^ {8}timeout-minutes: (\d+)$/m, 60);
+    const job = seconds(/^ {4}timeout-minutes: (\d+)$/m, 60);
+
+    expect(attempt, 'seconds for one attempt').toBeGreaterThanOrEqual(SLOWEST_RUN_SECONDS * 1.4);
+    // Two attempts and the kill grace between them.
+    expect(step, 'seconds for the step').toBeGreaterThanOrEqual(2 * attempt + 120);
+    // Setup and, on the api lanes, a cold cargo build of about five minutes.
+    expect(job, 'seconds for the job').toBeGreaterThanOrEqual(step + 600);
   });
 
   test('names artifacts by lane, so two lanes of one workspace cannot collide', () => {

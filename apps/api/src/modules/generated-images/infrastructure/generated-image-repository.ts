@@ -3,6 +3,7 @@ import type { GalleryItem } from '@mangostudio/shared/types';
 import { type Kysely, sql } from 'kysely';
 
 import type { Database, GeneratedImageSelect } from '../../../db/types';
+import { safeJsonParse } from '../../../lib/safe-parse';
 import {
   type GalleryCursor,
   type GalleryEntry,
@@ -33,19 +34,6 @@ function serializeMetadata(metadata: Record<string, unknown> | null | undefined)
   return metadata ? JSON.stringify(metadata) : null;
 }
 
-function parseMetadata(raw: string | null): Record<string, unknown> | undefined {
-  if (!raw) return undefined;
-
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function mapGeneratedImage(row: GeneratedImageSelect): GeneratedImageArtifact {
   return {
     id: row.id,
@@ -57,10 +45,11 @@ function mapGeneratedImage(row: GeneratedImageSelect): GeneratedImageArtifact {
     toolCallId: row.toolCallId ?? undefined,
     modelName: row.modelName ?? undefined,
     generationTime: row.generationTime ?? undefined,
-    metadata: parseMetadata(row.metadataJson),
+    metadata: safeJsonParse(row.metadataJson) ?? undefined,
   };
 }
 
+/** Adds an image to the gallery. An id that is already there is the same image and stays as it is. */
 export async function insertGeneratedImageArtifact(
   data: CreateGeneratedImageArtifactData,
   db: Kysely<Database>
@@ -80,7 +69,64 @@ export async function insertGeneratedImageArtifact(
       createdAt: data.createdAt,
       metadataJson: serializeMetadata(data.metadata),
     })
+    .onConflict((oc) => oc.column('id').doNothing())
     .execute();
+}
+
+/**
+ * Whether the gallery records the image at `imageUrl` for other accounts only. An
+ * image without a row (one whose turn still runs, or one from before the gallery had
+ * a table) has no recorded owner, so it belongs to nobody else.
+ */
+export async function belongsToAnotherAccount(
+  imageUrl: string,
+  userId: string,
+  db: Kysely<Database>
+): Promise<boolean> {
+  const owners = await db
+    .selectFrom('generated_images')
+    .select('userId')
+    .distinct()
+    .where('imageUrl', '=', imageUrl)
+    .execute();
+  return owners.length > 0 && !owners.some((owner) => owner.userId === userId);
+}
+
+/**
+ * How many entries of the gallery come from one chat: its rows here, and the image
+ * messages from before the table, as `listLegacyGalleryImages` finds them.
+ *
+ * @example
+ * const imageCount = await countChatGalleryImages(chatId, db);
+ */
+export async function countChatGalleryImages(
+  chatId: string,
+  db: Kysely<Database>
+): Promise<number> {
+  const recorded = await db
+    .selectFrom('generated_images')
+    .select((eb) => eb.fn.countAll<number>().as('count'))
+    .where('chatId', '=', chatId)
+    .executeTakeFirstOrThrow();
+  const legacy = await db
+    .selectFrom('messages as ai')
+    .select((eb) => eb.fn.countAll<number>().as('count'))
+    .where('ai.chatId', '=', chatId)
+    .where('ai.role', '=', 'ai')
+    .where('ai.imageUrl', 'is not', null)
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('generated_images as artifact')
+            .select('artifact.id')
+            .whereRef('artifact.messageId', '=', 'ai.id')
+            .whereRef('artifact.imageUrl', '=', 'ai.imageUrl')
+        )
+      )
+    )
+    .executeTakeFirstOrThrow();
+  return Number(recorded.count) + Number(legacy.count);
 }
 
 export async function listGeneratedImagesByMessageIds(

@@ -10,10 +10,11 @@
 import type Anthropic from '@anthropic-ai/sdk';
 
 import { parseJsonWith } from '../../../lib/safe-parse';
-import { appendAttachmentFallbackNotes } from '../core/attachment-content';
-import { getModelContextLimit } from '../core/context-policy';
 import { createContinuationEnvelope } from '../core/continuation-envelope';
+import { buildAnthropicReplay } from '../core/replay-builder';
 import type { AgentTurnRequest } from '../types';
+import { buildAnthropicUserContent } from './attachments';
+import { getAnthropicContextLimit } from './context-limit';
 
 /** Opaque loop-state stored in providerState during the tool-call loop. */
 export interface AnthropicLoopState {
@@ -31,32 +32,41 @@ export function parseAnthropicLoopState(
   });
 }
 
-/** Builds the current user prompt (with attachment fallback notes), or undefined. */
-export function buildAnthropicProviderPrompt(req: AgentTurnRequest): string | undefined {
+/**
+ * Builds the current user prompt with its attachments, or undefined. It stays in
+ * the loop messages, so every step of the turn has the files.
+ */
+export function buildAnthropicProviderPrompt(
+  req: AgentTurnRequest
+): Anthropic.MessageParam['content'] | undefined {
   if (req.prompt === undefined && (req.attachments?.length ?? 0) === 0) return undefined;
-  return appendAttachmentFallbackNotes(req.prompt ?? '', req.attachments, req.modelCapabilities);
+  return buildAnthropicUserContent(req);
 }
 
 /**
  * Builds the new input message(s) for this iteration: tool results when
- * continuing a tool loop, otherwise the user prompt. Returns [] when neither
- * is present. Shared by request assembly and loop-state accumulation so the two
+ * continuing a tool loop, otherwise the user prompt. A prompt sent with tool
+ * results goes into the same message, after them: Anthropic rejects any other
+ * order. Returns [] when neither is present. Shared by request assembly and loop-state accumulation so the two
  * never drift.
  */
 export function buildAnthropicCurrentInput(
   req: AgentTurnRequest,
-  providerPrompt: string | undefined
+  providerPrompt: Anthropic.MessageParam['content'] | undefined
 ): Anthropic.MessageParam[] {
   if (req.toolResults && req.toolResults.length > 0) {
     return [
       {
         role: 'user',
-        content: req.toolResults.map((tr) => ({
-          type: 'tool_result' as const,
-          tool_use_id: tr.callId,
-          content: tr.result,
-          is_error: tr.isError ?? false,
-        })),
+        content: [
+          ...req.toolResults.map((tr) => ({
+            type: 'tool_result' as const,
+            tool_use_id: tr.callId,
+            content: tr.result,
+            is_error: tr.isError ?? false,
+          })),
+          ...(req.prompt === undefined ? [] : [{ type: 'text' as const, text: req.prompt }]),
+        ],
       },
     ];
   }
@@ -73,10 +83,9 @@ export function buildAnthropicRequestMessages(
   currentInput: Anthropic.MessageParam[]
 ): Anthropic.MessageParam[] {
   return [
-    ...req.history.map((turn): Anthropic.MessageParam => ({
-      role: turn.role === 'ai' ? 'assistant' : 'user',
-      content: turn.text,
-    })),
+    ...buildAnthropicReplay(req.history, {
+      includeToolCalls: (req.toolDefinitions?.length ?? 0) > 0,
+    }),
     ...(loopState?.loopMessages ?? []),
     ...currentInput,
   ];
@@ -105,7 +114,7 @@ export function serializeAnthropicTurnState(
 ): string {
   const envelope = createContinuationEnvelope('anthropic', 'stateless-loop', req, undefined, {
     providerReportedInputTokens,
-    contextLimit: getModelContextLimit(req.modelName),
+    contextLimit: getAnthropicContextLimit(req.modelName),
   });
   return JSON.stringify({ ...envelope, loopMessages });
 }

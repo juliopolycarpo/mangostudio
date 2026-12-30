@@ -13,13 +13,14 @@ import { RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
 import { useOnboardingProgress } from './use-onboarding-progress';
 
 export function RerunSetupCard() {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.reenter;
   const navigate = useNavigate();
   const progress = useOnboardingProgress();

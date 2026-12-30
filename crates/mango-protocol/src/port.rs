@@ -51,6 +51,10 @@ pub trait PortTx: Send + 'static {
     /// size before ever reaching this method. [`SendOutcome::Refused`] is only
     /// for a transport-level encoding failure this port implementation
     /// discovers on its own.
+    ///
+    /// A closing session drops this call when the peer does not take the frame
+    /// within a short grace, and then calls [`PortTx::close`]. A dropped send
+    /// may lose its frame, but must leave the port able to close.
     fn send(&mut self, frame: Frame) -> impl Future<Output = SendOutcome> + Send;
 
     /// Tells the peer why the connection is ending, then consumes this half so

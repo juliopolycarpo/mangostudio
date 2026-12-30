@@ -6,9 +6,7 @@ import { loadConfigForTest, resetConfig } from '../../../src/lib/config';
 import {
   deleteStoredGeneratedImage,
   findGeneratedImageFilenames,
-  generatedImageFilenameFromUrl,
   isGeneratedImageFilename,
-  listStoredGeneratedImages,
   normalizeGeneratedImageMimeType,
   saveGeneratedImage,
 } from '../../../src/services/generated-images/generated-image-storage';
@@ -84,14 +82,6 @@ describe('generated image file names', () => {
     expect(isGeneratedImageFilename(candidate)).toBe(false);
   });
 
-  it('reads the name out of an /images URL and nothing else', () => {
-    expect({
-      images: generatedImageFilenameFromUrl(`/images/${NAME}`),
-      uploads: generatedImageFilenameFromUrl(`/uploads/${NAME}`),
-      foreign: generatedImageFilenameFromUrl('/images/holiday.png'),
-    }).toEqual({ images: NAME, uploads: null, foreign: null });
-  });
-
   it('finds every /images name inside JSON and prose, ignoring other paths', () => {
     const text = JSON.stringify({
       imageUrl: `/images/${NAME}`,
@@ -102,7 +92,7 @@ describe('generated image file names', () => {
   });
 });
 
-describe('generated image directory listing and removal', () => {
+describe('generated image removal', () => {
   let images: GeneratedImageDirectory;
 
   beforeEach(() => {
@@ -113,27 +103,9 @@ describe('generated image directory listing and removal', () => {
     images.cleanup();
   });
 
-  it('lists only generated image files, with their modification time', async () => {
-    const imageUrl = await images.save();
-    writeFileSync(join(images.dir, 'holiday.png'), 'not ours');
-    await images.age(imageUrl, 60 * 60 * 1000);
-
-    const listed = await listStoredGeneratedImages();
-
-    expect(listed.map((file) => `/images/${file.filename}`)).toEqual([imageUrl]);
-    const ageMs = Date.now() - (listed[0]?.modifiedAtMs ?? Date.now());
-    expect(ageMs).toBeGreaterThanOrEqual(60 * 60 * 1000 - 1000);
-  });
-
-  it('lists an images directory that does not exist yet as empty', async () => {
-    images.cleanup();
-
-    expect(await listStoredGeneratedImages()).toEqual([]);
-  });
-
   it('deletes a stored file, tolerates one that is already gone, and refuses foreign names', async () => {
     const imageUrl = await images.save();
-    const filename = generatedImageFilenameFromUrl(imageUrl) ?? '';
+    const filename = findGeneratedImageFilenames(imageUrl)[0] ?? '';
     writeFileSync(join(images.dir, 'holiday.png'), 'not ours');
 
     const results = {

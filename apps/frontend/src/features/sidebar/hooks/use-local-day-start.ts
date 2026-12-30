@@ -6,6 +6,9 @@
  * nothing that re-reads the clock, so yesterday's chats would keep sitting under
  * "Today" until the chat list, the search box or the locale happened to change.
  *
+ * The page becoming visible re-reads it too: a timer does not count the time a
+ * laptop slept, so after a night asleep it fires hours late.
+ *
  * A millisecond value rather than a `Date`, because it is a memo dependency:
  * a fresh `Date` every render would be a fresh identity every render, and the
  * grouping it feeds is memoized precisely to avoid that.
@@ -24,11 +27,16 @@ export function useLocalDayStart(): number {
   const dayStartMs = startOfLocalDay(Date.now()).getTime();
 
   useEffect(() => {
-    const timer = setTimeout(
-      () => setWakes((count) => count + 1),
-      Math.max(0, nextLocalMidnight(dayStartMs) - Date.now())
-    );
-    return () => clearTimeout(timer);
+    const wake = () => setWakes((count) => count + 1);
+    const timer = setTimeout(wake, Math.max(0, nextLocalMidnight(dayStartMs) - Date.now()));
+    const wakeIfVisible = () => {
+      if (document.visibilityState === 'visible') wake();
+    };
+    document.addEventListener('visibilitychange', wakeIfVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', wakeIfVisible);
+    };
   }, [dayStartMs, wakes]);
 
   return dayStartMs;

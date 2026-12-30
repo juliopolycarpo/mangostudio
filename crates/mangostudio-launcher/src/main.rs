@@ -175,7 +175,7 @@ struct Release<'a> {
     /// talking to a loopback fake must not be routed through the developer's
     /// proxy.
     honor_proxy_env: bool,
-    /// How a trash tree is moved back to the version directory: `fs::rename` in
+    /// How a trash tree is moved back to the version directory: `move_tree` in
     /// production, a refusing fake in the test of a restore that fails.
     restore_rename: fn(&Path, &Path) -> io::Result<()>,
 }
@@ -195,7 +195,7 @@ impl Release<'static> {
             read_timeout: READ_TIMEOUT,
             lock_ceiling: LOCK_CEILING,
             honor_proxy_env: true,
-            restore_rename: |from, to| fs::rename(from, to),
+            restore_rename: move_tree,
         })
     }
 }
@@ -763,12 +763,15 @@ fn tidy_leftovers(version: &str, platform: Option<&str>, install_root: &Path, in
 /// working install away just to ask would put the only good copy at risk on
 /// every repair attempt.
 ///
-/// On Windows a running hub holds its files open without delete sharing, and a
-/// directory with such a file inside cannot be renamed; opening each binary
-/// with no sharing at all fails the same way. The check is partial: it opens
-/// only the two binaries, while a directory rename is also blocked by any
-/// other open handle in the tree and by a process whose working directory is
-/// inside it. Then the check passes, the archive downloads and the swap fails.
+/// Windows refuses to rename a directory while a process has a file in it open,
+/// however the file is shared, and opening the file with no sharing at all fails
+/// in the same case. A running hub is not one: Windows closes its handle on an
+/// executable once the image is mapped, so both the open and the rename succeed
+/// and the repair goes ahead. What the check finds is a scanner, a copy or an
+/// upload reading a binary. It is partial: it opens only the two binaries, while
+/// an open handle on anything else in the tree, or a process whose working
+/// directory is inside it, also blocks the rename.
+/// Then the check passes, the archive downloads and the swap fails.
 /// Nothing is lost that way: the verified staging tree is kept and the next
 /// start adopts it. On Unix a rename is not blocked by a running executable,
 /// so there is nothing to ask and the swap itself reports any refusal.
@@ -971,13 +974,41 @@ fn sync_directory(directory: &Path) {
 #[cfg(windows)]
 fn sync_directory(_directory: &Path) {}
 
+/// `fs::rename` that waits up to a second for another program to let go of a
+/// file in the tree. A virus scanner reads a tree right after it was written,
+/// which is when it moves into place, and Windows refuses to rename a directory
+/// with an open file inside.
+fn move_tree(from: &Path, to: &Path) -> io::Result<()> {
+    retry_while_held(Duration::from_millis(100), || fs::rename(from, to))
+}
+
+/// Repeats `rename` up to ten times while Windows reports a held file: a
+/// sharing violation (32), or an access denial (5), which on Unix is an I/O
+/// error that no wait repairs.
+fn retry_while_held(delay: Duration, mut rename: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for _ in 1..10 {
+        match rename() {
+            Err(error)
+                if error.raw_os_error() == Some(32)
+                    || (cfg!(windows) && error.raw_os_error() == Some(5)) =>
+            {
+                thread::sleep(delay);
+            }
+            settled => return settled,
+        }
+    }
+    rename()
+}
+
 /// Put the verified `staging` tree at `install_dir`. The tree being replaced,
 /// if any, is one this launcher judged unfit to leave in place, so it is moved
 /// to a trash directory and deleted after the new one is in, rather than
-/// deleted first: on Windows the move fails cleanly while a hub holds its
-/// files, where a recursive delete would half-empty the directory the hub runs
-/// from, and a crash between the two renames leaves a verified staging tree
-/// for the next start to adopt.
+/// deleted first: on Windows the move works while a hub runs from the
+/// directory, and fails cleanly while a process has a file in it open, where a
+/// recursive delete would half-empty the directory the hub runs from. A crash
+/// between the two renames leaves a verified staging tree for the next start to
+/// adopt. The executable of a running hub cannot be deleted on Windows, so its
+/// trash directory stays until a start after that hub has exited.
 fn replace_install(
     release: &Release<'_>,
     install_root: &Path,
@@ -987,18 +1018,18 @@ fn replace_install(
     let trash = release.trash_path(install_root);
     let had_previous = install_dir.exists();
     if had_previous {
-        fs::rename(install_dir, &trash).map_err(|error| {
+        move_tree(install_dir, &trash).map_err(|error| {
             format!(
                 "cannot replace the install at {}: {error}",
                 install_dir.display()
             )
         })?;
     }
-    if let Err(error) = fs::rename(staging, install_dir) {
+    if let Err(error) = move_tree(staging, install_dir) {
         if had_previous {
             // Best effort: put back what was there so a start that can still
             // run it does.
-            let _ = fs::rename(&trash, install_dir);
+            let _ = move_tree(&trash, install_dir);
         }
         return Err(format!(
             "cannot move the new install into {}: {error}; the verified files stay in {} for the next start",
@@ -1145,11 +1176,32 @@ fn run_binary(binary: &Path) -> Result<(), String> {
 
 #[cfg(windows)]
 fn run_binary(binary: &Path) -> Result<(), String> {
+    leave_interrupts_to_the_binary();
     let status = launcher_command(binary)
         .args(env::args_os().skip(1))
         .status()
         .map_err(|error| format!("cannot run {}: {error}", binary.display()))?;
     std::process::exit(status.code().unwrap_or(1));
+}
+
+/// Keeps this process alive through Ctrl+C and Ctrl+Break, which the console sends to the binary
+/// as well: the binary decides how to stop, and its exit code is still forwarded.
+///
+/// A handler function, not the `NULL` handler: children inherit that one, and the binary would
+/// then ignore Ctrl+C too. Closing the console still ends this process.
+#[cfg(windows)]
+#[allow(unsafe_code)] // One documented FFI call: std has no way to register a console handler.
+fn leave_interrupts_to_the_binary() {
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler,
+    };
+
+    unsafe extern "system" fn claim_interrupt(event: u32) -> i32 {
+        i32::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
+    }
+    // SAFETY: the handler is a plain function that lives as long as the process and touches no
+    // state. A refused registration leaves the default handling, so the result is not needed.
+    unsafe { SetConsoleCtrlHandler(Some(claim_interrupt), 1) };
 }
 
 // Fakes shared with the process-level tests in `tests/`. Declared here rather
@@ -2505,9 +2557,35 @@ mod tests {
 
     // --- replacing a tree ---
 
+    #[test]
+    fn a_rename_is_repeated_only_while_a_file_is_held() {
+        // (code of the failures, how many before a success, expected attempts, expected code)
+        for (code, failures, attempts, outcome) in [
+            (32, 2, 3, None),
+            (32, 100, 10, Some(32)),
+            (2, 100, 1, Some(2)),
+            (5, 100, if cfg!(windows) { 10 } else { 1 }, Some(5)),
+        ] {
+            let mut calls = 0;
+            let result = retry_while_held(Duration::ZERO, || {
+                calls += 1;
+                if calls <= failures {
+                    Err(io::Error::from_raw_os_error(code))
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(
+                (calls, result.err().and_then(|error| error.raw_os_error())),
+                (attempts, outcome),
+                "expected (attempts, error) after {failures} failures with OS error {code}"
+            );
+        }
+    }
+
     /// Puts the install in a state where moving its directory aside fails.
-    /// On Windows that is what a running hub does, simulated with an exclusive
-    /// handle on the binary: renaming a directory with an open file inside
+    /// On Windows that is what a process reading the binary does, simulated with
+    /// an open handle on it: renaming a directory with an open file inside
     /// fails there, and Windows renames a directory over a plain file happily,
     /// so a file in the way would not block anything. Elsewhere a regular
     /// file at the move-aside path blocks it (a directory cannot replace a
@@ -2949,6 +3027,70 @@ mod tests {
             mode & 0o111,
             0o111,
             "expected the new binary to be executable"
+        );
+    }
+
+    /// The Windows counterpart, with a real executable: only one that Windows
+    /// has mapped shows how a running image behaves.
+    #[cfg(windows)]
+    #[test]
+    fn a_reinstall_leaves_a_running_hub_process_alive() {
+        let fixture = InstallFixture::new();
+        fixture.publish("second build");
+        fixture.lay_down_complete_install("replaced by a real executable");
+        let system_root = env::var_os("SystemRoot").expect("expected SystemRoot to be set");
+        let ping = Path::new(&system_root).join("System32").join("PING.EXE");
+        fs::copy(&ping, fixture.binary_path()).expect("expected a copy of ping.exe");
+        let record =
+            record_text(&fixture.install_dir(), TEST_PLATFORM).expect("expected a new record");
+        fs::write(fixture.install_dir().join(INSTALL_RECORD), record)
+            .expect("expected the record file");
+        let mut running_hub = Command::new(fixture.binary_path())
+            .args(["-n", "120", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("expected the installed binary to start");
+        fixture.damage_sibling();
+        assert_eq!(
+            inspect_install(&fixture.install_dir(), Some(TEST_PLATFORM)),
+            InstallState::Startable
+        );
+
+        let outcome = fixture.start();
+        let leftovers = fixture.leftover_scratch();
+        let still_running = running_hub
+            .try_wait()
+            .expect("expected to poll the running hub")
+            .is_none();
+        let _ = running_hub.kill();
+        let _ = running_hub.wait();
+
+        assert_eq!(outcome, Ok(InstallStart::Installed));
+        assert!(
+            still_running,
+            "expected the hub started from the old tree to survive the reinstall | received an exit"
+        );
+        assert_eq!(fixture.installed_binary_body(), "second build");
+        assert!(
+            matches!(leftovers.as_slice(), [name] if name.starts_with(&scratch_prefix("trash", fixture.version))),
+            "expected the running executable to keep one trash directory | received {leftovers:?}"
+        );
+
+        // Windows can release the image a moment after the process is gone.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !fixture.leftover_scratch().is_empty() && Instant::now() < deadline {
+            tidy_leftovers(
+                fixture.version,
+                Some(TEST_PLATFORM),
+                &fixture.root.0,
+                &fixture.install_dir(),
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            fixture.leftover_scratch(),
+            Vec::<String>::new(),
+            "expected a start after the hub exited to remove the trash directory"
         );
     }
 

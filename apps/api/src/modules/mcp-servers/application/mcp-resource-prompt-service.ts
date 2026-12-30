@@ -19,13 +19,11 @@ import { capMcpResultText } from '@mangostudio/shared/mcp/content-mapping';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import { getMcpClient } from '../../../services/mcp/connection-manager';
 import { persistMcpResourceAttachments } from '../../../services/mcp/rich-content';
-import { toMcpRuntimeConfig } from '../../../services/mcp/runtime-config';
 import type { McpClientHandle, McpServerCapabilities } from '../../../services/mcp/types';
 import { getById as getChatById } from '../../chats/infrastructure/chat-repository';
 import { McpServerError } from '../domain/mcp-server';
-import { requireMcpServerRow } from './mcp-server-service';
+import { readFromServerRow, requireMcpServerRow } from './mcp-server-service';
 
 type GatedCapability = Exclude<keyof McpServerCapabilities, 'tools'>;
 
@@ -34,8 +32,9 @@ export async function listMcpServerResources(
   userId: string,
   id: string
 ): Promise<McpServerResourcesResponse> {
-  const handle = await connectGated(db, userId, id, 'resources');
-  return { resources: await wrapProviderError(() => handle.listResources()) };
+  return {
+    resources: await readGated(db, userId, id, 'resources', (handle) => handle.listResources()),
+  };
 }
 
 export async function readMcpServerResource(
@@ -44,8 +43,9 @@ export async function readMcpServerResource(
   id: string,
   body: ReadMcpResourceBody
 ): Promise<ReadMcpResourceResponse> {
-  const handle = await connectGated(db, userId, id, 'resources');
-  const contents = await wrapProviderError(() => handle.readResource(body.uri));
+  const contents = await readGated(db, userId, id, 'resources', (handle) =>
+    handle.readResource(body.uri)
+  );
 
   const response: ReadMcpResourceResponse = {
     contents: contents.map((entry): McpResourceContent => ({
@@ -77,8 +77,7 @@ export async function listMcpServerPrompts(
   userId: string,
   id: string
 ): Promise<McpServerPromptsResponse> {
-  const handle = await connectGated(db, userId, id, 'prompts');
-  return { prompts: await wrapProviderError(() => handle.listPrompts()) };
+  return { prompts: await readGated(db, userId, id, 'prompts', (handle) => handle.listPrompts()) };
 }
 
 export async function getMcpServerPrompt(
@@ -87,8 +86,9 @@ export async function getMcpServerPrompt(
   id: string,
   body: GetMcpPromptBody
 ): Promise<GetMcpPromptResponse> {
-  const handle = await connectGated(db, userId, id, 'prompts');
-  const prompt = await wrapProviderError(() => handle.getPrompt(body.name, body.arguments));
+  const prompt = await readGated(db, userId, id, 'prompts', (handle) =>
+    handle.getPrompt(body.name, body.arguments)
+  );
   return {
     ...(prompt.description !== undefined ? { description: prompt.description } : {}),
     messages: [...prompt.messages],
@@ -96,26 +96,30 @@ export async function getMcpServerPrompt(
 }
 
 /**
- * Connects to an owned server and enforces that it advertised the requested
+ * Reads from an owned server after checking that it advertised the requested
  * capability — a server without it is a 404 with a machine-readable code so
  * the UI can hide the affordance rather than surface an error.
  */
-async function connectGated(
+async function readGated<T>(
   db: Kysely<Database>,
   userId: string,
   id: string,
-  capability: GatedCapability
-): Promise<McpClientHandle> {
+  capability: GatedCapability,
+  read: (handle: McpClientHandle) => Promise<T>
+): Promise<T> {
   const row = await requireMcpServerRow(db, userId, id);
-  const handle = await wrapProviderError(() => getMcpClient(userId, toMcpRuntimeConfig(row)));
-  if (!handle.getCapabilities()[capability]) {
-    throw new McpServerError(
-      `MCP server "${row.slug}" does not support ${capability}.`,
-      404,
-      ERROR_CODES.UNSUPPORTED
-    );
-  }
-  return handle;
+  return await wrapProviderError(() =>
+    readFromServerRow(db, row, (handle) => {
+      if (!handle.getCapabilities()[capability]) {
+        throw new McpServerError(
+          `MCP server "${row.slug}" does not support ${capability}.`,
+          404,
+          ERROR_CODES.UNSUPPORTED
+        );
+      }
+      return read(handle);
+    })
+  );
 }
 
 /** Maps connection/request failures to a 502, mirroring the tools listing. */

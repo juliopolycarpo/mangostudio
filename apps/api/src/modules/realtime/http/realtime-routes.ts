@@ -1,6 +1,7 @@
 import { ERROR_CODES, type ErrorCode } from '@mangostudio/shared/errors';
 import {
   ACTIVITY_TOPIC,
+  CHAT_ACTIVITY_TOPIC,
   CHATS_TOPIC,
   ENVIRONMENTS_TOPIC,
   EXTERNAL_AGENTS_TOPIC,
@@ -21,12 +22,14 @@ import {
 import { Elysia } from 'elysia';
 import Value from 'typebox/value';
 
+import { sessionConnections } from '../../../auth';
 import { getDb } from '../../../db/database';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import {
   type BrowserSocketRejection,
   createBrowserSocketHandshake,
 } from '../../../plugins/browser-socket-handshake';
+import type { BrowserSession } from '../../../plugins/session-connections';
 import { getRealtimeBus, type RealtimeBus } from '../../../services/realtime/realtime-bus';
 import { assertChatOwnership, ChatNotFoundError } from '../../chats/domain/chat-ownership';
 
@@ -61,6 +64,7 @@ const USER_SCOPED_TOPICS: ReadonlySet<string> = new Set<string>([
   EXTERNAL_AGENTS_TOPIC,
   ACTIVITY_TOPIC,
   CHATS_TOPIC,
+  CHAT_ACTIVITY_TOPIC,
 ]);
 
 /**
@@ -78,6 +82,7 @@ function isUserScopedTopic(topic: string): boolean {
 type RejectionReason = BrowserSocketRejection;
 
 interface RealtimeSocketState {
+  session: BrowserSession | null;
   userId: string | null;
   rejection: RejectionReason;
   topics: Set<string>;
@@ -87,6 +92,7 @@ interface RealtimeSocketState {
   pendingMessageCount: number;
   connectionRegistered: boolean;
   unsubscribeBus: (() => void) | null;
+  releaseSession: (() => void) | null;
   cleanedUp: boolean;
   /** Serializes async message handlers so topic state cannot race across frames. */
   messageChain: Promise<void>;
@@ -95,7 +101,7 @@ interface RealtimeSocketState {
 interface RealtimeRouteDependencies {
   bus?: RealtimeBus;
   now?: () => number;
-  resolveUserId?: (headers: Headers) => Promise<string | null>;
+  resolveSession?: (headers: Headers) => Promise<BrowserSession | null>;
   ownsChat?: (chatId: string, userId: string) => Promise<boolean>;
   allowedOrigins?: readonly string[];
 }
@@ -151,7 +157,7 @@ export function createRealtimeRoutes(dependencies: RealtimeRouteDependencies = {
   const now = dependencies.now ?? Date.now;
   const verifyChatOwnership = dependencies.ownsChat ?? ownsChat;
   const resolveHandshake = createBrowserSocketHandshake({
-    resolveUserId: dependencies.resolveUserId,
+    resolveSession: dependencies.resolveSession,
     allowedOrigins: dependencies.allowedOrigins,
     onSessionResolutionError: (error) => {
       logger.error('session_resolution_failed', {
@@ -166,12 +172,25 @@ export function createRealtimeRoutes(dependencies: RealtimeRouteDependencies = {
     state.cleanedUp = true;
     state.unsubscribeBus?.();
     state.unsubscribeBus = null;
+    state.releaseSession?.();
+    state.releaseSession = null;
 
     if (!state.connectionRegistered || !state.userId) return;
     const connections = connectionsByUser.get(state.userId);
     connections?.delete(socketId);
     if (connections?.size === 0) connectionsByUser.delete(state.userId);
     state.connectionRegistered = false;
+  }
+
+  /** Refuses a socket without a session, at the handshake or once its session ended. */
+  function rejectUnauthorized(ws: RealtimeSocket): void {
+    cleanupConnection(ws.realtimeSocket, ws.id);
+    sendAndClose(
+      ws,
+      errorMessage('Unauthorized', ERROR_CODES.UNAUTHORIZED),
+      REALTIME_CLOSE_CODES.UNAUTHORIZED,
+      'Unauthorized'
+    );
   }
 
   function failSocket(ws: RealtimeSocket, error: unknown): void {
@@ -255,11 +274,12 @@ export function createRealtimeRoutes(dependencies: RealtimeRouteDependencies = {
 
   return new Elysia({ name: 'realtime-routes' })
     .derive(async ({ request }) => {
-      const { userId, rejection } = await resolveHandshake(request.headers);
+      const { session, rejection } = await resolveHandshake(request.headers);
 
       return {
         realtimeSocket: {
-          userId,
+          session,
+          userId: session?.userId ?? null,
           rejection,
           topics: new Set<string>(),
           invalidMessageCount: 0,
@@ -268,6 +288,7 @@ export function createRealtimeRoutes(dependencies: RealtimeRouteDependencies = {
           pendingMessageCount: 0,
           connectionRegistered: false,
           unsubscribeBus: null,
+          releaseSession: null,
           cleanedUp: false,
           messageChain: Promise.resolve(),
         } satisfies RealtimeSocketState,
@@ -292,13 +313,8 @@ export function createRealtimeRoutes(dependencies: RealtimeRouteDependencies = {
           failSocket(socket, new Error('Session resolution failed'));
           return;
         }
-        if (state.rejection === 'unauthorized' || !state.userId) {
-          sendAndClose(
-            socket,
-            errorMessage('Unauthorized', ERROR_CODES.UNAUTHORIZED),
-            REALTIME_CLOSE_CODES.UNAUTHORIZED,
-            'Unauthorized'
-          );
+        if (state.rejection === 'unauthorized' || !state.session || !state.userId) {
+          rejectUnauthorized(socket);
           return;
         }
         if (!registerConnection(socket, state.userId)) {
@@ -310,6 +326,11 @@ export function createRealtimeRoutes(dependencies: RealtimeRouteDependencies = {
           );
           return;
         }
+
+        state.releaseSession = sessionConnections.track(state.session, () =>
+          rejectUnauthorized(socket)
+        );
+        if (state.cleanedUp) return;
 
         try {
           state.unsubscribeBus = bus.subscribe(state.userId, (event) => {

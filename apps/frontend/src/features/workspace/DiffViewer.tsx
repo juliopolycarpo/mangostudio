@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
 import { useTheme } from '@/hooks/use-theme';
+import { resolveLanguageId } from '@/lib/code-languages';
 import type { CodeThemeId } from '@/lib/code-themes';
 import { retryStoppedHighlights } from '@/lib/highlight-retry';
 import { ICON_LG } from '@/lib/icon-sizes';
@@ -17,6 +18,7 @@ import {
 } from '@/lib/shiki';
 import { cn } from '@/lib/utils';
 
+import { gitMessages } from './git-i18n';
 import type { GitDiffInput } from './hooks/use-git-state';
 import { useGitDiff } from './hooks/use-git-state';
 
@@ -62,10 +64,10 @@ export function DiffViewer({
   readonly chatId: string;
   readonly selection: DiffSelection;
 }) {
-  const { t } = useI18n();
+  const { t } = useI18n(gitMessages);
   const { resolvedCodeTheme } = useTheme();
   const query = useGitDiff(chatId, selection);
-  const language = inferLanguage(selection.path);
+  const language = resolveLanguageId(selection.path.split('.').at(-1) ?? '');
   // What the highlighter has actually loaded: the grammar and the theme the rows
   // may colour with. A newly chosen theme leaves the previous one in place until
   // its chunk arrives, so rows keep their colours instead of each throwing
@@ -94,28 +96,56 @@ export function DiffViewer({
     };
   }, [language, resolvedCodeTheme]);
 
+  const conflict = query.data?.conflict;
+  const emptyDiffTitle = () => {
+    // A conflict is compared with `HEAD` when it has the file, else with the incoming side.
+    if (conflict) {
+      return conflict === 'deleted-by-us' || conflict === 'added-by-them'
+        ? t.git.conflictDiff.sameAsTheirs
+        : t.git.conflictDiff.sameAsOurs;
+    }
+    // A pure rename or copy has a header and no hunk.
+    const unchanged = /^similarity index 100%\n(rename|copy) from /m.exec(query.data?.diff ?? '');
+    if (unchanged) {
+      return unchanged[1] === 'copy'
+        ? t.git.renameDiff.copiedUnchanged
+        : t.git.renameDiff.renamedUnchanged;
+    }
+    // Git names an untracked folder, with a trailing slash, and not the files in it.
+    return selection.path.endsWith('/') ? t.git.newFolder : t.git.diff.empty;
+  };
+
   // The titled region and the back control are `DiffViewerFrame`'s, drawn by
   // `LazyDiffViewer` before this chunk loads; this is only what goes inside it.
   return (
     <>
-      {query.isLoading ? (
-        <EmptyState icon={<Spinner />} title={t.git.diff.loading} className="min-h-32" />
-      ) : query.error ? (
+      {query.error ? (
         <div className="p-3">
           <Callout tone="danger" title={t.git.diff.loadError} />
         </div>
-      ) : query.data?.binary ? (
+      ) : null}
+      {conflict ? (
+        <div className="p-3">
+          <Callout tone="warning" title={t.git.conflictDiff[conflict]} />
+        </div>
+      ) : null}
+      {query.isLoading ? (
+        <EmptyState icon={<Spinner />} title={t.git.diff.loading} className="min-h-32" />
+      ) : !query.data ? null : query.data.binary ? (
         <EmptyState
           icon={<FileDiff size={ICON_LG} />}
           title={t.git.diff.binary}
           className="min-h-32"
         />
       ) : hunks.length === 0 ? (
-        <EmptyState
-          icon={<FileDiff size={ICON_LG} />}
-          title={t.git.diff.empty}
-          className="min-h-32"
-        />
+        // Neither side of `both-deleted` has a file, and the notice above says so.
+        conflict === 'both-deleted' ? null : (
+          <EmptyState
+            icon={<FileDiff size={ICON_LG} />}
+            title={emptyDiffTitle()}
+            className="min-h-32"
+          />
+        )
       ) : (
         <div
           className={cn('@container max-h-[34rem] bg-canvas font-mono text-xs', DIFF_SCROLL_CLASS)}
@@ -240,46 +270,6 @@ function diffLineKey(lines: readonly GitDiffLine[], index: number): string {
 function tokenColor(color: string | undefined, tinted: boolean): string | undefined {
   if (!color || !tinted) return color;
   return `color-mix(in srgb, ${color} ${TINTED_TOKEN_SHARE}, var(--color-fg))`;
-}
-
-function inferLanguage(path: string): string | null {
-  const extension = path.split('.').at(-1)?.toLowerCase();
-  return (
-    (
-      {
-        bash: 'bash',
-        c: 'c',
-        cpp: 'cpp',
-        cs: 'csharp',
-        css: 'css',
-        diff: 'diff',
-        go: 'go',
-        htm: 'html',
-        html: 'html',
-        java: 'java',
-        js: 'javascript',
-        json: 'json',
-        jsonc: 'json',
-        jsx: 'jsx',
-        md: 'markdown',
-        php: 'php',
-        ps1: 'powershell',
-        py: 'python',
-        rb: 'ruby',
-        rs: 'rust',
-        sh: 'bash',
-        sql: 'sql',
-        svelte: 'svelte',
-        swift: 'swift',
-        ts: 'typescript',
-        tsx: 'tsx',
-        vue: 'vue',
-        xml: 'xml',
-        yaml: 'yaml',
-        yml: 'yaml',
-      } as const
-    )[extension ?? ''] ?? null
-  );
 }
 
 export type { DiffSelection };

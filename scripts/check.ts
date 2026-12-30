@@ -40,17 +40,15 @@ import { assertVersionsInLockstep } from './lib/release-version';
 import {
   assertNoUnexpectedArguments,
   exitWithResults,
-  getChangedFiles,
-  getStagedFiles,
   header,
   info,
   mapFilesToWorkspaces,
   parseArgs,
-  resolveDefaultBase,
   runCommand,
   runParallel,
   type RunResult,
   runTask,
+  selectScopedFiles,
 } from './lib/runner';
 import {
   chainRustTasks,
@@ -379,32 +377,16 @@ async function check(): Promise<never> {
   // protocol path changed.
   let includeProtocol = includeRoot;
   // The files a scoped run reads its lanes from; null on a full run.
-  let scopedFiles: string[] | null = null;
+  const scope = selectScopedFiles(flags, values);
+  const scopedFiles = scope?.files ?? null;
 
-  if (flags['--staged']) {
-    const files = getStagedFiles();
+  if (scope) {
+    const { files, label } = scope;
     if (files.length === 0) {
-      info('No staged files — nothing to check.');
+      info(`No ${label} files — nothing to check.`);
       writeReport([], null);
       process.exit(0);
     }
-    scopedFiles = files;
-    const mapped = mapFilesToWorkspaces(files);
-    effectiveWorkspaces = mapped.workspaces;
-    effectiveIncludeRoot = mapped.includeRoot;
-    includeActionsLint = touchesActionsLintSurface(files);
-    includeCodeHealth = touchesCodeHealthSurface(files);
-    includeContractArtifacts = touchesContractArtifactSurface(files);
-    includeProtocol = touchesProtocolSurface(files);
-  } else if (flags['--changed']) {
-    const base = values['--base'] ?? resolveDefaultBase();
-    const files = getChangedFiles(base);
-    if (files.length === 0) {
-      info('No changed files — nothing to check.');
-      writeReport([], null);
-      process.exit(0);
-    }
-    scopedFiles = files;
     const mapped = mapFilesToWorkspaces(files);
     effectiveWorkspaces = mapped.workspaces;
     effectiveIncludeRoot = mapped.includeRoot;

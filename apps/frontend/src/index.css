@@ -322,9 +322,10 @@ body {
   background-color: var(--color-canvas);
   color: var(--color-fg);
   font-family: var(--font-sans);
-  /* Long unbroken strings wrap instead of widening the page on a narrow screen. */
+  /* Long unbroken strings wrap instead of widening the page on a narrow screen. Never with a
+   * hyphen the browser adds: in a command, a path or a name it reads as part of the text. */
   overflow-wrap: break-word;
-  hyphens: auto;
+  hyphens: manual;
 }
 
 /* ── Mono micro-labels & terminal-style chips ── */
@@ -1148,15 +1149,16 @@ pre:focus-within .copy-code-btn,
   }
 }
 
-/* Reduce motion for users who prefer it */
+/* Reduce motion for users who prefer it. `!important`, since any class that sets `animation`
+ * is more specific than these selectors. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms;
-    animation-iteration-count: 1;
-    transition-duration: 0.01ms;
-    scroll-behavior: auto;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

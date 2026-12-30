@@ -13,6 +13,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
+use mangostudio_runtime_core::ports::audit::lock;
 use serde::Deserialize;
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
@@ -47,7 +48,7 @@ impl SchemaOrder {
         else {
             return;
         };
-        let mut orders = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut orders = lock(&self.0);
         if orders.len() == MAX_ORDERS {
             orders.pop_front();
         }
@@ -56,7 +57,7 @@ impl SchemaOrder {
 
     /// Takes the order recorded for the request whose JSON id serializes to `id`.
     pub(crate) fn take(&self, id: &str) -> Option<Vec<String>> {
-        let mut orders = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut orders = lock(&self.0);
         let index = orders.iter().position(|(key, _)| key == id)?;
         orders.remove(index).map(|(_, names)| names)
     }

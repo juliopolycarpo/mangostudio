@@ -8,6 +8,7 @@ import { describe, expect, it, jest } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import { RevertFileChangesDialog } from '@/features/chat/components/RevertFileChangesDialog';
 
@@ -78,10 +79,61 @@ describe('RevertFileChangesDialog', () => {
     expect(document.body.textContent ?? '').not.toMatch(/another program/i);
   });
 
+  it('names the files somebody else changed during the turn', () => {
+    const paths = ['/home/me/project/todo.md', '/home/me/project/src/index.ts'];
+    render(
+      <RevertFileChangesDialog
+        isReverting={false}
+        pathsChangedByOthers={paths}
+        onConfirm={jest.fn()}
+        onCancel={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText(labels.changedByOthersNote)).toBeTruthy();
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(paths);
+  });
+
+  it('says nothing about other changes when there were none', () => {
+    renderDialog([]);
+
+    expect(screen.queryByText(labels.changedByOthersNote)).toBeNull();
+  });
+
+  it('cannot be dismissed while the revert is running', async () => {
+    const onCancel = jest.fn();
+    render(<RevertFileChangesDialog isReverting onConfirm={jest.fn()} onCancel={onCancel} />);
+
+    expect(screen.getByRole('button', { name: labels.cancel })).toBeDisabled();
+    await userEvent.setup().keyboard('{Escape}');
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
   it('renders no warning when the caller has no preview to pass', () => {
     renderDialog(undefined);
 
     expect(screen.getByText(labels.confirmTitle)).toBeTruthy();
     expect(screen.queryByText(labels.uncheckpointedBoth)).toBeNull();
+  });
+
+  it('offers only Close, and still lists the files, when nothing was recorded', async () => {
+    const onCancel = jest.fn();
+    render(
+      <RevertFileChangesDialog
+        isReverting={false}
+        nothingRecorded
+        uncheckpointedSources={['file']}
+        unrecordedPaths={['/home/me/project/todo.md']}
+        onConfirm={jest.fn()}
+        onCancel={onCancel}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: labels.confirmAction })).toBeNull();
+    expect(screen.queryByRole('button', { name: labels.cancel })).toBeNull();
+    expect(screen.getByRole('listitem').textContent).toBe('/home/me/project/todo.md');
+    const closers = screen.getAllByRole('button', { name: labels.close });
+    await userEvent.setup().click(closers.at(-1) as HTMLElement);
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

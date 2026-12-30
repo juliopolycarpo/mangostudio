@@ -6,6 +6,7 @@ import type {
 } from '@mangostudio/shared/library';
 import { type MarkdownFrontmatter, parseMarkdownFrontmatter } from '@mangostudio/shared/markdown';
 
+import { compareText } from '../../../../lib/compare-text';
 import { parseTomlDocument } from '../../../../lib/toml';
 import { extractFrontmatterBody, removeFrontmatterSeparator } from './frontmatter-framing';
 import {
@@ -237,10 +238,4 @@ function stringList(value: MarkdownFrontmatter[string]): readonly string[] {
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
-}
-
-function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }

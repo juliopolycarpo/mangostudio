@@ -3,6 +3,7 @@ import { Download } from 'lucide-react';
 
 import { buttonClassName } from '@/components/ui/Button';
 import { useI18n } from '@/hooks/use-i18n';
+import { hubFileUrl } from '@/lib/api-base-url';
 import { buildGeneratedImageFilename } from '@/lib/download-filenames';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
@@ -68,7 +69,7 @@ export function GalleryTile({ item, onView, compact = false }: GalleryTileProps)
         className="block size-full cursor-pointer overflow-hidden rounded-md border border-stroke bg-surface transition-colors group-hover:border-stroke-strong"
       >
         <img
-          src={item.imageUrl}
+          src={hubFileUrl(item.imageUrl)}
           alt={item.prompt}
           className="size-full object-cover"
           referrerPolicy="no-referrer"
@@ -88,8 +89,12 @@ export function GalleryTile({ item, onView, compact = false }: GalleryTileProps)
           <p className="line-clamp-3 min-w-0 flex-1 text-sm text-on-scrim-media">{item.prompt}</p>
           {/* Icon-only, so the label is the only name a screen reader can read out. */}
           <a
-            href={item.imageUrl}
-            download={buildGeneratedImageFilename(t.common.downloadFilenamePrefix, item.id)}
+            href={hubFileUrl(item.imageUrl)}
+            download={buildGeneratedImageFilename(
+              t.common.downloadFilenamePrefix,
+              item.id,
+              item.imageUrl
+            )}
             target="_blank"
             rel="noreferrer"
             aria-label={t.gallery.downloadImage}

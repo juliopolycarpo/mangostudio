@@ -5,17 +5,18 @@
  * than present and empty, which the launcher would try to spawn.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments.entities.add;
 
 const NO_WSL = { available: false, distributions: [], reason: 'not-windows' as const };
@@ -34,18 +35,7 @@ const WSL = {
   ],
 };
 
-const LOCAL: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL = localEnvironment();
 
 const CREATED: Environment = {
   id: 'build-host',
@@ -88,12 +78,7 @@ beforeEach(() => {
   scenario
     .respondWithJson('GET', '/api/environments', { body: [LOCAL] })
     .respondWithJson('POST', '/api/environments', { body: CREATED, status: 201 })
-    .respondWithJson('GET', '/api/environments/wsl', { body: NO_WSL })
-    .install();
-});
-
-afterEach(() => {
-  scenario.restore();
+    .respondWithJson('GET', '/api/environments/wsl', { body: NO_WSL });
 });
 
 describe('AddEnvironmentDialog', () => {
@@ -220,6 +205,22 @@ describe('AddEnvironmentDialog', () => {
       config: { baseUrl: 'http://192.168.1.10:8787' },
       token: 'serve-secret-token',
     });
+  });
+
+  it('asks for the scheme at the address field and sends nothing without one', async () => {
+    const user = userEvent.setup();
+    const dialog = await openDialog();
+    await user.click(within(dialog).getByRole('radio', { name: labels.reachDirect }));
+    await user.type(within(dialog).getByRole('textbox', { name: labels.nameLabel }), 'LAN box');
+    const address = within(dialog).getByRole('textbox', { name: labels.directBaseUrlLabel });
+
+    await user.type(address, '192.168.1.10:8787');
+    expect(address).toBeValid();
+    await user.type(within(dialog).getByLabelText(labels.directTokenLabel), 'serve-secret-token');
+
+    expect(address).toBeInvalid();
+    expect(address).toHaveAccessibleDescription(en.environments.entities.directUrl.schemeMissing);
+    expect(within(dialog).getByRole('button', { name: labels.submit })).toBeDisabled();
   });
 
   it('sends the advanced overrides when they are filled in', async () => {

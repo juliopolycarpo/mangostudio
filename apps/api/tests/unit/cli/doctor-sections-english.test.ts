@@ -12,13 +12,13 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  type AgentCliStatus,
-  environmentFindingTemplatesEn,
-  type RuntimeFinding,
-  type RuntimeStatus,
-  type VersionManagerStatus,
+import type {
+  AgentCliStatus,
+  RuntimeFinding,
+  RuntimeStatus,
+  VersionManagerStatus,
 } from '@mangostudio/shared/environments';
+import { environmentFindingTemplatesEn } from '@mangostudio/shared/environments/finding-messages';
 import {
   MACHINE_CHECK_TEMPLATES_EN,
   MACHINE_DOCTOR_TEMPLATES_EN,
@@ -37,7 +37,6 @@ import {
 } from '../../../src/cli/library-doctor-checks';
 import { collectMcpDoctorChecks } from '../../../src/cli/mcp-doctor-checks';
 import { collectSkillsDoctorChecks } from '../../../src/cli/skills-doctor-checks';
-import type { McpServerSelect } from '../../../src/db/types';
 import type { MangoConfig } from '../../../src/lib/config';
 import {
   CHATGPT_REAUTH_REQUIRED_CODE,
@@ -51,6 +50,7 @@ import {
 import type { InstallOriginProbe } from '../../../src/modules/updates/domain/install-origin';
 import { SecretStorageUnavailableError } from '../../../src/services/secret-store/store';
 import { makeTokenBundle } from '../../support/chatgpt';
+import { makeMcpServerRow } from '../../support/mcp-server-row';
 import { FakeProcessController } from '../../support/mocks/fake-process-controller';
 import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
@@ -101,6 +101,7 @@ function updatesConfig(check: boolean): MangoConfig {
     database: { path: ':memory:' },
     updates: { check, channel: null },
     configFilePath: '',
+    configWarnings: [] as string[],
   } as MangoConfig;
 }
 
@@ -731,34 +732,12 @@ const SKILLS_CASES: readonly SectionCase[] = [
 // MCP
 // ---------------------------------------------------------------------------
 
-function mcpServer(overrides: Partial<McpServerSelect> = {}): McpServerSelect {
-  return {
-    id: 'server-1',
-    userId: 'user-1',
-    name: 'GitHub',
-    slug: 'github',
-    transport: 'stdio',
-    environmentId: 'local',
-    command: 'uvx',
-    argsJson: '[]',
-    envJson: '{}',
-    url: null,
-    enabled: 1,
-    timeoutMs: null,
-    createdAt: 1,
-    updatedAt: 1,
-    ...overrides,
-  };
-}
-
-const MCP_LONG_TOOL = 'y'.repeat(60);
-
 const MCP_CASES: readonly SectionCase[] = [
   {
     name: 'a healthy stdio server, probed, beside a running hub',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer()],
+        [makeMcpServerRow()],
         { probe: true, serverRunning: true },
         {
           resolveCommandOnPath: () => true,
@@ -778,10 +757,10 @@ const MCP_CASES: readonly SectionCase[] = [
     ],
   },
   {
-    name: 'a command off PATH, a failed probe and overlong tool names',
+    name: 'a command off PATH and a failed probe',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer()],
+        [makeMcpServerRow()],
         { probe: true, serverRunning: false },
         {
           resolveCommandOnPath: () => false,
@@ -804,62 +783,10 @@ const MCP_CASES: readonly SectionCase[] = [
     ],
   },
   {
-    name: 'tool names past the length cap',
-    rows: () =>
-      collectMcpDoctorChecks(
-        [mcpServer()],
-        { probe: true, serverRunning: false },
-        {
-          resolveCommandOnPath: () => true,
-          probeServer: () =>
-            Promise.resolve({
-              ok: true,
-              tools: [{ name: MCP_LONG_TOOL, description: '', inputSchema: {} }],
-            }),
-        }
-      ),
-    expected: [
-      { label: 'MCP github', status: 'ok', detail: 'stdio, enabled' },
-      { label: 'MCP github command', status: 'ok', detail: 'uvx resolvable on PATH' },
-      { label: 'MCP github probe', status: 'ok', detail: 'connected, 1 tool(s)' },
-      {
-        label: 'MCP github tools',
-        status: 'warn',
-        detail: `1 tool name exceeds 64 chars and is skipped: mcp__github__${MCP_LONG_TOOL}`,
-      },
-    ],
-  },
-  {
-    name: 'several tool names past the length cap',
-    rows: () =>
-      collectMcpDoctorChecks(
-        [mcpServer()],
-        { probe: true, serverRunning: false },
-        {
-          resolveCommandOnPath: () => true,
-          probeServer: () =>
-            Promise.resolve({
-              ok: true,
-              tools: [
-                { name: MCP_LONG_TOOL, description: '', inputSchema: {} },
-                { name: `${MCP_LONG_TOOL}z`, description: '', inputSchema: {} },
-              ],
-            }),
-        }
-      ).then((rows) => rows.filter((row) => row.label === 'MCP github tools')),
-    expected: [
-      {
-        label: 'MCP github tools',
-        status: 'warn',
-        detail: `2 tool names exceed 64 chars and are skipped: mcp__github__${MCP_LONG_TOOL}, mcp__github__${MCP_LONG_TOOL}z`,
-      },
-    ],
-  },
-  {
     name: 'an enabled stdio server with no command',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer({ command: null })],
+        [makeMcpServerRow({ command: null })],
         { probe: false, serverRunning: false },
         {
           resolveCommandOnPath: () => true,
@@ -879,7 +806,7 @@ const MCP_CASES: readonly SectionCase[] = [
     name: 'a disabled stdio server with no command',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer({ command: '', enabled: 0 })],
+        [makeMcpServerRow({ command: '', enabled: 0 })],
         { probe: false, serverRunning: false },
         {
           resolveCommandOnPath: () => true,
@@ -899,7 +826,7 @@ const MCP_CASES: readonly SectionCase[] = [
     name: 'a disabled server whose command is off PATH',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer({ enabled: 0 })],
+        [makeMcpServerRow({ enabled: 0 })],
         { probe: false, serverRunning: false },
         {
           resolveCommandOnPath: () => false,
@@ -919,7 +846,7 @@ const MCP_CASES: readonly SectionCase[] = [
     name: 'an http server',
     rows: () =>
       collectMcpDoctorChecks(
-        [mcpServer({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
+        [makeMcpServerRow({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
         { probe: false, serverRunning: false },
         {
           resolveCommandOnPath: () => true,
@@ -1066,7 +993,7 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
     expected: [
       {
         label: 'Node.js',
-        status: 'fail',
+        status: 'warn',
         detail: 'Node.js was not found on PATH or in any well-known location.',
       },
       {
@@ -1074,7 +1001,7 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
         status: 'warn',
         detail: 'Typing the command runs /a/bun (PATH #1), not /b/bun (PATH #4).',
       },
-      { label: 'Git', status: 'fail', detail: 'not detected' },
+      { label: 'Git', status: 'warn', detail: 'not detected' },
       { label: 'Volta', status: 'warn', detail: 'needs attention' },
       { label: 'Codex', status: 'ok', detail: 'detected' },
     ],
@@ -1104,7 +1031,7 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
       { label: 'fnm', status: 'warn', detail: 'not installed' },
       {
         label: 'Volta',
-        status: 'fail',
+        status: 'warn',
         detail: 'Volta was not found on PATH or in any well-known location.',
       },
       { label: 'nvm', status: 'ok', detail: '0.40.1' },
@@ -1131,17 +1058,17 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
       {
         label: 'nvm',
         status: 'warn',
-        detail: 'The nvm alias default is not on PATH, so its Node does not run in new shells.',
+        detail: 'The nvm alias default is not on the PATH that MangoStudio started with.',
       },
       {
         label: 'nvm',
         status: 'warn',
         detail:
-          'The nvm alias default is not on PATH, so its Node does not run in new shells.; Version 20.1.0 is superseded LTS and will stop receiving fixes.',
+          'The nvm alias default is not on the PATH that MangoStudio started with.; Version 20.1.0 is superseded LTS and will stop receiving fixes.',
       },
       {
         label: 'fnm',
-        status: 'fail',
+        status: 'warn',
         detail: '/home/u/.fnm/fnm exists but did not answer a version query.',
       },
     ],
@@ -1155,6 +1082,9 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
           agentStatus('codex', {
             findings: [{ code: 'cli-not-installed', params: { targetId: 'codex' } }],
           }),
+          agentStatus('antigravity', {
+            findings: [{ code: 'cli-not-installed', params: { targetId: 'antigravity' } }],
+          }),
           agentStatus('cursor', {
             findings: [{ code: 'not-authenticated', params: { targetId: 'cursor' } }],
           }),
@@ -1165,15 +1095,20 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
       { label: 'Claude Code', status: 'ok', detail: '2.1.0  /usr/bin/claude' },
       {
         label: 'Codex',
-        status: 'fail',
-        detail: 'The Codex CLI is not installed, so MangoStudio cannot invoke it.',
+        status: 'warn',
+        detail: 'No command for Codex was found, so MangoStudio cannot invoke it.',
+      },
+      {
+        label: 'Antigravity CLI',
+        status: 'warn',
+        detail: 'No command for Antigravity CLI was found, so MangoStudio cannot invoke it.',
       },
       {
         label: 'Cursor',
         status: 'warn',
         detail: 'Cursor is not signed in, so its calls will be rejected.',
       },
-      { label: 'Cursor', status: 'fail', detail: 'not installed' },
+      { label: 'Cursor', status: 'warn', detail: 'not installed' },
     ],
   },
   {
@@ -1274,7 +1209,7 @@ const LIBRARY_CASES: readonly SectionCase[] = [
     name: 'no location present',
     rows: libraryRows([libraryLocation('mango-skills', { exists: false, writable: false })]),
     expected: [
-      { label: 'locations', status: 'fail', detail: '0 of 1 present, 0 writable' },
+      { label: 'locations', status: 'warn', detail: '0 of 1 present, 0 writable' },
       DIVERGENCE,
     ],
   },

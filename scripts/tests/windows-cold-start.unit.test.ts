@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,12 +12,9 @@ import {
   timeStarts,
 } from '../lib/windows-cold-start';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const scratchRoots: string[] = [];
-
-afterEach(() => {
-  for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
 
 /** A clock that advances by the queued amounts, one per reading. */
 function fakeClock(steps: readonly number[]): () => number {
@@ -88,8 +85,7 @@ describe('formatStartTiming', () => {
 
 describe('readTree', () => {
   function stageTree(): string {
-    const root = mkdtempSync(join(tmpdir(), 'mango-cold-start-tree-'));
-    scratchRoots.push(root);
+    const root = makeScratchDir('mango-cold-start-tree-');
     mkdirSync(join(root, 'nested'));
     writeFileSync(join(root, 'a.bin'), Buffer.alloc(10));
     writeFileSync(join(root, 'nested', 'b.bin'), Buffer.alloc(20));

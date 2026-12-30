@@ -10,6 +10,7 @@ const ACTIVITY_STATUS_BY_TERMINAL_REASON = {
   'sequence-gap': 'failed',
   'limit-exceeded': 'failed',
   'consent-revoked': 'cancelled',
+  'disclosure-withdrawn': 'cancelled',
   'session-lost': 'failed',
   'acceptance-unknown': 'failed',
 } satisfies Record<ExternalTurnTerminalReason, ExternalActivityStatus>;
@@ -25,4 +26,17 @@ export function externalActivityStatusForTerminal(
   reason: ExternalTurnTerminalReason
 ): ExternalActivityStatus {
   return ACTIVITY_STATUS_BY_TERMINAL_REASON[reason];
+}
+
+/**
+ * What an approval nobody answered becomes when its turn ends: withdrawn when the user stopped the
+ * turn, lapsed otherwise. The live view and the stored transcript both use it, so a card says the
+ * same before and after a reload.
+ *
+ * @example unansweredApprovalSourceForTerminal('cancelled-by-user'); // 'cancelled'
+ */
+export function unansweredApprovalSourceForTerminal(
+  reason: ExternalTurnTerminalReason
+): 'cancelled' | 'expired' {
+  return reason === 'cancelled-by-user' ? 'cancelled' : 'expired';
 }

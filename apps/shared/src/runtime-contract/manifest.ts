@@ -118,6 +118,11 @@ export const RuntimeCapabilityManifestSchema = Type.Object({
   /** Literal descriptor login argv, bounded ephemeral replay, and login deadlines. Absence means unsupported. */
   terminalLoginArgv: Type.Optional(Type.Boolean()),
   /**
+   * Whether `install.run` accepts a `script`. Absent means **false**: an older
+   * runtime ignores the member and would run the interpreter without a script.
+   */
+  installScript: Type.Optional(Type.Boolean()),
+  /**
    * Whether this runtime re-checks the paths the hub names against the
    * {@link RuntimePathFilterSchema} the call carried.
    *

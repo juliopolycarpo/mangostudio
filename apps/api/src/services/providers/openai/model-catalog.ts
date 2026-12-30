@@ -2,24 +2,29 @@
  * OpenAI model listing with TTL cache.
  */
 
-import { parseStringArray } from '../../../utils/json';
-import { isImageModelId, isReasoningModel } from '../core/capability-detector';
-import { getModelContextLimit } from '../core/context-policy';
-import { withModelCache } from '../core/model-cache';
-import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
-import { recordProviderProbeTimeout } from '../core/provider-observability';
-import { createProviderSecretService } from '../core/secret-service';
-import type { ModelInfo } from '../types';
-import { createOpenAIClient, type OpenAIAuthContext, validateOpenAIAuthContext } from './client';
+import { isImageModelId, isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
+import { selectConnectorRowsForModel } from '../core/connector-model-rows';
+import { getModelContextLimit } from '../core/context-policy';
+import {
+  IncompleteModelListError,
+  listModelsFromSources,
+  withModelCache,
+} from '../core/model-cache';
+import { PROVIDER_PROBE_TIMEOUT_MS, withProviderProbe } from '../core/probe-timeout';
+import { createProviderSecretService, type UsableConnector } from '../core/secret-service';
+import type { ModelInfo } from '../types';
+import { createOpenAIClient, type OpenAIAuthContext } from './client';
+
+/**
+ * Image models offered even when `/models` leaves them out, so each must still
+ * be served and not deprecated: https://developers.openai.com/api/docs/deprecations
+ */
 const KNOWN_OPENAI_IMAGE_MODEL_IDS = [
-  'gpt-image-2',
-  'gpt-image-1.5',
-  'chatgpt-image-latest',
-  'gpt-image-1',
-  'gpt-image-1-mini',
-  'dall-e-3',
-  'dall-e-2',
+  'gpt-image-2.6-sunburst',
+  'gpt-image-2.6-flare',
+  'gpt-image-2.5-sunburst',
+  'gpt-image-2.5-flare',
 ] as const;
 
 function createImageModelInfo(modelId: string): ModelInfo {
@@ -38,12 +43,42 @@ function createImageModelInfo(modelId: string): ModelInfo {
       parallelToolCalls: false,
       reasoningWithTools: false,
       structuredOutput: false,
-      fileAttachments: false,
       imageInput: false,
       pdfInput: false,
       textFileInput: false,
     },
   };
+}
+
+function toOpenAIModelInfo(modelId: string): ModelInfo {
+  const isImage = isImageModelId(modelId);
+  const isReasoning = isReasoningModel(modelId);
+  return {
+    modelId,
+    displayName: modelId,
+    provider: 'openai',
+    inputTokenLimit: getModelContextLimit(modelId),
+    capabilities: {
+      text: !isImage,
+      image: isImage,
+      streaming: !isImage,
+      reasoning: isReasoning,
+      tools: !isImage,
+      statefulContinuation: !isImage,
+      promptCaching: true,
+      parallelToolCalls: !isImage,
+      reasoningWithTools: isReasoning && !isImage,
+      structuredOutput: !isImage,
+      imageInput: !isImage,
+      pdfInput: !isImage,
+      textFileInput: !isImage,
+    },
+  };
+}
+
+/** An OpenAI model known by id only. // Usage: describeUnlistedOpenAIModel('gpt-image-2') */
+export function describeUnlistedOpenAIModel(modelId: string): ModelInfo {
+  return isImageModelId(modelId) ? createImageModelInfo(modelId) : toOpenAIModelInfo(modelId);
 }
 
 export function includeKnownOpenAIImageModels(models: ModelInfo[]): ModelInfo[] {
@@ -59,14 +94,11 @@ export const secretService = createProviderSecretService({
   provider: 'openai',
   tomlSection: 'openai_api_keys',
   envVarPrefix: 'OPENAI_API_KEY',
-  validateFn: async (apiKey) => {
-    await validateOpenAIAuthContext({ apiKey });
-  },
 });
 
 /**
  * Resolves the full OpenAI auth context (key + optional org/project) from the
- * first configured connector that matches the optional model filter.
+ * configured connector that best matches the optional model filter.
  */
 export async function resolveAuthContext(
   userId: string,
@@ -74,11 +106,7 @@ export async function resolveAuthContext(
 ): Promise<OpenAIAuthContext> {
   const rows = await secretService.listMeta('openai', userId);
 
-  for (const row of rows) {
-    if (!row.configured) continue;
-    const enabled = parseStringArray(row.enabledModels);
-    if (modelName && enabled.length > 0 && !enabled.includes(modelName)) continue;
-
+  for (const row of selectConnectorRowsForModel(rows, modelName)) {
     const apiKey = await secretService.resolveSecretValue(row);
     if (apiKey) {
       return {
@@ -93,84 +121,47 @@ export async function resolveAuthContext(
 }
 
 export const listModelsWithCache = withModelCache(
-  async (userId: string): Promise<ModelInfo[]> => {
-    await secretService.syncConfigFileConnectors(userId);
-    const rows = await secretService.listMeta('openai', userId);
-
-    let resolvedCtx: OpenAIAuthContext | null = null;
-    for (const row of rows) {
-      if (!row.configured) continue;
-      const apiKey = await secretService.resolveSecretValue(row);
-      if (apiKey) {
-        resolvedCtx = {
-          apiKey,
-          organizationId: row.organizationId ?? null,
-          projectId: row.projectId ?? null,
-        };
-        break;
+  async (userId: string): Promise<ModelInfo[]> =>
+    listModelsFromSources(
+      await secretService.listUsableConnectors(userId),
+      listConnectorModels,
+      ({ name }, err) => {
+        console.warn(`[openai] Failed to list models of connector "${name}":`, err);
+        return includeKnownOpenAIImageModels(
+          err instanceof IncompleteModelListError ? err.models : []
+        );
       }
-    }
-
-    if (!resolvedCtx) return [];
-
-    const allModels: ModelInfo[] = [];
-    try {
-      const client = createOpenAIClient(resolvedCtx, {
-        timeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
-        maxRetries: 0,
-      });
-      const modelsPage = await withAbortTimeout(
-        (signal) => client.models.list({ signal }),
-        'OpenAI model listing timed out.',
-        PROVIDER_PROBE_TIMEOUT_MS,
-        () =>
-          recordProviderProbeTimeout({
-            provider: 'openai',
-            operation: 'model-list',
-            message: 'OpenAI model listing timed out.',
-          })
-      );
-      for await (const model of modelsPage) {
-        if (
-          model.id.includes('embedding') ||
-          model.id.includes('tts') ||
-          model.id.includes('whisper') ||
-          model.id.includes('moderation')
-        ) {
-          continue;
-        }
-        const isImage = isImageModelId(model.id);
-        const isReasoning = isReasoningModel(model.id);
-        allModels.push({
-          modelId: model.id,
-          displayName: model.id,
-          provider: 'openai',
-          inputTokenLimit: getModelContextLimit(model.id),
-          capabilities: {
-            text: !isImage,
-            image: isImage,
-            streaming: !isImage,
-            reasoning: isReasoning,
-            tools: !isImage,
-            statefulContinuation: !isImage,
-            promptCaching: true,
-            parallelToolCalls: !isImage,
-            reasoningWithTools: isReasoning && !isImage,
-            structuredOutput: !isImage,
-            fileAttachments: !isImage,
-            imageInput: !isImage,
-            pdfInput: !isImage,
-            textFileInput: !isImage,
-          },
-        });
-      }
-    } catch (err) {
-      console.warn(`[openai] Failed to list models:`, err);
-    }
-
-    return includeKnownOpenAIImageModels(allModels).sort((a, b) =>
-      a.displayName.localeCompare(b.displayName)
-    );
-  },
+    ),
   { ttl: 3_600_000, fallback: [] }
 );
+
+/** A failure after the first page rejects with the models listed until then. */
+async function listConnectorModels(connector: UsableConnector): Promise<ModelInfo[]> {
+  const models: ModelInfo[] = [];
+  try {
+    const client = createOpenAIClient(connector, {
+      timeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
+      maxRetries: 0,
+    });
+    const modelsPage = await withProviderProbe(
+      { provider: 'openai', operation: 'model-list', message: 'OpenAI model listing timed out.' },
+      (signal) => client.models.list({ signal })
+    );
+    for await (const model of modelsPage) {
+      if (
+        model.id.includes('embedding') ||
+        model.id.includes('tts') ||
+        model.id.includes('whisper') ||
+        model.id.includes('moderation')
+      ) {
+        continue;
+      }
+      models.push(toOpenAIModelInfo(model.id));
+    }
+  } catch (err) {
+    if (models.length === 0) throw err;
+    console.warn('[openai] Model listing stopped before its last page:', err);
+    throw new IncompleteModelListError(models);
+  }
+  return includeKnownOpenAIImageModels(models);
+}

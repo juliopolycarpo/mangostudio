@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
 import { benchmarkCancellation, withBenchmarkCancellation } from '../lib/benchmark-cancellation';
 import { appendBenchmarkJournal, writeBenchmarkProgress } from '../lib/benchmark-journal';
+import { childEnd } from '../lib/child-end';
 import { isolatedHubEnv, ownsServerState, reserveEphemeralPort } from '../lib/hub-process';
 import { summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
@@ -31,6 +32,7 @@ import {
   settleBenchmarkWork,
 } from './benchmark-child-scope';
 import { assertBenchmarkPlatform } from './benchmark-platform';
+import { peakRssKb as readPeakRssKb } from './runtime-session';
 
 const READY_TIMEOUT_MS = 60_000;
 const POLL_INTERVAL_MS = 5;
@@ -62,17 +64,6 @@ function printHelp(): never {
   --json        Print only the JSON receipt
   --help        Show this help message`);
   process.exit(0);
-}
-
-async function readPeakRssKb(pid: number): Promise<number | null> {
-  if (process.platform !== 'linux') return null;
-  try {
-    const status = await Bun.file(`/proc/${pid}/status`).text();
-    const value = status.match(/VmHWM:\s+(\d+) kB/)?.[1];
-    return value === undefined ? null : Number(value);
-  } catch {
-    return null;
-  }
 }
 
 function spawnHub(binary: string, home: string, port: number) {
@@ -112,7 +103,7 @@ async function measureOnce(
   const scope = new BenchmarkChildScope({
     pid: child.pid,
     exited: child.exited,
-    alive: () => child.exitCode === null && child.signalCode === null,
+    alive: () => childEnd(child) === null,
     kill: (signal) => child.kill(signal),
   });
   const stdout = pumpBenchmarkStream(child.stdout);
@@ -127,7 +118,7 @@ async function measureOnce(
   const cleanupErrors: string[] = [];
   const deadline = startedAt + READY_TIMEOUT_MS;
   const poll = (async () => {
-    while (performance.now() < deadline && child.exitCode === null && !signal.aborted) {
+    while (performance.now() < deadline && childEnd(child) === null && !signal.aborted) {
       try {
         const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
           signal: AbortSignal.timeout(1000),
@@ -135,7 +126,7 @@ async function measureOnce(
         await response.text();
         if (
           response.status === 200 &&
-          child.exitCode === null &&
+          childEnd(child) === null &&
           (await ownsServerState(home, child.pid, port, spawnedAt))
         ) {
           toHealthMs = performance.now() - startedAt;
@@ -153,10 +144,11 @@ async function measureOnce(
       AbortSignal.any([signal, AbortSignal.timeout(READY_TIMEOUT_MS)])
     );
     if (toHealthMs === null) {
+      const end = childEnd(child);
       failure =
-        child.exitCode === null
+        end === null
           ? `Startup readiness: expected HTTP 200 and matching child state within ${READY_TIMEOUT_MS} ms | received: not ready`
-          : `Startup readiness: expected a live healthy child | received: exit ${child.exitCode}`;
+          : `Startup readiness: expected a live healthy child | received: ${end}`;
     }
     peakRssKb = await readPeakRssKb(child.pid);
     const monitoringError = await settleBenchmarkWork(monitoring, 2_000);
@@ -249,7 +241,7 @@ async function main(): Promise<void> {
     fatal(`--resources: expected Linux procfs | received: ${process.platform}`);
   assertBenchmarkPlatform(process.platform);
   const units = flags['--resources'] ? linuxProcessResourceUnits() : undefined;
-  const binarySha256 = await sha256OfFile(binary);
+  const binarySha256 = sha256OfFile(binary);
   const gitHead = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], {
     cwd: ROOT,
     stdout: 'pipe',
@@ -403,8 +395,8 @@ async function main(): Promise<void> {
       measured.length === runs &&
       !cleanupError &&
       !cancellation.signal.aborted &&
-      (await sha256OfFile(binary)) === binarySha256,
-    artifactIdentityUnchanged: (await sha256OfFile(binary)) === binarySha256,
+      sha256OfFile(binary) === binarySha256,
+    artifactIdentityUnchanged: sha256OfFile(binary) === binarySha256,
     toHealthMs: health.length ? summarizeLatencies(health) : null,
     peakRssKb: rss.length ? summarizeLatencies(rss).median : null,
     resourceUnits: units ?? null,

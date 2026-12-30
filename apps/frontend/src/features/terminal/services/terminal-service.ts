@@ -1,30 +1,17 @@
 /**
  * Terminal HTTP: availability, the session list, and the open/rename/close
  * lifecycle.
- *
- * Raw `fetch`, not Eden Treaty: the module was written against the shared
- * contract before the hub routes existed, and `terminalFetch` replicates the
- * three behaviours `lib/api-client.ts`'s fetcher gives every Eden call —
- * negotiated problem-json errors, credentialed cookies, and a 401 sending the
- * tab back to the login flow — so this module fails the same way the rest of
- * the app does. Moving it onto `client.api.terminals` is a follow-up, not a
- * behaviour change.
  */
 
-import { PROBLEM_JSON_ACCEPT } from '@mangostudio/shared/errors';
-import type {
-  TerminalAvailability,
-  TerminalListResponse,
-  TerminalOpenBody,
-  TerminalRenameBody,
-  TerminalSession,
-  TerminalSessionResponse,
-} from '@mangostudio/shared/terminal';
+import { ENVIRONMENTS_TOPIC } from '@mangostudio/shared/realtime';
+import type { TerminalOpenBody, TerminalRenameBody } from '@mangostudio/shared/terminal';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
-import { getApiBaseUrl } from '@/lib/api-base-url';
-import { scheduleLoginRedirect } from '@/lib/auth-navigate';
-import { ApiError } from '@/lib/utils';
+import { client } from '@/lib/api-client';
+import { invalidateForSignal } from '@/lib/realtime/read-after-subscribe';
+import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
+import { ApiError, unwrapApi } from '@/lib/utils';
 
 export const terminalKeys = {
   all: ['terminals'] as const,
@@ -37,50 +24,10 @@ export const terminalKeys = {
     [...terminalKeys.sessionsForEnvironment(environmentId), chatId ?? null] as const,
 };
 
-function terminalQueryString(params: Record<string, string | undefined>): string {
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined) query.set(key, value);
-  }
-  const serialized = query.toString();
-  return serialized ? `?${serialized}` : '';
-}
-
-async function terminalFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers);
-  headers.set('accept', PROBLEM_JSON_ACCEPT);
-  if (init?.body !== undefined) headers.set('content-type', 'application/json');
-
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
-
-  // Keyed on the status, never on the body — same rule as `api-client.ts`'s fetcher.
-  if (response.status === 401) scheduleLoginRedirect();
-
-  if (!response.ok) {
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      // Non-JSON error body: ApiError falls back to its neutral message.
-    }
-    throw new ApiError(body);
-  }
-
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
-}
-
 export function terminalAvailabilityQueryOptions(environmentId: string) {
   return queryOptions({
     queryKey: terminalKeys.availability(environmentId),
-    queryFn: () =>
-      terminalFetch<TerminalAvailability>(
-        `/api/terminals/availability${terminalQueryString({ environmentId })}`
-      ),
+    queryFn: () => unwrapApi(client.api.terminals.availability.get({ query: { environmentId } })),
   });
 }
 
@@ -92,10 +39,10 @@ export function terminalSessionsQueryOptions(environmentId: string, chatId?: str
   return queryOptions({
     queryKey: terminalKeys.sessions(environmentId, chatId),
     queryFn: async () => {
-      const response = await terminalFetch<TerminalListResponse>(
-        `/api/terminals${terminalQueryString({ environmentId, chatId: chatId ?? undefined })}`
+      const { sessions } = await unwrapApi(
+        client.api.terminals.get({ query: { environmentId, chatId: chatId ?? undefined } })
       );
-      return response.sessions;
+      return sessions;
     },
   });
 }
@@ -105,7 +52,21 @@ export function useTerminalSessionsQuery(
   chatId: string | null | undefined,
   enabled = true
 ) {
+  useRefreshTerminalsWithEnvironments();
   return useQuery({ ...terminalSessionsQueryOptions(environmentId, chatId), enabled });
+}
+
+/**
+ * Nothing announces that a hub restart or a dropped runtime ended terminals, so
+ * lists and availability are read again when the realtime socket comes back and
+ * when a runtime connects or drops. The second matters after a restart, when the
+ * first answer can still be "disconnected".
+ */
+function useRefreshTerminalsWithEnvironments(): void {
+  const queryClient = useQueryClient();
+  useRealtimeInvalidation(ENVIRONMENTS_TOPIC, 'terminals', (signal) =>
+    invalidateForSignal(queryClient, signal, { queryKey: terminalKeys.all })
+  );
 }
 
 /**
@@ -120,15 +81,22 @@ function invalidateTerminals(queryClient: ReturnType<typeof useQueryClient>): Pr
   return queryClient.invalidateQueries({ queryKey: terminalKeys.all });
 }
 
+/**
+ * For a surface showing a live terminal, which alone observes it ending (the
+ * `exit` frame, or a socket close that says the session is gone). An ended
+ * terminal also frees a seat under the per-user cap.
+ */
+export function useRefreshTerminals(): () => Promise<void> {
+  const queryClient = useQueryClient();
+  return useCallback(() => invalidateTerminals(queryClient), [queryClient]);
+}
+
 export function useOpenTerminalMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: TerminalOpenBody): Promise<TerminalSession> => {
-      const response = await terminalFetch<TerminalSessionResponse>('/api/terminals', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-      return response.session;
+    mutationFn: async (body: TerminalOpenBody) => {
+      const { session } = await unwrapApi(client.api.terminals.post(body));
+      return session;
     },
     onSuccess: () => invalidateTerminals(queryClient),
   });
@@ -143,22 +111,23 @@ export function useRenameTerminalMutation() {
     }: {
       readonly id: string;
       readonly body: TerminalRenameBody;
-    }): Promise<TerminalSession> => {
-      const response = await terminalFetch<TerminalSessionResponse>(
-        `/api/terminals/${encodeURIComponent(id)}`,
-        { method: 'PATCH', body: JSON.stringify(body) }
-      );
-      return response.session;
+    }) => {
+      const { session } = await unwrapApi(client.api.terminals({ id }).patch(body));
+      return session;
     },
-    onSuccess: () => invalidateTerminals(queryClient),
+    // A refusal can mean that the listed terminal has ended, so the list is out of date.
+    onSettled: () => invalidateTerminals(queryClient),
   });
 }
 
 export function useCloseTerminalMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string): Promise<void> =>
-      terminalFetch<void>(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    onSuccess: () => invalidateTerminals(queryClient),
+    mutationFn: async (id: string): Promise<void> => {
+      const { error } = await client.api.terminals({ id }).delete();
+      // A terminal the hub no longer has is as closed as it was asked to be.
+      if (error && error.status !== 404) throw new ApiError(error.value);
+    },
+    onSettled: () => invalidateTerminals(queryClient),
   });
 }

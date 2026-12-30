@@ -2,27 +2,21 @@ import { describe, expect, it } from 'bun:test';
 
 import { getDb } from '../../../../src/db/database';
 import {
+  createChat,
   deleteChat,
   getById,
   getOwnedChat,
   RunnerKindImmutableError,
   updateChat,
 } from '../../../../src/modules/chats/infrastructure/chat-repository';
-import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { insertTestChat, insertTestMessage, insertTestUser } from '../../../support/factories';
 
 async function insertMessage(chatId: string): Promise<void> {
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: `msg-${chatId}`,
-      chatId,
-      role: 'user',
-      text: 'first turn',
-      timestamp: Date.now(),
-      isGenerating: 0,
-      interactionMode: 'agent',
-    })
-    .execute();
+  await insertTestMessage(chatId, {
+    id: `msg-${chatId}`,
+    text: 'first turn',
+    interactionMode: 'agent',
+  });
 }
 
 describe('chat runner mapping', () => {
@@ -41,6 +35,22 @@ describe('chat runner mapping', () => {
       kind: 'mangostudio',
       agentId: 'explore',
     });
+  });
+
+  it.each([
+    { kind: 'mangostudio', agentId: 'explore' },
+    { kind: 'external', targetId: 'codex' },
+  ] as const)('creates a chat with the $kind runner and workdir it is given', async (runner) => {
+    const user = await insertTestUser();
+
+    const created = await createChat(
+      { title: 'made whole', userId: user.id, runner, workdir: '/work/repo' },
+      getDb()
+    );
+
+    expect(created).toMatchObject({ runner, workdir: '/work/repo', runnerPermissions: {} });
+    // What the caller is handed is what a later read returns.
+    expect(await getById(created.id, getDb())).toMatchObject(created);
   });
 
   it('normalizes an agent id that no longer resolves rather than throwing', async () => {

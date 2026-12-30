@@ -2,8 +2,8 @@
  * Consent surface for setup-over-ssh.
  *
  * Starting state is the current profile from health. Confirming runs
- * `setup --yes --json` on that machine; cancel sends nothing. Honesty copy
- * reuses the single allowShellHonesty string.
+ * `setup --yes --json` on that machine; cancel sends nothing. While the choice
+ * allows Shell, the single allowShellHonesty string says what that means.
  */
 
 import type { RuntimeSetupBody } from '@mangostudio/shared/environments';
@@ -38,6 +38,8 @@ interface RuntimeConsentDialogProps {
   readonly initialProfile: RuntimeConsentProfile;
   readonly initialAllow?: RuntimeCapabilityAllow;
   readonly isPending?: boolean;
+  /** Why the last confirm failed. The dialog stays open, so it is said here. */
+  readonly error?: string | null;
   readonly onConfirm: (input: RuntimeSetupBody) => void;
   readonly onCancel: () => void;
 }
@@ -47,6 +49,7 @@ export function RuntimeConsentDialog({
   initialProfile,
   initialAllow,
   isPending = false,
+  error = null,
   onConfirm,
   onCancel,
 }: RuntimeConsentDialogProps) {
@@ -123,7 +126,15 @@ export function RuntimeConsentDialog({
         </fieldset>
       ) : null}
 
-      <Callout tone="warning">{t.environments.entities.permissions.allowShellHonesty}</Callout>
+      {allow.shell ? (
+        <Callout tone="warning">{t.environments.entities.permissions.allowShellHonesty}</Callout>
+      ) : null}
+
+      {error ? (
+        <Callout tone="danger" role="alert">
+          {error}
+        </Callout>
+      ) : null}
     </Dialog>
   );
 }

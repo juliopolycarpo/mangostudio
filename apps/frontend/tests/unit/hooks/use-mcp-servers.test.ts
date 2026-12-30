@@ -4,11 +4,11 @@
  * and the shared tool-settings listing.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import type { McpServer } from '@mangostudio/shared/mcp';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 
 import { chatCapabilitiesQueryOptions } from '../../../src/features/chat/hooks/use-chat-capabilities';
 import {
@@ -17,10 +17,15 @@ import {
   useDeleteMcpServer,
   useMcpServers,
   useTestMcpServer,
+  useUpdateMcpServer,
 } from '../../../src/features/settings/mcp/hooks/use-mcp-servers';
-import { mcpServerKeys } from '../../../src/features/settings/mcp/queries';
+import {
+  mcpServerKeys,
+  mcpServerPromptsQueryOptions,
+  mcpServerResourcesQueryOptions,
+} from '../../../src/features/settings/mcp/queries';
 import { act, flushAsyncRender, renderHook, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const SERVER: McpServer = {
   id: 'srv-1',
@@ -39,6 +44,7 @@ const SERVER: McpServer = {
   status: 'disconnected',
   createdAt: 1,
   updatedAt: 1,
+  revision: '"1"',
 };
 
 const CAPABILITIES_KEY: readonly unknown[] = chatCapabilitiesQueryOptions({
@@ -46,15 +52,7 @@ const CAPABILITIES_KEY: readonly unknown[] = chatCapabilitiesQueryOptions({
 }).queryKey;
 
 describe('MCP server hooks', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('useMcpServers returns the fetched server list', async () => {
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', {
@@ -135,12 +133,149 @@ describe('MCP server hooks', () => {
     );
   });
 
+  it('connects the enabled servers an import wrote, and no other', async () => {
+    const server = (id: string, enabled: boolean): McpServer => ({ ...SERVER, id, enabled });
+    fetchScenario
+      .respondWithJson('GET', '/api/mcp/servers', {
+        body: { servers: [server('new', true), server('new-off', false), server('kept', true)] },
+      })
+      .respondWithJson('GET', '/api/mcp/servers/new/tools', { body: { tools: [] } })
+      .respondWithJson('POST', '/api/mcp/servers/portability/import/apply', {
+        body: {
+          added: 2,
+          replaced: 0,
+          copied: 0,
+          skipped: 1,
+          invalid: 0,
+          results: [
+            { key: 'new', decision: 'add', serverId: 'new' },
+            { key: 'new-off', decision: 'add', serverId: 'new-off' },
+            { key: 'kept', decision: 'skip', serverId: 'kept' },
+          ],
+        },
+      });
+    const { result } = renderHook(() => useApplyPortableMcpImport());
+
+    await act(async () => {
+      await result.current.mutateAsync({ json: '{}', previewToken: 'token', decisions: [] });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const toolReads = fetchScenario.fetchMock.mock.calls
+      .map(([input]) => (input instanceof Request ? input.url : String(input)))
+      .filter((url) => url.endsWith('/tools'))
+      .map((url) => new URL(url, 'http://localhost').pathname);
+    expect(toolReads).toEqual(['/api/mcp/servers/new/tools']);
+  });
+
+  /**
+   * Servers that never answer: their reads stay open, and every other request goes to the
+   * scenario. `openReads` holds the paths of the reads the page is waiting for.
+   */
+  function holdServerReads() {
+    const respondFromScenario = fetchScenario.fetchMock.getMockImplementation();
+    const openReads = new Set<string>();
+    const releases = new Map<string, () => void>();
+    let mostOpen = 0;
+    fetchScenario.fetchMock.mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const path = new URL(url, 'http://localhost').pathname;
+      if (respondFromScenario && !/\/servers\/[^/]+\/(tools|prompts|resources)$/.test(path)) {
+        return respondFromScenario(input, init);
+      }
+      openReads.add(path);
+      mostOpen = Math.max(mostOpen, openReads.size);
+      return new Promise((resolve) => {
+        releases.set(path, () => {
+          openReads.delete(path);
+          resolve(Response.json({ tools: [], prompts: [], resources: [] }));
+        });
+      });
+    });
+    return {
+      openReads,
+      mostOpen: () => mostOpen,
+      everOpened: releases,
+      releaseOpen: () => {
+        for (const path of [...openReads]) releases.get(path)?.();
+      },
+    };
+  }
+
+  it('leaves the browser free connections while it connects eight imported servers', async () => {
+    const servers = Array.from({ length: 8 }, (_, index) => ({ ...SERVER, id: `slow-${index}` }));
+    fetchScenario
+      .respondWithJson('GET', '/api/mcp/servers', { body: { servers } })
+      .respondWithJson('PUT', '/api/mcp/servers/slow-7', { body: servers[7] })
+      .respondWithJson('POST', '/api/mcp/servers/portability/import/apply', {
+        body: {
+          added: 8,
+          replaced: 0,
+          copied: 0,
+          skipped: 0,
+          invalid: 0,
+          results: servers.map(({ id }) => ({ key: id, decision: 'add', serverId: id })),
+        },
+      });
+    const reads = holdServerReads();
+    const { result } = renderHook(() => ({
+      importServers: useApplyPortableMcpImport(),
+      update: useUpdateMcpServer(),
+    }));
+
+    await act(async () => {
+      await result.current.importServers.mutateAsync({
+        json: '{}',
+        previewToken: 'token',
+        decisions: [],
+      });
+      // A save while the import still connects gets no connection of its own.
+      await result.current.update.mutateAsync({ id: 'slow-7', body: { enabled: true } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    // A browser opens six connections per host.
+    expect(reads.mostOpen()).toBe(4);
+
+    await waitFor(() => {
+      reads.releaseOpen();
+      expect([...reads.everOpened.keys()].sort()).toEqual(
+        servers.map(({ id }) => `/api/mcp/servers/${id}/tools`)
+      );
+      expect([...reads.openReads]).toEqual([]);
+    });
+    expect(reads.mostOpen()).toBe(4);
+    await flushAsyncRender();
+  });
+
+  it('shares those connections with the prompts and resources of the chat menu', async () => {
+    const reads = holdServerReads();
+    const servers = ['a', 'b', 'c', 'd'];
+    const { result } = renderHook(() =>
+      useQueries({
+        queries: servers.flatMap((id) => [
+          mcpServerPromptsQueryOptions(id),
+          mcpServerResourcesQueryOptions(id),
+        ]),
+      })
+    );
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+    expect(reads.mostOpen()).toBe(4);
+
+    await waitFor(() => {
+      reads.releaseOpen();
+      expect(result.current.map(({ status }) => status)).toEqual(
+        servers.flatMap(() => ['success', 'success'] as const)
+      );
+    });
+    expect(reads.mostOpen()).toBe(4);
+  });
+
   it('useTestMcpServer posts to the test endpoint and invalidates the tools cache', async () => {
     fetchScenario.respondWithJson('POST', '/api/mcp/servers/srv-1/test', {
       body: {
         ok: true,
         status: 'connected',
-        tools: [{ name: 'echo', description: '', inputSchema: {} }],
+        tools: [{ name: 'echo', description: '', inputSchema: {}, enabled: true }],
       },
     });
 

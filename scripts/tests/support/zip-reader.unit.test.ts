@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { archiveMembers, writeArchive } from '../../lib/archive-creation';
 import { handBuiltZip } from './hand-built-zip';
+import { useScratchDirs } from './scratch-dirs';
 import { readZipMembers } from './zip-reader';
 
 const encoder = new TextEncoder();
@@ -55,14 +55,10 @@ describe('readZipMembers on a hand-built ZIP', () => {
 });
 
 describe('readZipMembers on a ZIP from writeArchive', () => {
-  const roots: string[] = [];
-  afterEach(() => {
-    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  });
+  const makeScratchDir = useScratchDirs();
 
   test('matches the staged files, including a deflated one', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'mango-zip-reader-'));
-    roots.push(root);
+    const root = makeScratchDir('mango-zip-reader-');
     const staged = join(root, 'staged');
     mkdirSync(staged);
     const compressible = 'mango '.repeat(500);

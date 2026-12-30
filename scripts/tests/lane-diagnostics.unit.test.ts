@@ -18,13 +18,11 @@ function commandInventory(source: string): Record<string, string[]> {
     extractJobBlocks(source)
       .map(({ job, block }) => [
         job,
-        runScriptLines(block)
-          .map(({ text }) => text.trim().replace(/^(- )?run: /, ''))
-          .filter((line) =>
-            /^(cargo(?: |-|$)|bun (?:\.\/)?scripts\/(?:protocol|bench\/rust-test-inventory|ci\/rust-lanes\.ts qualify)|bun test packages\/protocol|bun run protocol:)/.test(
-              line
-            )
-          ),
+        runScriptLines(block).filter((line) =>
+          /^(cargo(?: |-|$)|bun (?:\.\/)?scripts\/(?:protocol|bench\/rust-test-inventory|ci\/rust-lanes\.ts qualify)|bun test packages\/protocol|bun run protocol:)/.test(
+            line
+          )
+        ),
       ])
       .filter(([, commands]) => (commands as string[]).length > 0)
   );

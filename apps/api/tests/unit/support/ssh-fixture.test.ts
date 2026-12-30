@@ -1,9 +1,8 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 import {
   buildKnownHostsLine,
   buildSshdConfig,
@@ -23,19 +22,7 @@ const BASE_CONFIG = {
   user: 'runner',
 } as const;
 
-const scratch: string[] = [];
-
-async function scratchDirectory(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'mango-ssh-fixture-test-'));
-  scratch.push(directory);
-  return directory;
-}
-
-afterEach(async () => {
-  await Promise.all(
-    scratch.splice(0).map((d) => removeFixtureDir({ role: 'ssh-fixture', path: d }))
-  );
-});
+const scratchDirectory = useFixtureDirs('ssh-fixture');
 
 describe('buildSshdConfig', () => {
   it('binds loopback only and admits one user by key', () => {
@@ -132,15 +119,15 @@ describe('withSshClientPrefix', () => {
 
 describe('locateSshd', () => {
   it('honours MANGOSTUDIO_SSHD_PATH when the file exists', async () => {
-    const directory = await scratchDirectory();
+    const directory = scratchDirectory();
     const sshd = join(directory, 'sshd');
     await writeFile(sshd, '');
 
     expect(locateSshd({ MANGOSTUDIO_SSHD_PATH: sshd })).toBe(sshd);
   });
 
-  it('does not fall back to another sshd when the named one is missing', async () => {
-    const directory = await scratchDirectory();
+  it('does not fall back to another sshd when the named one is missing', () => {
+    const directory = scratchDirectory();
 
     expect(locateSshd({ MANGOSTUDIO_SSHD_PATH: join(directory, 'absent') })).toBeUndefined();
   });
@@ -148,7 +135,7 @@ describe('locateSshd', () => {
 
 describe('locateSshdHelpers', () => {
   it('finds sshd-session and sshd-auth in a sibling lib/openssh', async () => {
-    const root = await scratchDirectory();
+    const root = scratchDirectory();
     await mkdir(join(root, 'usr', 'sbin'), { recursive: true });
     await mkdir(join(root, 'usr', 'lib', 'openssh'), { recursive: true });
     await writeFile(join(root, 'usr', 'lib', 'openssh', 'sshd-session'), '');
@@ -161,7 +148,7 @@ describe('locateSshdHelpers', () => {
   });
 
   it('returns undefined for an sshd that predates the helper split', async () => {
-    const root = await scratchDirectory();
+    const root = scratchDirectory();
     await mkdir(join(root, 'sbin'), { recursive: true });
 
     expect(locateSshdHelpers(join(root, 'sbin', 'sshd'))).toBeUndefined();
@@ -174,7 +161,7 @@ describe('startThrowawaySshd', () => {
   it.skipIf(process.platform === 'win32')(
     'fails with the server output when sshd never listens, and leaves no directory behind',
     async () => {
-      const directory = await scratchDirectory();
+      const directory = scratchDirectory();
       const brokenSshd = join(directory, 'sshd');
       await writeFile(brokenSshd, '#!/bin/sh\necho "fake sshd refused the config" >&2\nexit 1\n');
       await chmod(brokenSshd, 0o755);
@@ -190,7 +177,7 @@ describe('startThrowawaySshd', () => {
   );
 
   it('names the configured path when MANGOSTUDIO_SSHD_PATH points at nothing', async () => {
-    const directory = await scratchDirectory();
+    const directory = scratchDirectory();
     const absent = join(directory, 'absent-sshd');
     const previous = process.env.MANGOSTUDIO_SSHD_PATH;
     process.env.MANGOSTUDIO_SSHD_PATH = absent;

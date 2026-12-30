@@ -9,7 +9,7 @@ import type { Messages } from '@mangostudio/shared/i18n';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { formatMessage } from '@/lib/i18n-format';
+import { usePlural } from '@/hooks/use-plural';
 
 import {
   findInstallRecipe,
@@ -35,6 +35,7 @@ interface AgentCliCardProps {
 
 export function AgentCliCard({ status, recipes, environmentId }: AgentCliCardProps) {
   const { t } = useI18n(environmentsMessages);
+  const plural = usePlural();
   const e = t.environments;
   const probe = useProbeAgentCli(environmentId);
   const { resolve } = useToolIdentities();
@@ -47,6 +48,7 @@ export function AgentCliCard({ status, recipes, environmentId }: AgentCliCardPro
     <ToolCard
       kind="agent"
       id={status.targetId}
+      environmentId={environmentId}
       testId="agent-cli-card"
       dataAttributes={{ 'data-target-id': status.targetId }}
       subtitle={
@@ -74,30 +76,12 @@ export function AgentCliCard({ status, recipes, environmentId }: AgentCliCardPro
       footer={
         !status.effective ? (
           installStep ? (
-            <RecipeAction
-              step={installStep}
-              action="install"
-              catalog={recipes}
-              name={name}
-              environmentId={environmentId}
-            />
+            <RecipeAction step={installStep} action="install" catalog={recipes} name={name} />
           ) : null
         ) : updateStep || uninstallStep ? (
           <>
-            <RecipeAction
-              step={updateStep}
-              action="update"
-              catalog={recipes}
-              name={name}
-              environmentId={environmentId}
-            />
-            <RecipeAction
-              step={uninstallStep}
-              action="uninstall"
-              catalog={recipes}
-              name={name}
-              environmentId={environmentId}
-            />
+            <RecipeAction step={updateStep} action="update" catalog={recipes} name={name} />
+            <RecipeAction step={uninstallStep} action="uninstall" catalog={recipes} name={name} />
           </>
         ) : null
       }
@@ -140,9 +124,10 @@ export function AgentCliCard({ status, recipes, environmentId }: AgentCliCardPro
                 <span className="text-fg-muted">{locationState(e, location)}</span>
                 <span className="text-fg-muted">
                   {location.entryCount !== undefined
-                    ? formatMessage(e.agents.locationEntries, {
-                        count: String(location.entryCount),
-                      })
+                    ? plural(
+                        { one: e.agents.locationEntriesOne, other: e.agents.locationEntriesOther },
+                        location.entryCount
+                      )
                     : null}
                 </span>
               </li>

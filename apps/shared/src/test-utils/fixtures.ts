@@ -41,16 +41,6 @@ export const fixtures = {
     return `Test ${token(8)}`;
   },
 
-  /** Creates a test-domain email. Example: fixtures.email(). */
-  email(): string {
-    return `${token(16)}@mangostudio.test`;
-  },
-
-  /** Creates a four-character masked suffix. Example: fixtures.suffix(). */
-  suffix(): string {
-    return token(4);
-  },
-
   /** Creates space-separated fixture words. Example: fixtures.words(3). */
   words(count: number): string {
     if (!Number.isSafeInteger(count) || count < 0) {
@@ -62,11 +52,6 @@ export const fixtures = {
   /** Creates a short sentence. Example: fixtures.sentence(). */
   sentence(): string {
     return `${fixtures.words(5)}.`;
-  },
-
-  /** Creates an extension-free safe basename. Example: `${fixtures.fileName()}.png`. */
-  fileName(): string {
-    return `fixture-${token(8)}`;
   },
 
   /** Creates a connector/company label. Example: fixtures.companyName(). */

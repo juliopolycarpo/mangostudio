@@ -41,7 +41,7 @@ Turnos externos usam `external_session_started`, `external_text`,
 `external_activity_started`, `external_activity_updated`, `external_activity_completed`,
 `external_approval_request`, `external_approval_status`, `external_usage`,
 `external_thread_usage`, `external_commands`, `external_account_limits`, `external_steer`,
-`external_error`, `external_notice` e `external_turn_completed`. Os payloads e limites estão no mesmo schema. `external_turn_completed` e `external_error` têm `done: false`; o stream termina com `done` ou `error` terminal.
+`external_error`, `external_notice`, `external_turn_waiting` e `external_turn_completed`. Os payloads e limites estão no mesmo schema. `external_turn_completed` e `external_error` têm `done: false`; o stream termina com `done` ou `error` terminal.
 
 ## Ciclo De Vida Dos Eventos
 
@@ -105,7 +105,7 @@ const request: RespondStreamBody = {
 };
 ```
 
-Campos obrigatórios: `chatId` e `prompt`. Opcionais: `attachmentIds`, `model`, `systemPrompt`, `promptSettings`, `thinkingEnabled`, `reasoningEffort`, `thinkingVisibility`, `maxToolIterations`, `contextSettings`, `toolIntent`, `agentId`, `externalTurn` e `recovery`. Consulte [`RespondStreamBodySchema`](../../../apps/shared/src/generation/schemas.ts) para formatos e limites. `toolIntent`, quando presente, é o literal `image_generation_requested`.
+Campos obrigatórios: `chatId` e `prompt`. Opcionais: `attachmentIds`, `model`, `promptSettings`, `thinkingEnabled`, `reasoningEffort`, `thinkingVisibility`, `maxToolIterations`, `contextSettings`, `toolIntent`, `agentId`, `externalTurn` e `recovery`. Consulte [`RespondStreamBodySchema`](../../../apps/shared/src/generation/schemas.ts) para formatos e limites. `toolIntent`, quando presente, é o literal `image_generation_requested`. `systemPrompt` é aceito para clientes antigos e ignorado: a base é o prompt do próprio agente.
 
 **Validações prévias** que retornam erro HTTP antes dos headers SSE:
 
@@ -125,7 +125,6 @@ O async generator principal que dirige o turno:
    - Mapeia eventos do provedor para eventos públicos em `stream-text-turn-stages.ts`; `tool_call_arguments_delta` e `assistant_text_delta` internos não são tipos wire públicos.
    - Ao receber tool calls, executa tools e devolve os resultados.
    - Em `turn_completed`, calcula o snapshot de contexto, persiste o estado e produz `done`.
-4. **Fallback** — Se o provedor não suportar streaming agentic, cai para `generateTextStream()` ou `generateText()`.
 
 ## Consumo No Frontend
 
@@ -184,8 +183,7 @@ Este exemplo consome frames SSE completos e informa ausência de evento terminal
 
 Hook React que gerencia o ciclo de vida do stream:
 
-- `isGenerating` / `setIsGenerating` — Toggle do estado de carregamento.
-- `handleStop()` — Aborta o stream via `AbortController`.
+- `beginTurn` / `assignTurn` / `endTurn` / `turnOf` — Os turnos que a página está enviando ou lendo, um por chat. Turnos de chats diferentes correm lado a lado, e o Stop aborta o `AbortController` do turno do chat aberto, e só dele.
 - `contextInfo` / `fallbackNotice` — Estado rastreado para notificações de contexto/degradação.
 - `contextCache` — Cache cross-chat das informações de contexto.
 

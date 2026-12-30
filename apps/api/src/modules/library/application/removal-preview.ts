@@ -15,43 +15,48 @@
  * not disappearing, or — far worse — fail to demand one for a resource that is.
  */
 
-import { libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
-  enabledLibraryLocations,
   type LibraryInstance,
   type LibraryLocationId,
-  type LibraryLocationStatus,
+  type LibraryReachedCopy,
   type LibraryResourceRef,
   type LibraryStagedRemoval,
-  parseResourceKey,
   type PropagationBlockedReason,
   type RemovalBlockedReason,
   type RemovalLocation,
   type RemovalPreview,
   type RemovalPreviewEntry,
   type RemovalPreviewRequest,
+  resourceKey,
   type ResourceKind,
 } from '@mangostudio/shared/library';
 import {
   DIRECTORY_HASHED_RESOURCE_KINDS,
-  getLibraryLocation,
   type LocationDefinition,
 } from '@mangostudio/shared/library/host';
+import { findStagedRemovalsForLocations } from '@mangostudio/shared/library/machine';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
-import { getDb } from '../../../db/database';
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
-import { getAppSettings } from '../../app-settings/application/app-settings-service';
-import { LibraryRequestError } from '../domain/library-request-error';
+import { compareText } from '../../../lib/compare-text';
+import { hashJson } from '../../../utils/hash';
 import { createLibraryPathEnv } from '../infrastructure/location-probe';
-import { findStagedRemovalsForLocations } from '../infrastructure/tree-removal';
-import { compareText, hashJson, hashLibraryState } from './preview-state';
+import { comparableHashAt, groupByVersion } from './divergence';
+import {
+  enabledHomeLocationIds,
+  parseRequestedEnvironments,
+  parseRequestedLocations,
+  parseRequestedResources,
+  requireActiveProfileId,
+  stateSlicesFor,
+} from './preview-request';
+import { hashLibraryState, placementKey } from './preview-state';
 import {
   assertResourcesObserved,
   type EnvironmentSnapshot,
   readEnvironmentSnapshot,
 } from './propagation-preview';
+import { copiesReachedBy, isLinkCopy, unreadablePaths } from './shared-copies';
 
 export interface RemovalPreviewDeps {
   /** Always a forced rescan: previewing a deletion against stale state is worse than not previewing. */
@@ -80,8 +85,7 @@ export interface RemovalPreviewDeps {
 
 const defaultRemovalPreviewDeps: RemovalPreviewDeps = {
   snapshot: readEnvironmentSnapshot,
-  enabledLocationIds: async (userId) =>
-    enabledLibraryLocations(libraryLocationsFor(await getAppSettings(getDb(), userId)), 'home'),
+  enabledLocationIds: enabledHomeLocationIds,
   pathEnv: () => createLibraryPathEnv(),
   staleStagedRemovals: async (environmentId, locations, env) =>
     environmentId === LOCAL_ENVIRONMENT_ID
@@ -95,22 +99,10 @@ export async function previewLibraryRemoval(
   overrides: Partial<RemovalPreviewDeps> = {}
 ): Promise<RemovalPreview> {
   const deps = { ...defaultRemovalPreviewDeps, ...overrides };
-  let profileId: string;
-  try {
-    profileId = assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
-
+  const profileId = requireActiveProfileId(userId, request.profileId);
   const refs = parseRequestedResources(request.resourceKeys);
   const locations = parseRequestedLocations(request.locationIds);
-  const environmentIds =
-    request.environmentIds && request.environmentIds.length > 0
-      ? [...new Set(request.environmentIds)]
-      : [LOCAL_ENVIRONMENT_ID];
+  const environmentIds = parseRequestedEnvironments(request.environmentIds);
 
   // The scanner skips disabled locations, so their copies never appear in
   // `discovered`. Reading one as `absent` is the reading under which a removal
@@ -135,7 +127,12 @@ export async function previewLibraryRemoval(
         (
           await deps.staleStagedRemovals(
             snapshot.environmentId,
-            locations,
+            // The search runs without a time limit, so it must stay out of a
+            // folder that did not answer the scan.
+            locations.filter(({ id }) => {
+              const status = snapshot.statuses.get(id);
+              return !status?.exists || status.readable;
+            }),
             deps.pathEnv(snapshot.environmentId)
           )
         ).map((leftover) => ({ ...leftover, environmentId: snapshot.environmentId }))
@@ -144,20 +141,9 @@ export async function previewLibraryRemoval(
   ).flat();
 
   const entries = requested.map((key) =>
-    buildRemovalEntry(key, refs.get(key) as LibraryResourceRef, snapshots, locations, enabled)
+    buildRemovalEntry(key, refs, snapshots, locations, enabled)
   );
-  const stateHash = hashLibraryState(
-    snapshots.map((snapshot) => ({
-      environmentId: snapshot.environmentId,
-      resources: snapshot.resources,
-      statuses: new Map(
-        locations.flatMap((location) => {
-          const status = snapshot.statuses.get(location.id);
-          return status ? [[location.id, status] as const] : [];
-        })
-      ),
-    }))
-  );
+  const stateHash = hashLibraryState(stateSlicesFor(snapshots, locations));
 
   return {
     previewToken: hashJson({
@@ -178,32 +164,13 @@ export async function previewLibraryRemoval(
   };
 }
 
-/** Deduplicates while preserving request order, so the response is predictable. */
-function parseRequestedResources(keys: readonly string[]): Map<string, LibraryResourceRef> {
-  const refs = new Map<string, LibraryResourceRef>();
-  for (const key of keys) {
-    const ref = parseResourceKey(key);
-    if (!ref) throw new LibraryRequestError(422, `Invalid library resource key: "${key}".`);
-    refs.set(key, ref);
-  }
-  return refs;
-}
-
-function parseRequestedLocations(ids: readonly LibraryLocationId[]): LocationDefinition[] {
-  const locations = new Map<LibraryLocationId, LocationDefinition>();
-  for (const id of ids) {
-    const location = getLibraryLocation(id);
-    if (!location) throw new LibraryRequestError(422, `Unknown library location: "${id}".`);
-    locations.set(id, location);
-  }
-  return [...locations.values()];
-}
-
 interface ClassifiedRemoval {
   readonly environmentId: string;
   readonly location: LocationDefinition;
   readonly instance: LibraryInstance | undefined;
   readonly blockedReason: RemovalBlockedReason | undefined;
+  readonly removesWith: readonly LibraryReachedCopy[];
+  readonly reasonPaths: readonly string[];
 }
 
 /** One copy on one machine — the unit everything in a removal is keyed by. */
@@ -211,55 +178,83 @@ interface PlacedInstance {
   readonly environmentId: string;
   readonly instance: LibraryInstance;
   readonly directoryHashDomain: number;
+  readonly comparableHash: string | undefined;
 }
 
-function placementKey(environmentId: string, locationId: LibraryLocationId): string {
-  return `${environmentId}\u001f${locationId}`;
+/** The version of each readable copy, by placement: its text, not its file. */
+function placedVersions(placed: readonly PlacedInstance[]): Map<string, string> {
+  const copies = placed.flatMap(({ environmentId, instance, comparableHash }) =>
+    instance.valid
+      ? [
+          {
+            placement: placementKey(environmentId, instance.locationId),
+            contentHash: instance.contentHash,
+            comparableHash,
+          },
+        ]
+      : []
+  );
+  return new Map(
+    groupByVersion(copies).flatMap(({ version, members }) =>
+      members.map(({ placement }) => [placement, version] as const)
+    )
+  );
 }
 
 function buildRemovalEntry(
-  resourceKey: string,
-  ref: LibraryResourceRef,
+  key: string,
+  refs: ReadonlyMap<string, LibraryResourceRef>,
   snapshots: readonly EnvironmentSnapshot[],
   locations: readonly LocationDefinition[],
   enabledLocationIds: ReadonlySet<LibraryLocationId>
 ): RemovalPreviewEntry {
+  const ref = refs.get(key) as LibraryResourceRef;
   const placed: PlacedInstance[] = snapshots.flatMap((snapshot) => {
-    const resource = snapshot.resources.find((candidate) => candidate.key === resourceKey);
+    const resource = snapshot.resources.find((candidate) => candidate.key === key);
     return (resource?.instances ?? []).map((instance) => ({
       environmentId: snapshot.environmentId,
       instance,
       directoryHashDomain: snapshot.directoryHashDomain,
+      comparableHash: resource && comparableHashAt(resource, instance),
     }));
   });
+  const versions = placedVersions(placed);
 
   // A location stores exactly one kind, so removing a skill never offers the
   // subagent directories as places to remove it from.
   const candidates = locations.filter((location) => location.kind === ref.kind);
   const classified = snapshots.flatMap((snapshot) => {
-    const resource = snapshot.resources.find((candidate) => candidate.key === resourceKey);
-    const instanceByLocation = new Map(
-      (resource?.instances ?? []).map((instance) => [instance.locationId, instance] as const)
-    );
+    const isRemovable = (copy: LibraryReachedCopy): boolean => {
+      const other = refs.get(copy.resourceKey);
+      const location = locations.find(({ id }) => id === copy.locationId);
+      return (
+        other !== undefined &&
+        location !== undefined &&
+        findInstance(snapshot, other, location.id) !== undefined &&
+        removalBlockedReason(snapshot, location, other, enabledLocationIds) === undefined
+      );
+    };
     return candidates.map((location): ClassifiedRemoval => {
-      const instance = instanceByLocation.get(location.id);
+      const instance = findInstance(snapshot, ref, location.id);
+      const removesWith =
+        instance === undefined
+          ? []
+          : copiesReachedBy('removes', snapshot, location.id, ref.slug, instance);
+      const blocking = removesWith.filter((copy) => !isRemovable(copy));
+      const sharedReason = blocking.some((copy) => !refs.has(copy.resourceKey))
+        ? 'shared-resource'
+        : 'shared-copy';
+      const blockedReason =
+        removalBlockedReason(snapshot, location, ref, enabledLocationIds) ??
+        (blocking.length > 0 ? sharedReason : undefined);
       return {
         environmentId: snapshot.environmentId,
         location,
         instance,
-        // The machine's own state comes first: a location cannot be unwritable
-        // on a box nobody could reach, and naming the location's problem there
-        // sends the user after the wrong thing.
-        blockedReason:
-          environmentBlockedReason(snapshot.blockedReason) ??
-          (snapshot.failedLocationIds?.has(location.id)
-            ? 'location-scan-failed'
-            : removalBlockedReason(
-                location,
-                enabledLocationIds.has(location.id),
-                snapshot.statuses.get(location.id),
-                instance
-              )),
+        blockedReason,
+        removesWith,
+        reasonPaths:
+          blockedReason === 'location-unreadable' ? unreadablePaths(snapshot, ref.kind) : [],
       };
     });
   });
@@ -273,13 +268,15 @@ function buildRemovalEntry(
     (candidate) =>
       !removing.has(placementKey(candidate.environmentId, candidate.instance.locationId))
   );
-  const divergence = placed.length > 1 ? describeDivergence(placed, ref.kind) : 'single';
+  const divergence = placed.length > 1 ? describeDivergence(placed, versions, ref.kind) : 'single';
 
   return {
-    resourceKey,
+    resourceKey: key,
     ref,
     divergence,
-    locations: classified.map((row) => describeRemovalLocation(row, removing, placed, divergence)),
+    locations: classified.map((row) =>
+      describeRemovalLocation(row, removing, versions, divergence)
+    ),
     instancePlacements: placed
       .map((candidate) => ({
         environmentId: candidate.environmentId,
@@ -294,6 +291,16 @@ function buildRemovalEntry(
     // reporting `true` there would ask for an acknowledgement of nothing.
     wouldRemoveLastCopy: removing.size > 0 && surviving.length === 0,
   };
+}
+
+function findInstance(
+  snapshot: EnvironmentSnapshot,
+  ref: LibraryResourceRef,
+  locationId: LibraryLocationId
+): LibraryInstance | undefined {
+  return snapshot.resources
+    .find((resource) => resource.key === resourceKey(ref.kind, ref.slug))
+    ?.instances.find((instance) => instance.locationId === locationId);
 }
 
 /**
@@ -321,6 +328,7 @@ function environmentBlockedReason(
  */
 function describeDivergence(
   placed: readonly PlacedInstance[],
+  versions: ReadonlyMap<string, string>,
   kind: ResourceKind
 ): RemovalPreviewEntry['divergence'] {
   if (DIRECTORY_HASHED_RESOURCE_KINDS.has(kind)) {
@@ -331,33 +339,39 @@ function describeDivergence(
     );
     if (domains.size > 1) return 'incomparable';
   }
-  const hashes = new Set(
-    placed.flatMap((candidate) =>
-      candidate.instance.valid ? [candidate.instance.contentHash] : []
-    )
-  );
-  if (hashes.size === 0) return 'not-comparable';
-  return hashes.size > 1 ? 'divergent' : 'uniform';
+  const distinct = new Set(versions.values()).size;
+  if (distinct === 0) return 'not-comparable';
+  return distinct > 1 ? 'divergent' : 'uniform';
 }
 
 function describeRemovalLocation(
   row: ClassifiedRemoval,
   removing: ReadonlySet<string>,
-  placed: readonly PlacedInstance[],
+  versions: ReadonlyMap<string, string>,
   divergence: RemovalPreviewEntry['divergence']
 ): RemovalLocation {
   const { location, instance, blockedReason } = row;
+  const placement = placementKey(row.environmentId, location.id);
+  const version = versions.get(placement);
   const base = {
     environmentId: row.environmentId,
     locationId: location.id,
     targetIds: [...location.readBy],
     path: instance?.path ?? null,
     ...(instance?.contentHash !== undefined && { contentHash: instance.contentHash }),
+    ...(version !== undefined && version !== instance?.contentHash && { comparableHash: version }),
     ...(instance !== undefined && { modifiedAtMs: instance.modifiedAtMs }),
+    ...(row.removesWith.length > 0 && { removesWith: [...row.removesWith] }),
   };
 
   if (blockedReason) {
-    return { ...base, operation: 'blocked', blockedReason, eliminatesContentGroup: false };
+    return {
+      ...base,
+      operation: 'blocked',
+      blockedReason,
+      ...(row.reasonPaths.length > 0 && { reasonPaths: [...row.reasonPaths] }),
+      eliminatesContentGroup: false,
+    };
   }
   if (!instance) {
     return { ...base, operation: 'absent', eliminatesContentGroup: false };
@@ -370,7 +384,7 @@ function describeRemovalLocation(
     // so a hash-keyed group would call each copy a unique version. Withhold the
     // claim until the hashes are comparable again.
     eliminatesContentGroup:
-      divergence === 'incomparable' ? false : eliminatesContentGroup(instance, removing, placed),
+      divergence === 'incomparable' ? false : eliminatesContentGroup(version, removing, versions),
   };
 }
 
@@ -381,38 +395,39 @@ function describeRemovalLocation(
  * user is doing rather than refusing to let them do it.
  */
 function eliminatesContentGroup(
-  instance: LibraryInstance,
+  version: string | undefined,
   removing: ReadonlySet<string>,
-  placed: readonly PlacedInstance[]
+  versions: ReadonlyMap<string, string>
 ): boolean {
-  if (!instance.valid) return false;
-  return !placed.some(
-    (candidate) =>
-      candidate.instance.valid &&
-      candidate.instance.contentHash === instance.contentHash &&
-      !removing.has(placementKey(candidate.environmentId, candidate.instance.locationId))
-  );
+  if (version === undefined) return false;
+  return ![...versions].some(([placement, other]) => other === version && !removing.has(placement));
 }
 
 /**
- * Ordered from the most fundamental property of the location to the most
- * incidental, so the reported code is the one the user would have to fix first.
- * An instance the scanner could not read is last and still blocks: it cannot be
- * backed up faithfully, so removing it would be a deletion with no undo (G2).
+ * Ordered from the most fundamental property to the most incidental, so the
+ * reported code is the one the user would have to fix first. The machine comes
+ * before the location: a location cannot be unwritable on a box nobody could
+ * reach. An instance the scanner could not read blocks because it cannot be
+ * backed up faithfully, so removing it would be a deletion with no undo (G2);
+ * a link is the exception, because only the link goes.
  *
  * A disabled location blocks whether or not a copy is listed: the scanner never
  * reads it, so "no copy" there is not an observation. It ranks after the
- * properties enabling the location cannot fix (unsupported, read-only). A
- * disabled location is never scanned, so it cannot also be in the failed-scan
- * set the caller checks first.
+ * properties enabling the location cannot fix (unsupported, read-only).
  */
 function removalBlockedReason(
+  snapshot: EnvironmentSnapshot,
   location: LocationDefinition,
-  locationEnabled: boolean,
-  status: LibraryLocationStatus | undefined,
-  instance: LibraryInstance | undefined
+  ref: LibraryResourceRef,
+  enabledLocationIds: ReadonlySet<LibraryLocationId>
 ): RemovalBlockedReason | undefined {
+  const environmentReason = environmentBlockedReason(snapshot.blockedReason);
+  if (environmentReason) return environmentReason;
+  if (snapshot.failedLocationIds?.has(location.id)) return 'location-scan-failed';
+  const locationEnabled = enabledLocationIds.has(location.id);
+  const instance = findInstance(snapshot, ref, location.id);
   if (!instance && locationEnabled) return undefined;
+  const status = snapshot.statuses.get(location.id);
   // Missing status is unsupported before any path access.
   // eslint-disable-next-line @typescript-eslint/prefer-optional-chain
   if (!status || status.path === null) return 'unsupported-location';
@@ -420,6 +435,8 @@ function removalBlockedReason(
   if (!locationEnabled) return 'location-disabled';
   if (!instance) return undefined;
   if (!status.writable) return 'location-unwritable';
-  if (!instance.valid) return 'invalid-instance';
-  return undefined;
+  if (!snapshot.sharing) return 'runtime-outdated';
+  if (unreadablePaths(snapshot, location.kind).length > 0) return 'location-unreadable';
+  if (instance.valid) return undefined;
+  return isLinkCopy(snapshot, location.id, ref.slug) ? undefined : 'invalid-instance';
 }

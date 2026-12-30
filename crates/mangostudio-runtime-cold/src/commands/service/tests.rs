@@ -61,6 +61,7 @@ fn terminal(code: i32) -> ProcessTerminal {
             truncated: false,
             incomplete: false,
         },
+        ended_leftovers: false,
     }
 }
 
@@ -207,6 +208,22 @@ fn shell_prestart_admission_cancellation_preserves_cli_failure_shapes() {
         assert_eq!(details["stdout"], "");
         assert_eq!(details["stderr"], error.message);
     }
+}
+
+#[test]
+fn a_refusal_reports_no_exit_output_or_argv() {
+    let error = refusal("git.exec", "Command preparation timed out.");
+    assert_eq!(error.code, codes::INTERNAL);
+    assert_eq!(
+        Value::Object(error.details.unwrap()),
+        json!({
+            "kind": "git_execution",
+            "exitCode": null,
+            "stdout": "",
+            "stderr": "Command preparation timed out.",
+            "args": [],
+        })
+    );
 }
 
 /// Failed launches remain failures even though cancellation has its own code.
@@ -390,6 +407,28 @@ fn shell_acceptance_matches_the_advertised_shell_rule_per_platform() {
     }
 }
 
+#[test]
+fn a_shell_result_names_ended_background_processes_only_when_there_were_some() {
+    let prepared = Prepared {
+        request: ProcessRequest::new("bash", ["-c", "server &"]),
+        shell: Some(("bash".into(), "server &".into())),
+        args: Vec::new(),
+        accepted: Vec::new(),
+    };
+    let mut observed = terminal(0);
+    let quiet = map_terminal("shell.run", &prepared, observed.clone()).unwrap();
+    observed.ended_leftovers = true;
+    let ended = map_terminal("shell.run", &prepared, observed).unwrap();
+    assert_eq!(
+        (
+            quiet.get("endedBackgroundProcesses"),
+            ended.get("endedBackgroundProcesses")
+        ),
+        (None, Some(&json!(true))),
+        "(nothing ended, some ended)"
+    );
+}
+
 /// A shell kind with no executable on `PATH` fails as a shell execution error that names the
 /// kind, the same wording the TypeScript runtime used, before anything is launched.
 #[test]
@@ -571,6 +610,83 @@ async fn admitted_mutation_finishes_after_the_caller_cancels() {
     assert_eq!(result["exitCode"], 0);
 }
 
+/// Git shares no slot with the shell commands of the same machine, which may run for minutes.
+#[cfg(unix)]
+#[tokio::test]
+async fn git_runs_while_every_shell_slot_is_taken() {
+    let home = scratch_dir("commands-shell-slots");
+    let release = home.join("release");
+    let service = Arc::new(Service {
+        consent: Arc::new(ConsentSource::new(RuntimeSlot::Host, home.to_path_buf())),
+        spawner: Arc::new(DefaultProcessSpawner),
+    });
+    let shells: Vec<_> = (0..MAX_CONCURRENT_SHELL_COMMANDS)
+        .map(|index| {
+            let service = Arc::clone(&service);
+            let params = json!({
+                "kind": "bash",
+                "command": format!("> ready-{index}; while [ ! -f release ]; do sleep 0.05; done"),
+                "cwd": home.path(),
+                "timeoutMs": 120_000,
+                "maxOutputBytes": 1_024,
+            });
+            tokio::spawn(async move {
+                service
+                    .run("shell.run", params, CancellationToken::new(), 100_000)
+                    .await
+            })
+        })
+        .collect();
+    let running = || {
+        (0..MAX_CONCURRENT_SHELL_COMMANDS)
+            .filter(|index| home.join(format!("ready-{index}")).exists())
+            .count()
+    };
+    let all_running = tokio::time::timeout(Duration::from_secs(20), async {
+        while running() < MAX_CONCURRENT_SHELL_COMMANDS {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .is_ok();
+    let started = running();
+
+    let git = service
+        .run(
+            "git.exec",
+            json!({"args":["--version"],"cwd":home.path()}),
+            CancellationToken::new(),
+            100_000,
+        )
+        .await;
+    std::fs::write(&release, "release").unwrap();
+    for shell in shells {
+        let result = shell.await.unwrap().expect("a released shell succeeds");
+        assert_eq!(result["exitCode"], 0, "expected exit 0 | received {result}");
+    }
+
+    let git = git.unwrap_or_else(|error| {
+        panic!(
+            "expected git to run beside {started} shell commands | received: {}",
+            error.message
+        )
+    });
+    assert_eq!(git["exitCode"], 0, "expected exit 0 | received {git}");
+    assert!(
+        all_running,
+        "expected {MAX_CONCURRENT_SHELL_COMMANDS} shell commands at once | received {started}"
+    );
+}
+
+#[test]
+fn a_full_shell_queue_says_the_command_did_not_run() {
+    assert_eq!(
+        start_error("shell.run", &[], ProcessStartError::LimitExceeded).message,
+        "The command did not run: 16 shell commands are already running on this machine. Try \
+         again when one of them finishes."
+    );
+}
+
 #[test]
 fn windows_forced_shell_exit_matches_bun_without_rewriting_natural_exits() {
     let mut observed = terminal(1);
@@ -610,6 +726,80 @@ fn timed_out_cli_errors_preserve_buns_numeric_signal_exit() {
     assert_eq!(
         error.details.unwrap()["exitCode"],
         if cfg!(windows) { 1 } else { 137 }
+    );
+}
+
+/// Accepts one connection and returns the first line of what the client asks for.
+#[cfg(unix)]
+struct FakeProxy {
+    url: String,
+    request_line: std::thread::JoinHandle<Option<String>>,
+}
+
+#[cfg(unix)]
+impl FakeProxy {
+    fn start() -> Self {
+        use std::io::{BufRead as _, BufReader, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let request_line = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while std::time::Instant::now() < deadline {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                let _ = stream.write_all(b"HTTP/1.1 502 Fake\r\nContent-Length: 0\r\n\r\n");
+                return Some(line.trim_end().to_owned());
+            }
+            None
+        });
+        Self { url, request_line }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn git_reaches_its_server_through_the_hosts_proxy() {
+    let home = scratch_dir("git-proxy");
+    let proxy = FakeProxy::start();
+    let mut host = PathEnv::default();
+    for (name, value) in [
+        ("PATH", "/usr/local/bin:/usr/bin:/bin".to_owned()),
+        ("HOME", home.display().to_string()),
+        ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
+        ("https_proxy", proxy.url.clone()),
+    ] {
+        host.env.insert(name.to_owned(), value);
+    }
+    let prepared = prepare(
+        "git.exec",
+        json!({"args": ["ls-remote", "https://git.invalid/team/repo"], "cwd": home.path()}),
+        &host,
+        100_000,
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(&prepared.request.program)
+        .args(&prepared.args)
+        .current_dir(home.path())
+        .env_clear()
+        .envs(prepared.request.env.unwrap())
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        proxy.request_line.join().unwrap().as_deref(),
+        Some("CONNECT git.invalid:443 HTTP/1.1"),
+        "what git asked the proxy for; git said: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

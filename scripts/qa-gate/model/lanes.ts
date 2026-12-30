@@ -34,6 +34,8 @@ export const LaneResultSchema = Type.Refine(
     {
       passed: count,
       failed: count,
+      /** Unhandled errors, never counted in `failed`. Absent when there are none. */
+      errors: Type.Optional(count),
       skipped: count,
       todo: count,
       /** Tests whose earlier run failed but whose final run did not. */

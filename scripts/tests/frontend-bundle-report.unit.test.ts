@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -15,6 +14,9 @@ import {
   renderDuplicatedModules,
   stripContentHash,
 } from '../ci/frontend-bundle-report';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const META = { builder: 'vite', capturedAt: '2026-08-20' } as const;
 
@@ -274,46 +276,40 @@ describe('parseBundleReport', () => {
 
 describe('measureBundle', () => {
   test('walks static imports from index.html to split eager from lazy', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mango-bundle-report-'));
-    try {
-      await mkdir(join(dir, 'assets'));
-      // The shell references the entry and stylesheet with absolute URLs (Bun's
-      // publicPath form); the entry reaches one chunk statically (Vite's
-      // relative form) and one only dynamically — that one must stay lazy.
-      await writeFile(
-        join(dir, 'index.html'),
-        '<link rel="stylesheet" crossorigin href="/assets/main-abc12345.css" />\n' +
-          '<script type="module" crossorigin src="/assets/main-abc12345.js"></script>\n'
-      );
-      await writeFile(
-        join(dir, 'assets', 'main-abc12345.js'),
-        'import{a}from"./chunk-static-abc12345.js";import("/assets/chunk-lazy-abc12345.js");\n'
-      );
-      await writeFile(join(dir, 'assets', 'main-abc12345.css'), 'body{}\n');
-      await writeFile(join(dir, 'assets', 'chunk-static-abc12345.js'), 'export const a=1;\n');
-      await writeFile(join(dir, 'assets', 'chunk-lazy-abc12345.js'), 'export const b=2;\n');
-      // Sourcemaps are a diagnostic artifact, not shipped payload.
-      await writeFile(join(dir, 'assets', 'main-abc12345.js.map'), '{}\n');
+    const dir = makeDir('mango-bundle-report-');
+    await mkdir(join(dir, 'assets'));
+    // The shell references the entry and stylesheet with absolute URLs (Bun's
+    // publicPath form); the entry reaches one chunk statically (Vite's
+    // relative form) and one only dynamically — that one must stay lazy.
+    await writeFile(
+      join(dir, 'index.html'),
+      '<link rel="stylesheet" crossorigin href="/assets/main-abc12345.css" />\n' +
+        '<script type="module" crossorigin src="/assets/main-abc12345.js"></script>\n'
+    );
+    await writeFile(
+      join(dir, 'assets', 'main-abc12345.js'),
+      'import{a}from"./chunk-static-abc12345.js";import("/assets/chunk-lazy-abc12345.js");\n'
+    );
+    await writeFile(join(dir, 'assets', 'main-abc12345.css'), 'body{}\n');
+    await writeFile(join(dir, 'assets', 'chunk-static-abc12345.js'), 'export const a=1;\n');
+    await writeFile(join(dir, 'assets', 'chunk-lazy-abc12345.js'), 'export const b=2;\n');
+    // Sourcemaps are a diagnostic artifact, not shipped payload.
+    await writeFile(join(dir, 'assets', 'main-abc12345.js.map'), '{}\n');
 
-      const measured = await measureBundle(dir, META);
+    const measured = await measureBundle(dir, META);
 
-      expect(measured.builder).toBe('vite');
-      expect(measured.totals.files).toBe(5);
-      const eagerness = new Map(measured.files.map((entry) => [entry.path, entry.eager]));
-      expect(eagerness.get('index.html')).toBe(true);
-      expect(eagerness.get('assets/main-abc12345.js')).toBe(true);
-      expect(eagerness.get('assets/main-abc12345.css')).toBe(true);
-      expect(eagerness.get('assets/chunk-static-abc12345.js')).toBe(true);
-      expect(eagerness.get('assets/chunk-lazy-abc12345.js')).toBe(false);
-      expect(measured.files.map((entry) => entry.path)).not.toContain(
-        'assets/main-abc12345.js.map'
-      );
-      expect(measured.totals.eagerGzipBytes).toBeLessThan(measured.totals.gzipBytes);
-      expect(measured.totals.rawBytes).toBe(
-        measured.files.reduce((total, entry) => total + entry.rawBytes, 0)
-      );
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    expect(measured.builder).toBe('vite');
+    expect(measured.totals.files).toBe(5);
+    const eagerness = new Map(measured.files.map((entry) => [entry.path, entry.eager]));
+    expect(eagerness.get('index.html')).toBe(true);
+    expect(eagerness.get('assets/main-abc12345.js')).toBe(true);
+    expect(eagerness.get('assets/main-abc12345.css')).toBe(true);
+    expect(eagerness.get('assets/chunk-static-abc12345.js')).toBe(true);
+    expect(eagerness.get('assets/chunk-lazy-abc12345.js')).toBe(false);
+    expect(measured.files.map((entry) => entry.path)).not.toContain('assets/main-abc12345.js.map');
+    expect(measured.totals.eagerGzipBytes).toBeLessThan(measured.totals.gzipBytes);
+    expect(measured.totals.rawBytes).toBe(
+      measured.files.reduce((total, entry) => total + entry.rawBytes, 0)
+    );
   });
 });

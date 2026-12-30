@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { lstat, mkdtemp, readdir, readFile, readlink, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { lstat, readdir, readFile, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -10,14 +9,12 @@ import {
   materializeFixture,
   planFixture,
 } from '../bench/library-fixture';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const leaves = (plan: readonly FixtureEntry[]) => plan.filter((entry) => entry.kind !== 'dir');
 
 describe('scripts/bench/library-fixture', () => {
-  const scratch: string[] = [];
-  afterEach(async () => {
-    await Promise.all(scratch.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-  });
+  const makeScratchDir = useScratchDirs();
 
   test('wide puts every file in one directory of one skill', () => {
     const plan = planFixture('wide', { count: 5 });
@@ -72,8 +69,7 @@ describe('scripts/bench/library-fixture', () => {
   });
 
   test('materialize writes directories, files and symlinks under the home', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'library-fixture-test-'));
-    scratch.push(root);
+    const root = makeScratchDir('library-fixture-test-');
     await materializeFixture(planFixture('aliases', { count: 2, links: 1 }), join(root, 'home'));
     const base = join(root, 'home', '.mango', 'skills', 'aliases');
     expect((await readdir(join(base, 'files'))).sort()).toEqual(['f0.md', 'f1.md']);

@@ -2,8 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../../lib/config';
+import { isJsonRecord } from '../../lib/script-guards';
 import { extractJobBlocks, extractStepBlocks, extractStepBlocksAtIndent } from './workflow-blocks';
-import { scanWorkflowScalars } from './workflow-scalars';
 
 /** Repo-relative paths of every workflow under `.github/workflows/`. */
 export function workflowFiles(): string[] {
@@ -40,22 +40,20 @@ export interface CacheScopedCallSite {
   readonly block: string;
 }
 
-/** Parse a step's `with:` mapping into a flat string record. */
+/**
+ * A step's `with:` inputs as the strings the action receives; an empty input is left out.
+ * `step` is one step block, as `extractStepBlocks` returns it.
+ * // Usage: parseWithInputs(step).family // 'bun'
+ */
 export function parseWithInputs(step: string): Record<string, string> {
-  const withMatch = /\n(\s*)with:\n([\s\S]*?)(?=\n\1\S|$)/.exec(`\n${step}`);
-  if (!withMatch) return {};
-
-  const body = withMatch[2];
-  const inputs: Record<string, string> = {};
-  for (const scalar of scanWorkflowScalars(body, {
-    opener: /^(?<indent>\s+)(?<key>[\w-]+):\s*(?<value>.*)$/,
-    comments: 'ignore',
-    content: 'none',
-  })) {
-    if (scalar.block || scalar.value === '') continue;
-    inputs[scalar.key] = scalar.value.trim().replace(/^['"]|['"]$/g, '');
-  }
-  return inputs;
+  const parsed: unknown = Bun.YAML.parse(step);
+  const inputs: unknown = Array.isArray(parsed) && isJsonRecord(parsed[0]) ? parsed[0].with : null;
+  if (!isJsonRecord(inputs)) return {};
+  return Object.fromEntries(
+    Object.entries(inputs)
+      .filter(([, value]) => value !== null && value !== '')
+      .map(([input, value]) => [input, String(value)])
+  );
 }
 
 function callSitesFromSteps(file: string, steps: string[]): CacheScopedCallSite[] {
@@ -103,17 +101,13 @@ export function uploadArtifactSteps(text: string): string[] {
 }
 
 /**
- * The artifact payload paths a step declares, covering both `path: value` and
- * the block-scalar (`path: |`) form. Reading the paths rather than the whole
- * step keeps step names and YAML comments from being mistaken for a payload.
+ * The artifact payload paths a step declares, one per line of its `path:` input. Reading the
+ * paths rather than the whole step keeps step names and comments from being mistaken for a
+ * payload; the action itself ignores a `#` line inside the list.
  */
 export function uploadPaths(step: string): string[] {
-  return scanWorkflowScalars(step, {
-    opener: /^(?<indent>\s*)(?<key>path):[ \t]*(?<value>.*)$/,
-    comments: 'ignore',
-    emptyIsBlock: true,
-    content: 'revisit',
-  }).flatMap((scalar) =>
-    scalar.block ? scalar.lines.map(({ text }) => text.trim()) : [scalar.value.trim()]
-  );
+  return (parseWithInputs(step).path ?? '')
+    .split('\n')
+    .map((path) => path.trim())
+    .filter((path) => path !== '' && !path.startsWith('#'));
 }

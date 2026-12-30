@@ -14,7 +14,6 @@ import { CHAT_TITLE_PROMPT_LENGTH_DEFAULT, clampChatTitlePromptLength } from '..
 import {
   DEFAULT_EXTERNAL_AGENT_SETTINGS,
   EXTERNAL_AGENT_TARGET_IDS,
-  EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH,
   EXTERNAL_WORKSPACE_TRUST_MAX_ENTRIES,
   type ExternalAgentSettings,
   type ExternalWorkspaceTrust,
@@ -40,7 +39,7 @@ import type {
   PromptSettings,
   RuleFileSetting,
 } from '../prompt-rules';
-import type { ReasoningEffort } from '../types';
+import { isRecord } from '../utils/is-record';
 import {
   CHAT_SIDEBAR_WIDTH_DEFAULT,
   CHAT_SIDEBAR_WIDTH_MAX,
@@ -60,17 +59,13 @@ import type {
   DiffPreviewMode,
   ExternalApiSettings,
   GitSettings,
-  ImageQuality,
   LibraryLocationSettings,
   LibraryLocationToggles,
   MultiAgentSettings,
-  ProfileScopedSettings,
   ProfileSettingsMap,
 } from './schemas';
 
 const CURRENT_MODEL_SETTING = 'current_model';
-
-export const IMAGE_QUALITY_OPTIONS = ['512px', '1K', '2K', '4K'] as const;
 
 export {
   MAX_SUBAGENT_CALLS_DEFAULT,
@@ -112,7 +107,6 @@ export const DEFAULT_CONTEXT_SETTINGS: ContextSettings = {
   dangerThreshold: 0.92,
   hardStopThreshold: 0.97,
   preferredSummaryModel: 'current_model',
-  providerCompactionEnabled: true,
 };
 
 export const DEFAULT_CHAT_TITLE_SETTINGS: ChatTitleSettings = {
@@ -124,7 +118,7 @@ export const DEFAULT_CHAT_TITLE_SETTINGS: ChatTitleSettings = {
 
 export const DEFAULT_MULTI_AGENT_SETTINGS: MultiAgentSettings = {
   enabled: true,
-  traceVisibility: 'compact',
+  traceVisibility: 'on',
   maxDepth: 1,
   maxSubagentCalls: MAX_SUBAGENT_CALLS_DEFAULT,
   timeoutMs: 15 * 60 * 1000,
@@ -180,10 +174,6 @@ export const DEFAULT_EXTERNAL_API_SETTINGS: ExternalApiSettings = {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   promptSettings: DEFAULT_PROMPT_SETTINGS,
-  globalImageQuality: '1K',
-  thinkingEnabled: false,
-  reasoningEffort: 'medium',
-  maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
   multiAgentSettings: DEFAULT_MULTI_AGENT_SETTINGS,
   contextSettings: DEFAULT_CONTEXT_SETTINGS,
   chatTitleSettings: DEFAULT_CHAT_TITLE_SETTINGS,
@@ -194,10 +184,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   externalApiSettings: DEFAULT_EXTERNAL_API_SETTINGS,
   externalAgentSettings: DEFAULT_EXTERNAL_AGENT_SETTINGS,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isPromptInjectionRole(value: unknown): value is PromptInjectionRole {
   return value === 'system' || value === 'user';
@@ -216,26 +202,8 @@ function isContextCompactionBehavior(value: unknown): value is ContextCompaction
   );
 }
 
-function isReasoningEffort(value: unknown): value is ReasoningEffort {
-  return (
-    value === 'low' ||
-    value === 'medium' ||
-    value === 'high' ||
-    value === 'xhigh' ||
-    value === 'max'
-  );
-}
-
-function isImageQuality(value: unknown): value is ImageQuality {
-  return typeof value === 'string' && IMAGE_QUALITY_OPTIONS.includes(value as ImageQuality);
-}
-
 function isChatTitleStrategy(value: unknown): value is ChatTitleSettings['strategy'] {
   return value === 'prompt_prefix' || value === 'model';
-}
-
-function isTraceVisibility(value: unknown): value is MultiAgentSettings['traceVisibility'] {
-  return value === 'compact' || value === 'full' || value === 'off';
 }
 
 function clampThreshold(value: number, fallback: number): number {
@@ -288,15 +256,6 @@ export function normalizePromptSettings(value: unknown): PromptSettings {
   };
 }
 
-export function clampMaxToolIterations(value: number): number {
-  if (!Number.isFinite(value)) return MAX_TOOL_ITERATIONS_DEFAULT;
-
-  const rounded = Math.round(value);
-  if (rounded < MAX_TOOL_ITERATIONS_MIN) return MAX_TOOL_ITERATIONS_MIN;
-  if (rounded > MAX_TOOL_ITERATIONS_MAX) return MAX_TOOL_ITERATIONS_MAX;
-  return rounded;
-}
-
 export function normalizeContextSettings(value: unknown): ContextSettings {
   if (!isRecord(value)) return DEFAULT_CONTEXT_SETTINGS;
 
@@ -335,10 +294,6 @@ export function normalizeContextSettings(value: unknown): ContextSettings {
       typeof value.preferredSummaryModel === 'string' && value.preferredSummaryModel.length > 0
         ? value.preferredSummaryModel
         : DEFAULT_CONTEXT_SETTINGS.preferredSummaryModel,
-    providerCompactionEnabled:
-      typeof value.providerCompactionEnabled === 'boolean'
-        ? value.providerCompactionEnabled
-        : DEFAULT_CONTEXT_SETTINGS.providerCompactionEnabled,
   };
 }
 
@@ -371,9 +326,8 @@ export function normalizeMultiAgentSettings(value: unknown): MultiAgentSettings 
   return {
     enabled:
       typeof value.enabled === 'boolean' ? value.enabled : DEFAULT_MULTI_AGENT_SETTINGS.enabled,
-    traceVisibility: isTraceVisibility(value.traceVisibility)
-      ? value.traceVisibility
-      : DEFAULT_MULTI_AGENT_SETTINGS.traceVisibility,
+    // Earlier versions stored `compact` or `full`, which both showed the cards.
+    traceVisibility: value.traceVisibility === 'off' ? 'off' : 'on',
     maxDepth: clampInteger(value.maxDepth, DEFAULT_MULTI_AGENT_SETTINGS.maxDepth, 0, 3),
     maxSubagentCalls: clampInteger(
       value.maxSubagentCalls,
@@ -445,13 +399,6 @@ export function normalizeLibraryLocationSettings(
   return { home, workspace: {} };
 }
 
-const PROFILE_ID_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const PROFILE_ID_MAX_LENGTH = 64;
-
-function isProfileIdShape(value: string): value is ProfileId {
-  return value.length >= 1 && value.length <= PROFILE_ID_MAX_LENGTH && PROFILE_ID_SHAPE.test(value);
-}
-
 /**
  * Keep only the default profile today. The schema admits many profile keys so
  * enabling profiles later is a normalizer change, not a contract reshape.
@@ -502,27 +449,6 @@ export function libraryLocationsFor(
   );
 }
 
-/**
- * Return a copy of settings with library locations updated for one profile.
- *
- * Builds a whole `AppSettings` value, so it is what a fixture wants and no
- * longer what a save wants: the settings screen sends `libraryLocationsPatch`
- * instead, because a full object would also carry — and so overwrite — every
- * sibling setting the screen never showed anyone.
- *
- * // Usage: const settings = withLibraryLocations(DEFAULT_APP_SETTINGS, 'default', locations);
- */
-export function withLibraryLocations(
-  settings: AppSettings,
-  profileId: ProfileId,
-  libraryLocations: LibraryLocationSettings
-): AppSettings {
-  return withProfileScopedSettings(settings, profileId, (scoped) => ({
-    ...scoped,
-    libraryLocations: normalizeLibraryLocationSettings(libraryLocations),
-  }));
-}
-
 /** Read first-run progress for a profile; falls back to the default profile. */
 export function onboardingFor(
   settings: AppSettings,
@@ -533,48 +459,6 @@ export function onboardingFor(
     settings.profileSettings[DEFAULT_PROFILE_ID]?.onboarding ??
     DEFAULT_ONBOARDING_STATE
   );
-}
-
-/** Return a copy of settings with first-run progress updated for one profile. */
-export function withOnboarding(
-  settings: AppSettings,
-  onboarding: OnboardingState,
-  profileId: ProfileId = DEFAULT_PROFILE_ID
-): AppSettings {
-  return withProfileScopedSettings(settings, profileId, (scoped) => ({
-    ...scoped,
-    onboarding: normalizeOnboardingState(onboarding),
-  }));
-}
-
-/**
- * Rewrite one field of one profile's settings, keeping every other field it
- * holds. Every profile-scoped writer goes through here: replacing the whole
- * scoped object instead would mean a library toggle silently erasing first-run
- * progress, which is exactly the class of bug an overlay of independent
- * settings invites.
- */
-function withProfileScopedSettings(
-  settings: AppSettings,
-  profileId: ProfileId,
-  update: (scoped: ProfileScopedSettings) => ProfileScopedSettings
-): AppSettings {
-  const targetId =
-    // Unknown profiles are not selectable yet; write into the default profile
-    // so a future selector cannot accidentally create orphan keys.
-    isProfileIdShape(profileId) && profileId === DEFAULT_PROFILE_ID
-      ? profileId
-      : DEFAULT_PROFILE_ID;
-  const current =
-    settings.profileSettings[targetId] ?? DEFAULT_PROFILE_SETTINGS[DEFAULT_PROFILE_ID];
-
-  return {
-    ...settings,
-    profileSettings: {
-      ...settings.profileSettings,
-      [targetId]: update(current),
-    },
-  };
 }
 
 export function normalizeWorkspaceSettings(value: unknown): WorkspaceSettings {
@@ -758,68 +642,25 @@ export function normalizeExternalApiSettings(value: unknown): ExternalApiSetting
   };
 }
 
-/**
- * Keeps only well-formed acknowledgements.
- *
- * A malformed row reads as "never asked" rather than as consent: the failure to
- * prefer is showing the disclosure once more, not running a third-party agent on
- * the strength of a record nothing can parse.
- *
- * "Well-formed" is exactly what `ExternalAgentDisclosureSchema` says, not a
- * looser approximation of it. A row this function passes through is one the
- * settings PUT body has to accept — `externalAgentSettings` is part of that
- * schema — so anything admitted here that the schema rejects turns a malformed
- * row into a settings save that fails for reasons no control on screen explains.
- */
+/** Keeps the fields the schema declares, each normalized on its own; anything else is dropped. */
 function normalizeExternalAgentSettings(value: unknown): ExternalAgentSettings {
   if (!isRecord(value)) return DEFAULT_EXTERNAL_AGENT_SETTINGS;
 
-  // The three fields are independent records of three unrelated questions —
-  // what the user was told, which workspaces they trusted, what each vendor
-  // should run — so one being unreadable is never a reason to forget the
-  // others. Each is normalized on its own; there is deliberately no early
-  // return, which is how a malformed `disclosures` used to discard everything
-  // beside it.
+  // Which workspaces the user trusted and what each vendor should run are
+  // unrelated, so one being unreadable is never a reason to forget the other.
   return {
-    disclosures: normalizeDisclosures(value.disclosures),
     workspaceTrust: normalizeWorkspaceTrust(value.workspaceTrust),
     defaults: normalizeExternalAgentDefaults(value.defaults),
   };
 }
 
-function normalizeDisclosures(value: unknown): ExternalAgentSettings['disclosures'] {
-  if (!isRecord(value)) return {};
-  const disclosures: ExternalAgentSettings['disclosures'] = {};
-  for (const targetId of EXTERNAL_AGENT_TARGET_IDS) {
-    const entry = value[targetId];
-    if (!isRecord(entry)) continue;
-    const { version, acceptedAt, capabilitiesFingerprint } = entry;
-    if (!Number.isInteger(version) || (version as number) < 1) continue;
-    if (!Number.isInteger(acceptedAt) || (acceptedAt as number) < 0) continue;
-    if (typeof capabilitiesFingerprint !== 'string') continue;
-    if (
-      capabilitiesFingerprint.length === 0 ||
-      capabilitiesFingerprint.length > EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH
-    ) {
-      continue;
-    }
-    disclosures[targetId] = {
-      version: version as number,
-      acceptedAt: acceptedAt as number,
-      capabilitiesFingerprint,
-    };
-  }
-  return disclosures;
-}
-
 /**
  * Keeps only per-target defaults that are usable vendor ids.
  *
- * Same rule as the disclosures above and for the same reason — a value the
- * settings PUT would reject must not survive a read, or the next save fails for
- * a reason no control on screen explains. What differs is what "unusable"
- * costs: a dropped default falls through to the vendor's own, which is a
- * working turn, so there is no restrictive substitute to reach for.
+ * A value the settings PUT would reject must not survive a read, or the next
+ * save fails for a reason no control on screen explains. A dropped default falls
+ * through to the vendor's own, which is a working turn, so there is no
+ * restrictive substitute to reach for.
  *
  * An entry with neither field is omitted rather than stored empty, so "no
  * default for this vendor" has one representation instead of two.
@@ -840,8 +681,7 @@ function normalizeExternalAgentDefaults(value: unknown): ExternalAgentSettings['
 /**
  * Keeps only well-formed workspace-trust rows.
  *
- * Same rule as the disclosures above, and the same reason: a row nothing can
- * parse reads as "never agreed", which re-prompts. The alternative — admitting a
+ * A row nothing can parse reads as "never agreed", which re-prompts. The alternative — admitting a
  * malformed row — would let a vendor load a workspace's third-party
  * configuration on the strength of a record that says nothing.
  *
@@ -889,21 +729,6 @@ export function normalizeAppSettings(
 
   return {
     promptSettings: normalizePromptSettings(value.promptSettings),
-    globalImageQuality: isImageQuality(value.globalImageQuality)
-      ? value.globalImageQuality
-      : DEFAULT_APP_SETTINGS.globalImageQuality,
-    thinkingEnabled:
-      typeof value.thinkingEnabled === 'boolean'
-        ? value.thinkingEnabled
-        : DEFAULT_APP_SETTINGS.thinkingEnabled,
-    reasoningEffort: isReasoningEffort(value.reasoningEffort)
-      ? value.reasoningEffort
-      : DEFAULT_APP_SETTINGS.reasoningEffort,
-    maxToolIterations: clampMaxToolIterations(
-      typeof value.maxToolIterations === 'number'
-        ? value.maxToolIterations
-        : DEFAULT_APP_SETTINGS.maxToolIterations
-    ),
     multiAgentSettings: normalizeMultiAgentSettings(value.multiAgentSettings),
     contextSettings: normalizeContextSettings(value.contextSettings),
     chatTitleSettings: normalizeChatTitleSettings(value.chatTitleSettings),

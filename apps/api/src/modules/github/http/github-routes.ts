@@ -14,10 +14,13 @@
  * would pick one. It takes an `environmentId` to choose whose `gh` answers and
  * runs in that runtime's home directory.
  *
- * No route adds an error code. `gh-not-installed`, `not-authenticated`,
+ * No read adds an error code. `gh-not-installed`, `not-authenticated`,
  * `no-remote` and `not-a-github-remote` are 200s carrying a state — a checkout
  * with no GitHub remote is a successful read of a repository that has nothing
- * to say — and `ApiErrorResponse` stays for calls that actually failed.
+ * to say — and `ApiErrorResponse` stays for calls that actually failed. A write
+ * that failed answers `GITHUB_WRITE_FAILED`, naming the write and, when a person
+ * can do something about it, the reason. A checkout that would leave commits on
+ * no branch answers `DETACHED_COMMITS`, as the Git switches do.
  */
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
@@ -38,17 +41,21 @@ import {
   GithubIssuesResponseSchema,
   GithubPrActionBodySchema,
   GithubPrActionResponseSchema,
+  GithubPrCheckoutBodySchema,
   GithubPrChecksResponseSchema,
   GithubPrDetailResponseSchema,
   GithubPrRefQuerySchema,
   GithubPrsQuerySchema,
   GithubPrsResponseSchema,
   GithubPrThreadsResponseSchema,
+  type GithubWriteFailureReason,
+  type GithubWriteOperation,
   summarizeGhSubcommand,
 } from '@mangostudio/shared/github';
 import { Elysia, type ElysiaStatus, status } from 'elysia';
 
 import { getDb } from '../../../db/database';
+import { type ApiErrorStatus, apiErrorStatus } from '../../../lib/api-error-status';
 import { environmentUnavailableResponse } from '../../../lib/environment-unavailable';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import {
@@ -57,12 +64,22 @@ import {
   chatWorkdirConflict,
   resolveChatWorkdir,
 } from '../../chats/application/chat-workdir';
+import { gitWriteErrorBody } from '../../git/application/git-write-error-body';
+import { GitWriteError } from '../../git/application/git-write-service';
 import { type GetGithubContext, getGithubContext } from '../application/github-context-service';
 import { type GithubReadService, githubReadService } from '../application/github-read-service';
-import { type GithubWriteService, githubWriteService } from '../application/github-write-service';
+import {
+  GithubHeadError,
+  GithubPushError,
+  GithubWriteReadbackError,
+  type GithubWriteService,
+  githubWriteService,
+} from '../application/github-write-service';
 import { GithubOutputError } from '../domain/gh-output';
+import { classifyGhWriteFailure } from '../domain/gh-write-failure';
 import {
   GhCliError,
+  GhCommandTooLongError,
   GhMutationDeniedError,
   type GhRuntimeSelection,
 } from '../infrastructure/gh-cli';
@@ -94,6 +111,9 @@ const CHAT_SCOPED_ERRORS = {
   500: ApiErrorResponseSchema,
   503: ApiErrorResponseSchema,
 };
+
+/** 422 is what a push before the pull request can answer. */
+const CHAT_SCOPED_WRITE_ERRORS = { ...CHAT_SCOPED_ERRORS, 422: ApiErrorResponseSchema };
 
 /**
  * Builds the GitHub routes over injected services.
@@ -135,7 +155,7 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
             503: ApiErrorResponseSchema,
           },
         },
-        async ({ query, request, set, user }) =>
+        async ({ query, set, user }) =>
           await guard(set, () =>
             reads.getInbox({
               // No chat, so no chat to take an environment from: the query says
@@ -145,7 +165,6 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
                 environmentId: query.environmentId ?? LOCAL_ENVIRONMENT_ID,
               },
               limit: query.limit ?? GITHUB_LIST_LIMIT_DEFAULT,
-              signal: request.signal,
               refresh: query.refresh,
             })
           )
@@ -156,12 +175,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubPrsQuerySchema,
           response: { 200: GithubPrsResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.listPullRequests({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               filter: query.filter ?? 'open',
               limit: query.limit ?? GITHUB_LIST_LIMIT_DEFAULT,
               refresh: query.refresh,
@@ -175,12 +194,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubIssuesQuerySchema,
           response: { 200: GithubIssuesResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.listIssues({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               filter: query.filter ?? 'open',
               limit: query.limit ?? GITHUB_LIST_LIMIT_DEFAULT,
               refresh: query.refresh,
@@ -194,12 +213,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubPrRefQuerySchema,
           response: { 200: GithubPrDetailResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.getPullRequest({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               number: query.number,
               refresh: query.refresh,
             })
@@ -212,12 +231,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubPrRefQuerySchema,
           response: { 200: GithubPrChecksResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.getPullRequestChecks({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               number: query.number,
               refresh: query.refresh,
             })
@@ -230,12 +249,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubPrRefQuerySchema,
           response: { 200: GithubPrThreadsResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.getReviewThreads({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               number: query.number,
               refresh: query.refresh,
             })
@@ -246,12 +265,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
         '/pr',
         {
           body: GithubCreatePrBodySchema,
-          response: { 200: GithubCreatePrResponseSchema, ...CHAT_SCOPED_ERRORS },
+          response: { 200: GithubCreatePrResponseSchema, ...CHAT_SCOPED_WRITE_ERRORS },
         },
         async ({ body, request, set, user }) => {
           const target = await resolveTarget(body.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
-          return await guard(set, () =>
+          return await guardWrite(set, 'create', () =>
             writes.createPullRequest(writeRequest(target, request.signal), body)
           );
         }
@@ -260,12 +279,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
         '/pr/ready',
         {
           body: GithubPrActionBodySchema,
-          response: { 200: GithubPrActionResponseSchema, ...CHAT_SCOPED_ERRORS },
+          response: { 200: GithubPrActionResponseSchema, ...CHAT_SCOPED_WRITE_ERRORS },
         },
         async ({ body, request, set, user }) => {
           const target = await resolveTarget(body.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
-          return await guard(set, () =>
+          return await guardWrite(set, 'ready', () =>
             writes.markPullRequestReady(writeRequest(target, request.signal), body)
           );
         }
@@ -273,13 +292,13 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
       .post(
         '/pr/checkout',
         {
-          body: GithubPrActionBodySchema,
-          response: { 200: GithubPrActionResponseSchema, ...CHAT_SCOPED_ERRORS },
+          body: GithubPrCheckoutBodySchema,
+          response: { 200: GithubPrActionResponseSchema, ...CHAT_SCOPED_WRITE_ERRORS },
         },
         async ({ body, request, set, user }) => {
           const target = await resolveTarget(body.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
-          return await guard(set, () =>
+          return await guardWrite(set, 'checkout', () =>
             writes.checkoutPullRequest(writeRequest(target, request.signal), body)
           );
         }
@@ -310,17 +329,25 @@ async function resolveTarget(
   };
 }
 
-function repoRequest(target: GithubTarget, signal: AbortSignal) {
-  return { workdir: target.workdir, selection: target.selection, signal };
+function repoRequest(target: GithubTarget) {
+  return { workdir: target.workdir, selection: target.selection };
 }
 
 function writeRequest(target: GithubTarget, signal: AbortSignal) {
-  return { ...repoRequest(target, signal), chatId: target.chatId };
+  return { ...repoRequest(target), chatId: target.chatId, signal };
 }
 
+const GITHUB_WRITE_ERRORS: Readonly<Record<GithubWriteOperation, string>> = {
+  create: 'The pull request could not be created',
+  ready: 'The pull request could not be marked as ready for review',
+  checkout: 'The pull request branch could not be checked out',
+};
+
+type ResponseHeaders = { headers?: Record<string, string | number | string[]> };
+
 /**
- * Runs one GitHub call and turns any failure into a fixed 500 — except an
- * unreachable environment (503) and a write the machine's consent refuses (403).
+ * Runs one GitHub read and turns any failure into a fixed 500 — except an
+ * unreachable environment (503).
  *
  * gh's own output never reaches the body. Its stderr routinely carries the
  * repository, the branch, the account and occasionally an API URL with a
@@ -328,25 +355,86 @@ function writeRequest(target: GithubTarget, signal: AbortSignal) {
  * the response says only that the read failed.
  */
 async function guard<T>(
-  set: { headers?: Record<string, string | number | string[]> },
+  set: ResponseHeaders,
   run: () => Promise<T>
-): Promise<T | GithubFailure> {
+): Promise<T | GithubSetupFailure | ElysiaStatus<500, ApiErrorResponse>> {
   try {
     return await run();
   } catch (error) {
-    return githubFailure(error, set);
+    const setupFailure = githubSetupFailure(error, set);
+    if (setupFailure) return setupFailure;
+    logGithubFailure(error);
+    return status(500, {
+      error: 'GitHub context could not be read',
+      code: error instanceof GithubOutputError ? error.code : ERROR_CODES.INTERNAL,
+    });
   }
 }
 
-type GithubFailure =
-  | ElysiaStatus<503, ApiErrorResponse>
-  | ElysiaStatus<500, ApiErrorResponse>
-  | ElysiaStatus<403, ApiErrorResponse>;
+/**
+ * {@link guard} for a write: the answer names the write that failed, and carries
+ * the reason as a code when a person can act on it, for the client to phrase.
+ * gh's output stays out of this body too; it only picks the code.
+ */
+async function guardWrite<T>(
+  set: ResponseHeaders,
+  operation: GithubWriteOperation,
+  run: () => Promise<T>
+): Promise<
+  | T
+  | GithubSetupFailure
+  | ElysiaStatus<409 | 500, ApiErrorResponse>
+  | ApiErrorStatus<GitWriteError['status']>
+> {
+  try {
+    return await run();
+  } catch (error) {
+    const setupFailure = githubSetupFailure(error, set);
+    if (setupFailure) return setupFailure;
+    // The refusals of `refuseToLoseDetachedHead`, which a person can act on.
+    if (
+      error instanceof GitWriteError &&
+      (error.code === ERROR_CODES.DETACHED_COMMITS ||
+        error.code === ERROR_CODES.GIT_OPERATION_UNFINISHED)
+    ) {
+      return apiErrorStatus(error.status, gitWriteErrorBody(error));
+    }
+    if (error instanceof GithubPushError) {
+      const body = gitWriteErrorBody(error.cause);
+      return apiErrorStatus(error.cause.status, {
+        ...body,
+        details: { ...body.details, step: 'push' },
+      });
+    }
+    if (!(error instanceof GithubHeadError)) {
+      logGithubFailure(error instanceof GithubWriteReadbackError ? error.cause : error);
+    }
+    const reason = githubWriteFailureReason(error);
+    const body: ApiErrorResponse = {
+      error:
+        reason === 'applied-unreadable'
+          ? 'The change was made, but the pull request could not be read back'
+          : GITHUB_WRITE_ERRORS[operation],
+      code: ERROR_CODES.GITHUB_WRITE_FAILED,
+      details: { operation, ...(reason ? { reason } : {}) },
+    };
+    return reason && reason !== 'applied-unreadable' ? status(409, body) : status(500, body);
+  }
+}
 
-function githubFailure(
-  error: unknown,
-  set: { headers?: Record<string, string | number | string[]> }
-): GithubFailure {
+function githubWriteFailureReason(error: unknown): GithubWriteFailureReason | undefined {
+  if (error instanceof GithubWriteReadbackError) return 'applied-unreadable';
+  if (error instanceof GithubHeadError) return error.reason;
+  if (error instanceof GhCommandTooLongError) return 'description-too-long';
+  if (error instanceof GhCliError)
+    return classifyGhWriteFailure(`${error.stderr}\n${error.stdout}`);
+  return undefined;
+}
+
+type GithubSetupFailure = ElysiaStatus<503, ApiErrorResponse> | ElysiaStatus<403, ApiErrorResponse>;
+
+/** The failures that are about the machine rather than the call. */
+function githubSetupFailure(error: unknown, set: ResponseHeaders): GithubSetupFailure | undefined {
   const unavailable = environmentUnavailableResponse(error, set);
   if (unavailable) return unavailable;
 
@@ -356,7 +444,10 @@ function githubFailure(
   if (error instanceof GhMutationDeniedError) {
     return status(403, { error: error.message, code: ERROR_CODES.PERMISSION_DENIED });
   }
+  return undefined;
+}
 
+function logGithubFailure(error: unknown): void {
   if (error instanceof GhCliError) {
     // A cancelled request is the client hanging up, not a server fault worth logging.
     if (!error.aborted) {
@@ -374,8 +465,4 @@ function githubFailure(
   } else {
     console.error('[github] request failed', error);
   }
-  return status(500, {
-    error: 'GitHub context could not be read',
-    code: error instanceof GithubOutputError ? error.code : ERROR_CODES.INTERNAL,
-  });
 }

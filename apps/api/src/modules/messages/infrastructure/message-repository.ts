@@ -8,7 +8,9 @@ import type {
 import { type Kysely, sql } from 'kysely';
 
 import { boolToInt, parseStyleParams, serializeStyleParams } from '../../../db/serializers';
-import type { Database } from '../../../db/types';
+import type { Database, MessageSelect } from '../../../db/types';
+import { appendReplayedAttachmentNames } from '../../../services/providers/core/attachment-content';
+import type { ChatTurnContext } from '../../../services/providers/types';
 import { listAttachmentsByMessageIds } from '../../attachments/infrastructure/attachment-repository';
 import { listGeneratedImagesByMessageIds } from '../../generated-images/infrastructure/generated-image-repository';
 import { type GalleryCursor, type GalleryEntry, tiedRowidCeiling } from '../domain/gallery-cursor';
@@ -20,6 +22,7 @@ import {
   withCheckpointSnapshot,
 } from './message-checkpoint-deltas';
 import { decodeMessageParts, readMessageParts } from './message-parts-codec';
+import { clearProviderCursor } from './provider-cursor';
 import { annotateUserRetriedToolResults } from './user-retry-annotation';
 
 export interface CreateMessageData {
@@ -56,24 +59,6 @@ export interface UpdateMessageData {
   providerState?: string | null;
 }
 
-interface MessageRow {
-  id: string;
-  chatId: string;
-  role: 'user' | 'ai';
-  text: string;
-  imageUrl: string | null;
-  referenceImage: string | null;
-  timestamp: number;
-  isGenerating: number;
-  generationTime: string | null;
-  modelName: string | null;
-  styleParams: string | null;
-  interactionMode: InteractionMode;
-  parts: string | null;
-  providerState: string | null;
-  expandedText: string | null;
-}
-
 interface MappedMessage {
   id: string;
   chatId: string;
@@ -99,15 +84,6 @@ interface SimpleTurn {
   text: string;
 }
 
-interface RichTurn {
-  id: string;
-  role: 'user' | 'ai';
-  text: string;
-  parts?: MessagePart[];
-  providerState?: string | null;
-  modelName?: string | null;
-}
-
 interface ListByChatOptions {
   cursor?: TranscriptCursor;
   limit?: number;
@@ -129,12 +105,35 @@ interface ListGalleryOptions {
 
 const CONTEXT_BOUNDARY_EVENTS = new Set(['chat_compacted', 'summary_handoff']);
 
+/**
+ * The model of the chat's newest text reply, or undefined. Image turns name an
+ * image model and a compaction summary may name the summary model, so neither
+ * counts.
+ */
+export async function findLastUsedTextModel(
+  chatId: string,
+  db: Kysely<Database>
+): Promise<string | undefined> {
+  let query = db
+    .selectFrom('messages')
+    .select('modelName')
+    .where('chatId', '=', chatId)
+    .where('role', '=', 'ai')
+    .where('interactionMode', '!=', 'image')
+    .where('modelName', 'is not', null);
+  for (const event of CONTEXT_BOUNDARY_EVENTS) {
+    query = query.where(sql<boolean>`instr(coalesce(parts, ''), ${`"event":"${event}"`}) = 0`);
+  }
+  const row = await query.orderBy('timestamp', 'desc').limit(1).executeTakeFirst();
+  return row?.modelName ?? undefined;
+}
+
 function collectExcludedIds(opts: ListHistoryOptions): string[] {
   return [...new Set([...(opts.excludeIds ?? []), ...(opts.excludeId ? [opts.excludeId] : [])])];
 }
 
 function mapMessage(
-  row: MessageRow,
+  row: MessageSelect,
   generatedImages?: GeneratedImageArtifact[],
   attachments?: ChatAttachment[]
 ): MappedMessage {
@@ -186,8 +185,28 @@ function sliceRowsAfterCompactionBoundary<T extends { parts: string | null }>(ro
   return rows;
 }
 
-export async function insertMessage(data: CreateMessageData, db: Kysely<Database>): Promise<void> {
-  await db
+/**
+ * Adds a message at the end of its chat and returns the time it was stored under:
+ * `data.timestamp`, or one past the chat's newest when that is not earlier. A clock set
+ * back (dual boot, dead battery, restored VM) would otherwise file a new question above
+ * the whole chat, off the newest page and out of order in the model's history. A writer
+ * that also stores a reply takes its time from the returned value.
+ *
+ * `keepTimestamp` stores `data.timestamp` as given, for a row that belongs at that place:
+ * a compaction summary sits after what it covers, not after what was sent while it was
+ * written, and a message created through the API at the time its caller gave.
+ *
+ * @example const askedAt = await insertMessage(question, trx);
+ */
+export async function insertMessage(
+  data: CreateMessageData,
+  db: Kysely<Database>,
+  { keepTimestamp = false }: { keepTimestamp?: boolean } = {}
+): Promise<number> {
+  // One statement, so no other writer can slip between the lookup and the insert.
+  // The lookup is one seek on `idx_messages_chat_id_timestamp`.
+  const afterNewest = sql<number>`max(${data.timestamp}, coalesce((select max("timestamp") from "messages" where "chatId" = ${data.chatId}) + 1, ${data.timestamp}))`;
+  const stored = await db
     .insertInto('messages')
     .values({
       id: data.id,
@@ -196,7 +215,7 @@ export async function insertMessage(data: CreateMessageData, db: Kysely<Database
       text: data.text,
       imageUrl: data.imageUrl ?? null,
       referenceImage: data.referenceImage ?? null,
-      timestamp: data.timestamp,
+      timestamp: keepTimestamp ? data.timestamp : afterNewest,
       isGenerating: boolToInt(data.isGenerating),
       generationTime: data.generationTime ?? null,
       modelName: data.modelName ?? null,
@@ -206,7 +225,11 @@ export async function insertMessage(data: CreateMessageData, db: Kysely<Database
       providerState: data.providerState ?? null,
       expandedText: data.expandedText ?? null,
     })
-    .execute();
+    .returning('timestamp')
+    .executeTakeFirstOrThrow();
+  // Image requests are not part of the history a provider is sent.
+  if (data.interactionMode !== 'image') await clearProviderCursor(data.chatId, db);
+  return stored.timestamp;
 }
 
 export async function updateMessage(
@@ -256,7 +279,7 @@ export async function updateMessage(
   await withCheckpointSnapshot(db, async (trx) => {
     const stored = await trx
       .selectFrom('messages')
-      .select(['id', 'text', 'parts', 'providerState', 'generationTime', 'isGenerating'])
+      .select(['id', 'chatId', 'text', 'parts', 'providerState', 'generationTime', 'isGenerating'])
       .where('id', '=', id)
       .executeTakeFirst();
     let merged: typeof updates = updates;
@@ -281,6 +304,9 @@ export async function updateMessage(
       }
     }
     await trx.updateTable('messages').set(merged).where('id', '=', id).execute();
+    if (stored && ('text' in updates || 'parts' in updates)) {
+      await clearProviderCursor(stored.chatId, trx);
+    }
   });
 }
 
@@ -373,6 +399,22 @@ export async function listByChatId(
 }
 
 /**
+ * The messages a history replays, newest first: the chat's text turns, minus the
+ * excluded ids, up to the limit. Callers choose the columns.
+ */
+function textHistoryQuery(db: Kysely<Database>, chatId: string, opts: ListHistoryOptions) {
+  const excludedIds = collectExcludedIds(opts);
+  const query = db
+    .selectFrom('messages')
+    .where('chatId', '=', chatId)
+    .where('interactionMode', '!=', 'image')
+    .orderBy('timestamp', 'desc')
+    .orderBy(sql`rowid`, 'desc')
+    .limit(opts.limit ?? 200);
+  return excludedIds.length > 0 ? query.where('id', 'not in', excludedIds) : query;
+}
+
+/**
  * Text history excludes image turns and nothing else. The predicate is
  * negative rather than an allow-list of `chat`/`agent` because the message
  * mode no longer names an interaction the product has: `chat` only appears on
@@ -397,64 +439,90 @@ export async function loadHistory(
   opts: ListHistoryOptions,
   db: Kysely<Database>
 ): Promise<SimpleTurn[]> {
-  const excludedIds = collectExcludedIds(opts);
   const rows = await withCheckpointSnapshot(db, async (snapshot) => {
-    let q = snapshot
-      .selectFrom('messages')
-      .select([
-        'id',
-        'role',
-        'text',
-        'isGenerating',
-        'expandedText',
-        sql<string | null>`NULL`.as('providerState'),
-        boundaryCandidateParts.as('parts'),
-      ])
-      .where('chatId', '=', chatId)
-      .where('interactionMode', '!=', 'image')
-      .orderBy('timestamp', 'desc')
-      .orderBy(sql`rowid`, 'desc')
-      .limit(opts.limit ?? 200);
-    if (excludedIds.length > 0) q = q.where('id', 'not in', excludedIds);
-    return foldCheckpointDeltasIntoRows(await q.execute(), snapshot);
+    const query = textHistoryQuery(snapshot, chatId, opts).select([
+      'id',
+      'role',
+      'text',
+      'isGenerating',
+      'expandedText',
+      sql<string | null>`NULL`.as('providerState'),
+      boundaryCandidateParts.as('parts'),
+    ]);
+    return foldCheckpointDeltasIntoRows(await query.execute(), snapshot);
   });
 
-  return sliceRowsAfterCompactionBoundary(rows.reverse()).map((row) => ({
-    id: row.id,
-    role: row.role,
-    text: row.expandedText ?? row.text,
-  }));
+  const kept = sliceRowsAfterCompactionBoundary(rows.reverse());
+  const textOf = await replayedTextReader(kept, db);
+  return kept.map((row) => ({ id: row.id, role: row.role, text: textOf(row) }));
 }
 
-/** Same text-history predicate as {@link loadHistory}, and the same fold of a generating row. */
+/** Reads a stored message as the model gets it later: slash command expanded, attachments named. */
+async function replayedTextReader(
+  rows: ReadonlyArray<{ readonly id: string }>,
+  db: Kysely<Database>
+): Promise<(row: { id: string; text: string; expandedText: string | null }) => string> {
+  const attachmentsByMessageId = await listAttachmentsByMessageIds(
+    rows.map((row) => row.id),
+    db
+  );
+  return (row) =>
+    appendReplayedAttachmentNames(
+      row.expandedText ?? row.text,
+      attachmentsByMessageId.get(row.id) ?? []
+    );
+}
+
+/**
+ * Whether the user has sent a message the model can still see, an image request
+ * included. A compaction drops everything before it from the history, rule files
+ * sent with a prompt among it, so the next message counts as the first again.
+ */
+export async function chatHasUserMessage(chatId: string, db: Kysely<Database>): Promise<boolean> {
+  const boundary = await db
+    .selectFrom('messages')
+    .select((eb) => eb.fn.max('timestamp').as('timestamp'))
+    .where('chatId', '=', chatId)
+    .where((eb) =>
+      eb.or(
+        [...CONTEXT_BOUNDARY_EVENTS].map(
+          (event) => sql<boolean>`instr(coalesce(parts, ''), ${`"event":"${event}"`}) > 0`
+        )
+      )
+    )
+    .executeTakeFirst();
+  const row = await db
+    .selectFrom('messages')
+    .select('id')
+    .where('chatId', '=', chatId)
+    .where('role', '=', 'user')
+    .where('timestamp', '>', boundary?.timestamp ?? 0)
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/** The same messages as {@link loadHistory}, with the same fold of a generating row. */
 export async function loadRichHistory(
   chatId: string,
   opts: ListHistoryOptions,
   db: Kysely<Database>
-): Promise<RichTurn[]> {
-  const excludedIds = collectExcludedIds(opts);
+): Promise<ChatTurnContext[]> {
   const fetched = await withCheckpointSnapshot(db, async (snapshot) => {
-    let q = snapshot
-      .selectFrom('messages')
-      .select([
-        'id',
-        'role',
-        'text',
-        'expandedText',
-        'parts',
-        'providerState',
-        'modelName',
-        'isGenerating',
-      ])
-      .where('chatId', '=', chatId)
-      .where('interactionMode', '!=', 'image')
-      .orderBy('timestamp', 'desc')
-      .orderBy(sql`rowid`, 'desc')
-      .limit(opts.limit ?? 200);
-    if (excludedIds.length > 0) q = q.where('id', 'not in', excludedIds);
-    return foldCheckpointDeltasIntoRows(await q.execute(), snapshot);
+    const query = textHistoryQuery(snapshot, chatId, opts).select([
+      'id',
+      'role',
+      'text',
+      'expandedText',
+      'parts',
+      'providerState',
+      'modelName',
+      'isGenerating',
+    ]);
+    return foldCheckpointDeltasIntoRows(await query.execute(), snapshot);
   });
   const rows = sliceRowsAfterCompactionBoundary(fetched.reverse());
+  const textOf = await replayedTextReader(rows, db);
 
   // A corrupt message stays in the history as plain text (`parts` undefined): its
   // `text` is the same denormalized copy `loadHistory` sends, and dropping the
@@ -464,7 +532,7 @@ export async function loadRichHistory(
     return {
       id: row.id,
       role: row.role,
-      text: row.expandedText ?? row.text,
+      text: textOf(row),
       // The model is told which results the user, not it, asked for.
       parts: parts && annotateUserRetriedToolResults(parts),
       providerState: row.providerState ?? null,

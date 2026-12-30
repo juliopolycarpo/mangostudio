@@ -1,5 +1,4 @@
 import { existsSync, mkdtempSync } from 'node:fs';
-import { utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -7,6 +6,7 @@ import { getDb } from '../../src/db/database';
 import { loadConfigForTest } from '../../src/lib/config';
 import { insertCheckpointDelta } from '../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import { saveGeneratedImage } from '../../src/services/generated-images/generated-image-storage';
+import { insertTestMessage } from './factories';
 import { removeFixtureDirSync } from './remove-fixture-dir';
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
@@ -15,8 +15,6 @@ export interface GeneratedImageDirectory {
   readonly dir: string;
   /** Writes a real image through the production writer; returns its `/images/...` URL. */
   save(): Promise<string>;
-  /** Backdates the file behind `imageUrl`, as if it was written `ageMs` ago. */
-  age(imageUrl: string, ageMs: number): Promise<void>;
   exists(imageUrl: string): boolean;
   cleanup(): void;
 }
@@ -36,10 +34,6 @@ export function useGeneratedImageDirectory(): GeneratedImageDirectory {
   return {
     dir,
     save: () => saveGeneratedImage({ data: PNG_BYTES, mimeType: 'image/png' }),
-    age: async (imageUrl, ageMs) => {
-      const then = new Date(Date.now() - ageMs);
-      await utimes(fileOf(imageUrl), then, then);
-    },
     exists: (imageUrl) => existsSync(fileOf(imageUrl)),
     cleanup: () => removeFixtureDirSync({ role: 'generated-image-fixtures', path: dir }),
   };
@@ -62,21 +56,15 @@ export async function insertImageMessage(input: {
   messageSequence += 1;
   const messageId = `reclaim-msg-${process.pid}-${messageSequence}`;
   const db = getDb();
-  await db
-    .insertInto('messages')
-    .values({
-      id: messageId,
-      chatId: input.chatId,
-      role: 'ai',
-      text: input.text ?? '',
-      imageUrl: input.legacyImageUrl ?? null,
-      parts: input.parts ? JSON.stringify(input.parts) : null,
-      timestamp: Date.now(),
-      isGenerating: input.isGenerating ? 1 : 0,
-      interactionMode: 'chat',
-      providerState: input.providerState ?? null,
-    })
-    .execute();
+  await insertTestMessage(input.chatId, {
+    id: messageId,
+    role: 'ai',
+    text: input.text ?? '',
+    imageUrl: input.legacyImageUrl ?? null,
+    parts: input.parts ? JSON.stringify(input.parts) : null,
+    isGenerating: input.isGenerating ?? false,
+    providerState: input.providerState ?? null,
+  });
   if (input.artifactImageUrl) {
     await db
       .insertInto('generated_images')

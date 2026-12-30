@@ -2,11 +2,10 @@
  * The one way an API test replaces a module: `moduleMockerFor(import.meta.dir)`
  * returns a `mockModule(specifier, factory)` that stands in for `mock.module()`.
  *
- * `mock.restore()` does not revert `mock.module()`, and a registration outlives
- * the file that made it in the unisolated `api-integration` lane. Undoing one
- * means re-registering the real namespace, which only works if it was captured
- * before the first fake went in. This module does both halves, so no suite keeps
- * a list of what it faked:
+ * `mock.restore()` does not revert `mock.module()`, so a registration outlives the
+ * test that made it. Undoing one means re-registering the real namespace, which only
+ * works if it was captured before the first fake went in. This module does both
+ * halves, so no suite keeps a list of what it faked:
  *
  * - the first `mockModule()` call for a module snapshots the real namespace
  *   (whole, not a hand-listed subset: `mock.module()` on a loaded module merges,
@@ -14,11 +13,8 @@
  * - `test-environment.ts` runs `restoreMockedModules()` from a global `afterEach`,
  *   which re-registers the snapshot of every module faked since the last drain.
  *
- * `tests/unit/support/module-mock-guard.test.ts` fails on any `mock.module(` in
- * `apps/api/tests` outside this file, and on any other way a file that imports
- * `mock` from `bun:test` can reach `module` through it (`mock['module']`,
- * `const { module } = mock`, an alias or re-export of `mock`), so a new fake cannot
- * skip the registry.
+ * Lint (`no-restricted-properties` in `bunfig.toml`) rejects a `mock.module(` in
+ * `apps/api/tests` outside this file, so a new fake does not skip the registry.
  *
  * ## Consequences for a suite
  *
@@ -48,6 +44,7 @@ type ModuleFactory = () => object;
 export type ModuleRegistrar = (id: string, factory: ModuleFactory) => unknown;
 
 /** The real registrar. A test hands `restoreMockedModules` a fake one to make a restore fail. */
+// eslint-disable-next-line no-restricted-properties -- the wrapper itself.
 export const registerWithBun: ModuleRegistrar = (id, factory) => mock.module(id, factory);
 
 /** Snapshots of the real namespaces, keyed by the id handed to `mock.module`. */
@@ -83,6 +80,7 @@ export function moduleMockerFor(baseDir: string) {
       realNamespaces.set(id, { ...(await import(id)) });
     }
     fakedSinceDrain.add(id);
+    // eslint-disable-next-line no-restricted-properties -- the wrapper itself.
     await mock.module(id, factory);
   };
 }

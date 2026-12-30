@@ -11,13 +11,18 @@ import type {
   RuntimeLifecycleAction,
   RuntimeLifecycleView,
   RuntimeManualCommands,
+  RuntimeRemoval,
   RuntimeStagedAsset,
 } from '@mangostudio/shared/environments';
+import { DOWNLOADED_RUNTIME_COMMAND } from '@mangostudio/shared/environments/values';
 import type { RuntimeDiscoverResult } from '@mangostudio/shared/runtime-contract';
-import type { RuntimeHealthReport } from '@mangostudio/shared/runtime-home';
+import type {
+  RuntimeHealthPlatformId,
+  RuntimeHealthReport,
+} from '@mangostudio/shared/runtime-home';
 
 import { getVersion, isDevelopmentVersion } from '../../../lib/config';
-import { resolveRuntimeRelease } from './runtime-release-resolution';
+import { runtimeAssetName } from './runtime-release-resolution';
 import { releaseArchiveName, releaseAssetUrl } from './wsl-runtime-release';
 
 /** Matches the connection manager's manifest freshness window. */
@@ -30,6 +35,7 @@ export interface BuildRuntimeLifecycleViewInput {
   readonly connected: boolean;
   readonly nowMs?: number;
   readonly slotBytes?: number | null;
+  readonly runtimeRemoval?: RuntimeRemoval | undefined;
   /** Platform id for copyable install URLs (websocket/http). */
   readonly platformHint?: string;
   /**
@@ -88,6 +94,7 @@ export function buildRuntimeLifecycleView(
     slotBytes: input.slotBytes ?? null,
     actions,
     ...(manualCommands ? { manualCommands } : {}),
+    ...(input.runtimeRemoval ? { runtimeRemoval: input.runtimeRemoval } : {}),
     ...(input.stagedRuntime ? { stagedRuntime: input.stagedRuntime } : {}),
     ...(input.enforcesPathPolicy === undefined
       ? {}
@@ -210,18 +217,6 @@ export function releasePlatformIdFromHint(platformHint: string): string {
 }
 
 /**
- * Raw runtime asset basename published for a release platform id — mirrors
- * `releaseRawRuntimeBinaryFileName` (`.exe` on Windows).
- *
- * Resolved through the channel resolver, not spliced from the running version,
- * so one module owns what a version implies about an asset name and nothing
- * here can hand somebody a command that 404s.
- */
-export function manualRuntimeReleaseAssetName(version: string, platformHint: string): string {
-  return resolveRuntimeRelease(version, releasePlatformIdFromHint(platformHint)).runtimeAssetName;
-}
-
-/**
  * Describes the runtime this hub would install and where a staged copy lives.
  *
  * Returns undefined when the hub cannot name one asset: a source checkout
@@ -260,10 +255,9 @@ export function stagedRuntimeAsset(input: {
   if (input.platformHint === undefined || input.platformHint.length === 0) return undefined;
 
   const platformId = releasePlatformIdFromHint(input.platformHint);
-  const release = resolveRuntimeRelease(input.version, platformId);
   const assetName = input.fromArchive
-    ? releaseArchiveName(release.assetVersion, platformId)
-    : release.runtimeAssetName;
+    ? releaseArchiveName(input.version, platformId)
+    : runtimeAssetName(input.version, platformId);
   // `cacheDir()` returns a host-native path (backslashes on a Windows hub);
   // joining onto it with the wrong separator produces a mixed path that
   // Explorer, cmd, and some tools reject.
@@ -271,7 +265,7 @@ export function stagedRuntimeAsset(input: {
   const path = hostIsWindows
     ? joinWin32(input.cacheDir(input.version), assetName)
     : joinPosix(input.cacheDir(input.version), assetName);
-  const sumsUrl = releaseAssetUrl(release.tagVersion, 'SHA256SUMS');
+  const sumsUrl = releaseAssetUrl(input.version, 'SHA256SUMS');
 
   return {
     version: input.version,
@@ -307,69 +301,82 @@ function joinWin32(dir: string, name: string): string {
   return dir.endsWith('\\') ? `${dir}${name}` : `${dir}\\${name}`;
 }
 
-/** Fallback when no peer has ever reported a platform. Always marked as assumed. */
-const ASSUMED_PLATFORM_HINT = 'linux-x64';
+/** Every build a release publishes, the likeliest for a paired machine first. */
+const PUBLISHED_PLATFORM_IDS: readonly RuntimeHealthPlatformId[] = [
+  'linux-x64',
+  'linux-arm64',
+  'linux-x64-musl',
+  'linux-arm64-musl',
+  'darwin-arm64',
+  'darwin-x64',
+  'windows-x64',
+  'windows-arm64',
+];
 
 function manualCommandsFor(
   transportKind: EnvironmentTransportKind,
   platformHint?: string
-): RuntimeManualCommands | undefined {
+): readonly RuntimeManualCommands[] | undefined {
   if (transportKind !== 'websocket' && transportKind !== 'http') return undefined;
 
-  const reported = platformHint !== undefined && platformHint.length > 0;
-  const hint = reported ? platformHint : ASSUMED_PLATFORM_HINT;
-  const platformId = releasePlatformIdFromHint(hint);
+  const reported = platformHint ? releasePlatformIdFromHint(platformHint) : undefined;
+  const known = PUBLISHED_PLATFORM_IDS.filter((platformId) => platformId === reported);
+  const mode = transportKind === 'http' ? 'serve' : 'connect';
+  return (known.length > 0 ? known : PUBLISHED_PLATFORM_IDS).map((platformId) =>
+    manualCommandsForBuild(platformId, mode)
+  );
+}
+
+function manualCommandsForBuild(
+  platformId: RuntimeHealthPlatformId,
+  mode: 'connect' | 'serve'
+): RuntimeManualCommands {
   const isWindows = platformId.startsWith('windows-');
   const localName = isWindows ? 'mangostudio-runtime.exe' : 'mangostudio-runtime';
-  const identity = { platformId, platformAssumed: !reported } as const;
+  // By path: neither the download nor the install puts the runtime on `PATH`.
+  const runtime = isWindows ? DOWNLOADED_RUNTIME_COMMAND.windows : DOWNLOADED_RUNTIME_COMMAND.posix;
+  const commands = {
+    platformId,
+    install: `${runtime} install`,
+    setup: `${runtime} setup --slot remote --profile full --yes`,
+    serviceInstall: `${runtime} service install --mode ${mode}`,
+  };
 
   const version = getVersion();
   if (isDevelopmentVersion(version)) {
     return {
-      ...identity,
-      install: '# Build and place mangostudio-runtime on that machine from this checkout.',
-      setup: 'mangostudio-runtime setup --slot remote --profile full --yes',
-      serviceInstall: isWindows
-        ? undefined
-        : transportKind === 'http'
-          ? 'mangostudio-runtime service install --mode serve'
-          : 'mangostudio-runtime service install --mode connect',
+      ...commands,
+      download: `# Build mangostudio-runtime from this checkout and put ${localName} in the current folder on that machine.`,
     };
   }
 
-  const release = resolveRuntimeRelease(version, platformId);
-  const asset = release.runtimeAssetName;
-  const url = releaseAssetUrl(release.tagVersion, asset);
-  const sumsUrl = releaseAssetUrl(release.tagVersion, 'SHA256SUMS');
+  const asset = runtimeAssetName(version, platformId);
+  const url = releaseAssetUrl(version, asset);
+  const sumsUrl = releaseAssetUrl(version, 'SHA256SUMS');
 
   // A one-liner that downloads an executable and chmods it without checking the
   // release checksum is the one shape this must not ship. Posix chains the three
   // steps; PowerShell cannot chain the same way, so Windows gets a second line
   // rather than a silently weaker command.
-  const install = isWindows
-    ? `curl.exe -fsSL "${url}" -o ${localName}`
-    : [
-        `curl -fsSL "${url}" -o ${localName}`,
-        `curl -fsSL "${sumsUrl}" | awk '$2=="${asset}"{print $1"  ${localName}"}' | sha256sum -c -`,
-        `chmod +x ${localName}`,
-      ].join(' && ');
-  const verify = isWindows
-    ? `curl.exe -fsSL "${sumsUrl}" -o SHA256SUMS; ` +
-      `$want = (Select-String -Path SHA256SUMS -Pattern ' ${asset}$').Line.Split(' ')[0]; ` +
-      `if ((Get-FileHash .\\${localName} -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' }`
-    : undefined;
+  if (isWindows) {
+    return {
+      ...commands,
+      download: `curl.exe -fsSL "${url}" -o ${localName}`,
+      verify:
+        `curl.exe -fsSL "${sumsUrl}" -o SHA256SUMS; ` +
+        `$want = (Select-String -Path SHA256SUMS -Pattern ' ${asset}$').Line.Split(' ')[0]; ` +
+        `if ((Get-FileHash .\\${localName} -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' }`,
+    };
+  }
 
+  // macOS has no `sha256sum` before 15; `shasum` ships with every version.
+  const checksum = platformId.startsWith('darwin-') ? 'shasum -a 256 -c -' : 'sha256sum -c -';
   return {
-    ...identity,
-    install,
-    ...(verify ? { verify } : {}),
-    setup: isWindows
-      ? `.\\${localName} setup --slot remote --profile full --yes`
-      : `./${localName} setup --slot remote --profile full --yes`,
-    serviceInstall: isWindows
-      ? undefined
-      : transportKind === 'http'
-        ? `./${localName} service install --mode serve`
-        : `./${localName} service install --mode connect`,
+    ...commands,
+    download: [
+      `curl -fsSL "${url}" -o ${localName}`,
+      `curl -fsSL "${sumsUrl}" | awk '$2=="${asset}"{print $1"  ${localName}"}' | ${checksum}`,
+      `chmod +x ${localName}`,
+    ].join(' && '),
   };
 }

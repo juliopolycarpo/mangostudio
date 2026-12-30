@@ -22,6 +22,7 @@ import {
   ChatGptBackendAuthError,
   fetchChatGptModelIds,
   listChatGptModels,
+  toChatGptModelInfo,
 } from '../../../../src/services/providers/chatgpt/model-catalog';
 import { parseResponsesLoopState } from '../../../../src/services/providers/core/responses-protocol/loop-state';
 import { resolveResponsesContextLimit } from '../../../../src/services/providers/core/responses-protocol/request-builder';
@@ -284,6 +285,9 @@ describe('chatgpt model catalog', () => {
     getConfig().chatgpt.apiBaseUrl = 'http://127.0.0.1:1';
     const models = await listChatGptModels(bundle);
     expect(models.map((m) => m.modelId)).toEqual([...CHATGPT_STATIC_MODEL_IDS]);
+    // https://learn.chatgpt.com/docs/models: retired for ChatGPT sign-in.
+    const retired = ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini'];
+    expect(models.filter((m) => retired.includes(m.modelId)).map((m) => m.modelId)).toEqual([]);
     expect(models[0]?.capabilities).toMatchObject({
       reasoning: true,
       tools: true,
@@ -295,23 +299,82 @@ describe('chatgpt model catalog', () => {
   });
 });
 
-describe('chatgpt context limit', () => {
-  // The ChatGPT-plan backend serves a 272k window even where the public API
-  // serves ~1M, so the shared per-model table must not be used unmodified.
-  const CHATGPT_WINDOW = 272_000;
+describe('chatgpt attachments', () => {
+  const PNG = {
+    id: 'att-1',
+    originalName: 'screenshot.png',
+    mimeType: 'image/png',
+    sizeBytes: 3,
+    kind: 'image' as const,
+    bytes: new Uint8Array([1, 2, 3]),
+  };
 
-  it('caps every catalog model at the ChatGPT-plan window', async () => {
+  async function sentUserContent(modelName: string): Promise<unknown> {
+    const calls: CapturedCall[] = [];
+    const request = agentRequest({
+      modelName,
+      prompt: 'What is this?',
+      attachments: [PNG],
+      modelCapabilities: toChatGptModelInfo(modelName).capabilities,
+    });
+    const events = streamAgentTurnWithResponses(
+      fakeClient([FUNCTION_CALL_STREAM], calls),
+      request,
+      CHATGPT_RESPONSES_POLICY
+    );
+    for await (const _event of events) void _event;
+    const input = calls[0]?.params.input as Array<Record<string, unknown>>;
+    return input.find((item) => item.role === 'user')?.content;
+  }
+
+  it('sends an image to a model the catalog lists with image input', async () => {
+    expect(await sentUserContent('gpt-6.2-sol')).toEqual([
+      { type: 'input_text', text: 'What is this?' },
+      { type: 'input_image', image_url: 'data:image/png;base64,AQID' },
+    ]);
+  });
+
+  it('names the image to the text-only model instead of sending it', async () => {
+    expect(await sentUserContent('gpt-5.3-codex-spark')).toEqual([
+      { type: 'input_text', text: 'What is this?' },
+      {
+        type: 'input_text',
+        text: '[Attachment "screenshot.png" (image/png, 3 bytes) was not sent because this model does not support image attachments.]',
+      },
+    ]);
+  });
+});
+
+describe('chatgpt context limit', () => {
+  it('gives every catalog model its ChatGPT-plan window', async () => {
     getConfig().chatgpt.apiBaseUrl = 'http://127.0.0.1:1';
     const models = await listChatGptModels(makeTokenBundle());
     const limits = Object.fromEntries(models.map((m) => [m.modelId, m.inputTokenLimit]));
-    expect(limits).toEqual(Object.fromEntries(models.map((m) => [m.modelId, CHATGPT_WINDOW])));
+    expect(limits).toEqual({
+      'gpt-6.3-astra': 272_000,
+      'gpt-6.2-sol': 500_000,
+      'gpt-6.2-astra': 272_000,
+      'gpt-6.1-terra': 500_000,
+      'gpt-6.1-sol': 500_000,
+      'gpt-6-astra': 272_000,
+      'gpt-6-sol': 272_000,
+      'gpt-6-luna': 272_000,
+      'gpt-5.6-luna': 272_000,
+    });
   });
 
-  it('applies the ChatGPT-plan window to the stream policy, including newer families', () => {
-    const limits = ['gpt-5.5', 'gpt-6-sol', 'gpt-5.3-codex-spark'].map((modelId) =>
-      resolveResponsesContextLimit(CHATGPT_RESPONSES_POLICY, modelId)
-    );
-    expect(limits).toEqual([CHATGPT_WINDOW, CHATGPT_WINDOW, CHATGPT_WINDOW]);
+  // The public API serves ~1M for most of these, so the shared per-model table
+  // must not be used unmodified.
+  it.each([
+    { modelId: 'gpt-5.3-codex-spark', expected: 128_000 },
+    { modelId: 'gpt-6-sol', expected: 272_000 },
+    { modelId: 'gpt-6.1-sol', expected: 500_000 },
+    { modelId: 'gpt-6.2-sol', expected: 500_000 },
+    { modelId: 'gpt-6.2-astra', expected: 272_000 },
+    { modelId: 'gpt-daybreak-red-latest', expected: 372_000 },
+    { modelId: 'gpt-9-not-listed-yet', expected: 272_000 },
+  ])('a turn on $modelId has $expected tokens', ({ modelId, expected }) => {
+    expect(resolveResponsesContextLimit(CHATGPT_RESPONSES_POLICY, modelId)).toBe(expected);
   });
 
   it('keeps a smaller curated limit instead of raising it to the ChatGPT window', () => {
@@ -334,7 +397,7 @@ function connectorRow(): SecretMetadataRow {
     updatedAt: Date.now(),
     lastValidatedAt: null,
     lastValidationError: null,
-    enabledModels: '[]',
+    enabledModels: '["gpt-5.5","gpt-5.4"]',
     userId: 'user-1',
     baseUrl: null,
   };
@@ -374,7 +437,7 @@ describe('chatgpt provider — 401 refresh/retry policy', () => {
       },
       readBundle: () => Promise.resolve(bundles.fresh),
       persistBundle: () => Promise.resolve(),
-      deleteBundle: () => Promise.resolve(true),
+      deleteBundle: () => Promise.resolve(undefined),
     };
     setChatGptTokenServiceForTests(service);
   }
@@ -436,6 +499,25 @@ describe('chatgpt provider — 401 refresh/retry policy', () => {
     expect(state.requests[0]?.authorization).toBe('Bearer stale-access-token');
     expect(state.requests[1]?.authorization).toBe('Bearer rotated-access-token');
     expect(state.requests[1]?.accountId).toBe(rotated.accountId);
+  });
+
+  it('names a retired model and what to do when the backend refuses it', async () => {
+    const bundle = makeTokenBundle({ accessToken: 'current-access-token' });
+    installTokenService({ fresh: bundle, rotated: bundle });
+    const refusal = "The 'gpt-5.4' model is not supported when using Codex with a ChatGPT account.";
+    state.behavior = () => Response.json({ detail: refusal }, { status: 400 });
+
+    const turn = chatGptProvider.generateAgentTurnStream(
+      agentRequest({ modelName: 'gpt-5.4', prompt: 'Hi' })
+    );
+    const failure = await (async () => {
+      for await (const _event of turn) void _event;
+      return 'the turn did not fail';
+    })().catch((error: Error) => error.message);
+
+    expect(failure).toContain('The model "gpt-5.4" is not available');
+    expect(failure).toContain('Choose another model');
+    expect(failure).toContain(refusal);
   });
 
   it('surfaces ChatGptReauthRequiredError when the retry is rejected too', async () => {

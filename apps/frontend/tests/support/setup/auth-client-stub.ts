@@ -33,11 +33,14 @@ export interface TestSession {
  */
 export type TestAuthMethod = (...args: never[]) => unknown;
 
+type TestAuthMethodName = 'signIn' | 'signUp' | 'signOut' | 'changePassword';
+
 let session: TestSession | null = null;
-const methods: Record<'signIn' | 'signUp' | 'signOut', TestAuthMethod | null> = {
+const methods: Record<TestAuthMethodName, TestAuthMethod | null> = {
   signIn: null,
   signUp: null,
   signOut: null,
+  changePassword: null,
 };
 
 /** Makes `authClient.useSession()` report `next` until the next `afterEach`. */
@@ -60,6 +63,11 @@ export function setTestSignOut(next: TestAuthMethod | null): void {
   methods.signOut = next;
 }
 
+/** Substitutes `authClient.changePassword` for one test. */
+export function setTestChangePassword(next: TestAuthMethod | null): void {
+  methods.changePassword = next;
+}
+
 /**
  * Clears the session and every method substitution.
  *
@@ -70,6 +78,7 @@ export function resetTestSession(): void {
   methods.signIn = null;
   methods.signUp = null;
   methods.signOut = null;
+  methods.changePassword = null;
 }
 
 /**
@@ -78,7 +87,7 @@ export function resetTestSession(): void {
  * lets a substitution registered in `beforeEach` reach a component that read
  * `authClient` at import time.
  */
-function seam(name: 'signIn' | 'signUp' | 'signOut') {
+function seam(name: TestAuthMethodName) {
   return (...args: never[]): unknown => {
     const substitute = methods[name];
     if (!substitute) {
@@ -95,4 +104,5 @@ export const authClient = {
   signIn: { email: seam('signIn') },
   signUp: { email: seam('signUp') },
   signOut: seam('signOut'),
+  changePassword: seam('changePassword'),
 };

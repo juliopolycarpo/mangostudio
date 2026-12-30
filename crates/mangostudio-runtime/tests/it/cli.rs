@@ -229,6 +229,31 @@ fn setup_reports_when_it_replaces_an_unusable_runtime_config_without_printing_it
 }
 
 #[test]
+fn setup_says_what_shell_means_only_where_it_is_allowed() {
+    let home = scratch_mango_home("shell-notice");
+    for (args, expected) in [
+        (vec!["--profile", "full"], true),
+        (vec!["--profile", "full", "--allow", "shell=off"], false),
+        (vec!["--profile", "readonly"], false),
+        (vec!["--profile", "full", "--json"], false),
+    ] {
+        let output = Command::new(binary_path())
+            .args(["setup", "--slot", "remote"])
+            .args(&args)
+            .env("MANGO_HOME", &home)
+            .output()
+            .expect("the binary runs");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{args:?} failed: {stderr}");
+        assert_eq!(
+            stderr.contains("Shell is allowed"),
+            expected,
+            "expected the Shell notice for {args:?}: {expected} | received: {stderr:?}"
+        );
+    }
+}
+
+#[test]
 fn serve_and_connect_report_replaced_credentials_without_printing_stored_values() {
     use std::io::{BufRead as _, BufReader};
 
@@ -358,8 +383,7 @@ fn serve_prints_the_setup_pending_signature_on_a_slot_armed_pending() {
 /// `serve` with no token anywhere — no `--token`, no
 /// `MANGOSTUDIO_RUNTIME_SERVE_TOKEN`, nothing stored — generates one,
 /// prints it exactly once, and persists it through the owner-only
-/// credentials writer, mirroring `cli.ts`'s `resolveServeToken` falling
-/// through to `bootstrapServeToken`.
+/// credentials writer.
 #[test]
 fn serve_with_no_token_anywhere_generates_one_prints_it_once_and_persists_it() {
     use std::io::{BufRead as _, BufReader};
@@ -617,10 +641,8 @@ fn connect_with_a_token_persists_it_before_dialling() {
 
 /// A fresh slot's invocation-is-consent grant reports a command the
 /// operator can actually run: this crate's own `setup` takes no
-/// interactive input, so a bare `mangostudio-runtime setup` (what `cli.ts`
-/// can get away with, since it prompts) only ever answers "setup needs
-/// --profile full|readonly|none" — a dead end reintroduced here minutes
-/// after being removed from `setup_pending_message`.
+/// interactive input, so a bare `mangostudio-runtime setup` only ever
+/// answers "setup needs --profile full|readonly|none", a dead end.
 #[test]
 fn connect_on_a_fresh_slot_reports_a_setup_command_that_actually_works() {
     use std::io::{BufRead as _, BufReader};
@@ -1011,5 +1033,50 @@ fn garbage_on_stdio_closes_with_protocol_error_and_exits_one() {
             && stderr.contains("session closed with 4400: invalid-json"),
         "expected exit 1 with the close reason on stderr | received: {:?} {stderr:?}",
         output.status.code()
+    );
+}
+
+/// A damaged line is a hole in the receipt, so `audit` counts it on stderr instead of hiding it,
+/// and `--json` still prints one array of the records it could read.
+#[test]
+fn audit_says_how_many_lines_it_could_not_read() {
+    let home = scratch_mango_home("audit-unreadable-lines");
+    let slot = home.join("runtime").join("remote");
+    std::fs::create_dir_all(&slot).unwrap();
+    let record = |method: &str| {
+        serde_json::json!({
+            "ts": "2026-09-21T10:59:59Z", "method": method, "hub": "ada@desk",
+            "outcome": "ok", "durationMs": 1
+        })
+        .to_string()
+    };
+    let mut log = Vec::new();
+    // Two records an older runtime joined, the empty line that left behind, and torn bytes.
+    log.extend(format!("{}{}\n\n", record("fs.read"), record("fs.list")).bytes());
+    log.extend(b"\xff\xfe{\n");
+    log.extend(format!("{}\n", record("git.exec")).bytes());
+    std::fs::write(slot.join("audit.log"), log).unwrap();
+
+    let output = Command::new(binary_path())
+        .args(["audit", "--slot", "remote", "--json"])
+        .env("MANGO_HOME", &home)
+        .output()
+        .expect("the binary runs");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("skipped 2 audit line(s) that could not be read"),
+        "expected stderr to count 2 unreadable lines | received: {stderr:?}, stdout {stdout:?}"
+    );
+    let records: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("expected a JSON array on stdout | {error}: {stdout:?}"));
+    assert_eq!(
+        records.as_array().map(|records| records
+            .iter()
+            .map(|record| record["method"].clone())
+            .collect::<Vec<_>>()),
+        Some(vec![serde_json::json!("git.exec")]),
+        "expected only the readable record on stdout | received: {stdout}"
     );
 }

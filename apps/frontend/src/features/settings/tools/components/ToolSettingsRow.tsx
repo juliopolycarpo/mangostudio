@@ -3,19 +3,25 @@
  * switch that turns it on, and the parameters it exposes underneath.
  */
 
-import type { LoadedMessages, Messages } from '@mangostudio/shared/i18n';
 import type {
   ToolSettingsDescriptor,
   ToolSettingsListResponse,
+  UpdateToolSettingsBody,
 } from '@mangostudio/shared/tool-settings';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SettingsRow } from '@/components/settings/SettingsRow';
+import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { useSendOnLeave } from '@/lib/page-leave';
+import { changedFields, rebaseDraft } from '@/lib/rebase-draft';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useUpdateToolSetting } from '../hooks/use-tool-settings';
+import { toolText } from '../lib/tool-text';
 import { toolSettingsKeys } from '../queries';
 import { ToolParameterField } from './ToolParameterField';
 
@@ -32,36 +38,13 @@ interface ToolSettingsRowProps {
   descriptor: ToolSettingsDescriptor;
 }
 
-/** The built-in file tools whose name and description the locale files carry. */
-const TOOL_TEXT_KEYS = {
-  read_file: 'readFile',
-  write_file: 'writeFile',
-  edit_file: 'editFile',
-  replace_range: 'replaceRange',
-  apply_patch: 'applyPatch',
-  create_file: 'createFile',
-  delete_file: 'deleteFile',
-  move_file: 'moveFile',
-  list_directory: 'listDirectory',
-  glob: 'glob',
-  grep: 'grep',
-} as const satisfies Record<string, keyof Messages['settings']['tools']['toolNames']>;
-
-function getTranslatedToolText(descriptor: ToolSettingsDescriptor, t: LoadedMessages<'settings'>) {
-  const s = t.settings.tools;
-  const key = Object.hasOwn(TOOL_TEXT_KEYS, descriptor.name)
-    ? TOOL_TEXT_KEYS[descriptor.name as keyof typeof TOOL_TEXT_KEYS]
-    : undefined;
-  if (!key) return { title: descriptor.title, description: descriptor.description };
-  return { title: s.toolNames[key], description: s.toolDescriptions[key] };
-}
-
 export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.tools;
+  const { toast } = useToast();
   const queryClient = useQueryClient();
   const { mutateAsync, isPending: isMutationPending } = useUpdateToolSetting();
-  const translated = getTranslatedToolText(descriptor, t);
+  const text = toolText(descriptor, s);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = useRef(true);
   const activeParameterSaveRef = useRef<Record<string, unknown> | null>(null);
@@ -111,27 +94,52 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
       const adopt =
         current.value === current.saved ||
         (!hasNewerEdit && areToolParametersEqual(current.value, saved));
-      return { value: adopt ? saved : current.value, saved };
+      // The edited parameters stay; the others take what another tab saved.
+      const edited = rebaseDraft(current.saved, current.value, saved, request ?? undefined);
+      return { value: adopt ? saved : edited, saved };
     });
   }, [descriptor]);
+
+  // Every write this row has open, for the unmount flush to wait on: the hub
+  // merges each one into the stored row, so two at once can undo each other.
+  const openWritesRef = useRef(new Set<Promise<unknown>>());
+  const writeSetting = useCallback(
+    (body: UpdateToolSettingsBody) => {
+      const write = mutateAsync({ toolName: descriptor.name, body });
+      const forget = () => openWritesRef.current.delete(write);
+      openWritesRef.current.add(write);
+      write.then(forget, forget);
+      return write;
+    },
+    [mutateAsync, descriptor.name]
+  );
 
   const handleToggle = useCallback(async () => {
     const newEnabled = !enabled;
     setEnabled(newEnabled);
     try {
-      const nextDescriptor = await mutateAsync({
-        toolName: descriptor.name,
-        body: { enabled: newEnabled },
-      });
+      const nextDescriptor = await writeSetting({ enabled: newEnabled });
       if (!isMountedRef.current) return;
       setEnabled(typeof nextDescriptor.enabled === 'boolean' ? nextDescriptor.enabled : newEnabled);
-    } catch {
+    } catch (error) {
       if (!isMountedRef.current) return;
       setEnabled(descriptor.enabled);
+      toast(resolveApiErrorMessage(error, s.saveError), 'error');
     }
-  }, [enabled, mutateAsync, descriptor.name, descriptor.enabled]);
+  }, [enabled, writeSetting, descriptor.enabled, toast, s.saveError]);
+
+  // Read by the leave flush, which may run before the next render.
+  const flushInputsRef = useRef({
+    canSave: false,
+    params,
+    saved: parameterState.saved,
+    persistParameters: (_overtaken?: Record<string, unknown>, _params?: typeof params) =>
+      Promise.resolve(),
+  });
 
   const handleParamChange = useCallback((name: string, value: unknown) => {
+    const latestInputs = flushInputsRef.current;
+    flushInputsRef.current = { ...latestInputs, params: { ...latestInputs.params, [name]: value } };
     const saving = activeParameterSaveRef.current !== null;
     setParameterState((current) => {
       const next = { ...current.value, [name]: value };
@@ -142,45 +150,48 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
     });
   }, []);
 
-  const persistParameters = useCallback(async () => {
-    if (activeParameterSaveRef.current !== null) return;
-    const requestedParams = params;
-    activeParameterSaveRef.current = requestedParams;
-    if (isMountedRef.current) setParameterSavePending(true);
+  const persistParameters = useCallback(
+    async (overtaken?: Record<string, unknown>, requestedParams = params) => {
+      if (activeParameterSaveRef.current !== null) return;
+      // Only the edited parameters: the hub merges them, so a parameter another tab changed
+      // since stays as that tab saved it. `overtaken` is a save that was open during the edit.
+      const parameters = changedFields(parameterState.saved, requestedParams, overtaken);
+      activeParameterSaveRef.current = requestedParams;
+      if (isMountedRef.current) setParameterSavePending(true);
 
-    try {
-      const nextDescriptor = await mutateAsync({
-        toolName: descriptor.name,
-        body: { parameters: requestedParams },
-      });
-      if (!isMountedRef.current) return;
-      // The mutation updates the list before awaiting capability invalidation.
-      // A later list update may have superseded its response in that interval.
-      const saved =
-        queryClient
-          .getQueryData<ToolSettingsListResponse>(toolSettingsKeys.list())
-          ?.tools.find((tool) => tool.name === descriptor.name)?.parameters ??
-        nextDescriptor.parameters ??
-        requestedParams;
-      setParameterState((current) => ({
-        value:
-          current.value === requestedParams || areToolParametersEqual(current.value, saved)
-            ? saved
-            : current.value,
-        saved,
-      }));
-    } catch {
-      if (!isMountedRef.current) return;
-      setParameterState((current) =>
-        current.value === requestedParams || areToolParametersEqual(current.value, current.saved)
-          ? { ...current, value: current.saved }
-          : current
-      );
-    } finally {
-      activeParameterSaveRef.current = null;
-      if (isMountedRef.current) setParameterSavePending(false);
-    }
-  }, [mutateAsync, descriptor.name, params, queryClient]);
+      try {
+        const nextDescriptor = await writeSetting({ parameters });
+        if (!isMountedRef.current) return;
+        // The mutation updates the list before awaiting capability invalidation.
+        // A later list update may have superseded its response in that interval.
+        const saved =
+          queryClient
+            .getQueryData<ToolSettingsListResponse>(toolSettingsKeys.list())
+            ?.tools.find((tool) => tool.name === descriptor.name)?.parameters ??
+          nextDescriptor.parameters ??
+          requestedParams;
+        setParameterState((current) => ({
+          value:
+            current.value === requestedParams || areToolParametersEqual(current.value, saved)
+              ? saved
+              : rebaseDraft(requestedParams, current.value, saved),
+          saved,
+        }));
+      } catch (error) {
+        if (!isMountedRef.current) return;
+        toast(resolveApiErrorMessage(error, s.saveError), 'error');
+        setParameterState((current) =>
+          current.value === requestedParams || areToolParametersEqual(current.value, current.saved)
+            ? { ...current, value: current.saved }
+            : current
+        );
+      } finally {
+        activeParameterSaveRef.current = null;
+        if (isMountedRef.current) setParameterSavePending(false);
+      }
+    },
+    [writeSetting, descriptor.name, parameterState.saved, params, queryClient, toast, s.saveError]
+  );
 
   const hasParameters = descriptor.parameterDescriptors.length > 0;
   const hasUnsavedParams = useMemo(
@@ -207,37 +218,44 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
     };
   }, [hasUnsavedParams, isPending, persistParameters]);
 
-  // Hold the latest flush inputs in a ref so the unmount effect can stay
-  // subscribed to nothing ([] deps). Depending on persistParameters/params here
-  // would re-run this cleanup on every keystroke and fire an immediate,
-  // non-debounced save of the previous value, defeating the autosave debounce.
-  const flushInputsRef = useRef({ hasUnsavedParams, isPending, persistParameters });
-  flushInputsRef.current = { hasUnsavedParams, isPending, persistParameters };
+  // Hold the latest flush inputs in a ref so the leave flush can stay subscribed
+  // to nothing. An effect that depended on persistParameters/params would re-run
+  // its cleanup on every keystroke and fire an immediate, non-debounced save of
+  // the previous value, defeating the autosave debounce.
+  flushInputsRef.current = {
+    canSave: enabled && hasParameters,
+    params,
+    saved: parameterState.saved,
+    persistParameters,
+  };
 
-  useEffect(
-    () => () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-      }
-      const flushInputs = flushInputsRef.current;
-      if (!flushInputs.hasUnsavedParams || flushInputs.isPending) return;
-      void flushInputs.persistParameters();
-    },
-    []
-  );
+  useSendOnLeave(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+    const latest = flushInputsRef.current;
+    // What the hub will hold once an open save lands, not what it held before.
+    const openSave = activeParameterSaveRef.current ?? undefined;
+    const stored = openSave ?? latest.saved;
+    if (!latest.canSave || areToolParametersEqual(latest.params, stored)) return;
+    const send = () => void latest.persistParameters(openSave, latest.params);
+    // At once when nothing is open: a page being unloaded runs nothing later.
+    if (openWritesRef.current.size === 0) send();
+    else void Promise.allSettled(openWritesRef.current).then(send);
+  });
 
   return (
     <div>
       <SettingsRow
         as={descriptor.canDisable ? 'label' : 'div'}
-        label={<span className="font-semibold">{translated.title}</span>}
-        hint={translated.description}
+        label={<span className="font-semibold">{text.title}</span>}
+        hint={text.description}
       >
         {descriptor.canDisable ? (
           <ToggleSwitch
             checked={enabled}
             onChange={() => void handleToggle()}
-            aria-label={translated.title}
+            aria-label={text.title}
           />
         ) : (
           <span className="block text-right text-xs text-fg-muted">{s.cannotDisable}</span>
@@ -254,6 +272,7 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
             return (
               <ToolParameterField
                 key={pd.name}
+                toolName={descriptor.name}
                 descriptor={pd}
                 value={params[pd.name]}
                 onChange={(v) => handleParamChange(pd.name, v)}

@@ -2,9 +2,8 @@
  * Fake DeepSeek SSE chunk generators for agent-stream tests.
  *
  * Builds on top of the shared Chat Completions fake helpers in
- * `fake-chat-completions.ts` and adds DeepSeek-specific fields:
- *   - `reasoning_content` in delta
- *   - `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` in usage
+ * `fake-chat-completions.ts` and adds the DeepSeek-specific
+ * `reasoning_content` delta field.
  *
  * Each factory returns a sync `Generator` so callers can compose
  * scenarios with `chainChunks` from `fake-chat-completions`.
@@ -27,20 +26,15 @@ function* reasoningOnlyChunk(text: string): Generator<Chunk> {
   };
 }
 
-/** Usage chunk with DeepSeek cache metrics. */
+/** Final chunk with the token usage. */
 export function* deepSeekUsageChunk(
   promptTokens: number,
-  completionTokens: number,
-  cacheHit?: number,
-  cacheMiss?: number
+  completionTokens: number
 ): Generator<Chunk> {
-  const usage: Record<string, unknown> = {
-    prompt_tokens: promptTokens,
-    completion_tokens: completionTokens,
+  yield {
+    choices: [],
+    usage: { prompt_tokens: promptTokens, completion_tokens: completionTokens },
   };
-  if (cacheHit !== undefined) usage.prompt_cache_hit_tokens = cacheHit;
-  if (cacheMiss !== undefined) usage.prompt_cache_miss_tokens = cacheMiss;
-  yield { choices: [], usage };
 }
 
 /**

@@ -11,13 +11,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { parseScriptArgsOrExit } from './lib/args';
 import { assertChangelogHasRelease } from './lib/changelog';
 import { ROOT_DIR } from './lib/config';
 import { assertVersionsInLockstep, normalizeVersion } from './lib/release-version';
 import { fatal, header, log, success } from './lib/runner';
 
-function printHelp(): never {
-  console.log(`Usage: bun run check:versions [--expect <version>]
+const USAGE = `Usage: bun run check:versions [--expect <version>]
 
 Verifies the root and workspace package.json versions are identical, and that
 the launcher Cargo.toml and its shared Cargo.lock entry carry the same version.
@@ -25,29 +25,9 @@ the launcher Cargo.toml and its shared Cargo.lock entry carry the same version.
 Flags:
   --expect <version>  Also require the root version to equal <version> (the tag)
                       and CHANGELOG.md to contain the <version> release section
-  --help              Show this help message`);
-  process.exit(0);
-}
+  --help              Show this help message`;
 
-function parseExpected(args: readonly string[]): string | undefined {
-  const index = args.indexOf('--expect');
-  if (index === -1) {
-    return undefined;
-  }
-
-  const value = args[index + 1];
-  if (!value || value.startsWith('--')) {
-    fatal('`--expect` requires a version argument.');
-  }
-  return value;
-}
-
-const args = process.argv.slice(2);
-if (args.includes('--help')) {
-  printHelp();
-}
-
-const expected = parseExpected(args);
+const expected = parseScriptArgsOrExit({ valueFlags: ['--expect'] }, USAGE).values['--expect'];
 
 header('Check versions');
 

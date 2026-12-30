@@ -17,12 +17,6 @@ export const messages: FeatureMessages<'library'> = {
       settings: 'Settings',
       locations: 'Locations',
     },
-    // The raw contract state, used by the detail view's coverage list.
-    coverage: {
-      present: 'Present',
-      absent: 'Absent',
-      shadowed: 'Shadowed',
-    },
     divergence: {
       single: 'One copy',
       uniform: 'Copies identical',
@@ -38,6 +32,20 @@ export const messages: FeatureMessages<'library'> = {
       absent: 'Absent',
       shadowed: 'Shadowed, identical',
       divergent: 'Differs from the other copies',
+      'kept-different': 'Kept different on purpose',
+      'only-here': 'Only here',
+      incomparable: 'Cannot compare',
+    },
+    // What a matrix cell prints beside its glyph, and what the legend prints for
+    // the glyphs where a cell is a glyph alone. The column is a fraction of the
+    // table, so the sentence-length `cellState` would not fit; that one stays on
+    // the accessible name, and `cellHint` is the sentence behind the tooltips.
+    cellStateShort: {
+      present: 'Present',
+      absent: 'Absent',
+      shadowed: 'Shadowed',
+      divergent: 'Differs',
+      'kept-different': 'Kept different',
       'only-here': 'Only here',
       incomparable: 'Cannot compare',
     },
@@ -47,6 +55,7 @@ export const messages: FeatureMessages<'library'> = {
       absent: 'This agent reads no copy — which is often correct.',
       shadowed: 'Two copies in different locations, holding the same content.',
       divergent: 'The content here is not the same as the other copies.',
+      'kept-different': 'You decided these copies should differ.',
       'only-here': 'This is the only agent that reads the resource.',
       incomparable:
         'These copies were hashed by different runtime versions, so the hashes cannot be compared.',
@@ -100,6 +109,7 @@ export const messages: FeatureMessages<'library'> = {
       show: 'Show',
       showAll: 'Everything',
       showDivergent: 'Only divergent',
+      showKeptDifferent: 'Only kept different',
       showSingleLocation: 'Only present in one place',
       showShadowed: 'Only shadowed',
       sort: 'Sort',
@@ -141,6 +151,13 @@ export const messages: FeatureMessages<'library'> = {
       },
       propagate: 'Propagate',
       remove: 'Remove',
+      keptDifferent: {
+        title: 'Kept different on purpose',
+        description:
+          'You accepted these versions, on every machine. New content in one of the copies brings the flag back.',
+        undo: 'Flag again',
+        undoError: 'This choice could not be taken back. Try again.',
+      },
       notFound: 'This resource is no longer in the library.',
       loadError: 'Could not check this library resource.',
       invalidInstance: 'Unreadable copy in {location}',
@@ -166,19 +183,33 @@ export const messages: FeatureMessages<'library'> = {
       description:
         'These resources have more than one readable version. There is no canonical copy, so the choice is yours.',
       resolved: 'Resolved',
-      unresolved: '{count} resources still need a decision.',
-      adopt: 'Use this version',
+      unresolvedOne: '{count} resource still needs a decision.',
+      unresolvedOther: '{count} resources still need a decision.',
       keepPerLocation: {
-        scanIncomplete: 'Preview again once all source copies can be read.',
+        scanIncomplete:
+          'Preview again once every machine is connected and all its copies can be read.',
         title: 'Keep them different',
         description:
-          'Sometimes copies should differ. The divergence stops being flagged until one of the contents changes again.',
+          "Sometimes copies should differ. They stop being flagged until one of the contents changes again. You can take this back on the resource's page.",
       },
       edit: {
         title: 'Edit before adopting',
         description:
-          'Write the final text; it becomes the adopted version, a copy that exists nowhere yet.',
+          'Start from a version or write the final text; it becomes the adopted version, a copy that exists nowhere yet.',
         placeholder: 'Final content',
+        startFrom: 'Start from a version',
+        startFromNone: 'Choose a version',
+        loading: 'Reading that version…',
+        loadError: 'That version could not be read.',
+        retry: 'Try again',
+        tooLarge:
+          'That version is over 512 KB, too large to edit here. It can be adopted as it is.',
+        notText:
+          'That version is not valid UTF-8 text, so editing it here would damage it. It can be adopted as it is.',
+        replaceTitle: 'Replace your text with version {version}?',
+        replaceHint: 'What you wrote will be lost.',
+        replace: 'Replace my text',
+        keep: 'Keep my text',
         unavailable: 'A skill is a directory and cannot be adopted from edited text.',
         empty: 'Write the content before continuing.',
       },
@@ -188,15 +219,16 @@ export const messages: FeatureMessages<'library'> = {
       // The most useful thing this step can say: one write can cover two agents,
       // and checking both locations creates a second copy for no reason.
       servesMultipleTargets: 'Also serves {targets}',
-      readOnly: 'Read-only',
       unwritableAction: 'See in Environments',
       none: 'No location accepts writes for this kind of resource.',
       noneSelected: 'Check at least one destination.',
+      alsoChanges: 'Writing here also changes the copy at {paths}.',
       currentContent: 'Holds {hash}',
       empty: 'Empty',
     },
     review: {
-      summary: 'Will write {files} files and back up {backups}.',
+      summaryOne: 'Will write {files} file and back up {backups}.',
+      summaryOther: 'Will write {files} files and back up {backups}.',
       groupCreate: 'Create',
       groupOverwrite: 'Overwrite',
       groupAdapt: 'Convert',
@@ -208,6 +240,11 @@ export const messages: FeatureMessages<'library'> = {
       applying: 'Applying…',
       applyError: 'The apply failed.',
       nothingToDo: 'Nothing to write with these choices.',
+      keptOnly: 'No file is written.',
+      mixedEditFormats:
+        'Your edited text cannot be written in two formats at once: {resources}. Go back and choose destinations that use the same format.',
+      clashing:
+        'At a chosen destination these share files, so they cannot get different versions: {resources}. Choose one version for both, or copy only one of them.',
     },
     adaptation: {
       heading: 'Format conversion',
@@ -254,7 +291,15 @@ export const messages: FeatureMessages<'library'> = {
       'environment-readonly': "This machine's owner has not allowed writing to files here.",
       'hash-domain-mismatch':
         'This machine hashes directories with a different version than the source, so a write here cannot be verified.',
-      // Removal shares this catalog; only the reason below is unique to it.
+      'runtime-outdated':
+        'The runtime on this machine is too old to say which copies are the same file. Update it, then preview again.',
+      // Removal shares this catalog; only the reasons below are unique to it.
+      'shared-copy':
+        'A location that uses this file cannot be included. Switch it on, or remove its link yourself.',
+      'shared-resource':
+        'Another resource shares files with this copy. Select it for removal too, or remove its link yourself.',
+      'location-unreadable':
+        '{paths} cannot be read, so MangoStudio cannot tell whether it links to this copy. Make it readable and preview again.',
       'invalid-instance':
         'This copy could not be read end to end, so it cannot be backed up faithfully. Remove it yourself.',
     },
@@ -262,6 +307,7 @@ export const messages: FeatureMessages<'library'> = {
       'user-skipped': 'Not selected',
       'already-in-sync': 'Already in sync',
       'divergence-acknowledged': 'Divergence kept on purpose',
+      'not-attempted': 'An earlier failure stopped the copy, so this one was not made',
     },
     failureReason: {
       'guard-rejected': 'A safety check refused the write.',
@@ -298,12 +344,19 @@ export const messages: FeatureMessages<'library'> = {
         'Every location for this kind is either disabled in settings or unavailable on this platform.',
       previewError: 'The removal preview could not be built.',
       nothingSelected: 'Nothing is selected, so there is nothing to remove.',
+      removesWith: 'The copy at {paths} shares files with this one, so both go or neither.',
+      incompleteSelection: 'A selected copy shares its file with one that is not selected.',
       // Deleting the version you do not want is a legitimate way to resolve a
       // divergence — the user only needs to know that is what they are doing.
-      eliminatesGroup: 'This is the only copy of version {hash}.',
+      eliminatesGroupOne: 'This is the only copy of version {hash}.',
+      eliminatesGroupOther: 'All {count} copies of version {hash} are selected. None will be left.',
       eliminatesGroupHeading: 'These removals take the last copy of a version with them',
-      eliminatesGroupRow: '{resource} — {location} holds the only copy of version {hash}',
-      confirmDescription: '{count} copies will be removed.',
+      eliminatesGroupRowOne:
+        '{resource}, version {hash}: its only copy is removed, so this content will exist nowhere else.',
+      eliminatesGroupRowOther:
+        '{resource}, version {hash}: all {count} copies are removed, so this content will exist nowhere else.',
+      confirmDescriptionOne: '{count} copy will be removed.',
+      confirmDescriptionOther: '{count} copies will be removed.',
       lastCopyWarning:
         'This would leave no copy of the resource anywhere. The backup below is the only way back, and only while it is retained.',
       lastCopyAcknowledge: 'I understand this removes the last copy of {resource}.',
@@ -317,6 +370,7 @@ export const messages: FeatureMessages<'library'> = {
       staleStaged:
         'An interrupted removal left a temporary copy behind. Nothing was deleted; inspect these paths and remove them yourself.',
       applyError: 'The removal failed.',
+      removedCount: 'Copies removed: {count}',
       resultRemovedHeading: 'Removed',
       resultLastCopy: 'This was the last copy.',
       resultPartial:
@@ -330,6 +384,7 @@ export const messages: FeatureMessages<'library'> = {
       restore: 'Put these copies back',
     },
     result: {
+      writtenCount: 'Copies written: {count}',
       appliedHeading: 'Written',
       skippedHeading: 'Skipped',
       failedHeading: 'Failed',
@@ -343,10 +398,21 @@ export const messages: FeatureMessages<'library'> = {
       undoing: 'Undoing…',
       undoError: 'The undo failed.',
       undone: 'Undone: {restored} restored, {removed} removed.',
-      undoSkipped: '{count} were left alone.',
+      undoSkippedOne: '{count} was left alone.',
+      undoSkippedOther: '{count} were left alone.',
+      alsoChanged: 'Also changed the copy at {paths}.',
       undoSkipReason: {
         'changed-since-apply': 'Changed after the apply; undo left it alone.',
+        'shared-copy':
+          'The copy at {paths} uses this same file, and the backup does not know it. Undo left the file alone, because both would change.',
+        'location-unreadable':
+          '{paths} cannot be read, so MangoStudio cannot tell whether it links to this copy. Make it readable and undo again.',
         'backup-missing': 'The backup is no longer available.',
+        'destination-moved':
+          'This place now leads to {paths}. Put it back as it was and undo again.',
+        'undo-failed': 'Could not be undone: {detail}',
+        'link-not-restored':
+          'This was a link, and it is not back: what it led to is gone, or the system did not allow creating it. Put that content back, or on Windows turn on Developer Mode, and undo again.',
       },
       done: 'Done',
     },
@@ -390,7 +456,8 @@ export const messages: FeatureMessages<'library'> = {
       columnContents: 'Contents',
       columnSize: 'Size',
       columnOrigin: 'Origin',
-      contentsUnknown: '{count} entries',
+      contentsUnknownOne: '{count} entry',
+      contentsUnknownOther: '{count} entries',
       pinnedBadge: 'Pinned',
       // Retention evicts on the next propagation, so saying it after the fact is
       // saying it too late.
@@ -449,6 +516,78 @@ export const messages: FeatureMessages<'library'> = {
         'too-large': 'Too large to read',
       },
       empty: 'No settings were found to compare.',
+    },
+    // The same nouns inside a sentence ("Propagate skill gh"), where the label
+    // above would put a capital in the middle of it.
+    kindsInline: {
+      skill: 'skill',
+      subagent: 'subagent',
+      command: 'command',
+      instruction: 'instruction',
+      setting: 'setting',
+      hook: 'hook',
+    },
+    locationSettings: {
+      description:
+        'Only the directories switched on here are scanned. This applies to every machine; the state beside each one is what the selected machine reports.',
+      /**
+       * Shown instead of the switches until the hub has detected which agent
+       * CLIs are installed: the enablement it would show is a placeholder.
+       */
+      detecting: 'Detecting installed agents…',
+      scan: 'Scan',
+      /** Accessible name: every row's switch reads "Scan" on screen. */
+      scanLocation: 'Scan {location}',
+      alwaysOn: 'Always scanned',
+      alwaysOnHint: 'MangoStudio owns this directory and cannot be blind to it.',
+      saveError: 'The scan setting could not be saved.',
+      entriesOne: '{count} entry',
+      entriesOther: '{count} entries',
+      missing: 'does not exist yet',
+      readOnly: 'read-only',
+      unsupported: 'unavailable on this platform',
+    },
+    matrix: {
+      resourceColumn: 'Resource',
+      selectAll: 'Select every visible resource',
+      selectRow: 'Select {resource}',
+      // Every cell is announced in words: the glyph alone is not accessible.
+      cellLabel: '{resource} on {target}: {state}',
+      openDetail: 'Open {resource}',
+      legend: 'Legend',
+      empty: 'No resources of this kind were found.',
+      emptyHint: 'The locations MangoStudio reads may be empty or disabled.',
+      emptyFiltered: 'No resource matches these filters.',
+      clearFilters: 'Clear filters',
+      selectedCount: '{count} selected',
+      clearSelection: 'Clear selection',
+      propagate: 'Propagate',
+      selectionOverLimit: 'Select at most {max} to propagate at once.',
+      loadError: 'The library could not be loaded.',
+      retry: 'Try again',
+      locationGroup: 'In {location}',
+      locationGroupOther: 'In other locations',
+    },
+    wizard: {
+      title: 'Propagate {count} resources',
+      titleOne: 'Propagate {kind} {resource}',
+      cancel: 'Cancel',
+      back: 'Back',
+      continue: 'Continue',
+      stepConflict: 'Resolve conflicts',
+      stepDestinations: 'Choose destinations',
+      stepReview: 'Review',
+      stepResult: 'Result',
+      previewError: 'The preview could not be built.',
+      environmentsError: 'Your machines could not be listed.',
+      // Distinct from `previewError`: nothing failed, there was nothing to ask
+      // about. Retrying would only reproduce the same empty answer.
+      noDestinations: 'No enabled location can hold this resource.',
+      noDestinationsHint:
+        'Every location for this kind is either disabled in settings or unavailable on this platform.',
+      // 009 rejects an apply bound to a stale read; re-previewing is the way out.
+      stale: 'The library changed since this read. Preview again before applying.',
+      restale: 'Preview again',
     },
   },
 };

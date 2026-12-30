@@ -13,6 +13,9 @@
  * disclosure are in the cycle for the same reason — a trap that excludes them
  * makes "read the terms" unreachable while the thing gating it is on screen.
  *
+ * On close, focus goes back to what opened the dialog only if nothing else has
+ * taken it in the meantime.
+ *
  * `Dialog` (`components/ui/Dialog.tsx`) is the modal frame built on this; the
  * hook stays separate because the gallery lightbox is a full-bleed overlay with
  * no panel to frame. What the hook carries itself is which dialog is on top when
@@ -28,7 +31,9 @@
  * dialog actually appears, regardless of which pattern the caller uses.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { isComposingKey } from '@/lib/keyboard';
 
 /** Tabbable, not merely focusable: `tabindex="-1"` is script focus, not a stop. */
 const TABBABLE =
@@ -51,6 +56,25 @@ const TABBABLE =
  * prompt raised while the workdir picker is open is the reachable case.
  */
 const engagedTraps: HTMLElement[] = [];
+
+/**
+ * Dialogs on screen whose trap has not engaged yet. One that replaces another
+ * takes focus (`autoFocus`) before the old one's cleanup runs.
+ */
+const arrivingTraps = new WeakSet<Element>();
+
+/**
+ * Whether the closing `dialog` still has a say in where focus goes: nothing else
+ * holds it, or only the dialog that is replacing this one.
+ */
+function holdsFocus(dialog: HTMLElement): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body || dialog.contains(active)) return true;
+  for (let around: Element | null = active; around; around = around.parentElement) {
+    if (arrivingTraps.has(around)) return true;
+  }
+  return false;
+}
 
 /** Notified whenever a trap engages — see `onFocusTrapEngaged`. */
 const engagedListeners = new Set<() => void>();
@@ -80,8 +104,47 @@ export function onFocusTrapEngaged(listener: () => void): () => void {
   };
 }
 
+/** What Tab can stop on inside `root`: not parked at `tabIndex={-1}`, and drawn. */
+function drawnTabStops(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(TABBABLE)].filter(
+    (element) => element.tabIndex >= 0 && (element.checkVisibility?.() ?? true)
+  );
+}
+
+/**
+ * Gives focus back to `opener`, or to its nearest neighbour when it is not drawn.
+ *
+ * A row's actions are shown only while the row is hovered or holds focus, and the dialog took both
+ * away, so the browser ignores `opener.focus()` and leaves the user at the top of the page. Focus on
+ * another control of the row shows the actions again, and then the opener can take it.
+ */
+function restoreFocus(opener: HTMLElement): void {
+  opener.focus?.();
+  for (
+    let around = opener.parentElement;
+    around && around !== document.body && document.activeElement !== opener;
+    around = around.parentElement
+  ) {
+    const neighbour = drawnTabStops(around)[0];
+    if (!neighbour) continue;
+    neighbour.focus();
+    opener.focus();
+    return;
+  }
+}
+
 export function useFocusTrap(onEscape: () => void) {
-  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
+  const [dialog, setDialog] = useState<HTMLElement | null>(null);
+  // The control that took focus as the dialog mounted, read before a dialog that this one
+  // replaces has given focus back to its own opener.
+  const autofocused = useRef<HTMLElement | null>(null);
+  const attach = useCallback((node: HTMLElement | null) => {
+    const active = document.activeElement as HTMLElement | null;
+    autofocused.current =
+      node && active && node !== active && node.contains(active) ? active : null;
+    if (node) arrivingTraps.add(node);
+    setDialog(node);
+  }, []);
 
   // What had focus while the dialog was still being rendered, i.e. what opened
   // it. Read here rather than in the effect below because a control inside the
@@ -98,6 +161,7 @@ export function useFocusTrap(onEscape: () => void) {
   // on top of — and would re-run the focus restore on every such render.
   useEffect(() => {
     if (!dialog) return;
+    arrivingTraps.delete(dialog);
     engagedTraps.push(dialog);
     // Restored on close, so dismissing the dialog puts the user back where they
     // were rather than at the top of the document.
@@ -107,7 +171,7 @@ export function useFocusTrap(onEscape: () => void) {
     // the user should start; pulling focus back out to the panel would undo it.
     const startedInside = dialog.contains(focused);
     const previouslyFocused = startedInside ? opener.current : focused;
-    if (!startedInside) dialog.focus();
+    if (!startedInside) (autofocused.current ?? dialog).focus();
     // Copied first: a listener that closes an overlay can unsubscribe another
     // one in the same tick, and mutating the set mid-iteration would skip it.
     for (const listener of [...engagedListeners]) listener();
@@ -115,7 +179,9 @@ export function useFocusTrap(onEscape: () => void) {
     return () => {
       const index = engagedTraps.lastIndexOf(dialog);
       if (index >= 0) engagedTraps.splice(index, 1);
-      previouslyFocused?.focus?.();
+      // Focus that has already moved on, to the command palette or another dialog, stays
+      // there: this cleanup can run late, after an exit animation.
+      if (previouslyFocused && holdsFocus(dialog)) restoreFocus(previouslyFocused);
     };
   }, [dialog]);
 
@@ -134,6 +200,8 @@ export function useFocusTrap(onEscape: () => void) {
       // above and this guard is the only thing that catches it: without it, one
       // press dismisses both the thing on top and the dialog it was covering.
       if (event.defaultPrevented) return;
+      // Escape while an IME composes takes the suggestion back, not the dialog.
+      if (isComposingKey(event)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         onEscape();
@@ -144,10 +212,9 @@ export function useFocusTrap(onEscape: () => void) {
       // A native control keeps its selector clause regardless of `tabIndex`, so
       // `<button tabIndex={-1}>` still matches `button:not([disabled])` — filter
       // those back out or Tab can walk past the last real stop and out of the
-      // dialog.
-      const focusable = [...dialog.querySelectorAll<HTMLElement>(TABBABLE)].filter(
-        (element) => element.tabIndex >= 0
-      );
+      // dialog. A control that is not drawn cannot take focus either, so as an
+      // end of the ring it would let Tab out or leave Shift+Tab stuck.
+      const focusable = drawnTabStops(dialog);
       const first = focusable[0];
       const last = focusable.at(-1);
       if (!first || !last) return;
@@ -168,5 +235,5 @@ export function useFocusTrap(onEscape: () => void) {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [dialog, onEscape]);
 
-  return setDialog;
+  return attach;
 }

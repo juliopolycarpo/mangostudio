@@ -32,27 +32,40 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type {
   LibraryLocationId,
+  LibraryResource,
   PropagationApply,
   PropagationDecision,
   PropagationPreview,
   PropagationPreviewEntry,
   PropagationPreviewRequest,
 } from '@mangostudio/shared/library';
-import { createBackupStoreDeps, readBackupManifest } from '@mangostudio/shared/library/machine';
 
 import { getDb } from '../../../src/db/database';
 import { listDivergenceAcks } from '../../../src/modules/library/application/conflict-resolution';
+import { environmentLibraryService } from '../../../src/modules/library/application/environment-library-service';
 import {
   applyLibraryPropagation,
   type PropagationApplyDeps,
   undoLibraryPropagation,
 } from '../../../src/modules/library/application/propagation-apply';
 import { previewLibraryPropagation } from '../../../src/modules/library/application/propagation-preview';
+import { previewLibraryRemoval } from '../../../src/modules/library/application/removal-preview';
+import { readBackupManifest } from '../../support/library-backup-reader';
 import {
   type LibraryBox,
   type LibraryFleet,
@@ -81,14 +94,17 @@ const INSTRUCTION_LOCATIONS: readonly LibraryLocationId[] = [
   'claude-instructions',
   'codex-instructions',
 ];
+const INSTRUCTION_AND_RULE_LOCATIONS: readonly LibraryLocationId[] = [
+  ...INSTRUCTION_LOCATIONS,
+  'cursor-rules',
+];
 const ALL_LOCATIONS: readonly LibraryLocationId[] = [
   ...SKILL_LOCATIONS,
-  ...INSTRUCTION_LOCATIONS,
+  ...INSTRUCTION_AND_RULE_LOCATIONS,
   'claude-agents',
   'codex-agents',
   'claude-commands',
   'codex-prompts',
-  'cursor-rules',
 ];
 const SKILL_DIRECTORIES: Record<string, readonly string[]> = {
   'mango-skills': ['.mango', 'skills'],
@@ -167,7 +183,9 @@ function onlyEntry(taken: PropagationPreview): PropagationPreviewEntry {
 }
 
 function winnerFrom(entry: PropagationPreviewEntry, locationId: LibraryLocationId): string {
-  const group = entry.sourceGroups.find((candidate) => candidate.locationIds.includes(locationId));
+  const group = entry.sourceGroups.find((candidate) =>
+    candidate.placements.some((placed) => placed.locationId === locationId)
+  );
   if (!group) throw new Error(`expected a source group holding ${locationId} | received none`);
   return group.contentHash;
 }
@@ -337,10 +355,9 @@ describe('Rust runtime propagation — writing and verifying', () => {
         adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-skills')),
       ]);
 
-      const manifest = await readBackupManifest(
-        result.backupId ?? '',
-        createBackupStoreDeps({ backupRoot: box.backupRoot })
-      );
+      const manifest = await readBackupManifest(result.backupId ?? '', {
+        backupRoot: box.backupRoot,
+      });
       expect(manifest?.operation).toBe('propagation');
       expect(manifest?.entries.length).toBeGreaterThan(0);
       expect(manifest?.entries.map((backed) => backed.resourceKey)).toEqual(
@@ -364,10 +381,9 @@ describe('Rust runtime propagation — writing and verifying', () => {
         adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-skills')),
       ]);
 
-      const manifest = await readBackupManifest(
-        result.backupId ?? '',
-        createBackupStoreDeps({ backupRoot: box.backupRoot })
-      );
+      const manifest = await readBackupManifest(result.backupId ?? '', {
+        backupRoot: box.backupRoot,
+      });
       expect(result.applied.map((item) => item.operation)).toEqual([
         'overwrite',
         'overwrite',
@@ -863,6 +879,40 @@ describe('Rust runtime propagation — across machines', () => {
     TIMEOUT_MS
   );
 
+  it.skipIf(!binary.available || process.platform === 'win32')(
+    'keeps the scripts of a skill executable on the other machine, and nothing else',
+    async () => {
+      const { fleet: target, box } = await openBox();
+      const remote = await target.addBox(REMOTE);
+      writeSkill(box, 'mango-skills', 'winner\n');
+      writeFileSync(join(skillDir(box, 'mango-skills'), 'run.sh'), '#!/bin/sh\necho ran\n', {
+        mode: 0o755,
+      });
+      makeDirectories(remote, 'claude-skills');
+
+      const taken = await previewSkill([BOX, REMOTE]);
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-skills'), {
+          only: (environmentId, locationId) =>
+            environmentId === REMOTE && locationId === 'claude-skills',
+        }),
+      ]);
+
+      expect(result.failed).toEqual([]);
+      const copied = skillDir(remote, 'claude-skills');
+      const executable = async (name: string) =>
+        ((await Bun.file(join(copied, name)).stat()).mode & 0o100) !== 0;
+      expect({
+        'run.sh': await executable('run.sh'),
+        'SKILL.md': await executable('SKILL.md'),
+      }).toEqual({
+        'run.sh': true,
+        'SKILL.md': false,
+      });
+    },
+    TIMEOUT_MS
+  );
+
   it.skipIf(!binary.available)(
     'backs up on the machine it wrote to, not on the hub',
     async () => {
@@ -932,6 +982,340 @@ describe('Rust runtime propagation — across machines', () => {
       expect(result.failed).toEqual([]);
       expect(result.backups.map((handle) => handle.environmentId).sort()).toEqual([BOX, REMOTE]);
       expect(result.backupId).toBeUndefined();
+    },
+    TIMEOUT_MS
+  );
+});
+
+describe('Rust runtime propagation — copies that are one file', () => {
+  // Creating a symlink needs a privilege on Windows; the Rust suite covers junctions.
+  const canLink = binary.available && process.platform !== 'win32';
+  const linkAt = (target: string, path: string) => {
+    mkdirSync(dirname(path), { recursive: true });
+    symlinkSync(target, path);
+  };
+  /** What the wizard is told: each destination, why it is blocked, what else it changes. */
+  const reach = (entry: PropagationPreviewEntry) =>
+    Object.fromEntries(
+      entry.destinations.map(({ locationId, blockedReason, alsoChanges }) => [
+        locationId,
+        blockedReason ?? alsoChanges?.map((copy) => copy.locationId) ?? [],
+      ])
+    );
+
+  it.skipIf(!canLink)(
+    'updates a skill that another location links to, and says so before and after',
+    async () => {
+      const { box } = await openBox();
+      writeSkill(box, 'mango-skills', 'new\n');
+      writeSkill(box, 'agents-skills', 'old\n');
+      linkAt('../../.agents/skills/gh', skillDir(box, 'claude-skills'));
+      const locations: LibraryLocationId[] = ['mango-skills', 'agents-skills', 'claude-skills'];
+      const taken = await previewOf('skill:gh', locations);
+
+      expect(reach(taken.entry)).toEqual({
+        'mango-skills': [],
+        'agents-skills': ['claude-skills'],
+        'claude-skills': 'invalid-destination',
+      });
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-skills'), {
+          skip: ['claude-skills'],
+        }),
+      ]);
+
+      expect(result.failed).toEqual([]);
+      expect(skillBody(box, 'claude-skills')).toBe('new\n');
+      expect(result.applied.map((row) => row.alsoChanges?.map((copy) => copy.locationId))).toEqual([
+        ['claude-skills'],
+      ]);
+      expect(result.skipped.map((row) => row.locationId)).toEqual(['mango-skills']);
+
+      expect((await undo(result.backupId)).skipped).toEqual([]);
+      expect(skillBody(box, 'claude-skills')).toBe('old\n');
+      expect(lstatSync(skillDir(box, 'claude-skills')).isSymbolicLink()).toBe(true);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'names a switched-off location that reads the written file',
+    async () => {
+      const { fleet: target, box } = await openBox();
+      const locations: LibraryLocationId[] = ['mango-instructions', 'claude-instructions'];
+      target.enableHomeLocations(locations);
+      writeAt(box, 'mango-instructions', 'new\n');
+      writeAt(box, 'claude-instructions', 'old\n');
+      linkAt('../.claude/CLAUDE.md', filePath(box, 'codex-instructions'));
+      const taken = await previewOf('instruction:global', locations);
+
+      const claude = taken.entry.destinations.find((row) => row.locationId === locations[1]);
+      expect(claude?.alsoChanges).toEqual([
+        {
+          resourceKey: 'instruction:global',
+          locationId: 'codex-instructions',
+          path: filePath(box, 'codex-instructions'),
+        },
+      ]);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'writes both when both are chosen, keeps the link, and undoes both',
+    async () => {
+      const { box } = await openBox();
+      writeAt(box, 'mango-instructions', 'new\n');
+      writeAt(box, 'claude-instructions', 'old\n');
+      const codex = filePath(box, 'codex-instructions');
+      linkAt('../.claude/CLAUDE.md', codex);
+      const taken = await previewOf('instruction:global', INSTRUCTION_LOCATIONS);
+
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-instructions')),
+      ]);
+
+      expect(result.applied.map((row) => [row.locationId, row.alsoChanges])).toEqual([
+        ['claude-instructions', undefined],
+        ['codex-instructions', undefined],
+      ]);
+      expect(readFileSync(codex, 'utf8')).toBe('new\n');
+      expect((await undo(result.backupId)).skipped).toEqual([]);
+      expect(readFileSync(codex, 'utf8')).toBe('old\n');
+      expect(lstatSync(codex).isSymbolicLink()).toBe(true);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'names a linked folder that a new skill also appears in',
+    async () => {
+      const { box } = await openBox();
+      writeSkill(box, 'mango-skills', 'new\n');
+      makeDirectories(box, 'agents-skills');
+      linkAt('../.agents/skills', dirname(skillDir(box, 'claude-skills')));
+      const { entry } = await previewOf('skill:gh', ['agents-skills', 'claude-skills']);
+
+      expect(reach(entry)).toEqual({
+        'agents-skills': ['claude-skills'],
+        'claude-skills': ['agents-skills'],
+      });
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'refuses two versions for two commands that are one file',
+    async () => {
+      const { box } = await openBox();
+      const commands = (home: string) => join(box.home, home, 'commands');
+      for (const home of ['.mango', '.claude']) mkdirSync(commands(home), { recursive: true });
+      writeFileSync(join(commands('.mango'), 'deploy.md'), 'X\n');
+      writeFileSync(join(commands('.mango'), 'deploy-old.md'), 'Y\n');
+      const kept = join(commands('.claude'), 'deploy.md');
+      writeFileSync(kept, 'old\n');
+      linkAt('deploy.md', join(commands('.claude'), 'deploy-old.md'));
+      const request: PropagationPreviewRequest = {
+        resourceKeys: ['command:deploy', 'command:deploy-old'],
+        targetLocationIds: ['mango-commands', 'claude-commands'],
+        environmentIds: [BOX],
+      };
+      const taken = await previewLibraryPropagation(USER.id, request);
+      const chosen = (from: LibraryLocationId) =>
+        apply(
+          { taken, request, entry: onlyEntry(taken) },
+          taken.entries.map((entry) =>
+            adoptAll(entry, winnerFrom(entry, from), { skip: ['mango-commands'] })
+          )
+        ).catch((error: unknown) => error);
+
+      const refused = await chosen('mango-commands');
+      expect(refused).toMatchObject({ status: 422 });
+      expect(String(refused)).toContain('share files');
+      expect(readFileSync(kept, 'utf8')).toBe('old\n');
+      // Both already hold this version, so there is nothing to refuse.
+      expect(await chosen('claude-commands')).toMatchObject({ failed: [] });
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'undo of two copies takes back one and says where the other went',
+    async () => {
+      const { box } = await openBox();
+      writeSkill(box, 'claude-skills', 'copied\n');
+      const taken = await previewOf('skill:gh', ['agents-skills', 'claude-skills', 'mango-skills']);
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'claude-skills')),
+      ]);
+      expect(result.applied.map((row) => row.locationId).sort()).toEqual([
+        'agents-skills',
+        'mango-skills',
+      ]);
+      const folder = dirname(skillDir(box, 'mango-skills'));
+      const moved = join(dirname(folder), 'moved-skills');
+      renameSync(folder, moved);
+      linkAt('moved-skills', folder);
+
+      const undone = await undo(result.backupId);
+
+      expect(undone.removed.map((row) => row.locationId)).toEqual(['agents-skills']);
+      expect(undone.skipped).toMatchObject([
+        {
+          locationId: 'mango-skills',
+          reason: 'destination-moved',
+          reasonPaths: [join(realpathSync(moved), 'gh')],
+        },
+      ]);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'undo keeps the only copy when the source folder became a link to it',
+    async () => {
+      const { box } = await openBox();
+      writeSkill(box, 'claude-skills', 'the only copy\n');
+      const taken = await previewOf('skill:gh', ['agents-skills', 'claude-skills']);
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'claude-skills')),
+      ]);
+      const folder = dirname(skillDir(box, 'claude-skills'));
+      renameSync(folder, `${folder}-old`);
+      linkAt('../.agents/skills', folder);
+
+      const undone = await undo(result.backupId);
+
+      expect(skillBody(box, 'claude-skills')).toBe('the only copy\n');
+      expect(undone.skipped).toMatchObject([
+        { reason: 'shared-copy', reasonPaths: [skillDir(box, 'claude-skills')] },
+      ]);
+    },
+    TIMEOUT_MS
+  );
+});
+
+describe('Rust runtime propagation — converted copies', () => {
+  const RULES = '# Repository rules\n\nAnswer briefly.\n';
+  const DESTINATIONS = ['claude-instructions', 'codex-instructions', 'cursor-rules'] as const;
+
+  async function propagateInstructions(box: LibraryBox): Promise<PropagationApply> {
+    writeAt(box, 'mango-instructions', RULES);
+    const taken = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+    const winner = winnerFrom(taken.entry, 'mango-instructions');
+    return apply(taken, [
+      {
+        ...adoptAll(taken.entry, winner),
+        destinations: taken.entry.destinations.map(({ environmentId, locationId, toFormat }) => ({
+          environmentId,
+          locationId,
+          action: 'apply' as const,
+          ...(toFormat === 'mdc' && { strategy: 'mechanical' as const }),
+        })),
+      },
+    ]);
+  }
+
+  /** The resource as the matrix gets it. */
+  async function scanned(): Promise<LibraryResource | undefined> {
+    const { resources } = await environmentLibraryService.discover(
+      getDb(),
+      { userId: USER.id, environmentId: BOX },
+      { force: true, kinds: ['instruction'] }
+    );
+    return resources.find(({ key }) => key === 'instruction:global');
+  }
+
+  it.skipIf(!binary.available || process.platform !== 'linux')(
+    'reports a Cursor rule written from the source as in sync, then writes nothing',
+    async () => {
+      const { box } = await openBox();
+      const first = await propagateInstructions(box);
+      expect(first.applied.map((item) => item.locationId).sort()).toEqual([...DESTINATIONS].sort());
+
+      const resource = await scanned();
+      expect(resource?.divergence).toBe('uniform');
+      expect(resource?.contentGroups).toHaveLength(1);
+      // The version is still named by the hash of a file that is the text.
+      expect(resource?.contentGroups[0]?.comparableHash).toBeUndefined();
+
+      const again = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+      expect(again.entry.requiresWinnerSelection).toBe(false);
+      expect(again.entry.sourceGroups.map((group) => group.formats)).toEqual([['markdown-plain']]);
+      expect(
+        again.entry.destinations.flatMap(({ outcomes }) => outcomes.map((o) => o.operation))
+      ).toEqual(INSTRUCTION_AND_RULE_LOCATIONS.map(() => 'noop'));
+
+      const removal = await previewLibraryRemoval(USER.id, {
+        resourceKeys: ['instruction:global'],
+        locationIds: [...INSTRUCTION_AND_RULE_LOCATIONS],
+        environmentIds: [BOX],
+      });
+      expect(removal.entries[0]?.divergence).toBe('uniform');
+      expect(removal.entries[0]?.instancePlacements).toHaveLength(4);
+      const rule = removal.entries[0]?.locations.find((l) => l.locationId === 'cursor-rules');
+      const source = removal.entries[0]?.locations.find(
+        (l) => l.locationId === 'mango-instructions'
+      );
+      // The file hash stays the expected-hash of the removal; the text's is apart.
+      expect(rule?.contentHash).not.toBe(source?.contentHash);
+      expect(rule?.comparableHash).toBe(source?.contentHash ?? '<no source hash>');
+
+      await undo(first.backupId);
+      expect(DESTINATIONS.filter((id) => existsSync(filePath(box, id)))).toEqual([]);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!binary.available || process.platform !== 'linux').each([
+    ['text', (rule: string) => rule.replace('Answer briefly.', 'Answer at length.')],
+    ['header', (rule: string) => rule.replace('alwaysApply: true', 'alwaysApply: false')],
+    ['description', (rule: string) => rule.replace('"Repository rules"', '"Mine"')],
+  ])(
+    'keeps a rule with a changed %s apart, and converts it by its own format',
+    async (_part, edit) => {
+      const { box } = await openBox();
+      await propagateInstructions(box);
+      writeAt(box, 'cursor-rules', edit(readFileSync(filePath(box, 'cursor-rules'), 'utf8')));
+
+      expect((await scanned())?.divergence).toBe('divergent');
+      const taken = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+      expect(taken.entry.requiresWinnerSelection).toBe(true);
+      expect(taken.entry.sourceGroups.map((group) => group.instanceCount)).toEqual([3, 1]);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!binary.available || process.platform !== 'linux')(
+    'converts a rule that is the only copy of its text back to plain markdown',
+    async () => {
+      const { box } = await openBox();
+      await propagateInstructions(box);
+      // Another machine's state: the rule survives, the plain copies moved on.
+      for (const id of ['mango-instructions', 'claude-instructions'] as const) {
+        writeAt(box, id, '# Other\n');
+      }
+      writeAt(box, 'codex-instructions', '# Other\n');
+
+      const kept = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+      await apply(kept, [
+        { resourceKey: 'instruction:global', resolution: 'keep-per-location', destinations: [] },
+      ]);
+      const [record] = await listDivergenceAcks(USER.id);
+      // Recorded by text, so the plain source of the rule stays accepted.
+      expect(record?.contentHashes).toContain(
+        kept.entry.sourceGroups.find((group) => group.comparableHash)?.comparableHash ?? '<none>'
+      );
+
+      const taken = await previewOf('instruction:global', INSTRUCTION_AND_RULE_LOCATIONS);
+      const winner = winnerFrom(taken.entry, 'cursor-rules');
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winner, { skip: ['cursor-rules'], strategy: 'mechanical' }),
+      ]);
+
+      expect(result.failed).toEqual([]);
+      expect(readFileSync(filePath(box, 'claude-instructions'), 'utf8')).toBe(RULES);
+      expect((await scanned())?.divergence).toBe('uniform');
     },
     TIMEOUT_MS
   );

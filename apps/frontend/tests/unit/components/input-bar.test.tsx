@@ -3,10 +3,12 @@ import { describe, expect, it, jest } from 'bun:test';
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { en } from '@mangostudio/shared/i18n';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { InputBar } from '../../../src/features/chat/components/InputBar';
+import { requestComposerFocus } from '../../../src/features/chat/lib/composer-draft-store';
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { render } from '../../support/harness/render';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
@@ -43,18 +45,22 @@ describe('InputBar — chat-only composer', () => {
   // this asserts was unreachable from inside the toggle.
   it('offers no thinking chip when the active model has no reasoning to configure', () => {
     const { unmount } = renderInputBar({
-      reasoningVisible: false,
-      onThinkingToggle: jest.fn(),
-      onReasoningEffortChange: jest.fn(),
+      thinking: null,
     });
 
     expect(screen.queryByRole('button', { name: 'Reasoning' })).toBeNull();
     unmount();
 
     renderInputBar({
-      reasoningVisible: true,
-      onThinkingToggle: jest.fn(),
-      onReasoningEffortChange: jest.fn(),
+      thinking: {
+        enabled: false,
+        effort: 'medium',
+        efforts: ['low', 'medium', 'high'],
+        enabledSetByAgent: false,
+        effortSetByAgent: false,
+        onToggle: jest.fn(),
+        onEffortChange: jest.fn(),
+      },
     });
 
     expect(screen.getByRole('button', { name: 'Reasoning' })).toBeInTheDocument();
@@ -254,18 +260,6 @@ describe('InputBar — tools that belong to MangoStudio', () => {
 describe('InputBar — an external runner that cannot host a turn', () => {
   const EXTERNAL_RUNNER = { kind: 'external', targetId: 'codex' } as const;
 
-  function descriptor(overrides: Partial<ExternalAgentDescriptor> = {}): ExternalAgentDescriptor {
-    return {
-      targetId: 'codex',
-      environmentId: 'local',
-      installed: true,
-      authState: 'signed-in',
-      capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-      supportedConfigurations: [],
-      ...overrides,
-    };
-  }
-
   it('blocks the composer while discovery has not answered yet', () => {
     renderInputBar({ runner: EXTERNAL_RUNNER, externalDescriptor: undefined });
 
@@ -277,7 +271,10 @@ describe('InputBar — an external runner that cannot host a turn', () => {
   it('names the reason a discovered agent cannot run', () => {
     renderInputBar({
       runner: EXTERNAL_RUNNER,
-      externalDescriptor: descriptor({ installed: false, unavailableReason: 'not-installed' }),
+      externalDescriptor: externalAgentDescriptor({
+        installed: false,
+        unavailableReason: 'not-installed',
+      }),
     });
 
     expect(screen.getByRole('status')).toHaveTextContent(/not installed on this machine/i);
@@ -287,17 +284,34 @@ describe('InputBar — an external runner that cannot host a turn', () => {
   it('blocks a runner whose agent has signed out since it was chosen', () => {
     renderInputBar({
       runner: EXTERNAL_RUNNER,
-      externalDescriptor: descriptor({ authState: 'signed-out' }),
+      externalDescriptor: externalAgentDescriptor({ authState: 'signed-out' }),
     });
 
     expect(screen.getByRole('textbox')).toBeDisabled();
+  });
+
+  // A cold page asks for focus before discovery has answered, when a disabled box cannot take it.
+  it('takes the focus it was asked for once it can, from where it was asked', () => {
+    const row = document.body.appendChild(document.createElement('button'));
+    row.focus();
+    const { rerender, props } = renderInputBar({
+      runner: EXTERNAL_RUNNER,
+      externalDescriptor: undefined,
+    });
+    act(() => requestComposerFocus());
+
+    rerender(<InputBar {...props} externalDescriptor={externalAgentDescriptor()} />);
+
+    const focused = document.activeElement?.tagName;
+    expect(focused, `expected focus: TEXTAREA | received: ${focused}`).toBe('TEXTAREA');
+    row.remove();
   });
 
   it('leaves the composer alone when the agent can host a turn', async () => {
     const user = userEvent.setup();
     const { props } = renderInputBar({
       runner: EXTERNAL_RUNNER,
-      externalDescriptor: descriptor(),
+      externalDescriptor: externalAgentDescriptor(),
     });
 
     await user.type(screen.getByRole('textbox'), 'hello');
@@ -316,22 +330,17 @@ describe('InputBar — an external runner that cannot host a turn', () => {
 });
 
 /**
- * Codex only. The composer's default while generating — disabled, one Stop
- * button — must hold for every other runner; only a session whose adapter
+ * Codex only. The composer's default while generating — text kept for later, one
+ * Stop button — must hold for every other runner; only a session whose adapter
  * capabilities say `steering: true` gets the affordance at all.
  */
 describe('InputBar — mid-turn steering', () => {
   const EXTERNAL_RUNNER = { kind: 'external', targetId: 'codex' } as const;
 
   function steerableDescriptor(): ExternalAgentDescriptor {
-    return {
-      targetId: 'codex',
-      environmentId: 'local',
-      installed: true,
-      authState: 'signed-in',
+    return externalAgentDescriptor({
       capabilities: { ...NO_EXTERNAL_AGENT_CAPABILITIES, steering: true },
-      supportedConfigurations: [],
-    };
+    });
   }
 
   it('keeps the input enabled and offers a distinct Steer button while a steerable turn runs', () => {
@@ -362,7 +371,7 @@ describe('InputBar — mid-turn steering', () => {
     expect(steer.getAttribute('style')).toBeNull();
   });
 
-  it('disables the composer as usual while generating on an adapter that cannot steer', () => {
+  it('offers only Stop while generating on an adapter that cannot steer', () => {
     renderInputBar({
       runner: EXTERNAL_RUNNER,
       externalDescriptor: {
@@ -373,20 +382,9 @@ describe('InputBar — mid-turn steering', () => {
       disabled: true,
     });
 
-    expect(screen.getByRole('textbox')).toBeDisabled();
+    expect(screen.getByRole('textbox')).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Steer' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
-  });
-
-  it('disables the composer as usual while generating on a MangoStudio runner', () => {
-    renderInputBar({
-      runner: { kind: 'mangostudio', agentId: 'default' },
-      isGenerating: true,
-      disabled: true,
-    });
-
-    expect(screen.getByRole('textbox')).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Steer' })).toBeNull();
   });
 
   it('posts a steer and clears the composer', async () => {
@@ -426,7 +424,7 @@ describe('InputBar — mid-turn steering', () => {
     }
   });
 
-  it('disables the composer while a steer is in flight, so a later edit cannot be lost', async () => {
+  it('makes the composer read-only while a steer is in flight, so a later edit cannot be lost', async () => {
     const originalFetch = globalThis.fetch;
     const deferred = Promise.withResolvers<Response>();
     globalThis.fetch = jest.fn(() => deferred.promise) as unknown as typeof fetch;
@@ -441,14 +439,18 @@ describe('InputBar — mid-turn steering', () => {
         disabled: true,
       });
 
-      await user.type(screen.getByRole('textbox'), 'first correction');
+      const box = screen.getByRole('textbox');
+      await user.type(box, 'first correction');
       await user.click(screen.getByRole('button', { name: 'Steer' }));
 
       // The POST has not resolved yet: the composer must not accept an edit
-      // that was never part of what was sent, so it stays disabled rather
-      // than letting one in that the eventual clear would then discard.
-      await waitFor(() => expect(screen.getByRole('textbox')).toBeDisabled());
-      expect(screen.getByRole('textbox')).toHaveValue('first correction');
+      // that was never part of what was sent, so it stays read-only rather
+      // than letting one in that the eventual clear would then discard. Not
+      // disabled: that would drop the focus to the page.
+      await waitFor(() => expect(box).toHaveAttribute('readonly'));
+      expect(box).toHaveFocus();
+      await user.keyboard(' and more{Home}{ArrowUp}');
+      expect(box).toHaveValue('first correction');
 
       deferred.resolve(
         new Response(JSON.stringify({ accepted: true }), {
@@ -457,8 +459,9 @@ describe('InputBar — mid-turn steering', () => {
         })
       );
 
-      await waitFor(() => expect(screen.getByRole('textbox')).not.toBeDisabled());
-      expect(screen.getByRole('textbox')).toHaveValue('');
+      await waitFor(() => expect(box).not.toHaveAttribute('readonly'));
+      expect(box).toHaveValue('');
+      expect(box).toHaveFocus();
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -469,7 +472,7 @@ describe('InputBar — mid-turn steering', () => {
     scenario
       .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', {
         status: 409,
-        body: { accepted: false, reasonCode: 'turn-not-steerable' },
+        body: { accepted: false, reasonCode: 'turn-not-steerable', recorded: true },
       })
       .install();
 
@@ -486,6 +489,8 @@ describe('InputBar — mid-turn steering', () => {
       await user.type(screen.getByRole('textbox'), 'switch to plan mode');
       await user.click(screen.getByRole('button', { name: 'Steer' }));
 
+      // The transcript shows the refused text, so the box does not keep it too.
+      await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(''));
       expect(await screen.findByRole('status')).toHaveTextContent(
         /cannot take new input right now/i
       );
@@ -493,6 +498,35 @@ describe('InputBar — mid-turn steering', () => {
       scenario.restore();
     }
   });
+
+  it('shows the reason the hub gave when a steer fails', async () => {
+    const reason = 'Too many requests. Try again in 20 seconds.';
+    const scenario = createFetchScenario();
+    scenario
+      .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', {
+        status: 429,
+        body: { error: reason },
+      })
+      .install();
+
+    try {
+      renderInputBar({
+        chatId: 'chat-1',
+        runner: EXTERNAL_RUNNER,
+        externalDescriptor: steerableDescriptor(),
+        isGenerating: true,
+        disabled: true,
+      });
+
+      await userEvent.type(screen.getByRole('textbox'), 'switch to plan mode');
+      await userEvent.click(screen.getByRole('button', { name: 'Steer' }));
+
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+    } finally {
+      scenario.restore();
+    }
+  });
+
   /** The request bodies the scenario saw, in order. */
   function steerBodies(scenario: ReturnType<typeof createFetchScenario>) {
     return scenario.fetchMock.mock.calls.map(
@@ -501,12 +535,12 @@ describe('InputBar — mid-turn steering', () => {
     );
   }
 
-  it('resends a steer the server refused under a fresh id', async () => {
+  it('keeps a refused steer the hub did not record, and resends it under a fresh id', async () => {
     const scenario = createFetchScenario();
     scenario
       .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', {
         status: 409,
-        body: { accepted: false, reasonCode: 'turn-not-steerable' },
+        body: { accepted: false, reasonCode: 'turn-already-completed', recorded: false },
       })
       .install();
 
@@ -523,7 +557,7 @@ describe('InputBar — mid-turn steering', () => {
       await user.type(screen.getByRole('textbox'), 'switch to plan mode');
       await user.click(screen.getByRole('button', { name: 'Steer' }));
       await screen.findByRole('status');
-      await user.type(screen.getByRole('textbox'), 'switch to plan mode');
+      expect(screen.getByRole('textbox')).toHaveValue('switch to plan mode');
       await user.click(screen.getByRole('button', { name: 'Steer' }));
       await waitFor(() => expect(scenario.fetchMock).toHaveBeenCalledTimes(2));
 
@@ -605,6 +639,86 @@ describe('InputBar — mid-turn steering', () => {
         scenario.restore();
       }
     });
+  });
+
+  it('keeps a failed steer, and the id to retry it under, in its own chat', async () => {
+    const scenario = createFetchScenario();
+    const failure = { status: 500, body: { error: 'runtime disconnected mid-call' } };
+    scenario
+      .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', failure)
+      .respondWithJson('POST', '/api/chats/chat-2/external-agent/steer', failure)
+      .install();
+    const composerFor = (chatId: string) => (
+      <InputBar
+        onSubmit={jest.fn()}
+        chatId={chatId}
+        runner={EXTERNAL_RUNNER}
+        externalDescriptor={steerableDescriptor()}
+        isGenerating
+        disabled
+      />
+    );
+
+    try {
+      const user = userEvent.setup();
+      const { rerender } = render(composerFor('chat-1'));
+      await user.type(screen.getByRole('textbox'), 'for chat one');
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await screen.findByRole('status');
+
+      rerender(composerFor('chat-2'));
+      expect(screen.queryByRole('status')).toBeNull();
+      await user.type(screen.getByRole('textbox'), 'for chat two');
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await screen.findByRole('status');
+
+      rerender(composerFor('chat-1'));
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await waitFor(() => expect(scenario.fetchMock).toHaveBeenCalledTimes(3));
+
+      const [first, second, retry] = steerBodies(scenario);
+      expect(second?.clientMessageId).not.toBe(first?.clientMessageId);
+      expect(retry).toEqual(first);
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  it('sends a steer edited after a failure under a fresh id, which the hub would refuse otherwise', async () => {
+    const scenario = createFetchScenario();
+    scenario
+      .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', {
+        status: 500,
+        body: { error: 'runtime disconnected mid-call' },
+      })
+      .install();
+
+    try {
+      const user = userEvent.setup();
+      renderInputBar({
+        chatId: 'chat-1',
+        runner: EXTERNAL_RUNNER,
+        externalDescriptor: steerableDescriptor(),
+        isGenerating: true,
+        disabled: true,
+      });
+
+      await user.type(screen.getByRole('textbox'), 'switch to plan mode');
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await screen.findByRole('status');
+      await user.type(screen.getByRole('textbox'), ' first');
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await waitFor(() => expect(scenario.fetchMock).toHaveBeenCalledTimes(2));
+
+      const [first, edited] = steerBodies(scenario);
+      expect(edited?.text).toBe('switch to plan mode first');
+      expect(
+        edited?.clientMessageId,
+        `(steer id of an edited text): expected a new id | received: ${first?.clientMessageId} again`
+      ).not.toBe(first?.clientMessageId);
+    } finally {
+      scenario.restore();
+    }
   });
 
   it('resends a steer that failed without an answer under the same id', async () => {

@@ -10,6 +10,8 @@ type CacheableBlock = {
   input_schema?: unknown;
 };
 
+const OUTPUT_PARAMS = { max_tokens: 1000 };
+
 const TOOL_DEFS: ToolDefinition[] = [
   {
     name: 'get_current_datetime',
@@ -29,6 +31,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: 'You are a helpful assistant.',
       toolDefinitions: [],
       messages: [{ role: 'user', content: 'Hello' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     expect(result.system).toHaveLength(1);
@@ -41,6 +44,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: 'Assistant',
       toolDefinitions: TOOL_DEFS,
       messages: [{ role: 'user', content: 'Hi' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     expect(result.tools).toHaveLength(2);
@@ -53,6 +57,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: '',
       toolDefinitions: TOOL_DEFS,
       messages: [{ role: 'user', content: 'Hi' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     expect(result.system).toBeUndefined();
@@ -63,6 +68,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: 'Hello',
       toolDefinitions: [],
       messages: [{ role: 'user', content: 'Hi' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     expect(result.tools).toBeUndefined();
@@ -79,31 +85,26 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: 'You are helpful.',
       toolDefinitions: [],
       messages,
+      outputParams: OUTPUT_PARAMS,
     });
 
     expect(result.messages).toEqual(messages);
   });
 
-  it('includes thinking config when provided', () => {
+  it('includes the output params as given', () => {
+    const outputParams = {
+      max_tokens: 5000,
+      thinking: { type: 'adaptive' as const },
+      output_config: { effort: 'low' as const },
+    };
     const result = buildCachedAnthropicRequest({
       systemPrompt: 'Hello',
       toolDefinitions: [],
       messages: [{ role: 'user', content: 'Hi' }],
-      thinkingConfig: { type: 'enabled', budget_tokens: 4096 },
+      outputParams,
     });
 
-    expect(result.thinking).toEqual({ type: 'enabled', budget_tokens: 4096 });
-    expect(result.max_tokens).toBe(16000);
-  });
-
-  it('uses 8192 max_tokens without thinking', () => {
-    const result = buildCachedAnthropicRequest({
-      systemPrompt: 'Hello',
-      toolDefinitions: [],
-      messages: [{ role: 'user', content: 'Hi' }],
-    });
-
-    expect(result.max_tokens).toBe(8192);
+    expect(result).toMatchObject(outputParams);
   });
 
   it('preserves tool input_schema from parameters', () => {
@@ -111,6 +112,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: 'Hello',
       toolDefinitions: TOOL_DEFS,
       messages: [{ role: 'user', content: 'Hi' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     const searchTool = (result.tools as CacheableBlock[]).find((t) => t.name === 'search');
@@ -122,6 +124,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: 'You are helpful.',
       toolDefinitions: TOOL_DEFS,
       messages: [{ role: 'user', content: 'Hi' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     expect(result.cache_control).toEqual({ type: 'ephemeral' });
@@ -132,6 +135,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: 'You are helpful.',
       toolDefinitions: TOOL_DEFS,
       messages: [{ role: 'user', content: 'Hi' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     // Top-level automatic caching (1 slot)
@@ -148,6 +152,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: '',
       toolDefinitions: TOOL_DEFS,
       messages: [{ role: 'user', content: 'Hi' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     expect(result.cache_control).toEqual({ type: 'ephemeral' });
@@ -159,6 +164,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: 'You are helpful.',
       toolDefinitions: [],
       messages: [{ role: 'user', content: 'Hi' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     expect(result.cache_control).toEqual({ type: 'ephemeral' });
@@ -170,6 +176,7 @@ describe('buildCachedAnthropicRequest', () => {
       systemPrompt: '',
       toolDefinitions: [],
       messages: [{ role: 'user', content: 'Hi' }],
+      outputParams: OUTPUT_PARAMS,
     });
 
     expect(result.cache_control).toEqual({ type: 'ephemeral' });

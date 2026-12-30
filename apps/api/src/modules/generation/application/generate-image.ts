@@ -6,15 +6,16 @@ import { runDurably } from '../../../db/durability';
 import type { Database } from '../../../db/types';
 import { recordProviderTurn } from '../../../services/providers/core/provider-observability';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import { generateId } from '../../../utils/id';
 import { assertChatOwnership } from '../../chats/domain/chat-ownership';
+import { chatHasUserMessage } from '../../messages/infrastructure/message-repository';
 import { composePrompt } from '../../prompt-rules/application/prompt-composer';
 import { persistImageTurn } from '../infrastructure/conversation-persistence';
+import { loadReferenceImage } from './reference-image';
+import { runTrackedReply } from './reply-shutdown';
 import { resolveModel } from './resolve-model';
+import { ProviderReplyError } from './turn-failure';
 
 export interface GenerateImageInput {
   chatId: string;
@@ -59,8 +60,16 @@ export class ImageProviderNotSupportedError extends Error {
   }
 }
 
-export async function generateImage(
+export function generateImage(
   input: GenerateImageInput,
+  db: Kysely<Database>
+): Promise<GenerateImageResult> {
+  return runTrackedReply(input.userId, undefined, (signal) => writeImageReply(input, signal, db));
+}
+
+async function writeImageReply(
+  input: GenerateImageInput,
+  signal: AbortSignal,
   db: Kysely<Database>
 ): Promise<GenerateImageResult> {
   await assertChatOwnership(input.chatId, input.userId, db);
@@ -71,16 +80,16 @@ export async function generateImage(
     type: 'image',
   });
 
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
+  const provider = getProvider(providerType);
   if (!provider.generateImage) {
     throw new ImageProviderNotSupportedError();
   }
+  const referenceImage = input.referenceImageUrl
+    ? await loadReferenceImage({ url: input.referenceImageUrl, userId: input.userId, provider }, db)
+    : undefined;
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,
-    purpose: 'image',
   });
 
   const now = Date.now();
@@ -88,14 +97,7 @@ export async function generateImage(
   const aiMsgId = generateId();
   const startTime = Date.now();
 
-  const priorUserMsg = await db
-    .selectFrom('messages')
-    .select('id')
-    .where('chatId', '=', input.chatId)
-    .where('role', '=', 'user')
-    .limit(1)
-    .executeTakeFirst();
-  const isFirstTurn = !priorUserMsg;
+  const isFirstTurn = !(await chatHasUserMessage(input.chatId, db));
 
   const composition = composePrompt({
     settings: input.promptSettings,
@@ -105,19 +107,25 @@ export async function generateImage(
   });
 
   await warmupPromise;
-  const { imageUrl } = await provider.generateImage({
-    userId: input.userId,
-    prompt: composition.effectivePrompt,
-    systemPrompt: composition.effectiveSystemPrompt || undefined,
-    referenceImageUrl: input.referenceImageUrl,
-    imageSize: input.imageQuality ?? '1K',
-    modelName: modelId,
-  });
+  const imageSize = input.imageQuality ?? '1K';
+  const { imageUrl, usedImageSize = imageSize } = await provider
+    .generateImage({
+      userId: input.userId,
+      prompt: composition.effectivePrompt,
+      systemPrompt: composition.effectiveSystemPrompt || undefined,
+      referenceImage,
+      imageSize,
+      modelName: modelId,
+      signal,
+    })
+    .catch((error: unknown) => {
+      throw new ProviderReplyError(error);
+    });
 
-  recordProviderTurn({ provider: provider.providerType, kind: 'image' });
+  recordProviderTurn({ userId: input.userId, provider: provider.providerType, kind: 'image' });
 
   const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
-  const styleParams = [input.imageQuality ?? '1K'];
+  const styleParams = [usedImageSize];
   const aiTimestamp = Date.now();
   const generatedImages: GeneratedImageArtifact[] = [
     {
@@ -135,7 +143,7 @@ export async function generateImage(
   // Nothing is recorded before the provider call above, so this commit is the
   // only record of a generation that was already paid for: durable, or a power
   // loss leaves the user with no image and a retry that is charged again.
-  await runDurably(db, 'image_turn', (conn) =>
+  const stored = await runDurably(db, 'image_turn', (conn) =>
     persistImageTurn(
       {
         userId: input.userId,
@@ -169,7 +177,7 @@ export async function generateImage(
       role: 'user',
       text: input.prompt,
       referenceImage: input.referenceImageUrl,
-      timestamp: now,
+      timestamp: stored.userTimestamp,
       isGenerating: false,
     },
     aiMessage: {
@@ -179,7 +187,7 @@ export async function generateImage(
       text: '',
       imageUrl,
       generatedImages,
-      timestamp: aiTimestamp,
+      timestamp: stored.aiTimestamp,
       isGenerating: false,
       generationTime,
       modelName: modelId,

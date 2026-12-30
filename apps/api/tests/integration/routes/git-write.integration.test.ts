@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { chmod, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
@@ -16,31 +16,36 @@ import {
   GIT_SCOPES,
   type GitScope,
   gitTopic,
+  type GitWriteOperation,
+  gitWriteScopes,
   type RealtimeInvalidateEvent,
 } from '@mangostudio/shared/realtime';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { updateAppSettings } from '../../../src/modules/app-settings/application/app-settings-service';
-import {
-  type GitWriteOperation,
-  gitWriteScopes,
-} from '../../../src/modules/git/application/git-realtime-service';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import {
   createRealtimeBus,
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
+import { asGitPath } from '../../support/git-path';
+import {
+  addFixtureSubmodule,
+  initFixtureRepository,
+  runFixtureGit,
+} from '../../support/git-repository';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { jsonRequest } from '../../support/harness/json-request';
+import { interleaveGit } from '../../support/interleaved-git';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
+const UNKNOWN_STASH = '0'.repeat(40);
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
 let restoreAuth: (() => void) | null = null;
 
 const EXPECTED_WRITE_SCOPES = {
@@ -66,43 +71,14 @@ const EXPECTED_WRITE_SCOPES = {
 } as const satisfies Record<GitWriteOperation, readonly GitScope[]>;
 
 async function createTempRepo(): Promise<string> {
-  const path = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-write-routes-')));
-  tempDirs.push(path);
-  await runFixtureGit(path, ['init']);
-  await runFixtureGit(path, ['config', 'user.email', 'git-write@mangostudio.test']);
-  await runFixtureGit(path, ['config', 'user.name', 'Git Write Test']);
-  await runFixtureGit(path, ['config', 'commit.gpgSign', 'false']);
-  // Git for Windows ships `core.autocrlf=true` at system scope, which the route's
-  // own Git also reads, so a restore from the index or a stash would write CRLF.
-  // The restore tests assert the bytes they wrote; pin them to LF.
-  await runFixtureGit(path, ['config', 'core.autocrlf', 'false']);
-  // Developer machines may set core.hooksPath globally (e.g. to force
-  // Signed-off-by). Pointing at this repo's own hooks directory outranks
-  // the global path while still running fixtures that install local hooks.
-  await runFixtureGit(path, ['config', 'core.hooksPath', join(path, '.git', 'hooks')]);
+  const path = await realpath(makeFixtureDir());
+  await initFixtureRepository(path);
   return path;
-}
-
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
 }
 
 async function createRouteFixture(workdir: string) {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(user.id, { workdir });
   const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
   restoreAuth = authenticated.restore;
   return { app: authenticated.app, chatId: chat.id, user };
@@ -114,13 +90,7 @@ function sendJson(
   path: string,
   body: unknown
 ) {
-  return app.handle(
-    new Request(`http://localhost${path}`, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  );
+  return app.handle(jsonRequest(path, method, body));
 }
 
 function postJson(
@@ -145,6 +115,25 @@ function getStashes(app: ReturnType<typeof createAuthenticatedApiTestApp>['app']
   return app.handle(new Request(url.toString()));
 }
 
+async function listStashes(
+  app: ReturnType<typeof createAuthenticatedApiTestApp>['app'],
+  chatId: string
+) {
+  return ((await (await getStashes(app, chatId)).json()) as StashListResponse).stashes;
+}
+
+/** The commit of the top stash entry, which every stash action names. */
+function topStash(workdir: string): Promise<string> {
+  return runFixtureGit(workdir, ['rev-parse', 'refs/stash']);
+}
+
+/** What a terminal does while the panel is open: change the file and stash it. */
+async function stashFromTerminal(workdir: string, message: string): Promise<string> {
+  await writeFile(join(workdir, 'tracked.txt'), `${message}\n`);
+  await runFixtureGit(workdir, ['stash', 'push', '-m', message]);
+  return await topStash(workdir);
+}
+
 function getBranches(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], chatId: string) {
   const url = new URL('http://localhost/git/branches');
   url.searchParams.set('chatId', chatId);
@@ -165,8 +154,7 @@ async function createWriteScopeRepo({ withRemote }: { withRemote: boolean }): Pr
   await runFixtureGit(workdir, ['branch', '-M', 'main']);
   if (!withRemote) return workdir;
 
-  const remote = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-realtime-remote-')));
-  tempDirs.push(remote);
+  const remote = await realpath(makeFixtureDir('mango-git-realtime-remote-'));
   await runFixtureGit(remote, ['init', '--bare', '--initial-branch=main']);
   await runFixtureGit(workdir, ['remote', 'add', 'origin', remote]);
   await runFixtureGit(workdir, ['push', '-u', 'origin', 'main']);
@@ -211,19 +199,33 @@ async function createWriteScopeObserver(workdir: string) {
   return { app, chatId, expectInvalidation };
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   setRealtimeBusForTests(undefined);
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-write', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-write');
 
 describe('Git write routes', () => {
   it('keeps every write operation on the canonical Git scope vocabulary', () => {
     expect(gitWriteScopes).toEqual(EXPECTED_WRITE_SCOPES);
     expect(new Set(Object.values(gitWriteScopes).flat())).toEqual(new Set(GIT_SCOPES));
+  });
+
+  it.skipIf(!hasGit)('publishes no invalidation when a write fails', async () => {
+    const workdir = await createWriteScopeRepo({ withRemote: false });
+    const { app, chatId, user } = await createRouteFixture(workdir);
+    const bus = createRealtimeBus();
+    const events: RealtimeInvalidateEvent[] = [];
+    bus.subscribe(user.id, (event) => events.push(event));
+    setRealtimeBusForTests(bus);
+
+    const refused = await postJson(app, '/git/branches/switch', { chatId, name: 'missing' });
+
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ error: 'Switching branches failed.' });
+    expect(events.filter((event) => event.topic === gitTopic(chatId))).toEqual([]);
   });
 
   it.skipIf(!hasGit)('stages and unstages explicit paths or the complete index', async () => {
@@ -328,7 +330,7 @@ describe('Git write routes', () => {
       await writeFile(join(workdir, 'tracked.txt'), 'stashed\n');
       await expectInvalidation(postJson(app, '/git/stash', { chatId }), 'stashSave');
       await expectInvalidation(
-        postJson(app, '/git/stash/apply', { chatId, index: 0 }),
+        postJson(app, '/git/stash/apply', { chatId, hash: await topStash(workdir) }),
         'stashApply'
       );
       await postJson(app, '/git/discard', {
@@ -336,7 +338,10 @@ describe('Git write routes', () => {
         paths: ['tracked.txt'],
         mode: 'tracked',
       });
-      await expectInvalidation(postJson(app, '/git/stash/pop', { chatId, index: 0 }), 'stashPop');
+      await expectInvalidation(
+        postJson(app, '/git/stash/pop', { chatId, hash: await topStash(workdir) }),
+        'stashPop'
+      );
       await postJson(app, '/git/discard', {
         chatId,
         paths: ['tracked.txt'],
@@ -345,7 +350,10 @@ describe('Git write routes', () => {
 
       await writeFile(join(workdir, 'tracked.txt'), 'drop this stash\n');
       await postJson(app, '/git/stash', { chatId });
-      await expectInvalidation(postJson(app, '/git/stash/drop', { chatId, index: 0 }), 'stashDrop');
+      await expectInvalidation(
+        postJson(app, '/git/stash/drop', { chatId, hash: await topStash(workdir) }),
+        'stashDrop'
+      );
     }
   );
 
@@ -476,14 +484,14 @@ describe('Git write routes', () => {
       });
       expect(signedOff.status).toBe(200);
       expect(await runFixtureGit(workdir, ['log', '-1', '--format=%B'])).toContain(
-        'Signed-off-by: Git Write Test <git-write@mangostudio.test>'
+        'Signed-off-by: Fixture <fixture@mangostudio.test>'
       );
 
       const beforeAmend = await runFixtureGit(workdir, ['rev-parse', 'HEAD']);
       const amended = await postJson(app, '/git/commit', {
         chatId,
         title: 'amended subject',
-        amend: true,
+        amend: beforeAmend,
       });
       const amendedPayload = (await amended.json()) as CommitResponse;
       expect(amended.status).toBe(200);
@@ -509,10 +517,31 @@ describe('Git write routes', () => {
       const amendWithoutHead = await postJson(app, '/git/commit', {
         chatId,
         title: 'missing head',
-        amend: true,
+        amend: '0'.repeat(40),
       });
       expect(amendWithoutHead.status).toBe(409);
       expect(await amendWithoutHead.json()).toMatchObject({ code: 'AMEND_WITHOUT_HEAD' });
+    }
+  );
+
+  it.skipIf(!hasGit)(
+    'refuses to amend a commit that landed after the form was opened',
+    async () => {
+      const workdir = await createWriteScopeRepo({ withRemote: false });
+      const { app, chatId } = await createRouteFixture(workdir);
+      const shown = await runFixtureGit(workdir, ['rev-parse', 'HEAD']);
+      await writeFile(join(workdir, 'tracked.txt'), 'from a terminal\n');
+      await runFixtureGit(workdir, ['commit', '-am', 'from a terminal']);
+
+      const response = await postJson(app, '/git/commit', {
+        chatId,
+        title: 'reworded',
+        amend: shown,
+      });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'HEAD_CHANGED' });
+      expect(await runFixtureGit(workdir, ['log', '--format=%s'])).toBe('from a terminal\ninitial');
     }
   );
 
@@ -544,6 +573,62 @@ describe('Git write routes', () => {
     );
   });
 
+  /** What `ssh-keygen` prints when it cannot sign, and the code that names the cause. */
+  const SIGNER_FAILURES = [
+    {
+      problem: 'a passphrase nobody can type',
+      output: 'Load key "/home/ada/.ssh/id": incorrect passphrase supplied to decrypt private key',
+      code: 'SIGNING_KEY_LOCKED',
+    },
+    {
+      problem: 'a key that the agent does not have',
+      output: "Couldn't find key in agent?",
+      code: 'SIGNING_FAILED',
+    },
+  ];
+  it.skipIf(!hasGit).each(SIGNER_FAILURES)(
+    'names $problem as the reason a commit was not signed, without secrets',
+    async ({ output, code }) => {
+      const workdir = await createTempRepo();
+      const signer = join(workdir, '.git', 'failing-signer');
+      const printed = `${output}\nsee https://ada:hunter2@keys.example/help?token=t0ps3cret`;
+      await writeFile(signer, `#!/bin/sh\ncat >&2 <<'EOF'\n${printed}\nEOF\nexit 1\n`);
+      await chmod(signer, 0o755);
+      await runFixtureGit(workdir, ['config', 'gpg.format', 'ssh']);
+      await runFixtureGit(workdir, ['config', 'gpg.ssh.program', asGitPath(signer)]);
+      await runFixtureGit(workdir, ['config', 'user.signingKey', '/home/ada/.ssh/id']);
+      await runFixtureGit(workdir, ['config', 'commit.gpgSign', 'true']);
+      await writeFile(join(workdir, 'tracked.txt'), 'content\n');
+      await runFixtureGit(workdir, ['add', 'tracked.txt']);
+      const { app, chatId } = await createRouteFixture(workdir);
+
+      const response = await postJson(app, '/git/commit', { chatId, title: 'signed' });
+
+      const body = await response.text();
+      expect(JSON.parse(body)).toMatchObject({
+        code,
+        details: { stderr: expect.stringContaining(output) },
+      });
+      expect(response.status).toBe(422);
+      expect(body).not.toContain('hunter2');
+      expect(body).not.toContain('t0ps3cret');
+    }
+  );
+
+  it.skipIf(!hasGit)('does not blame the signing key for what a hook says', async () => {
+    const workdir = await createTempRepo();
+    const hookPath = join(workdir, '.git', 'hooks', 'pre-commit');
+    await writeFile(hookPath, '#!/bin/sh\necho "passphrase found in config.ts" >&2\nexit 1\n');
+    await chmod(hookPath, 0o755);
+    await writeFile(join(workdir, 'tracked.txt'), 'content\n');
+    await runFixtureGit(workdir, ['add', 'tracked.txt']);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await postJson(app, '/git/commit', { chatId, title: 'rejected' });
+
+    expect(await response.json()).toMatchObject({ code: 'GIT_COMMAND_FAILED' });
+  });
+
   it.skipIf(!hasGit)('returns hook stderr as actionable commit failure detail', async () => {
     const workdir = await createTempRepo();
     const hookPath = join(workdir, '.git', 'hooks', 'pre-commit');
@@ -559,6 +644,45 @@ describe('Git write routes', () => {
     expect(await response.json()).toMatchObject({
       code: 'GIT_COMMAND_FAILED',
       details: { stderr: 'project hook rejected commit' },
+    });
+  });
+
+  it.skipIf(!hasGit)('sends hook output as short plain text without the remote login', async () => {
+    const workdir = await createTempRepo();
+    const hookPath = join(workdir, '.git', 'hooks', 'pre-commit');
+    await writeFile(
+      hookPath,
+      [
+        '#!/bin/sh',
+        String.raw`printf '\033[31mlint failed\033[0m\n'`,
+        'echo "remote https://ana:s3cret@git.example/a.git"',
+        'i=0; while [ $i -lt 400 ]; do i=$((i+1)); echo "problem $i"; done',
+        'exit 1',
+        '',
+      ].join('\n')
+    );
+    await chmod(hookPath, 0o755);
+    await writeFile(join(workdir, 'tracked.txt'), 'content\n');
+    await runFixtureGit(workdir, ['add', 'tracked.txt']);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await postJson(app, '/git/commit', { chatId, title: 'rejected commit' });
+
+    expect(await response.json()).toEqual({
+      error: 'Commit failed.',
+      code: 'GIT_COMMAND_FAILED',
+      details: {
+        stderr: [
+          'lint failed',
+          'remote https://git.example/a.git',
+          'problem 1',
+          '…',
+          'problem 397',
+          'problem 398',
+          'problem 399',
+          'problem 400',
+        ].join('\n'),
+      },
     });
   });
 
@@ -613,9 +737,14 @@ describe('Git write routes', () => {
     const listedPayload = (await listed.json()) as StashListResponse;
     expect(listed.status).toBe(200);
     expect(Value.Check(StashListResponseSchema, listedPayload)).toBe(true);
-    expect(listedPayload.stashes).toEqual([{ index: 0, branch, message: 'panel work' }]);
+    expect(listedPayload.stashes).toEqual([
+      { hash: await topStash(workdir), index: 0, branch, message: 'panel work' },
+    ]);
 
-    const popped = await postJson(app, '/git/stash/pop', { chatId });
+    const popped = await postJson(app, '/git/stash/pop', {
+      chatId,
+      hash: listedPayload.stashes[0].hash,
+    });
     const poppedPayload = await popped.json();
     expect(popped.status).toBe(200);
     expect(poppedPayload).toMatchObject({
@@ -629,6 +758,40 @@ describe('Git write routes', () => {
     expect(stashesAfterPop.stashes).toEqual([]);
   });
 
+  it.skipIf(!hasGit)('refuses a stash that would save nothing', async () => {
+    const workdir = await createTempRepo();
+    await writeFile(join(workdir, 'tracked.txt'), 'initial\n');
+    await runFixtureGit(workdir, ['add', 'tracked.txt']);
+    await runFixtureGit(workdir, ['commit', '-m', 'initial']);
+    // An older entry must not be taken for the one this request asked for.
+    const existing = await stashFromTerminal(workdir, 'older work');
+    await writeFile(join(workdir, 'untracked.txt'), 'new file\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const refused = await postJson(app, '/git/stash', { chatId, message: 'new files' });
+
+    expect({ status: refused.status, body: await refused.json() }).toEqual({
+      status: 409,
+      body: {
+        code: 'NOTHING_TO_STASH',
+        error:
+          'Nothing was stashed: tracked files have no changes. Untracked files are stashed only when included.',
+      },
+    });
+    expect((await listStashes(app, chatId)).map(({ hash }) => hash)).toEqual([existing]);
+
+    const saved = await postJson(app, '/git/stash', { chatId, includeUntracked: true });
+    expect(saved.status).toBe(200);
+    expect(existsSync(join(workdir, 'untracked.txt'))).toBe(false);
+
+    const empty = await postJson(app, '/git/stash', { chatId, includeUntracked: true });
+    expect(empty.status).toBe(409);
+    expect(await empty.json()).toEqual({
+      code: 'NOTHING_TO_STASH',
+      error: 'Nothing was stashed: there are no changes.',
+    });
+  });
+
   it.skipIf(!hasGit)('applies a stash without consuming it, then drops the entry', async () => {
     const workdir = await createTempRepo();
     await writeFile(join(workdir, 'tracked.txt'), 'initial\n');
@@ -638,7 +801,9 @@ describe('Git write routes', () => {
     const { app, chatId } = await createRouteFixture(workdir);
     await postJson(app, '/git/stash', { chatId, message: 'reusable work' });
 
-    const applied = await postJson(app, '/git/stash/apply', { chatId, index: 0 });
+    const hash = await topStash(workdir);
+
+    const applied = await postJson(app, '/git/stash/apply', { chatId, hash });
     expect(applied.status).toBe(200);
     expect(await applied.json()).toMatchObject({
       state: 'repo',
@@ -646,16 +811,116 @@ describe('Git write routes', () => {
     });
     const afterApply = (await (await getStashes(app, chatId)).json()) as StashListResponse;
     expect(afterApply.stashes).toEqual([
-      { index: 0, branch: expect.any(String), message: 'reusable work' },
+      { hash, index: 0, branch: expect.any(String), message: 'reusable work' },
     ]);
 
-    const dropped = await postJson(app, '/git/stash/drop', { chatId, index: 0 });
+    const dropped = await postJson(app, '/git/stash/drop', { chatId, hash });
     const droppedPayload = (await dropped.json()) as StashListResponse;
     expect(dropped.status).toBe(200);
     expect(Value.Check(StashListResponseSchema, droppedPayload)).toBe(true);
     expect(droppedPayload.stashes).toEqual([]);
     // Dropping removes a stack entry only; the applied worktree edit survives.
     expect(await Bun.file(join(workdir, 'tracked.txt')).text()).toBe('stashed\n');
+  });
+
+  describe.skipIf(!hasGit)('when another Git process changes the stash stack', () => {
+    async function setupStashes() {
+      const workdir = await createWriteScopeRepo({ withRemote: false });
+      const mine = await stashFromTerminal(workdir, 'mine');
+      const fixture = await createRouteFixture(workdir);
+      return { ...fixture, workdir, mine };
+    }
+    const fileText = (workdir: string) => Bun.file(join(workdir, 'tracked.txt')).text();
+
+    it.each(['drop', 'pop', 'apply'])(
+      '%s acts on the listed entry after a push',
+      async (action) => {
+        const { app, chatId, workdir, mine } = await setupStashes();
+        await stashFromTerminal(workdir, 'theirs');
+
+        const response = await postJson(app, `/git/stash/${action}`, { chatId, hash: mine });
+
+        expect(response.status).toBe(200);
+        expect((await listStashes(app, chatId)).map(({ message }) => message)).toEqual(
+          action === 'apply' ? ['theirs', 'mine'] : ['theirs']
+        );
+        expect(await fileText(workdir)).toBe(action === 'drop' ? 'initial\n' : 'mine\n');
+      }
+    );
+
+    it.each(['drop', 'pop', 'apply'])('%s refuses an entry that is gone', async (action) => {
+      const { app, chatId, workdir, mine } = await setupStashes();
+      const theirs = await stashFromTerminal(workdir, 'theirs');
+      await runFixtureGit(workdir, ['stash', 'drop', 'stash@{1}']);
+
+      const response = await postJson(app, `/git/stash/${action}`, { chatId, hash: mine });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'STASH_CHANGED' });
+      expect((await listStashes(app, chatId)).map(({ hash }) => hash)).toEqual([theirs]);
+      expect(await fileText(workdir)).toBe('initial\n');
+    });
+
+    it.each(['drop', 'pop', 'apply'])('%s refuses an entry listed twice', async (action) => {
+      const { app, chatId, workdir, mine } = await setupStashes();
+      await stashFromTerminal(workdir, 'theirs');
+      await runFixtureGit(workdir, ['stash', 'store', '-m', 'copy', mine]);
+
+      const response = await postJson(app, `/git/stash/${action}`, { chatId, hash: mine });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'STASH_CHANGED' });
+      expect(await listStashes(app, chatId)).toHaveLength(3);
+    });
+
+    it.each(['drop', 'pop'])(
+      '%s keeps a stash pushed between its check and its drop',
+      async (action) => {
+        const { app, chatId, user, workdir, mine } = await setupStashes();
+        let theirs = '';
+        {
+          // A linked worktree shares the stack but not the files a pop restores.
+          const linked = join(await realpath(makeFixtureDir()), 'linked');
+          await runFixtureGit(workdir, ['worktree', 'add', '-b', 'linked', linked]);
+          using _terminal = await interleaveGit(user.id, ['stash', 'drop'], async () => {
+            theirs = await stashFromTerminal(linked, 'theirs');
+          });
+
+          const response = await postJson(app, `/git/stash/${action}`, { chatId, hash: mine });
+          expect(response.status).toBe(200);
+        }
+
+        expect(await listStashes(app, chatId)).toEqual([
+          { hash: theirs, index: 0, branch: 'linked', message: 'theirs' },
+        ]);
+        expect(await fileText(workdir)).toBe(action === 'drop' ? 'initial\n' : 'mine\n');
+      }
+    );
+
+    it('drops the entry when another drop moves it past the end of the stack', async () => {
+      const { app, chatId, user, workdir, mine } = await setupStashes();
+      await stashFromTerminal(workdir, 'theirs');
+      using _terminal = await interleaveGit(user.id, ['stash', 'drop'], () =>
+        runFixtureGit(workdir, ['stash', 'drop', 'stash@{0}'])
+      );
+
+      const response = await postJson(app, '/git/stash/drop', { chatId, hash: mine });
+
+      expect(response.status).toBe(200);
+      expect(await listStashes(app, chatId)).toEqual([]);
+    });
+
+    it('applies the checked entry when a push lands between the check and the apply', async () => {
+      const { app, chatId, user, workdir, mine } = await setupStashes();
+      using _terminal = await interleaveGit(user.id, ['stash', 'apply'], () =>
+        stashFromTerminal(workdir, 'theirs')
+      );
+
+      const response = await postJson(app, '/git/stash/apply', { chatId, hash: mine });
+
+      expect(response.status).toBe(200);
+      expect(await fileText(workdir)).toBe('mine\n');
+    });
   });
 
   it.skipIf(!hasGit)('renames a branch and reports the new checked-out name', async () => {
@@ -707,7 +972,8 @@ describe('Git write routes', () => {
 
     const unmerged = await deleteJson(app, '/git/branches', { chatId, name: 'feat/unmerged' });
     expect(unmerged.status).toBe(409);
-    expect(await unmerged.json()).toMatchObject({ code: 'BRANCH_NOT_MERGED' });
+    const tip = await runFixtureGit(workdir, ['rev-parse', 'feat/unmerged']);
+    expect(await unmerged.json()).toMatchObject({ code: 'BRANCH_NOT_MERGED', details: { tip } });
 
     const merged = await deleteJson(app, '/git/branches', { chatId, name: 'feat/merged' });
     const mergedPayload = (await merged.json()) as { branches: Array<{ name: string }> };
@@ -717,13 +983,104 @@ describe('Git write routes', () => {
     const forced = await deleteJson(app, '/git/branches', {
       chatId,
       name: 'feat/unmerged',
-      force: true,
+      force: tip,
     });
     expect(forced.status).toBe(200);
     const remaining = (await (await getBranches(app, chatId)).json()) as {
       branches: Array<{ name: string }>;
     };
     expect(remaining.branches.map((branch) => branch.name)).toEqual(['main']);
+  });
+
+  describe.skipIf(!hasGit)('when a forced branch delete is confirmed', () => {
+    const BRANCH = 'feat/unmerged';
+
+    /** A commit on top of `BRANCH`, as a terminal in another worktree would add. */
+    async function commitOnBranch(workdir: string): Promise<string> {
+      const tree = `${BRANCH}^{tree}`;
+      const commit = ['commit-tree', tree, '-p', BRANCH, '-m', 'landed meanwhile'];
+      const hash = await runFixtureGit(workdir, commit);
+      await runFixtureGit(workdir, ['update-ref', `refs/heads/${BRANCH}`, hash]);
+      return hash;
+    }
+
+    /** The user has asked for the delete and been told the branch is not merged. */
+    async function setupRefusedDelete() {
+      const workdir = await createWriteScopeRepo({ withRemote: false });
+      await runFixtureGit(workdir, ['branch', BRANCH]);
+      await commitOnBranch(workdir);
+      const fixture = await createRouteFixture(workdir);
+      const refusal = await deleteJson(fixture.app, '/git/branches', {
+        chatId: fixture.chatId,
+        name: BRANCH,
+      });
+      const { details } = (await refusal.json()) as { details: { tip: string } };
+      const confirm = () =>
+        deleteJson(fixture.app, '/git/branches', {
+          chatId: fixture.chatId,
+          name: BRANCH,
+          force: details.tip,
+        });
+      return { ...fixture, workdir, confirm };
+    }
+
+    const branchTip = (workdir: string) =>
+      runFixtureGit(workdir, ['for-each-ref', '--format=%(objectname)', `refs/heads/${BRANCH}`]);
+
+    it('keeps a commit made after the dialog opened', async () => {
+      const { workdir, confirm } = await setupRefusedDelete();
+      const landed = await commitOnBranch(workdir);
+
+      const response = await confirm();
+
+      expect(await branchTip(workdir)).toBe(landed);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'BRANCH_CHANGED' });
+    });
+
+    it('keeps a commit made right before Git deletes the branch', async () => {
+      const { user, workdir, confirm } = await setupRefusedDelete();
+      let landed = '';
+      using _terminal = await interleaveGit(user.id, ['update-ref'], async () => {
+        landed = await commitOnBranch(workdir);
+      });
+
+      const response = await confirm();
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'BRANCH_CHANGED' });
+      expect(await branchTip(workdir)).toBe(landed);
+    });
+
+    it('leaves no upstream settings and no reflog behind', async () => {
+      const { workdir, confirm } = await setupRefusedDelete();
+      await runFixtureGit(workdir, ['config', `branch.${BRANCH}.remote`, 'origin']);
+      await runFixtureGit(workdir, ['config', `branch.${BRANCH}.merge`, `refs/heads/${BRANCH}`]);
+
+      expect((await confirm()).status).toBe(200);
+
+      expect(await branchTip(workdir)).toBe('');
+      expect(await runFixtureGit(workdir, ['config', '--local', '--list'])).not.toContain(BRANCH);
+      expect(existsSync(join(workdir, '.git', 'logs', 'refs', 'heads', BRANCH))).toBe(false);
+    });
+
+    it.each([
+      ['has checked out', []],
+      ['is bisecting', ['bisect', 'start']],
+    ])('refuses a branch that another worktree %s', async (_state, command) => {
+      const { workdir, confirm } = await setupRefusedDelete();
+      const linked = join(await realpath(makeFixtureDir()), 'linked');
+      await runFixtureGit(workdir, ['worktree', 'add', linked, BRANCH]);
+      if (command.length > 0) {
+        await runFixtureGit(linked, command);
+        await runFixtureGit(linked, ['checkout', '--detach']);
+      }
+      const tip = await branchTip(workdir);
+
+      expect((await confirm()).status).toBe(422);
+
+      expect(await branchTip(workdir)).toBe(tip);
+    });
   });
 
   it.skipIf(!hasGit)('reports stash-pop conflicts and leaves conflict state visible', async () => {
@@ -738,12 +1095,66 @@ describe('Git write routes', () => {
     await runFixtureGit(workdir, ['add', 'conflict.txt']);
     await runFixtureGit(workdir, ['commit', '-m', 'current']);
 
-    const popped = await postJson(app, '/git/stash/pop', { chatId, index: 0 });
+    const popped = await postJson(app, '/git/stash/pop', {
+      chatId,
+      hash: await topStash(workdir),
+    });
     expect(popped.status).toBe(409);
     expect(await popped.json()).toMatchObject({ code: 'STASH_CONFLICT' });
 
     const statusOutput = await runFixtureGit(workdir, ['status', '--porcelain']);
     expect(statusOutput).toContain('UU conflict.txt');
+  });
+
+  it.skipIf(!hasGit)('finishes a branch switch whose client went away', async () => {
+    const workdir = await createTempRepo();
+    await writeFile(join(workdir, '.gitattributes'), 'gated.txt filter=gate\n');
+    await writeFile(join(workdir, 'gated.txt'), 'main\n');
+    await runFixtureGit(workdir, ['add', '-A']);
+    await runFixtureGit(workdir, ['commit', '-m', 'main']);
+    await runFixtureGit(workdir, ['branch', '-M', 'main']);
+    await runFixtureGit(workdir, ['switch', '-c', 'topic']);
+    await writeFile(join(workdir, 'gated.txt'), 'topic\n');
+    await runFixtureGit(workdir, ['commit', '-am', 'topic']);
+    await runFixtureGit(workdir, ['switch', 'main']);
+    // The checkout of gated.txt announces itself and then waits for the test.
+    await runFixtureGit(workdir, [
+      'config',
+      'filter.gate.smudge',
+      'touch .git/gate-reached; while [ ! -e .git/gate-open ]; do sleep 0.05; done; cat',
+    ]);
+    const { app, chatId, user } = await createRouteFixture(workdir);
+    const bus = createRealtimeBus();
+    const topics: string[] = [];
+    bus.subscribe(user.id, (event) => topics.push(event.topic));
+    setRealtimeBusForTests(bus);
+
+    const client = new AbortController();
+    let settled = false;
+    const switched = app
+      .handle(
+        new Request(jsonRequest('/git/branches/switch', 'POST', { chatId, name: 'topic' }), {
+          signal: client.signal,
+        })
+      )
+      .finally(() => {
+        settled = true;
+      });
+    while (!settled && !existsSync(join(workdir, '.git', 'gate-reached'))) await Bun.sleep(20);
+    expect(settled).toBe(false);
+
+    client.abort();
+    // The runtime reads its requests in order, so by this answer it has seen any cancel.
+    await getBranches(app, chatId);
+    await writeFile(join(workdir, '.git', 'gate-open'), '');
+    await switched;
+
+    expect({
+      indexLocked: existsSync(join(workdir, '.git', 'index.lock')),
+      branch: await runFixtureGit(workdir, ['branch', '--show-current']),
+      status: await runFixtureGit(workdir, ['status', '--porcelain']),
+      published: topics.filter((topic) => topic === gitTopic(chatId)).length,
+    }).toEqual({ indexLocked: false, branch: 'topic', status: '', published: 1 });
   });
 
   it('enforces chat ownership for every write and stash-list route', async () => {
@@ -767,9 +1178,18 @@ describe('Git write routes', () => {
       }),
       postJson(authenticated.app, '/git/commit-message', { chatId: foreignChat.id }),
       postJson(authenticated.app, '/git/stash', { chatId: foreignChat.id }),
-      postJson(authenticated.app, '/git/stash/pop', { chatId: foreignChat.id }),
-      postJson(authenticated.app, '/git/stash/apply', { chatId: foreignChat.id }),
-      postJson(authenticated.app, '/git/stash/drop', { chatId: foreignChat.id }),
+      postJson(authenticated.app, '/git/stash/pop', {
+        chatId: foreignChat.id,
+        hash: UNKNOWN_STASH,
+      }),
+      postJson(authenticated.app, '/git/stash/apply', {
+        chatId: foreignChat.id,
+        hash: UNKNOWN_STASH,
+      }),
+      postJson(authenticated.app, '/git/stash/drop', {
+        chatId: foreignChat.id,
+        hash: UNKNOWN_STASH,
+      }),
       deleteJson(authenticated.app, '/git/branches', { chatId: foreignChat.id, name: 'feat/x' }),
       postJson(authenticated.app, '/git/branches/rename', {
         chatId: foreignChat.id,
@@ -793,9 +1213,9 @@ describe('Git write routes', () => {
       postJson(app, '/git/commit', { chatId: 'chat-1', title: 'unauthorized commit' }),
       postJson(app, '/git/commit-message', { chatId: 'chat-1' }),
       postJson(app, '/git/stash', { chatId: 'chat-1' }),
-      postJson(app, '/git/stash/pop', { chatId: 'chat-1' }),
-      postJson(app, '/git/stash/apply', { chatId: 'chat-1' }),
-      postJson(app, '/git/stash/drop', { chatId: 'chat-1' }),
+      postJson(app, '/git/stash/pop', { chatId: 'chat-1', hash: UNKNOWN_STASH }),
+      postJson(app, '/git/stash/apply', { chatId: 'chat-1', hash: UNKNOWN_STASH }),
+      postJson(app, '/git/stash/drop', { chatId: 'chat-1', hash: UNKNOWN_STASH }),
       deleteJson(app, '/git/branches', { chatId: 'chat-1', name: 'feat/x' }),
       postJson(app, '/git/branches/rename', {
         chatId: 'chat-1',
@@ -830,6 +1250,30 @@ describe('Git write routes', () => {
     });
     expect(missing.status).toBe(404);
     expect(await missing.json()).toEqual({ error: 'Chat not found', code: 'NOT_FOUND' });
+  });
+
+  it.skipIf(!hasGit)('does not claim to discard the changes inside a submodule', async () => {
+    const parent = await realpath(makeFixtureDir());
+    const library = join(parent, 'library');
+    const workdir = join(parent, 'main');
+    await initFixtureRepository(library, { files: { 'lib.txt': 'one\n' } });
+    await initFixtureRepository(workdir, { files: { 'tracked.txt': 'one\n' } });
+    await addFixtureSubmodule(workdir, library, 'vendor');
+    await writeFile(join(workdir, 'vendor', 'lib.txt'), 'edited\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await postJson(app, '/git/discard', {
+      chatId,
+      paths: ['vendor'],
+      mode: 'tracked',
+    });
+
+    expect(await response.json()).toMatchObject({
+      code: 'CONFLICT',
+      error: 'Git does not discard changes in a submodule from here: vendor',
+    });
+    expect(response.status).toBe(409);
+    expect(await runFixtureGit(join(workdir, 'vendor'), ['diff', '--name-only'])).toBe('lib.txt');
   });
 
   it.skipIf(!hasGit)('discards tracked worktree changes without clearing the index', async () => {
@@ -909,9 +1353,176 @@ describe('Git write routes', () => {
     expect(await Bun.file(join(workdir, 'nested', 'inner.txt')).exists()).toBe(true);
   });
 
+  it.skipIf(!hasGit)(
+    'switches to and deletes a branch that shares its name with a tag',
+    async () => {
+      const workdir = await realpath(makeFixtureDir());
+      await initFixtureRepository(workdir, { branch: 'main', files: { 'a.txt': 'one\n' } });
+      await runFixtureGit(workdir, ['branch', 'v2']);
+      await runFixtureGit(workdir, ['tag', 'v2']);
+      await runFixtureGit(workdir, ['update-ref', 'refs/remotes/origin/next', 'HEAD']);
+      await runFixtureGit(workdir, ['config', 'remote.origin.url', workdir]);
+      await runFixtureGit(workdir, [
+        'config',
+        'remote.origin.fetch',
+        '+refs/heads/*:refs/remotes/origin/*',
+      ]);
+      await runFixtureGit(workdir, ['tag', 'origin/next']);
+      const { app, chatId } = await createRouteFixture(workdir);
+
+      const listed = (await (await getBranches(app, chatId)).json()) as {
+        branches: Array<{ name: string }>;
+        remotes: unknown[];
+      };
+      expect(listed.branches.map((branch) => branch.name)).toEqual(['main', 'v2']);
+      expect(listed.remotes).toEqual([{ name: 'next', remote: 'origin', ref: 'origin/next' }]);
+
+      const body = { chatId, name: listed.branches[1]?.name };
+      const switched = await postJson(app, '/git/branches/switch', body);
+      expect(await switched.json()).toMatchObject({ status: { branch: { name: 'v2' } } });
+
+      const tracked = await postJson(app, '/git/branches/checkout-remote', {
+        chatId,
+        remoteRef: 'origin/next',
+      });
+      expect(await tracked.json()).toMatchObject({ status: { branch: { name: 'next' } } });
+      expect(await runFixtureGit(workdir, ['config', 'branch.next.merge'])).toBe('refs/heads/next');
+
+      const deleted = await deleteJson(app, '/git/branches', body);
+      expect(deleted.status).toBe(200);
+      expect(
+        await runFixtureGit(workdir, ['for-each-ref', '--format=%(refname)', 'refs/heads'])
+      ).toBe('refs/heads/main\nrefs/heads/next');
+    }
+  );
+
+  /** A repository where `git <command> topic` stopped at a conflict in `a.txt`. */
+  async function createConflictedRepo(command: 'merge' | 'cherry-pick' = 'merge') {
+    const workdir = await realpath(makeFixtureDir());
+    await initFixtureRepository(workdir, { branch: 'main', files: { 'a.txt': 'one\n' } });
+    await runFixtureGit(workdir, ['switch', '-c', 'topic']);
+    await writeFile(join(workdir, 'a.txt'), 'topic\n');
+    await runFixtureGit(workdir, ['commit', '-am', 'topic']);
+    await runFixtureGit(workdir, ['switch', 'main']);
+    await writeFile(join(workdir, 'a.txt'), 'main\n');
+    await runFixtureGit(workdir, ['commit', '-am', 'main']);
+    await expect(runFixtureGit(workdir, [command, 'topic'])).rejects.toThrow('expected exit 0');
+    return workdir;
+  }
+
+  it.skipIf(!hasGit)('reports a pending merge also while other files have changes', async () => {
+    const workdir = await createConflictedRepo();
+    await runFixtureGit(workdir, ['checkout', '--ours', 'a.txt']);
+    await writeFile(join(workdir, 'notes.txt'), 'not part of the merge\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const staged = await postJson(app, '/git/stage', { chatId, paths: ['a.txt'] });
+    expect(await staged.json()).toMatchObject({
+      staged: [],
+      untracked: [{ path: 'notes.txt' }],
+      clean: false,
+      operation: { kind: 'merge' },
+    });
+
+    const committed = await postJson(app, '/git/commit', { chatId, title: 'Merge topic' });
+    expect(committed.status).toBe(200);
+    expect(await runFixtureGit(workdir, ['log', '-1', '--format=%P'])).toMatch(/^\w{40} \w{40}$/);
+    expect(await runFixtureGit(workdir, ['status', '--porcelain'])).toBe('?? notes.txt');
+  });
+
+  it.skipIf(!hasGit).each([{ paths: ['a.txt'] }, { all: true }])(
+    'does not stage a conflicted file that still has markers (%j)',
+    async (selection) => {
+      const workdir = await createConflictedRepo();
+      // Lock files are often marked so; Git still writes markers into them.
+      await writeFile(join(workdir, '.git', 'info', 'attributes'), 'a.txt -diff\n');
+      const { app, chatId } = await createRouteFixture(workdir);
+      const stage = (extra: object = {}) =>
+        postJson(app, '/git/stage', { chatId, ...selection, ...extra });
+
+      const refused = await stage();
+      expect(await refused.json()).toMatchObject({
+        code: 'CONFLICT_MARKERS',
+        details: { paths: 'a.txt' },
+      });
+      expect(refused.status).toBe(409);
+      expect(await runFixtureGit(workdir, ['ls-files', '--unmerged'])).not.toBe('');
+
+      const onPurpose = await stage({ withConflictMarkers: true });
+      expect(onPurpose.status).toBe(200);
+      expect(await runFixtureGit(workdir, ['show', ':a.txt'])).toContain('<<<<<<< HEAD');
+    }
+  );
+
+  it.skipIf(!hasGit)('stages a conflict resolved by hand, and markers outside one', async () => {
+    const workdir = await createConflictedRepo();
+    await writeFile(join(workdir, 'a.txt'), 'main and topic\n');
+    await writeFile(join(workdir, 'guide.md'), '<<<<<<< HEAD\n=======\n>>>>>>> topic\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const staged = await postJson(app, '/git/stage', { chatId, paths: ['a.txt', 'guide.md'] });
+
+    expect(staged.status).toBe(200);
+    expect(await staged.json()).toMatchObject({
+      staged: [{ path: 'a.txt' }, { path: 'guide.md' }],
+      conflicted: [],
+    });
+  });
+
+  it.skipIf(!hasGit).each(['merge', 'cherry-pick', 'revert'] as const)(
+    'does not stash away a %s that waits for its commit',
+    async (operation) => {
+      let workdir: string;
+      if (operation === 'revert') {
+        workdir = await realpath(makeFixtureDir());
+        await initFixtureRepository(workdir, { branch: 'main', files: { 'a.txt': 'one\n' } });
+        await writeFile(join(workdir, 'a.txt'), 'two\n');
+        await runFixtureGit(workdir, ['commit', '-am', 'two']);
+        await runFixtureGit(workdir, ['revert', '--no-commit', 'HEAD']);
+      } else {
+        workdir = await createConflictedRepo(operation);
+        await writeFile(join(workdir, 'a.txt'), 'main and topic\n');
+        await runFixtureGit(workdir, ['add', 'a.txt']);
+      }
+      const ref = `${operation.replace('-', '_').toUpperCase()}_HEAD`;
+      const pending = await runFixtureGit(workdir, ['rev-parse', ref]);
+      const { app, chatId } = await createRouteFixture(workdir);
+
+      for (const includeUntracked of [false, true]) {
+        const refused = await postJson(app, '/git/stash', { chatId, includeUntracked });
+        expect(await refused.json()).toMatchObject({
+          code: 'GIT_OPERATION_UNFINISHED',
+          details: { operation },
+        });
+        expect(refused.status).toBe(409);
+      }
+      expect(await runFixtureGit(workdir, ['rev-parse', ref])).toBe(pending);
+      expect(await runFixtureGit(workdir, ['status', '--porcelain'])).toBe('M  a.txt');
+    }
+  );
+
+  it.skipIf(!hasGit)('reports a merge resolved to this branch until it is committed', async () => {
+    const workdir = await createConflictedRepo();
+    await runFixtureGit(workdir, ['checkout', '--ours', 'a.txt']);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    // The panel's own "stage" answers with the status it shows next.
+    const staged = await postJson(app, '/git/stage', { chatId, paths: ['a.txt'] });
+    expect(await staged.json()).toMatchObject({ clean: true, operation: { kind: 'merge' } });
+    const readState = async () =>
+      (await (
+        await app.handle(new Request(`http://localhost/git/state?chatId=${chatId}`))
+      ).json()) as { status: GitStatus };
+    expect((await readState()).status).toMatchObject({ clean: true, operation: { kind: 'merge' } });
+
+    const committed = await postJson(app, '/git/commit', { chatId, title: 'Merge topic' });
+    expect(committed.status).toBe(200);
+    expect(await runFixtureGit(workdir, ['log', '-1', '--format=%P'])).toMatch(/^\w{40} \w{40}$/);
+    expect((await readState()).status).not.toHaveProperty('operation');
+  });
+
   it.skipIf(!hasGit)('lists remote branches and creates a local tracking branch', async () => {
-    const bare = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-bare-')));
-    tempDirs.push(bare);
+    const bare = await realpath(makeFixtureDir('mango-git-bare-'));
     await runFixtureGit(bare, ['init', '--bare']);
 
     const workdir = await createTempRepo();
@@ -952,6 +1563,46 @@ describe('Git write routes', () => {
     const state = (await checkedOut.json()) as { status: { branch: { name: string | null } } };
     expect(state.status.branch.name).toBe('feat/remote-only');
   });
+
+  it.skipIf(!hasGit)(
+    'records where it pushed a branch that a single-branch clone does not fetch',
+    async () => {
+      const bare = await realpath(makeFixtureDir('mango-git-bare-'));
+      await runFixtureGit(bare, ['init', '--bare', '--initial-branch=main']);
+      const workdir = await createTempRepo();
+      await writeFile(join(workdir, 'readme.txt'), 'hello\n');
+      await runFixtureGit(workdir, ['add', 'readme.txt']);
+      await runFixtureGit(workdir, ['commit', '-m', 'initial']);
+      await runFixtureGit(workdir, ['branch', '-M', 'main']);
+      await runFixtureGit(workdir, ['remote', 'add', 'origin', bare]);
+      await runFixtureGit(workdir, ['push', 'origin', 'main']);
+      const fetchOnlyMain = '+refs/heads/main:refs/remotes/origin/main';
+      await runFixtureGit(workdir, ['config', 'remote.origin.fetch', fetchOnlyMain]);
+      await runFixtureGit(workdir, ['checkout', '-b', 'feat/x']);
+      const { app, chatId } = await createRouteFixture(workdir);
+
+      // Twice: such a branch never shows an upstream, so every push is a first one.
+      for (const subject of ['first', 'second']) {
+        await runFixtureGit(workdir, ['commit', '--allow-empty', '-m', subject]);
+        const pushed = await postJson(app, '/git/push', { chatId });
+        expect(pushed.status).toBe(200);
+
+        const head = await runFixtureGit(workdir, ['rev-parse', 'HEAD']);
+        const tracked = await runFixtureGit(workdir, [
+          'for-each-ref',
+          '--format=%(objectname)',
+          'refs/remotes/origin/feat/x',
+        ]);
+        expect(
+          tracked,
+          `(refs/remotes/origin/feat/x after the ${subject} push): expected ${head} | received: ${tracked || 'no such ref'}`
+        ).toBe(head);
+      }
+      expect(await runFixtureGit(workdir, ['config', '--get-all', 'remote.origin.fetch'])).toBe(
+        fetchOnlyMain
+      );
+    }
+  );
 });
 
 describe('Git write routes — activity emission', () => {
@@ -981,8 +1632,7 @@ describe('Git write routes — activity emission', () => {
   });
 
   it.skipIf(!hasGit)('a push writes a branch_pushed row naming the branch and remote', async () => {
-    const remote = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-activity-remote-')));
-    tempDirs.push(remote);
+    const remote = await realpath(makeFixtureDir('mango-git-activity-remote-'));
     await runFixtureGit(remote, ['init', '--bare', '--initial-branch=main']);
 
     const workdir = await createTempRepo();

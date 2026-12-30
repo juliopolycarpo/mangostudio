@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import turboConfigJson from '../../turbo.jsonc';
 import { ROOT_DIR } from '../lib/config';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 interface TurboConfig {
   readonly globalPassThroughEnv: readonly string[];
@@ -49,7 +51,7 @@ writeFileSync(join(import.meta.dir, 'metadata.json'), JSON.stringify({ architect
 
 /** Owns an uncached workspace whose actual Turbo child runs the installer host probe. */
 class StrictTurboHostFixture {
-  readonly root = mkdtempSync(join(tmpdir(), 'turbo-native-host-'));
+  readonly root = makeDir('turbo-native-host-');
   readonly probeDir = join(this.root, 'packages', 'probe');
 
   constructor(passThrough: readonly string[]) {
@@ -135,45 +137,31 @@ $archive = Get-Command Expand-Archive -ErrorAction Stop
     expect(exitCode, `expected Turbo capture to pass: ${stdout}\n${stderr}`).toBe(0);
     return JSON.parse(readFileSync(join(this.probeDir, 'metadata.json'), 'utf8')) as ProbeResult;
   }
-
-  dispose() {
-    rmSync(this.root, { recursive: true, force: true });
-  }
 }
 
 describe('native host metadata in strict Turbo tasks', () => {
   it('preserves the inherited architecture for the installer and finds Expand-Archive', async () => {
     const fixture = new StrictTurboHostFixture(turboConfig.globalPassThroughEnv);
-    try {
-      const result = await fixture.run();
+    const result = await fixture.run();
 
-      expect(result.architecture).toBe(process.env.PROCESSOR_ARCHITECTURE ?? null);
-      if (process.platform !== 'win32') return;
-      expect(result.powershell?.exitCode, JSON.stringify(result)).toBe(0);
-      expect(JSON.parse(result.powershell?.stdout ?? '')).toEqual({
-        platform: process.arch === 'arm64' ? 'windows-arm64' : 'windows-x64',
-        archiveModule: 'Microsoft.PowerShell.Archive',
-      });
-    } finally {
-      fixture.dispose();
-    }
+    expect(result.architecture).toBe(process.env.PROCESSOR_ARCHITECTURE ?? null);
+    if (process.platform !== 'win32') return;
+    expect(result.powershell?.exitCode, JSON.stringify(result)).toBe(0);
+    expect(JSON.parse(result.powershell?.stdout ?? '')).toEqual({
+      platform: process.arch === 'arm64' ? 'windows-arm64' : 'windows-x64',
+      archiveModule: 'Microsoft.PowerShell.Archive',
+    });
   }, 45_000);
 
   it('refuses an unknown platform when strict Turbo removes the architecture', async () => {
     const fixture = new StrictTurboHostFixture(
       turboConfig.globalPassThroughEnv.filter((name) => name !== 'PROCESSOR_ARCHITECTURE')
     );
-    try {
-      const result = await fixture.run();
+    const result = await fixture.run();
 
-      expect(result.architecture).toBeNull();
-      if (process.platform !== 'win32') return;
-      expect(result.powershell?.exitCode, JSON.stringify(result)).not.toBe(0);
-      expect(result.powershell?.stderr, JSON.stringify(result)).toContain(
-        'unsupported architecture'
-      );
-    } finally {
-      fixture.dispose();
-    }
+    expect(result.architecture).toBeNull();
+    if (process.platform !== 'win32') return;
+    expect(result.powershell?.exitCode, JSON.stringify(result)).not.toBe(0);
+    expect(result.powershell?.stderr, JSON.stringify(result)).toContain('unsupported architecture');
   }, 45_000);
 });

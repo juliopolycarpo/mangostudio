@@ -18,8 +18,15 @@ Apenas o commit mais recente da branch `main` recebe correções de segurança. 
 
 - **Better Auth** com estratégia de email e senha.
 - Autenticação baseada em sessão com cookies HTTP-only.
-- Sessões são validadas em toda request protegida da API por `requireAuth`.
-- Senhas dos usuários usam o hash scrypt padrão do Better Auth. A versão 1.7.10 fixada no lockfile delega ao `@better-auth/utils` 0.5.0; `apps/api/src/auth.ts` não configura overrides de hash ou verificação de senha.
+- Sessões são lidas do banco em toda request protegida da API por `requireAuth`, então uma sessão revogada é recusada na request seguinte.
+- Quando uma sessão é revogada ou expira, o hub fecha os sockets e event streams que ela abriu. Uma troca de senha com `revokeOtherSessions` encerra todas as sessões, inclusive a de quem trocou, que recebe uma nova na resposta.
+- Senhas dos usuários usam o hash scrypt padrão do Better Auth. `apps/api/src/auth.ts` não configura overrides de hash ou verificação de senha.
+
+### Quem Pode Criar Uma Conta
+
+- Uma conta pode rodar comandos na máquina do hub como o usuário de sistema do hub, por exemplo por um servidor MCP stdio. Dê contas apenas a quem você deixaria usar esse usuário de sistema.
+- A primeira conta sempre pode ser criada. Depois dela, o cadastro responde 403 `SIGN_UP_CLOSED`, a menos que o hub esteja configurado com `ALLOW_SIGN_UP=true` ou `allowSignUp = true` em `[security]`. As contas existentes continuam entrando nos dois casos.
+- Um hub novo que escuta além do loopback dá a primeira conta a quem o abrir primeiro, e avisa isso ao iniciar. Crie a sua antes de expor o hub, ou assim que ele subir.
 
 ### Armazenamento De Chaves De API
 
@@ -40,10 +47,9 @@ O rate limiter em memória conta requests por (bucket, id do cliente). A funçã
 `auth`, `general` e `api-key` (tráfego com `x-api-key`) têm contadores
 independentes no mesmo IP. Requests bloqueados retornam `429` no formato
 `ApiErrorResponse` (`code: RATE_LIMITED`) com header `Retry-After`. Protege
-contra brute-force e abuso. Headers de proxy (`X-Forwarded-For`, etc.) só
-definem o cliente quando `trustProxy` / `TRUST_PROXY` está habilitado
-explicitamente e apenas atrás de um proxy confiável que sobrescreve esses
-headers; caso contrário o limiter usa o IP do socket.
+contra brute-force e abuso. O cliente é o IP do socket ou, com `trustProxy` /
+`TRUST_PROXY` habilitado, a última entrada do `X-Forwarded-For`, a que o proxy escreveu.
+Habilite só atrás de um proxy que escreve esse header.
 
 ### Validação De Entrada
 
@@ -60,7 +66,7 @@ headers; caso contrário o limiter usa o IP do socket.
 
 ### Segurança Do Build
 
-- `bun build --compile` empacota o hub como executável standalone; compilação não é uma fronteira de confidencialidade. JavaScript empacotado e corpos de funções podem continuar inspecionáveis. Não embuta secrets nem dependa do empacotamento para manter o código privado. As flags de distribuição em `scripts/lib/build.ts` incluem bytecode, ESM e source maps externos, além de minificação em produção.
+- `bun build --compile` empacota o hub como executável standalone; compilação não é uma fronteira de confidencialidade. JavaScript empacotado e corpos de funções podem continuar inspecionáveis. Não embuta secrets nem dependa do empacotamento para manter o código privado. As flags de distribuição em `scripts/lib/build.ts` incluem ESM e source maps externos, além de minificação em produção. O compilador nativo é o padrão; bytecode serve só para compilação cruzada.
 - Assets do frontend são minificados e tree-shaken.
 - Variáveis de ambiente não são embutidas no binário.
 

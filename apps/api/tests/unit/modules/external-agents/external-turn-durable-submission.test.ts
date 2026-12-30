@@ -33,6 +33,7 @@ import {
 } from '../../../../src/modules/external-agents/application/external-turn-submission';
 import { listAttemptsForMessage } from '../../../../src/modules/external-agents/infrastructure/external-turn-attempt-repository';
 import { cancelActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
+import { foldCheckpointDeltasIntoRows } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import { RuntimeConnectionManager } from '../../../../src/services/runtime-client/runtime-connection-manager';
 import {
   createFakeBackoffClock,
@@ -42,7 +43,8 @@ import {
   createReceiptKeepingRuntime,
   type ReceiptKeepingRuntime,
 } from '../../../support/external-agents/receipt-keeping-runtime';
-import { insertTestUser } from '../../../support/factories';
+import { insertTestExternalChat, insertTestUser } from '../../../support/factories';
+import { waitUntil } from '../../../support/wait-until';
 
 const CONFIGURATION: ExternalAgentConfiguration = {
   level: 'default',
@@ -61,21 +63,7 @@ beforeEach(async () => {
   chatId = `chat-${crypto.randomUUID()}`;
   userMessageId = `user-${crypto.randomUUID()}`;
   assistantMessageId = `assistant-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-      runnerKind: 'external',
-      runnerTargetId: 'codex',
-      workdir: '/work/repo',
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(userId, { id: chatId });
 });
 
 /**
@@ -176,7 +164,7 @@ function harness(
   });
   /** The loop's own outcome, awaited instead of waiting for time to pass. */
   const submission = async (): Promise<SubmissionOutcome> => {
-    await waitFor(() => submissions.length === 1, 'the submission loop to start');
+    await waitUntil(() => submissions.length === 1, 'the submission loop to start');
     const outcome = submissions[0];
     // eslint-disable-next-line @typescript-eslint/no-misused-promises -- This callback intentionally tests or owns the asynchronous operation described here.
     if (!outcome) throw new Error('expected a submission | received: none');
@@ -221,22 +209,12 @@ function liveErrors() {
   };
 }
 
-async function waitFor(predicate: () => boolean, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 2_000; attempt += 1) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  throw new Error(`expected ${label} | received: still waiting after 2s`);
-}
-
 /** Waits until the vendor's turn is bound, so the events a test emits belong to it. */
-async function accepted(): Promise<void> {
-  for (let tick = 0; tick < 2_000; tick += 1) {
-    const states = await attemptStates();
-    if (states.at(-1) === 'accepted') return;
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  throw new Error('expected an accepted attempt | received: none after 2s');
+function accepted(): Promise<void> {
+  return waitUntil(
+    async () => (await attemptStates()).at(-1) === 'accepted',
+    'an accepted attempt'
+  );
 }
 
 async function attemptStates(): Promise<string[]> {
@@ -244,11 +222,12 @@ async function attemptStates(): Promise<string[]> {
 }
 
 async function turnPart(): Promise<{ part: ExternalTurnPart; generating: boolean }> {
-  const row = await getDb()
+  const stored = await getDb()
     .selectFrom('messages')
-    .select(['parts', 'isGenerating'])
+    .select(['id', 'text', 'parts', 'providerState', 'isGenerating'])
     .where('id', '=', assistantMessageId)
     .executeTakeFirstOrThrow();
+  const [row = stored] = await foldCheckpointDeltasIntoRows([stored], getDb());
   const parts = JSON.parse(row.parts ?? '[]') as MessagePart[];
   const part = parts.find((entry): entry is ExternalTurnPart => entry.type === 'external_turn');
   if (!part) throw new Error('expected an external_turn part | received: none');
@@ -267,7 +246,7 @@ describe('receipt before submission', () => {
       void running.then((settled) => {
         result = settled;
       });
-      await waitFor(
+      await waitUntil(
         () => result !== undefined || runtime.rpcCount() > 0,
         'the turn to end before any request reaches the runtime'
       );
@@ -289,7 +268,7 @@ describe('receipt before submission', () => {
     const { runtime, controller } = harness();
     runtime.script.push('stall');
     const running = start(controller);
-    await waitFor(() => runtime.rpcCount() === 1, 'one turn request at the runtime');
+    await waitUntil(() => runtime.rpcCount() === 1, 'one turn request at the runtime');
     const rows = await listAttemptsForMessage(assistantMessageId, getDb());
     expect(rows.map((row) => row.state)).toEqual(['acceptance-unknown']);
     expect(rows[0]?.inputFingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
@@ -307,7 +286,7 @@ describe('lost acknowledgements', () => {
     const { runtime, controller } = harness({ callTimeoutMs: 50 });
     runtime.script.push('stall');
     const running = start(controller);
-    await waitFor(() => runtime.rpcCount() === 2, 'the resend of the unanswered turn');
+    await waitUntil(() => runtime.rpcCount() === 2, 'the resend of the unanswered turn');
     await accepted();
     runtime.emit({ type: 'text_delta', text: 'done' });
     runtime.emit({ type: 'completed' });
@@ -328,7 +307,7 @@ describe('lost acknowledgements', () => {
     const { runtime, controller } = harness({ callTimeoutMs: 50 });
     runtime.script.push('stall');
     const running = start(controller);
-    await waitFor(() => runtime.rpcCount() === 2, 'the resend of the unanswered turn');
+    await waitUntil(() => runtime.rpcCount() === 2, 'the resend of the unanswered turn');
     await accepted();
     runtime.emit({ type: 'completed' });
     const result = await running;
@@ -349,7 +328,7 @@ describe('lost acknowledgements', () => {
     void running.then((settled) => {
       result = settled;
     });
-    await waitFor(
+    await waitUntil(
       () => result !== undefined || runtime.submissionCount() > 1,
       'the turn to end without a second submission'
     );
@@ -432,7 +411,7 @@ describe('never-written submissions', () => {
       void manager.getClient(userId, 'local').finally(() => setSystemTime());
     });
     const running = start(controller);
-    await waitFor(() => runtime.rpcCount() === 1, 'the turn once the runtime is back');
+    await waitUntil(() => runtime.rpcCount() === 1, 'the turn once the runtime is back');
     await accepted();
     runtime.emit({ type: 'completed' });
     const result = await running;
@@ -469,7 +448,7 @@ describe('never-written submissions', () => {
     });
     try {
       const running = start(controller);
-      await waitFor(() => runtime.rpcCount() === 1, 'the turn once the runtime is back');
+      await waitUntil(() => runtime.rpcCount() === 1, 'the turn once the runtime is back');
       await accepted();
       runtime.emit({ type: 'completed' });
       expect((await running).reason).toBe('completed');
@@ -670,7 +649,7 @@ describe('stopping', () => {
     const clock = createFakeBackoffClock({ auto: false });
     const context = harness({ clock, dropAfterOpen: true });
     const running = start(context.controller);
-    await waitFor(() => clock.pendingCount() === 1, 'the turn to wait in backoff');
+    await waitUntil(() => clock.pendingCount() === 1, 'the turn to wait in backoff');
     return { ...context, running };
   }
 
@@ -699,6 +678,18 @@ describe('stopping', () => {
   it('(e) a consent revocation during backoff ends every retry', async () => {
     const { runtime, clock, sessions, running, submission } = await waitingInBackoff();
     await sessions.reapScope({ userId }, 'consent-revoked');
+    expect((await running).reason).toBe('consent-revoked');
+    await expectNoLaterSubmission(runtime, clock, submission);
+  });
+
+  it('(e) a contested credential home during backoff ends every retry', async () => {
+    const { runtime, clock, sessions, running, submission } = await waitingInBackoff();
+    // The turn holds no session here, so only its hold can say which home it is waiting on.
+    await sessions.reapScope(
+      { userId, credentialHomeFingerprint: 'sha256:home-a' },
+      'consent-revoked',
+      { keepContinuation: true }
+    );
     expect((await running).reason).toBe('consent-revoked');
     await expectNoLaterSubmission(runtime, clock, submission);
   });
@@ -742,7 +733,7 @@ describe('stopping', () => {
       keepContinuation: true,
     });
     clock.advance();
-    await waitFor(() => clock.pendingCount() === 1, 'the next backoff wait');
+    await waitUntil(() => clock.pendingCount() === 1, 'the next backoff wait');
     expect(settledEarly).toBe(false);
     cancelActiveTurn(assistantMessageId, userId, chatId, 'user_cancelled');
     await runtime.close();
@@ -774,7 +765,7 @@ describe('stopping', () => {
     const { runtime, controller, sessions, submission } = harness();
     runtime.script.push('stall');
     const running = start(controller);
-    await waitFor(() => runtime.rpcCount() === 1, 'the stalled turn');
+    await waitUntil(() => runtime.rpcCount() === 1, 'the stalled turn');
     await sessions.reapAll('hub-restarted');
     expect((await running).reason).toBe('acceptance-unknown');
     runtime.releaseStalled();
@@ -787,7 +778,7 @@ describe('stopping', () => {
     const { runtime, controller, submission } = harness({ clock, callTimeoutMs: 20 });
     runtime.script.push('stall');
     const running = start(controller);
-    await waitFor(() => clock.pendingCount() === 1, 'the backoff after the unanswered send');
+    await waitUntil(() => clock.pendingCount() === 1, 'the backoff after the unanswered send');
     cancelActiveTurn(assistantMessageId, userId, chatId, 'user_cancelled');
     expect((await submission()).kind).toBe('stopped');
     expect((await running).reason).toBe('cancelled-by-user');
@@ -800,12 +791,12 @@ describe('stopping', () => {
     const { runtime, controller, submission } = harness();
     runtime.script.push('stall');
     const running = start(controller);
-    await waitFor(() => runtime.rpcCount() === 1, 'the stalled turn');
+    await waitUntil(() => runtime.rpcCount() === 1, 'the stalled turn');
     cancelActiveTurn(assistantMessageId, userId, chatId, 'user_cancelled');
     expect((await running).reason).toBe('cancelled-by-user');
 
     runtime.releaseStalled();
-    await waitFor(
+    await waitUntil(
       () => runtime.cancels.some((cancel) => cancel.nativeTurnId === 'native-turn-1'),
       'the late-accepted vendor turn to be cancelled'
     );
@@ -838,7 +829,7 @@ describe('restart against a real runtime', () => {
     const { runtime, controller, submission } = harness();
     runtime.script.push('stall');
     void start(controller);
-    await waitFor(() => runtime.rpcCount() === 1, 'the stalled turn');
+    await waitUntil(() => runtime.rpcCount() === 1, 'the stalled turn');
 
     expect(await bootSweep()).toBe(1);
     const { part, generating } = await turnPart();
@@ -860,7 +851,7 @@ describe('restart against a real runtime', () => {
   it('ends an accepted turn as hub-restarted with its persisted cursor and parts intact', async () => {
     const { runtime, controller } = harness();
     void start(controller);
-    await waitFor(() => runtime.submissionCount() === 1, 'the accepted turn');
+    await waitUntil(() => runtime.submissionCount() === 1, 'the accepted turn');
     await accepted();
     runtime.emit({
       type: 'activity_started',
@@ -868,11 +859,11 @@ describe('restart against a real runtime', () => {
       activity: { name: 'shell', kind: 'command', title: 'ls' },
     });
     runtime.emit({ type: 'activity_completed', callId: 'call-1', result: { status: 'completed' } });
-    await waitFor(() => runtime.rpcCount() === 1, 'no further request');
-    for (let tick = 0; tick < 500; tick += 1) {
-      if ((await turnPart()).part.lastSequence === 2) break;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
+    await waitUntil(() => runtime.rpcCount() === 1, 'no further request');
+    await waitUntil(
+      async () => (await turnPart()).part.lastSequence === 2,
+      'the checkpoint of the second event'
+    );
 
     expect(await bootSweep()).toBe(1);
     const { messages } = await getChatMessagesUseCase({ chatId, userId }, getDb());
@@ -898,7 +889,7 @@ describe('durable native review admission', () => {
       void running.then((settled) => {
         result = settled;
       });
-      await waitFor(
+      await waitUntil(
         () => result !== undefined || runtime.rpcCount() > 0,
         'review receipt failure or a premature RPC'
       );
@@ -947,7 +938,7 @@ describe('durable native review admission', () => {
     const { runtime, controller } = harness();
     runtime.script.push('stall');
     const running = start(controller, true);
-    await waitFor(() => runtime.reviews.length === 1, 'one native review RPC');
+    await waitUntil(() => runtime.reviews.length === 1, 'one native review RPC');
     const [row] = await listAttemptsForMessage(assistantMessageId, getDb());
     expect(row).toMatchObject({
       messageId: assistantMessageId,
@@ -975,7 +966,7 @@ describe('durable native review admission', () => {
     const { runtime, controller } = harness({ callTimeoutMs: 30 });
     runtime.script.push('stall');
     const running = start(controller, true);
-    await waitFor(() => runtime.reviews.length === 2, 'the exact review receipt replay');
+    await waitUntil(() => runtime.reviews.length === 2, 'the exact review receipt replay');
     await accepted();
     expect(JSON.stringify(runtime.reviews[1])).toBe(JSON.stringify(runtime.reviews[0]));
     expect(runtime.turns).toEqual([]);
@@ -1008,7 +999,7 @@ describe('durable native review admission', () => {
     const { runtime, controller, submission } = harness({ clock, callTimeoutMs: 20 });
     runtime.script.push('stall');
     const running = start(controller, true);
-    await waitFor(() => clock.pendingCount() === 1, 'the review to enter receipt replay backoff');
+    await waitUntil(() => clock.pendingCount() === 1, 'the review to enter receipt replay backoff');
     await runtime.drop();
     clock.advance();
     expect((await submission()).kind).toBe('unresolved');
@@ -1025,7 +1016,7 @@ describe('durable native review admission', () => {
     const { runtime, controller, sessions, submission } = harness({ clock, callTimeoutMs: 20 });
     runtime.script.push('stall');
     const running = start(controller, true);
-    await waitFor(() => clock.pendingCount() === 1, 'the review to wait in backoff');
+    await waitUntil(() => clock.pendingCount() === 1, 'the review to wait in backoff');
     await sessions.reapScope({ userId }, 'runtime-disconnected', {
       keepContinuation: true,
       explicit: true,
@@ -1043,14 +1034,14 @@ describe('durable native review admission', () => {
       const { runtime, controller, sessions, submission } = harness();
       runtime.script.push('stall');
       const running = start(controller, true);
-      await waitFor(() => runtime.reviews.length === 1, 'a stalled review');
+      await waitUntil(() => runtime.reviews.length === 1, 'a stalled review');
       if (reason === 'cancelled-by-user')
         expect(cancelActiveTurn(assistantMessageId, userId, chatId, 'user_cancelled')).toBe(true);
       else await sessions.reapScope({ userId }, reason);
       expect((await running).reason).toBe(reason);
       runtime.releaseStalled();
       expect((await submission()).kind).toBe('stopped');
-      await waitFor(
+      await waitUntil(
         () => runtime.cancels.some((cancel) => cancel.nativeTurnId === 'native-turn-1'),
         'late review cancellation'
       );
@@ -1070,7 +1061,7 @@ describe('durable native review admission', () => {
     const { runtime, controller, sessions, submission } = harness();
     runtime.script.push('stall');
     const running = start(controller, true);
-    await waitFor(() => runtime.reviews.length === 1, 'a stalled review');
+    await waitUntil(() => runtime.reviews.length === 1, 'a stalled review');
     await sessions.reapAll('hub-restarted');
     expect((await running).reason).toBe('acceptance-unknown');
     runtime.releaseStalled();
@@ -1082,7 +1073,7 @@ describe('durable native review admission', () => {
     const { runtime, controller, submission } = harness();
     runtime.script.push('stall');
     void start(controller, true);
-    await waitFor(() => runtime.reviews.length === 1, 'a stalled review');
+    await waitUntil(() => runtime.reviews.length === 1, 'a stalled review');
     expect(
       await reconcileExternalTurns(
         { reason: 'hub-restarted', chatId, isActive: () => false },

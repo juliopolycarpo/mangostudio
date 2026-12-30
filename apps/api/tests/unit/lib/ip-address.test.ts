@@ -1,12 +1,39 @@
 import { describe, expect, it } from 'bun:test';
 
+import { parseServeArgs } from '../../../src/cli/args';
 import {
+  browserHost,
   formatHostForUrl,
+  isAllAddresses,
   isLoopback,
   isPrivateOrLocal,
+  listenTarget,
   parseIpAddress,
+  withoutIpv6Brackets,
 } from '../../../src/lib/ip-address';
 import { ADDRESS_FIXTURES } from './ip-address.fixtures';
+
+describe('bind hosts', () => {
+  it.each(['0.0.0.0', '::', '[::]', '0:0:0:0:0:0:0:0'])('%s listens on every address', (host) => {
+    expect(isAllAddresses(host)).toBe(true);
+    expect(browserHost(host)).toBe('localhost');
+  });
+
+  it.each(['127.0.0.1', '::1', 'localhost', '10.0.0.0'])('%s is one address', (host) => {
+    expect(isAllAddresses(host)).toBe(false);
+  });
+
+  it.each([
+    ['::1', '[::1]:4555', '::1'],
+    ['[::]', '[::]:4555', '::'],
+    ['fe80::1%eth0', '[fe80::1%eth0]:4555', 'fe80::1%eth0'],
+    ['127.0.0.1', '127.0.0.1:4555', '127.0.0.1'],
+  ])('writes %s as a target `serve` reads back', (host, target, read) => {
+    expect(listenTarget(host, 4555)).toBe(target);
+    expect(parseServeArgs([target])).toMatchObject({ host: read, port: 4555 });
+    expect(withoutIpv6Brackets(host)).toBe(read);
+  });
+});
 
 describe('ip-address', () => {
   it.each(ADDRESS_FIXTURES)(

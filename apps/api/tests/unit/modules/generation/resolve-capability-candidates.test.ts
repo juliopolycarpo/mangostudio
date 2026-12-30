@@ -93,7 +93,6 @@ function makeSnapshot(
         definition: { name, description: '', parameters: { type: 'object', properties: {} } },
       };
     }),
-    overlongToolNames: [],
     listed: true,
     runtimeDenied: false,
     ...overrides,
@@ -189,22 +188,33 @@ describe('resolveToolCandidates', () => {
     expect(candidates[0]?.reason).toBe('tool-setting-disabled');
   });
 
-  it('reports overlong MCP names with provenance and keeps them out of the definitions', () => {
-    const overlongName = `mcp__srv__${'x'.repeat(80)}`;
-    const candidates = resolveCandidates({
-      profile: makeProfile(),
-      toolSettings: new Map(),
-      registeredTools: [],
-      mcpServers: [makeSnapshot('srv', ['ping'], { overlongToolNames: [overlongName] })],
+  it('builds a dynamic definition from the saved parameters', () => {
+    const tool = makeRegisteredTool('dynamic');
+    tool.settings.defaultParameters = { maxItems: 4 };
+    tool.settings.parameterDescriptors = [
+      {
+        name: 'maxItems',
+        label: 'Max items',
+        type: 'number',
+        required: true,
+        defaultValue: 4,
+        min: 1,
+        max: 8,
+      },
+    ];
+    tool.buildDefinition = (settings) => ({
+      ...tool.definition,
+      parameters: { ...tool.definition.parameters, maxItems: settings.parameters.maxItems },
     });
 
-    const overlong = candidates.find((candidate) => candidate.name === overlongName);
-    expect(overlong?.reason).toBe('name-over-provider-limit');
-    expect(overlong?.serverSlug).toBe('srv');
-    expect(overlong?.title).toBe('x'.repeat(80));
-    expect(effectiveToolDefinitions(candidates).map((definition) => definition.name)).toEqual([
-      'mcp__srv__ping',
-    ]);
+    const [candidate] = resolveCandidates({
+      profile: makeProfile(),
+      registeredTools: [tool],
+      mcpServers: [],
+      toolSettings: settingsMap({ dynamic: { parameters: { maxItems: 2 } } }),
+    });
+
+    expect(candidate?.definition?.parameters).toMatchObject({ maxItems: 2 });
   });
 
   it('uses buildDefinition for effective builtins and preserves definition order', () => {

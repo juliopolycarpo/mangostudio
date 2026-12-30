@@ -24,6 +24,7 @@ import { getApiBaseUrl } from '@/lib/api-base-url';
 import { readSseChunks, SseFrameTooLongError } from '@/lib/sse';
 import { ApiError } from '@/lib/utils';
 
+import { environmentsMessages } from '../../environments-i18n';
 import { type MachineActionRefusal, refusalOrThrow } from '../api';
 
 /** Same budget as `INSTALL_CONSOLE_MAX_LINES`; kept local, the two consoles are unrelated features. */
@@ -58,7 +59,6 @@ interface UseUpgradeStreamState {
 
 export interface UseUpgradeStreamResult extends UseUpgradeStreamState {
   start(body: MachineUpgradeBody): void;
-  reset(): void;
 }
 
 const IDLE_STATE: UseUpgradeStreamState = {
@@ -205,7 +205,7 @@ async function run(
 export function useUpgradeStream(): UseUpgradeStreamResult {
   const [state, setState] = useState<UseUpgradeStreamState>(IDLE_STATE);
   const controllerRef = useRef<AbortController | null>(null);
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const frameTooLongMessage = t.environments.machine.update.streamFrameTooLong;
 
   useEffect(() => {
@@ -213,12 +213,6 @@ export function useUpgradeStream(): UseUpgradeStreamResult {
       controllerRef.current?.abort();
       controllerRef.current = null;
     };
-  }, []);
-
-  const reset = useCallback(() => {
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    setState(IDLE_STATE);
   }, []);
 
   const start = useCallback(
@@ -237,5 +231,5 @@ export function useUpgradeStream(): UseUpgradeStreamResult {
     [frameTooLongMessage]
   );
 
-  return { ...state, start, reset };
+  return { ...state, start };
 }

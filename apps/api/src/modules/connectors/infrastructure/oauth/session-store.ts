@@ -31,6 +31,8 @@ export interface OAuthSessionStore<TSession extends OAuthSessionBase> {
   cancelPendingForUser(userId: string): void;
   /** Stops the session's loopback server and removes it from the store. */
   cancel(session: TSession): void;
+  /** False once the session settled, expired, was cancelled, or gave way to a newer one. */
+  isPending(session: TSession): boolean;
   /** Transitions a pending session to failed; returns false when already settled. */
   markFailed(session: TSession, message: string, errorCode?: string): boolean;
   /** Transitions a pending session past its TTL to expired and frees its port. */
@@ -67,6 +69,10 @@ export function createOAuthSessionStore<
     cancel(session) {
       session.loopback.stop();
       sessions.delete(session.id);
+    },
+
+    isPending(session) {
+      return sessions.get(session.id) === session && session.status === 'pending';
     },
 
     markFailed(session, message, errorCode) {

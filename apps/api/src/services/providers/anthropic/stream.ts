@@ -5,6 +5,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { describeProviderFailure } from '../core/model-not-offered';
 import { asCredentialRejection } from '../core/provider-credential-rejected';
 import type { AgentEvent, AgentTurnRequest } from '../types';
 import { buildCachedAnthropicRequest } from './cached-request';
@@ -16,9 +17,13 @@ import {
   parseAnthropicLoopState,
   serializeAnthropicTurnState,
 } from './loop-state';
-import { extractCacheUsage, toMessageCreateParams } from './normalizers';
+import {
+  assertCompleteAnthropicReply,
+  extractCacheUsage,
+  toMessageCreateParams,
+} from './normalizers';
 import { createAnthropicStreamAccumulator } from './stream-accumulator';
-import { buildAnthropicThinkingConfig } from './thinking-config';
+import { buildAnthropicOutputParams } from './thinking-config';
 
 const anthropicStreamLogger = createDiagnosticLogger('anthropic-stream');
 
@@ -31,16 +36,6 @@ export async function* streamAnthropicAgentTurn(
   req: AgentTurnRequest
 ): AsyncIterable<AgentEvent> {
   const loopState = parseAnthropicLoopState(req.providerState);
-  const thinkingEnabled = req.generationConfig?.thinkingEnabled ?? false;
-  const effort = req.generationConfig?.reasoningEffort ?? 'medium';
-
-  // Anthropic Messages API has no native JSON Schema constraint. Structured
-  // output for Claude is achieved through prompt engineering and must be
-  // opted into by the caller — surface the mismatch loudly so callers can see
-  // their request was dropped instead of silently ignored.
-  if (req.generationConfig?.structuredOutput) {
-    anthropicStreamLogger.warn('structured_output_ignored', { model: req.modelName });
-  }
 
   const providerPrompt = buildAnthropicProviderPrompt(req);
   const currentInput = buildAnthropicCurrentInput(req, providerPrompt);
@@ -50,10 +45,22 @@ export async function* streamAnthropicAgentTurn(
     systemPrompt: req.systemPrompt ?? '',
     toolDefinitions: req.toolDefinitions ?? [],
     messages,
-    thinkingConfig: buildAnthropicThinkingConfig(thinkingEnabled, effort),
+    cachePreference: req.generationConfig?.promptCachePreference,
+    outputParams: buildAnthropicOutputParams({
+      model: req.modelName,
+      thinkingEnabled: req.generationConfig?.thinkingEnabled ?? false,
+      effort: req.generationConfig?.reasoningEffort ?? 'medium',
+      maxOutputTokens: req.generationConfig?.maxOutputTokens,
+    }),
   });
 
-  const params = { model: req.modelName, ...cachedReq };
+  const params = {
+    model: req.modelName,
+    ...cachedReq,
+    ...(cachedReq.tools && req.toolChoice === 'none'
+      ? { tool_choice: { type: 'none' as const } }
+      : {}),
+  };
 
   try {
     const stream = client.messages.stream(toMessageCreateParams(params), {
@@ -69,6 +76,9 @@ export async function* streamAnthropicAgentTurn(
       for (const agentEvent of accumulator.mapEvent(event)) {
         yield agentEvent;
       }
+
+      // Ends the turn before its tool calls run: a cut-short reply can hold half of one.
+      if (event.type === 'message_delta') assertCompleteAnthropicReply(event.delta);
 
       if (event.type === 'message_stop') {
         const finalMsg = await stream.finalMessage();
@@ -90,7 +100,7 @@ export async function* streamAnthropicAgentTurn(
     if (rejection) throw rejection;
     yield {
       type: 'turn_error',
-      error: err instanceof Error ? err.message : 'Anthropic request failed',
+      error: describeProviderFailure(req.modelName, err, 'Anthropic request failed'),
     };
   }
 }

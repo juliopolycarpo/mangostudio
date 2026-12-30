@@ -146,7 +146,9 @@ export interface DescribeExternalAgentsOptions {
    * nothing on the path to rendering a selector waits for a vendor subprocess.
    * A consent record is not a selector render — it is written once, it outlives
    * the session, and a placeholder written into one is wrong for as long as it
-   * survives — so that path pays the wait rather than storing a guess.
+   * survives — so that path pays the wait rather than storing a guess. Listing
+   * an agent's own sessions waits too: a placeholder names no session listing,
+   * which reads as an agent that never has one.
    *
    * An expired cache entry is still an adapter's answer and satisfies this
    * without waiting; only a genuine cold miss blocks.
@@ -850,7 +852,7 @@ export function createExternalAgentDiscoveryService(
       return attribute(mergeAll(base, remembered.byTarget), remembered.byTarget);
     }
 
-    // The one caller that pays the probe rather than degrading to the scan. A
+    // For a caller that pays the probe rather than degrading to the scan. A
     // failed or capped probe still lands here as an empty map, which the caller
     // reads as "no adapter answered" and refuses — never as "no capabilities".
     if (options.waitForAdapter && !remembered) {

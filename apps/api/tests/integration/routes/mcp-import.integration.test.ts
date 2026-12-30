@@ -19,6 +19,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 // The in-memory database is shared by every test in this process, so each
@@ -41,17 +42,9 @@ const SOURCE = {
       url: 'https://mcp.example.com/',
       headers: { Authorization: 'Bearer import-secret-value' },
     },
-    legacy: { type: 'sse', url: 'https://mcp.example.com/sse' },
+    legacy: { type: 'websocket', url: 'wss://mcp.example.com/' },
   },
 };
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
 
 beforeEach(() => {
   userSeq += 1;

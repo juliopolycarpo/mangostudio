@@ -28,7 +28,7 @@ import type { LibraryTargetId } from '@mangostudio/shared/library';
 import type { MachineConfigWriteResponse } from '@mangostudio/shared/machine';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { ApiError, unwrapApi } from '@/lib/utils';
 
 export interface InstallRequest {
   readonly recipeId: InstallRecipeId;
@@ -85,38 +85,37 @@ function environmentQuery(environmentId: string): { environmentId?: string } {
   return environmentId === LOCAL_ENVIRONMENT_ID ? {} : { environmentId };
 }
 
-export async function probeRuntime(
+export function probeRuntime(
   id: RuntimeId,
   environmentId: string = LOCAL_ENVIRONMENT_ID
 ): Promise<RuntimeStatus> {
-  const { data, error } = await client.api.environments
-    .runtimes({ id })
-    .probe.post(undefined, { query: environmentQuery(environmentId) });
-  if (error) throw new ApiError(error.value);
-  return data as RuntimeStatus;
+  return unwrapApi(
+    client.api.environments
+      .runtimes({ id })
+      .probe.post(undefined, { query: environmentQuery(environmentId) })
+  );
 }
 
-export async function probeVersionManager(
+export function probeVersionManager(
   id: VersionManagerId,
   environmentId: string = LOCAL_ENVIRONMENT_ID
 ): Promise<VersionManagerStatus> {
-  const { data, error } = await client.api.environments['version-managers']({ id }).probe.post(
-    undefined,
-    { query: environmentQuery(environmentId) }
+  return unwrapApi(
+    client.api.environments['version-managers']({ id }).probe.post(undefined, {
+      query: environmentQuery(environmentId),
+    })
   );
-  if (error) throw new ApiError(error.value);
-  return data as VersionManagerStatus;
 }
 
-export async function probeAgentCli(
+export function probeAgentCli(
   targetId: LibraryTargetId,
   environmentId: string = LOCAL_ENVIRONMENT_ID
 ): Promise<AgentCliStatus> {
-  const { data, error } = await client.api.environments
-    .agents({ targetId })
-    .probe.post(undefined, { query: environmentQuery(environmentId) });
-  if (error) throw new ApiError(error.value);
-  return data as AgentCliStatus;
+  return unwrapApi(
+    client.api.environments
+      .agents({ targetId })
+      .probe.post(undefined, { query: environmentQuery(environmentId) })
+  );
 }
 
 export async function prepareInstall(request: InstallRequest): Promise<InstallPrepareResult> {
@@ -148,10 +147,8 @@ export async function startInstall(request: InstallRequest): Promise<InstallStar
   return { outcome: 'started', run: data as InstallStartResponse };
 }
 
-export async function cancelInstall(runId: string): Promise<InstallCancelResponse> {
-  const { data, error } = await client.api.environments.install({ runId }).cancel.post();
-  if (error) throw new ApiError(error.value);
-  return data as InstallCancelResponse;
+export function cancelInstall(runId: string): Promise<InstallCancelResponse> {
+  return unwrapApi(client.api.environments.install({ runId }).cancel.post());
 }
 
 /**
@@ -160,12 +157,12 @@ export async function cancelInstall(runId: string): Promise<InstallCancelRespons
  * action — a caller not on this machine gets the same 403 the page's other
  * guarded buttons do.
  */
-export async function enableInstalls(): Promise<MachineConfigWriteResponse> {
-  const { data, error } = await client.api.machine.config.post({
-    environments: { installsEnabled: true },
-  });
-  if (error) throw new ApiError(error.value);
-  return data as MachineConfigWriteResponse;
+export function enableInstalls(): Promise<MachineConfigWriteResponse> {
+  return unwrapApi(
+    client.api.machine.config.post({
+      environments: { installsEnabled: true },
+    })
+  );
 }
 
 /**
@@ -173,11 +170,9 @@ export async function enableInstalls(): Promise<MachineConfigWriteResponse> {
  * `environmentId` runs with. `body` only needs the runtime being changed —
  * the other one is left as it was.
  */
-export async function updateToolchain(
+export function updateToolchain(
   environmentId: string,
   body: ToolchainUpdateBody
 ): Promise<ToolchainSelection> {
-  const { data, error } = await client.api.environments({ id: environmentId }).toolchain.put(body);
-  if (error) throw new ApiError(error.value);
-  return data as ToolchainSelection;
+  return unwrapApi(client.api.environments({ id: environmentId }).toolchain.put(body));
 }

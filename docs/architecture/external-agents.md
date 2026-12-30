@@ -56,9 +56,10 @@ Two concrete ways this could be violated, both closed by construction:
 
 Adapter support, runtime consent and OS identity isolation are separate proofs. A Local runtime
 may attest `single-user-host` only after one authenticated MangoStudio user connects successfully.
-If a second user appears, the hub closes every attested Local connection before continuing without
-an attestation. Ordinary Local runtime features remain available, but external agents stay hidden
-because the credential home is no longer proven to belong to one MangoStudio user.
+A deleted account stops counting. If a second user appears, the hub closes every attested Local
+connection before continuing without an attestation. Ordinary Local runtime features remain
+available, but external agents stay hidden because the credential home is no longer proven to belong
+to one MangoStudio user.
 
 Workspace access is independently fail-closed. Before an adapter can launch, the runtime requires
 canonical directory paths and asks its host to authorize each one. It asks at open, for every extra
@@ -323,9 +324,11 @@ before a target's first turn.
 
 Codex has no catalog to send, and the composer falls back to the library's scan of
 `~/.codex/prompts` for it — which is the same fallback every target uses before its first turn.
-Giving MangoStudio's own runner real commands is [#961](https://github.com/juliopolycarpo/mangostudio/issues/961);
-until then `/name` reaches a native chat as a request for the skill of that name, advertised in the
-`<available-skills>` section rather than expanded by a loader.
+
+MangoStudio's own runner expands `/name` itself. `expandNativeSlashCommand` replaces the prompt with
+the body of the matching file in the signed-in user's `~/.mango/commands` on the hub's machine
+before the turn is built. A name that no valid file claims, a built-in command, or a file that
+cannot be read leaves the prompt as typed.
 
 ## Permissions
 
@@ -403,7 +406,13 @@ controls into a pair no adapter offered. That is what stops an impossible state 
 offered for a vendor whose two axes are really one.
 
 Cursor is where "the adapter decides" stops being theoretical. Over ACP it has one control where
-Codex has three — a session mode, changeable on a live session — and no reviewer field at all. Its
+Codex has three — a session mode, changeable on a live session — and no reviewer field at all. The
+runtime maps the levels itself (`session_modes` in the adapter's `map.rs`), because the SDK's
+built-in Cursor profile names no modes, and sends `session/set_mode` when a session opens and before
+every prompt: the hub keeps a session when the person changes the permission. A read-only turn on a
+build that does not list the mode, or refuses it, gets no prompt, since it would otherwise run with
+more access than was chosen. The default level needs its mode only to leave plan mode, so a build
+that lists no modes still opens and runs at that level. Its
 print mode has `--force` and `--auto-review`, and its own `cli-config.json` carries an approval
 mode, but neither is reachable through the protocol. The only way to fake either would be to
 auto-answer every permission request, which would make MangoStudio the thing granting the
@@ -445,7 +454,7 @@ again, so a grant stays revocable while its machine is offline. A key the user n
 answers 404, whoever else granted it. Settings > External agents lists the grants and wires the
 button. Both the grant and the revoke write a `workspace_trust_*` diagnostic log entry.
 
-Withdrawing does not reap sessions, unlike withdrawing a vendor disclosure. The gate runs on every
+Withdrawing does not reap sessions, unlike withdrawing a vendor disclosure (which ends running turns `disclosure-withdrawn`). The gate runs on every
 send, so the next turn in that folder is refused and asks again; a turn already running keeps
 going, because the vendor loaded the folder's configuration when the session opened and stopping
 the turn would not unload it.
@@ -468,6 +477,11 @@ rendered, at the runtime boundary:
   in-bounds event says nothing about ten thousand of them.
 
 The limits live in `apps/shared/src/external-agents/vendor-text.ts`.
+
+A running turn is checkpointed as one full write of its message row and then deltas in
+`message_checkpoint_deltas`, so the row alone is stale until the turn ends. A reader of a generating
+message folds the deltas through `foldCheckpointDeltasIntoRows`, and so does boot recovery
+(`reconcileExternalTurns`) before it settles a turn, because settling the row deletes them.
 
 The transcript keeps vendor prose in ordinary `text` and `thinking` parts, so a partial turn is
 still readable everywhere a message is. What marks it as vendor-authored is the message itself:
@@ -535,7 +549,11 @@ The **runtime** attests what it can establish about itself, in
 `-v ~/.claude:/root/.claude` bind mount puts the host's vendor logins inside a container whose uid
 namespace and filesystem both still say "isolated". So the mount table is read and any mount at the
 credential home — or at `~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and the XDG equivalents — withdraws
-the attestation. A container whose mount table cannot be read attests nothing.
+the attestation. Symlinks count too: those directories, `~/.claude.json` and the sign-in files inside
+a vendor directory (such as `.credentials.json` or `auth.json`) are checked where they lead as well as
+where they are, so `ln -s /data/claude ~/.claude` on a mounted `/data` withdraws the attestation, and
+so does a link that cannot be followed. Links to anything else in a vendor directory, for example a
+shared `skills` folder, do not. A container whose mount table cannot be read attests nothing.
 
 A runtime newer than the hub may attest a method this table does not list. `runtime.health` reads
 the method as a bounded, URL-safe string, so the report is still accepted and the rest of the
@@ -624,7 +642,17 @@ would leave the thing just decided to be unaccountable still running.
 **Discovery is cached; authorization is not.** Both paths consult the registry. A turn is refused
 with `EXTERNAL_ISOLATION_UNPROVEN` even when a stale descriptor said otherwise, and the
 `credentialHomeFingerprint` is part of a continuation's binding, so a resumed vendor session that
-silently moved to a different OS identity starts fresh instead.
+silently moved to a different OS identity starts fresh instead, and the turn reports
+`conversationReset: nonresumable`.
+
+**A failed account check is not another account.** The Codex account fingerprint is part of that
+binding too, and a probe whose `account/read` or app-server failed reports `authState: unknown` with
+no account. The hub records that as `unverified`, which matches every account, so the stored
+conversation is resumed and keeps the last fingerprint that was verified. Codex on a provider of its
+own reports the same and is not blocked. Claude, Cursor and Antigravity report no fingerprint, so an
+account change there is never detected. When a known account, the machine, the workspace or the
+credential home really changed, the stored row is replaced by the new conversation only after that
+has opened: a failed open loses nothing.
 
 ### What an operator does about it
 
@@ -700,7 +728,7 @@ adapter hosts, so for a subscription-backed account determinism and authenticati
 exclusive, and v1 takes authentication. The disclosure states the inheritance rather than papering
 over it.
 
-Two consequences for the drift work in plan 010: the vendor documents that `--bare` "will become the
+Two consequences for the drift watch: the vendor documents that `--bare` "will become the
 default for `-p` in a future release", which would break subscription-backed turns without warning,
 and `system/init.plugins`, `plugin_errors`, `mcp_servers` and `mcp_server_errors` are the fields
 that reveal what actually loaded.
@@ -797,6 +825,10 @@ answered from cheapest to most expensive: a missing live turn, a session's own c
 stale `nativeTurnId`, and a `clientMessageId` reused with different text are all decided by the hub
 without a runtime round trip; only Codex's own turn state needs one.
 
+A refusal can come before or after that write, and its reason does not say which. The route's 409
+therefore carries `recorded`: the composer clears the text when it is in the transcript, and keeps it
+when the composer holds the only copy.
+
 A request the hub's own session or the runtime proves never reached the vendor
 (`classifySubmissionFailure` says `not-submitted`) is answered as an ordinary `turn-not-steerable`
 rejection, so the caller may resend under a new id. Any other failure — the hub's deadline passing,
@@ -806,7 +838,7 @@ and that is its own outcome rather than a rejection or a rethrown error:
 - The part is corrected in place to `status: 'delivery-unknown'` (no `reasonCode`), the live stream
   sends the same `external_steer` chunk with that status, and the route answers `200` with
   `{ accepted: false, deliveryUnknown: true }`. The 200 declares `ExternalSteerSuccessResponseSchema`
-  (accepted or delivery-unknown) and the 409 declares `ExternalSteerRejectedResultSchema`, so Eden's
+  (accepted or delivery-unknown) and the 409 declares `ExternalSteerRefusedResponseSchema`, so Eden's
   `data` never types as a refusal. The runtime contract is untouched: the runtime never says "unknown", so `ExternalAgentSteerResultSchema` and the
   rejection reasons stay refusals only. Parts stored before the status existed read unchanged.
 - It is not `rejected` because the agent may have taken the steer. A durable rejection cannot later
@@ -836,11 +868,9 @@ steer's own runtime acknowledgement is not part of what a turn's terminal path w
 indefinitely, either: `terminate` gives it a few seconds to land and correct the record in place,
 but an unresponsive one no longer keeps Stop, or the vendor's own completion, waiting for it.
 
-The Codex adapter refuses locally, before any request, when an approval is currently outstanding on
-the same turn. The shared JSON-RPC client answers one message at a time and does not read past an
-unanswered server→client request, so a `turn/steer` sent into that window could never see its own
-response — the adapter reports `turn-not-steerable` instead of leaving the caller to hit the
-request's own timeout.
+An approval or question waiting on the same turn does not stop a steer. The shared JSON-RPC client
+keeps reading while a server→client request is unanswered, so the `turn/steer` is sent and gets its
+own response. The steered text does not answer the request, which still waits for the person.
 
 ## Adopting a session started outside MangoStudio
 
@@ -859,7 +889,10 @@ in MangoStudio's part format, so importing means a lossy translation nobody aske
 Cursor advertises `sessionCapabilities.list` and answers `session/list` with cwd filtering, and the
 Antigravity CLI's `initialize` advertises the same capability, so it takes the same path through
 the SDK's ACP harness. The picker offers whatever the adapter's capabilities say it can list; no
-target name is checked. Claude Code has no
+target name is checked. The ACP harness lists only the workspace it is given, so the runtime refuses
+an ACP listing that names none (`details.listing: "workspace-required"`), the hub answers
+`EXTERNAL_SESSIONS_NEED_WORKSPACE`, and the picker asks for a folder. An older runtime still answers
+that request with an empty list. Claude Code has no
 usable listing — its history is internal JSONL under an encoded `~/.claude/projects/<cwd>/` path
 that the vendor's own documentation calls internal and subject to change — so its picker entry says
 that, rather than implying something is missing. "Continue the most recent session" is not offered
@@ -900,6 +933,12 @@ Three properties adoption needs beyond the listing itself:
   refreshed while the chat keeps opening sessions and released when its continuation is dropped. It
   cannot see the user's own terminal — nothing on the hub can — but it makes the half MangoStudio
   owns single-writer, and gives adoption somewhere to refuse rather than a race to lose.
+  A lease lapses under a session that stays open, and a conversation MangoStudio started never had
+  one, so adoption also asks the session manager and refuses a session any chat has open or is
+  opening. The reverse is checked when a chat resumes its stored conversation: if another chat
+  holds the lease or has it open, the resume starts a new conversation and reports
+  `conversationReset: nonresumable`. An adoption the vendor has not confirmed fails instead,
+  because adoption is strict.
 
 Listing is guarded exactly like a turn, with one addition: without an isolation attestation it is
 not offered at all. Showing another OS user's conversation titles is a worse disclosure than
@@ -1199,7 +1238,7 @@ target unavailable.
 `crates/mangostudio-runtime-cold/src/external_agents/` hosts the same ten methods over the published
 External Agents SDK (`mango-external-agents`, `mango-agent-claude`, `mango-agent-codex` and
 `mango-agent-acp`, pinned exactly at 0.12.0). The SDK owns vendor protocols, harness lifecycle and
-the idle-turn bound; the runtime owns authorized launch, scratch, consent, the session cap, the
+the idle-turn bound; the runtime owns authorized launch, consent, the session cap, the
 per-turn payload budget and hard deadline, and the one mapper from SDK types to this wire.
 
 The runtime hands the SDK its whole environment snapshot, and the SDK forwards only its allowlist
@@ -1262,8 +1301,8 @@ offset and text over 128 bytes, so such a session is listed without a timestamp;
 treats `updated_at` as optional.
 
 SDK 0.12.0 adds the `antigravity` ACP profile (Antigravity CLI, launched as `agy acp`), which this
-runtime does not offer yet, and `websocket::dial_bounded`, which it does not call: it links only
-the stdio transport. The Codex thread config now serialises every object sorted by member name in
+runtime offers as its fourth target, and `websocket::dial_bounded`, which it does not call: it links
+only the stdio transport. The Codex thread config now serialises every object sorted by member name in
 every build, and ACP permission answers go through `Responder::answer_with`. The runtime sets no MCP
 server or `native` configuration, Codex reads the config as keyed objects, and nothing here reads a
 frame's member order, so the wire meaning is unchanged.
@@ -1285,7 +1324,7 @@ re-exports, aliases and qualified types. Its only executable fixture exception i
 `examples/fake_cursor_agent.rs` and `examples/fake_antigravity_agent.rs`; SDK-specific fixtures
 otherwise live under `adapter/`.
 
-The supervisor owns session admission, authorization, consent, scratch and durable submission
+The supervisor owns session admission, authorization, consent and durable submission
 receipts. It owns each `TurnStream` until draining finishes, including after a hub stops listening.
 The adapter pulls mapped events from the existing SDK stream and command subscription, preserving
 order and backpressure without a second queue. Dropping the owned stream drops its SDK observation
@@ -1298,8 +1337,7 @@ through the supervisor's cleanup grace, without a background cancellation task.
 separate from the wire error. Absence of observed dispatch stays unknown. The adapter retains an
 SDK cleanup handle while bounded kill/wait runs, reports an unconfirmed cleanup explicitly, and
 never hands a process control to product services. The guarded launcher still owns an unconfirmed
-process tree and reaps it on drop or runtime shutdown. Product scratch cleanup remains the
-supervisor's obligation.
+process tree and reaps it on drop or runtime shutdown.
 
 One rule reconciles a leftover child on all three harnesses: `failure::settle` branches on the
 SDK error's `cleanup_control()`, never on the target. Since SDK 0.7.0 a Claude `cancel`, `close` or
@@ -1380,7 +1418,8 @@ These product facts come from SDK operations inside the adapter:
 - **What the hub waits for.** The runtime's close can take longer than the hub's 30 s
   `CALL_TIMEOUT_MS` (up to 38 s), so the hub does not tie its own wait to it. `teardown` drops the
   hub's record and tells the turn before it asks, and `closeRemote` waits 10 s (`CLOSE_WAIT_MS`), or
-  5 s while the hub stops (`SHUTDOWN_CLOSE_WAIT_MS`, inside the 12 s stop budget). A close the hub
+  5 s while the hub stops (`SHUTDOWN_CLOSE_WAIT_MS`, inside the 15 s stop budget, after the 5 s
+  grace the hub gives running replies). A close the hub
   stopped waiting for is logged as `session_close_unconfirmed` at info level and swallowed, never
   shown to the user; any other failure of the call stays `session_close_failed` at warn. The wait
   holds the callers that await a reap (`ensureSession` after a binding change, and the chat update)
@@ -1401,8 +1440,8 @@ These product facts come from SDK operations inside the adapter:
   bound itself.
 - **Revocation and abandoned closes.** The consent watcher runs the revocation close on its own
   task, so a slow close does not hold the next consent poll or the shutdown that follows the hub
-  session ending. A close dropped mid-flight because the hub session ended removes the session's
-  scratch leaf when its owner is dropped.
+  session ending. A close dropped mid-flight because the hub session ended frees the session's
+  slot and answers every other closer.
 - **Shutdown.** Runtime shutdown does not wait for those bounds. Every launched child has an owner
   registered with `Release`; at 2 s after shutdown begins the owner stops serving interrupts and
   force-kills the process group, and it stops waiting for the empty-tree proof at 2.75 s, inside
@@ -1447,8 +1486,8 @@ These product facts come from SDK operations inside the adapter:
 | `external-agent.steer`                 | `turns.rs` `steer`                      | `steering_is_answered_not_thrown_when_it_cannot_land`, `a_duplicate_steer_waiting_on_one_that_fails_in_transit_receives_its_failure`                                                                                                  |
 | `external-agent.start-review`          | `turns.rs` `start_review`               | `a_review_on_a_target_without_native_review_is_refused_before_any_reservation`                                                                                                                                                        |
 | `external-agent.cancel`                | `turns.rs` `cancel`                     | `cancelling_a_turn_ends_it_with_the_marker_before_completion_and_frees_the_session`, `a_cancel_for_a_turn_that_is_no_longer_running_never_stops_the_current_one`                                                                      |
-| `external-agent.close`                 | `supervisor.rs` `close_session`         | `closing_a_live_session_is_idempotent_awaited_and_removes_its_scratch`, `closing_an_opening_session_cancels_it_and_waits_for_it_to_settle`                                                                                            |
-| `external-agent.list-sessions`         | `supervisor.rs` `list_sessions`         | `listing_sessions_never_opens_a_conversation_and_authorizes_its_workspace`                                                                                                                                                            |
+| `external-agent.close`                 | `supervisor.rs` `close_session`         | `closing_a_live_session_is_idempotent_and_awaited`, `closing_an_opening_session_cancels_it_and_waits_for_it_to_settle`                                                                                                                |
+| `external-agent.list-sessions`         | `supervisor.rs` `list_sessions`         | `listing_sessions_never_opens_a_conversation_and_authorizes_its_workspace`, `listing_a_one_workspace_target_without_a_workspace_is_refused_before_any_launch`                                                                         |
 | `external-agent.refresh-account-usage` | `supervisor.rs` `refresh_account_usage` | `account_usage_without_a_live_session_is_nothing_to_report`, `account_usage_refuses_a_live_session_of_another_target`, `account_limits_carry_credits_spend_control_and_reset_credits_in_milliseconds`                                 |
 | `external-agent.event` topic           | `turns.rs` relay                        | `concurrent_emitters_never_reorder_or_skip_a_sequence`, `a_refused_frame_spends_no_sequence`, `a_turn_past_the_persisted_budget_ends_with_its_own_error_and_is_stopped`, `a_long_streaming_command_stays_inside_the_persisted_budget` |
 
@@ -1629,7 +1668,7 @@ turn on resume (Claude; the policy table's `continuesKilledTurn`, held to the SD
 a forced Claude stop leaves the session refusing turns, while a Codex or Cursor cancel leaves it
 running them), the hub sets it when a turn ends `cancelled-by-user`, `interrupted`,
 `runtime-disconnected`, `hub-restarted`, `acceptance-unknown`, `sequence-gap`, `limit-exceeded`,
-`consent-revoked` or `session-lost`, and when it ends `vendor-error` after the vendor accepted the
+`consent-revoked`, `disclosure-withdrawn` or `session-lost`, and when it ends `vendor-error` after the vendor accepted the
 turn, **except** for the codes the vendor's own failed result gets (`claude-error` and the four
 `claude-error_*` subtypes: the vendor finished the turn and reported the failure). The rule is
 inverted on purpose: the runtime stops a turn itself on its hard and idle timeouts, a payload
@@ -1667,7 +1706,8 @@ send fails; the row is marked, so the next send opens a fresh conversation.
 When a reopen could not continue the earlier conversation, the turn says so. The hub reports
 `conversationReset` (`nonresumable` or `unavailable`) on the `external_session_started` chunk and on
 the stored `external_turn` part, and the turn footer renders the notice from the app's own copy.
-`nonresumable` is the hub's deliberate fresh open; `unavailable` is an open that sent a resume
+`nonresumable` is the hub's deliberate fresh open, also when the stored conversation belongs to
+another account, machine or folder; `unavailable` is an open that sent a resume
 reference and came back with the harness's `fallbackReason` (an eager harness that fell back). A
 Claude open's `resumed: false` alone does not raise the notice: it only means the resume is
 unconfirmed. The notice describes the send, not the session: a session reports its reset once, to
@@ -1729,86 +1769,11 @@ runtime supports that layout as follows:
   through the same spawner.
 - **Batch shims.** A `.cmd` run by a probe inherits the runtime's environment; `cmd.exe` is then
   located from the runtime's own Windows directory (`GetSystemWindowsDirectoryW`) rather than
-  refused for lacking an exact `SystemRoot`.
+  refused for lacking an exact `SystemRoot`. As with a `.ps1`, a verbatim `\\?\` path is passed in
+  its Win32 spelling: `cmd.exe` cannot run the canonical form an agent's launch receives.
 
 Support level: argv construction and discovery are unit-tested on every OS, and the batch probe
-has a Windows test. The PowerShell launch is not exercised in CI, because Windows PowerShell with
+and batch launch have Windows tests. The PowerShell launch is not exercised in CI, because Windows PowerShell with
 a piped stdout is not a reliable test fixture. It was checked by hand against a real
 `cursor-agent.ps1` on Windows 11 with the SDK's allowlisted environment and piped stdio, where
 `--version` answered under both `Bypass` (about 2.3 s) and `RemoteSigned`.
-
-### TypeScript assertion replacement map
-
-TypeScript paths are pinned to `88800868f01c611c58234c6904b5f1288b3a942b`, the last
-`feat/rust-runtime` commit before this map; the TypeScript runtime has since been deleted, so
-they resolve only at that commit. Vendor adapter tests (`claude-*`, `codex-*`, `cursor-*`,
-`vendor-contracts`, `turn-channel` and `external-agent-jsonrpc` under
-`apps/runtime/tests/unit/services/`) moved with the vendor
-protocols to the SDK and are not repeated here.
-
-`external-agent-supervisor.test.ts`:
-
-| TypeScript case                                                                                                    | Rust counterpart                                                                                                                                                                                                                                                                                                                                | Status                                                                |
-| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| derives the manifest target list and omits an empty registry                                                       | `the_registry_exposes_exactly_the_three_product_targets`; qualification health `targets`                                                                                                                                                                                                                                                        | covered                                                               |
-| names the failing field when a method payload does not match its schema                                            | method params are schema-checked by the dispatcher before a handler runs                                                                                                                                                                                                                                                                        | covered outside the host                                              |
-| rejects optional capability drift during discovery                                                                 | —                                                                                                                                                                                                                                                                                                                                               | dropped: SDK capabilities are typed, not declared                     |
-| accepts an implemented capability the machine cannot serve                                                         | `cursor_missing_surface_does_not_blame_the_version`, `claude_refuses_a_mode_the_build_does_not_list`                                                                                                                                                                                                                                            | covered                                                               |
-| authorizes a canonical workspace before resolving or opening an executable                                         | `an_unauthorized_workspace_is_refused_before_any_lookup_or_launch`, `a_non_canonical_workspace_is_refused_without_asking_the_authority`                                                                                                                                                                                                         | covered                                                               |
-| default-denies workspace launch when no authorization policy is supplied                                           | `the_fallback_authority_denies_every_workspace`                                                                                                                                                                                                                                                                                                 | covered                                                               |
-| refuses a turn workspace root the open call never authorized                                                       | `a_turn_may_narrow_its_roots_but_never_widen_them`, `every_extra_workspace_root_is_authorized_at_open`                                                                                                                                                                                                                                          | covered                                                               |
-| bounds discovery when the executable lookup never settles; keeps a healthy sibling target                          | `a_stalled_probe_costs_only_its_own_target_and_is_told_to_stop`, `discovery_omits_a_failing_target_and_keeps_the_rest`                                                                                                                                                                                                                          | covered                                                               |
-| aborts a pending workspace authorization through the open shutdown signal                                          | `a_stalling_hub_refuses_once_the_bound_passes`, `an_open_stopped_before_it_launched_never_reaches_the_vendor`                                                                                                                                                                                                                                   | covered                                                               |
-| hands every turn the executable that open resolved                                                                 | turns run on the SDK session opened with that executable                                                                                                                                                                                                                                                                                        | not applicable                                                        |
-| resolves the toolchain open carried and reuses it; leaves `PATH` untouched without one                             | `commands/toolchain.rs` tests; `open_resolves_its_toolchain_into_the_session_host_and_turns_reuse_it`                                                                                                                                                                                                                                           | covered                                                               |
-| streams ordered semantic events and coalesces a retried client message id                                          | `a_turn_streams_ordered_events_and_an_approval_round_trips`, `a_repeated_client_message_id_answers_without_a_second_turn`                                                                                                                                                                                                                       | covered                                                               |
-| steer: forwards, passes a rejection through, answers not-supported, refuses a closed session                       | `steering_is_answered_not_thrown_when_it_cannot_land`, `a_duplicate_steer_waiting_on_one_that_fails_in_transit_receives_its_failure`, `steering_a_session_that_is_not_open_is_refused_before_the_vendor`, `a_steer_naming_another_turn_is_refused_without_reaching_the_vendor`, `an_unstructured_steer_failure_is_returned_as_its_mapped_error` | covered                                                               |
-| bounds a vendor close by the SDK's own worst case for its harness, not by one number                               | `default_limits_give_each_target_the_sdks_worst_case_close`, `every_target_gets_exactly_the_sdks_worst_case_close_for_the_same_limits`, `the_bound_moves_with_the_limits_it_is_derived_from`, `a_close_inside_the_backends_budget_plus_cleanup_is_not_reported_as_failed`                                                                       | covered                                                               |
-| reports a close past its bound with the bound named; saturates an unbounded budget                                 | `a_close_past_the_backends_budget_plus_cleanup_names_the_bound_it_exceeded`, `an_unbounded_backend_budget_saturates_the_close_bound_instead_of_panicking`                                                                                                                                                                                       | covered                                                               |
-| reconciles a Claude stop that could not end its child through the control, as for Codex                            | `a_claude_close_whose_kill_is_refused_is_killed_and_reaped_through_the_control`, `claude_reports_a_refused_close_the_way_codex_does`, `a_claude_stop_that_runs_out_of_time_keeps_its_timeout_cause_and_is_reconciled`, `a_supervisor_close_of_a_claude_session_reconciles_the_child_as_for_codex`                                               | covered                                                               |
-| keeps compared vendor facts intact under the SDK's redaction; a later Claude close fits the bound                  | `the_vendor_facts_the_runtime_compares_pass_the_sdks_redaction_unchanged`, `a_later_claude_close_over_a_late_childs_stop_fits_inside_the_close_bound`                                                                                                                                                                                           | covered                                                               |
-| ends the close timer strictly after the adapter's settle of a failed close                                         | `the_adapters_close_settle_ends_strictly_before_the_supervisors_cleanup_allowance`, `a_failed_close_that_used_the_whole_sdk_budget_reports_its_cleanup_not_the_supervisors_timer`                                                                                                                                                               | covered                                                               |
-| reaps the late child of a start the hub's teardown dropped                                                         | `a_start_dropped_by_hub_teardown_has_its_late_child_reaped_and_leaves_nothing_registered`                                                                                                                                                                                                                                                       | covered                                                               |
-| waits the hub a bounded time for the runtime close; a close it gave up on neither fails the reap nor stays counted | hub: `waits a bounded, shorter time for the runtime close than the runtime may take, and a shorter one still at shutdown`, `does not fail the reap, or keep the session counted, when the runtime close outlasts the hub wait`, `isUnconfirmedClose`                                                                                            | covered                                                               |
-| retries an open refused at the runtime's session cap, and nothing else                                             | hub: `retries the refusal until the slot frees, then opens`, `gives up with the runtime's own refusal once the wait has passed`, `does not retry any other refusal`; runtime: `the_session_cap_counts_opening_sessions`, `the_hub_retry_window_is_the_longest_runtime_close_bound_plus_its_margins`                                             | covered                                                               |
-| keeps a slow revocation close off the watcher; removes the scratch leaf of an abandoned close                      | `a_slow_revocation_close_does_not_hold_up_hub_shutdown`, `an_abandoned_close_still_removes_the_scratch_leaf`                                                                                                                                                                                                                                    | covered                                                               |
-| keeps an ACP session after the agent's own prompt error; refuses before queueing is resendable                     | `an_agents_prompt_error_ends_one_turn_and_the_next_turn_runs_on_the_same_session`, `a_prompt_refused_for_authentication_ends_the_turn_with_the_sign_in_hint_and_keeps_the_session`, `a_turn_on_a_closed_session_was_not_submitted_and_the_hub_may_resend_it`                                                                                    | covered                                                               |
-| shows a vendor notice with its severity as display only; never as text or model input                              | `a_notice_keeps_its_severity_and_words_as_a_display_only_event`, `a_severity_the_sdk_has_no_arm_for_is_info_and_its_spelling_stays_off_the_wire`; `external-turn-live-vs-reload.test.ts` (a vendor notice); `replay-builder.test.ts` (an external_notice part)                                                                                  | covered                                                               |
-| caps a vendor's notices at eight a turn in the relay and the hub without spending the turn's budget                | `a_flood_of_notices_reaches_the_hub_capped_and_does_not_end_the_turn`; hub: `drops notices past the cap without spending the budget that could end the turn`; shared: `forwards exactly as many notices as the hub keeps`                                                                                                                       | covered                                                               |
-| bounds concurrent sessions and recovers capacity after close                                                       | `the_session_cap_counts_opening_sessions`, `closing_a_session_returns_its_capacity_to_the_next_open`                                                                                                                                                                                                                                            | covered                                                               |
-| proactively cancels and closes an idle session when consent is revoked                                             | `withdrawing_consent_closes_every_live_session_for_that_reason`; qualification consent test                                                                                                                                                                                                                                                     | covered                                                               |
-| keeps live sessions through an inconclusive consent read; a hung read never delays shutdown                        | `slow_consent_store_does_not_close_external_agent_sessions`, `a_hung_consent_read_does_not_hold_up_hub_shutdown`                                                                                                                                                                                                                                | covered                                                               |
-| makes concurrent close calls share the same teardown barrier                                                       | `closing_a_live_session_is_idempotent_awaited_and_removes_its_scratch`                                                                                                                                                                                                                                                                          | covered                                                               |
-| aborts an opening session on close and reaps its late adapter result                                               | `closing_an_opening_session_cancels_it_and_waits_for_it_to_settle`, `an_open_that_finishes_after_a_close_was_requested_is_closed_not_registered`                                                                                                                                                                                                | covered                                                               |
-| surfaces a late-open reaper failure to explicit close and on shutdown                                              | `a_failed_late_cleanup_is_reported_by_the_close_that_waited_for_it`                                                                                                                                                                                                                                                                             | covered                                                               |
-| bounds explicit close while a late adapter open never settles; reaps an open past its deadline                     | `an_open_bounded_by_its_deadline_tells_the_vendor_to_stop`, `a_vendor_that_opens_while_being_stopped_is_closed_not_leaked`                                                                                                                                                                                                                      | covered                                                               |
-| keeps watching consent for a pending reaper; refuses to register an opening during shutdown                        | `the_consent_watcher_keeps_reading_while_a_cancelled_open_settles`, `the_hub_session_ending_shuts_every_session_down`                                                                                                                                                                                                                           | covered                                                               |
-| does not emit an event delivered after consent revokes an active turn                                              | `revoking_consent_mid_turn_closes_the_session_and_refuses_its_pending_answer`                                                                                                                                                                                                                                                                   | covered                                                               |
-| silences a session whose events the hub refused; publishes until the refusal                                       | `a_hub_that_stops_listening_is_diagnosed_once`, `a_refused_frame_spends_no_sequence`                                                                                                                                                                                                                                                            | covered                                                               |
-| reports a silenced turn that its own deadline cancelled                                                            | `a_turn_failure_nobody_hears_is_diagnosed_with_its_message`                                                                                                                                                                                                                                                                                     | covered                                                               |
-| preserves adapter-owned environment keys through managed process launch                                            | `the_child_sees_exactly_the_given_argv_cwd_and_env` (the SDK builds the allowlist)                                                                                                                                                                                                                                                              | covered                                                               |
-| surfaces managed process cleanup failure from supervisor shutdown                                                  | `a_child_the_sdk_could_not_clean_up_is_reaped_before_the_failure_returns`                                                                                                                                                                                                                                                                       | covered                                                               |
-| sanitizes and bounds vendor display strings before emitting them                                                   | `an_error_message_past_the_cap_is_cut_and_marked`, `an_overlong_option_label_is_cut_and_marks_the_card`, `output_renders_as_its_text_and_is_cut_at_the_detail_cap`                                                                                                                                                                              | covered                                                               |
-| stops a turn before an oversized aggregate payload leaves the runtime                                              | `a_turn_past_the_persisted_budget_ends_with_its_own_error_and_is_stopped`                                                                                                                                                                                                                                                                       | covered                                                               |
-| refuses an unbounded native turn id and aborts its adapter context                                                 | `an_unbounded_native_turn_id_is_refused_and_its_vendor_turn_stopped`, `an_unbounded_review_turn_id_is_refused_and_its_vendor_review_stopped`                                                                                                                                                                                                    | covered                                                               |
-| turns a mid-stream adapter crash into a bounded error and cancellation                                             | `error_carries_code_message_vendor_code_request_id_and_retryable`, `a_mid_stream_adapter_crash_ends_the_turn_with_its_error_and_frees_the_session`                                                                                                                                                                                              | covered: the SDK commits the crash as the terminal and owns the child |
-| refuses unknown additive and host-tool event shapes at the runtime boundary                                        | every mapped event validates against the topic schema (`map_events_tests.rs`)                                                                                                                                                                                                                                                                   | covered                                                               |
-| enforces the hard turn deadline even while a stream remains active                                                 | `a_turn_past_its_hard_deadline_ends_with_its_own_error_and_frees_the_session`, `the_hard_deadline_fires_while_the_stream_never_pauses`                                                                                                                                                                                                          | covered                                                               |
-| idle deadline; not idle while awaiting an approval; stops waiting once the approval expired                        | SDK `Limits::idle_timeout` and `approval_timeout`: ACP turns observe it since 0.3.0, and Codex command output, MCP progress and patch updates restart it; the runtime reports its expiry as an error (`an_idle_timeout_ends_the_turn_with_its_own_error_not_a_bare_cancel`)                                                                     | moved to the SDK                                                      |
-| refuses a listing for an unauthorized workspace; passes the canonical workspace through                            | `listing_sessions_never_opens_a_conversation_and_authorizes_its_workspace`                                                                                                                                                                                                                                                                      | covered                                                               |
-| refuses a target whose adapter has no listing; bounds listed text                                                  | `listing_a_target_without_session_listing_is_refused_by_name`, `native_sessions_convert_times_and_cap_at_fifty`                                                                                                                                                                                                                                 | covered                                                               |
-| refuses a session that advertises nativeReview without implementing it                                             | SDK core conformance (0.3.0) fails a harness that declares native review but refuses it                                                                                                                                                                                                                                                         | moved to the SDK                                                      |
-| refuses a review on a session whose open reported no nativeReview                                                  | `a_review_on_a_target_without_native_review_is_refused_before_any_reservation`                                                                                                                                                                                                                                                                  | covered                                                               |
-| review streams through the turn's session, sequence, topic, receipt and slot rules                                 | `a_review_follows_the_session_sequence_topic_receipt_and_slot_rules`, `a_review_on_another_thread_is_refused_and_stopped_before_the_hub_sees_it`                                                                                                                                                                                                | covered                                                               |
-
-`external-agent-isolation.test.ts` is ported case for case in `isolation.rs`; the fingerprint
-cases pin the keyed derivation (`fingerprint_and_digest_key_are_pinned_hmacs_of_the_identity`) and
-`host_secret.rs` covers the secret's lifecycle. The qualification spawns the compiled binary three
-times and shows that two runtimes with different `MANGO_HOME` on one credential home report the same
-`hmac-sha256:` fingerprint and the hub registry contests the two users, that a runtime on another
-home reports a different one, and that the fingerprint is not the retired unkeyed hash of the
-identity. It no longer recomputes a TypeScript derivation. `external-agent-process.test.ts`
-maps to `launcher_tests.rs` (exact argv, cwd and env; bounded, redacted stderr; tree kill;
-interrupt), except its Windows `taskkill` escalation cases, which the kill-on-close Job replaces.
-`external-agent-runtime.test.ts` (a fake adapter through the real framed host) is superseded by the
-compiled-runtime qualification above.

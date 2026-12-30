@@ -9,13 +9,14 @@ import { useState } from 'react';
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { SettingToggle } from '@/components/settings/SettingToggle';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Skeleton } from '@/components/ui/Skeleton';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
@@ -44,7 +45,7 @@ export function ExternalApiSettingsPage({
   settings,
   setExternalApiEnabled,
 }: ExternalApiSettingsPageProps) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.externalApi;
   const { toast } = useToast();
   const { keys, isLoading, error, refetch } = useApiKeys();
@@ -95,7 +96,7 @@ export function ExternalApiSettingsPage({
           <Button
             variant="secondary"
             size="sm"
-            disabled={atCap || isLoading || Boolean(error)}
+            disabled={atCap || isLoading || (Boolean(error) && keys.length === 0)}
             title={atCap ? atCapMessage : undefined}
             onClick={() => setCreateOpen(true)}
           >
@@ -104,28 +105,10 @@ export function ExternalApiSettingsPage({
           </Button>
         }
       >
+        {error && <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />}
         {isLoading ? (
-          <div
-            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-            role="status"
-            className="space-y-2"
-          >
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-            <span className="sr-only">{t.common.loading}</span>
-          </div>
-        ) : error ? (
-          <Callout
-            tone="danger"
-            action={
-              <Button variant="secondary" size="sm" onClick={() => void refetch()}>
-                {t.common.retry}
-              </Button>
-            }
-          >
-            {s.loadError}
-          </Callout>
-        ) : keys.length === 0 ? (
+          <SettingsLoading count={2} />
+        ) : error && keys.length === 0 ? null : keys.length === 0 ? (
           <EmptyState icon={<KeyRound size={ICON_LG} />} title={s.empty} />
         ) : (
           <div className="overflow-x-auto">

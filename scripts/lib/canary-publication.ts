@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 
+import { isCanaryVersionOf } from './canary-version';
 import type { CanaryVisibilityWindow } from './canary-visibility';
 import { type DistributionManifest, parseDistributionManifest } from './distribution-manifest';
 import { MAIN_PACKAGE, NPM_PLATFORMS, platformPackageName } from './npm-pack';
@@ -142,16 +143,11 @@ export function isRetryableRegistryStatus(status: number): boolean {
 }
 
 function expectedPackages(manifest: DistributionManifest): readonly ExpectedPackage[] {
-  const short = manifest.sourceSha.slice(0, 7);
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
   if (
-    !/^[0-9a-f]{40}$/.test(manifest.sourceSha) ||
     manifest.dirty ||
     manifest.channel !== 'canary' ||
     manifest.runtimeProfile !== 'shipping' ||
-    !isValidSemver(manifest.packageVersion) ||
-    normalizeVersion(manifest.packageVersion) !== manifest.packageVersion ||
-    !manifest.packageVersion.endsWith(`-canary.${identifier}`)
+    !isCanaryVersionOf(manifest.packageVersion, manifest.sourceSha)
   ) {
     throw new Error(
       `Invalid canary distribution identity: ${JSON.stringify({

@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path';
 
 import { ROOT_DIR } from './config';
 import { cargoTargetDir } from './runtime-build';
+import { sha256OfFileStream } from './script-guards';
 
 /** The test-lane variable carrying the digest. The hub never reads it. */
 export const RUNTIME_BINARY_DIGEST_ENV = 'MANGOSTUDIO_RUNTIME_BINARY_SHA256';
@@ -54,8 +55,8 @@ export function laneRuntimeBinaryCandidates(
 
 /**
  * One warning for a lane that is about to run without a runtime binary, or null
- * when one resolves. The API unit lane then fails every case that reaches Local,
- * about 300 of them, each with its own stack; this says so once, up front.
+ * when one resolves. The API lanes then fail every case that reaches Local,
+ * hundreds of them, each with its own stack; this says so once, up front.
  *
  * @example
  * missingRuntimeBinaryNotice({}, '/repo'); // 'No mangostudio-runtime binary at /repo/target/debug/…' or null
@@ -70,7 +71,7 @@ export function missingRuntimeBinaryNotice(
   const remedy = env.MANGOSTUDIO_RUNTIME_BINARY?.trim()
     ? 'MANGOSTUDIO_RUNTIME_BINARY names it; build that file or unset the variable'
     : 'build it with "cargo build -p mangostudio-runtime --locked" or name one with MANGOSTUDIO_RUNTIME_BINARY';
-  return `No mangostudio-runtime binary at ${searched}: the API unit cases that reach Local will fail. To run them, ${remedy}.`;
+  return `No mangostudio-runtime binary at ${searched}: the API tests that reach Local will fail. To run them, ${remedy}.`;
 }
 
 /**
@@ -104,21 +105,19 @@ export function resolveLaneRuntimeBinary(
 }
 
 /**
- * Lowercase hex SHA-256 of a file's bytes, streamed so a 150 MB binary is never
+ * Lowercase hex SHA-256 of the runtime binary, streamed so its 150 MB are never
  * held whole. Rejects naming the path and the shape it expected.
  *
  * @example
- * await sha256OfFile('/repo/target/debug/mangostudio-runtime'); // 'ba7816bf…'
+ * await sha256OfRuntimeBinary('/repo/target/debug/mangostudio-runtime'); // 'ba7816bf…'
  */
-export async function sha256OfFile(path: string): Promise<string> {
-  const hasher = new Bun.CryptoHasher('sha256');
+export async function sha256OfRuntimeBinary(path: string): Promise<string> {
   try {
-    for await (const chunk of Bun.file(path).stream()) hasher.update(chunk);
+    return await sha256OfFileStream(path);
   } catch (caught) {
     const reason = caught instanceof Error ? caught.message : String(caught);
     throw new Error(`Cannot digest runtime binary '${path}'; expected a readable file: ${reason}`);
   }
-  return hasher.digest('hex');
 }
 
 /**
@@ -137,5 +136,5 @@ export async function runtimeBinaryDigestEnv(
 ): Promise<Record<string, string>> {
   const binary = resolveLaneRuntimeBinary(env, rootDir);
   if (binary === null) return {};
-  return { [RUNTIME_BINARY_DIGEST_ENV]: await sha256OfFile(binary) };
+  return { [RUNTIME_BINARY_DIGEST_ENV]: await sha256OfRuntimeBinary(binary) };
 }

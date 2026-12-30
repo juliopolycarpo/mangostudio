@@ -67,8 +67,28 @@ export function RepositoryHistory({
   if (history.isLoading) {
     return <EmptyState icon={<Spinner />} title={t.git.history.loading} className="min-h-36" />;
   }
-  if (history.error) return <Callout tone="danger" title={t.git.history.loadError} />;
-  if (commits.length === 0) return <EmptyState title={t.git.history.empty} className="min-h-36" />;
+  const loadError = history.error ? (
+    <Callout
+      tone="danger"
+      title={t.git.history.loadError}
+      action={
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          loading={history.isFetching}
+          onClick={() =>
+            void (history.isFetchNextPageError ? history.fetchNextPage() : history.refetch())
+          }
+        >
+          {t.common.retry}
+        </Button>
+      }
+    />
+  ) : null;
+  if (commits.length === 0) {
+    return loadError ?? <EmptyState title={t.git.history.empty} className="min-h-36" />;
+  }
 
   return (
     <div className="space-y-2">
@@ -105,13 +125,15 @@ export function RepositoryHistory({
           </li>
         ))}
       </RowList>
+      {loadError}
       {history.hasNextPage ? (
         <Button
           type="button"
           variant="secondary"
           size="sm"
           className="w-full"
-          loading={history.isFetchingNextPage}
+          // Asking for a page cancels a refresh that is still running.
+          loading={history.isFetching}
           onClick={() => void history.fetchNextPage()}
         >
           {history.isFetchingNextPage ? t.git.history.loadingMore : t.git.history.loadMore}
@@ -136,17 +158,40 @@ function CommitDetails({
   readonly onBack: () => void;
   readonly onOpenDiff: (selection: DiffSelection) => void;
 }) {
-  const { t, locale } = useI18n(gitMessages);
-  if (loading) {
-    return <EmptyState icon={<Spinner />} title={t.git.history.loading} className="min-h-36" />;
-  }
-  if (!commit || !files) return <Callout tone="danger" title={t.git.history.loadError} />;
+  const { t } = useI18n(gitMessages);
   return (
     <section aria-label={t.git.history.commitDetails} className="space-y-3">
+      {/* Drawn in every state: the list is hidden while a commit is selected, so
+          this is the only way back from one that is loading or failed to. */}
       <Button type="button" variant="subtle" size="sm" onClick={onBack} className="-ml-2">
         <ArrowLeft size={ICON_SM} />
         {t.git.history.back}
       </Button>
+      {loading ? (
+        <EmptyState icon={<Spinner />} title={t.git.history.loading} className="min-h-36" />
+      ) : commit && files ? (
+        <CommitBody commit={commit} files={files} hash={hash} onOpenDiff={onOpenDiff} />
+      ) : (
+        <Callout tone="danger" title={t.git.history.loadError} />
+      )}
+    </section>
+  );
+}
+
+function CommitBody({
+  hash,
+  commit,
+  files,
+  onOpenDiff,
+}: {
+  readonly hash: string;
+  readonly commit: GitCommitSummary;
+  readonly files: readonly GitCommitFile[];
+  readonly onOpenDiff: (selection: DiffSelection) => void;
+}) {
+  const { t, locale } = useI18n(gitMessages);
+  return (
+    <>
       <Card padded={false} className="p-3">
         <p className="text-sm font-semibold text-fg">{commit.subject}</p>
         <p className="mt-1 text-xs text-fg-muted">
@@ -174,8 +219,9 @@ function CommitDetails({
               onClick={() =>
                 onOpenDiff({
                   path: file.path,
+                  ...(file.oldPath ? { oldPath: file.oldPath } : {}),
                   commit: hash,
-                  title: t.git.diff.view.replace('{path}', file.path),
+                  title: formatMessage(t.git.diff.view, { path: file.path }),
                 })
               }
               className="flex min-h-10 w-full cursor-pointer items-center gap-2 px-3 py-1 text-left transition-colors hover:bg-fill-hover"
@@ -189,7 +235,7 @@ function CommitDetails({
           </li>
         ))}
       </RowList>
-    </section>
+    </>
   );
 }
 

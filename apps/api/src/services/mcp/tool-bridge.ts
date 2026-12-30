@@ -6,24 +6,32 @@
  */
 
 import type { McpToolDescriptor } from '@mangostudio/shared/mcp';
+import {
+  buildMcpToolName,
+  type ParsedMcpToolName,
+  parseMcpToolName,
+} from '@mangostudio/shared/mcp/tool-naming';
 import type { Kysely } from 'kysely';
 
 import type { Database, McpServerSelect } from '../../db/types';
 import { createDiagnosticLogger } from '../../lib/logger';
+import { withPromiseTimeout } from '../providers/core/probe-timeout';
 import type { ToolDefinition } from '../providers/types';
 import { stripNullOptionals } from '../tools/arg-parsing';
 import { getMcpClient, listMcpToolsCached } from './connection-manager';
 import { toMcpRuntimeConfig } from './runtime-config';
-import {
-  buildMcpToolName,
-  MCP_TOOL_NAME_MAX_LENGTH,
-  type ParsedMcpToolName,
-  parseMcpToolName,
-} from './tool-naming';
 import type { McpCallResult } from './types';
 
 /** Per-server budget for the lazy connect + listTools during turn resolution. */
 const MCP_TOOL_LIST_BUDGET_MS = 3_000;
+
+/** The budget of a server that lately missed the full one: enough for a session that is open. */
+const SILENT_SERVER_BUDGET_MS = 200;
+/** After this, a turn gives a silent server the full budget again. */
+const SILENT_SERVER_MEMORY_MS = 5 * 60_000;
+
+/** When each server missed the budget, by user, server and the row's last edit. */
+const silentSince = new Map<string, number>();
 
 /** Execution cap when the server row does not configure its own timeout. */
 export const MCP_TOOL_EXECUTE_TIMEOUT_MS = 60_000;
@@ -61,10 +69,8 @@ export interface McpBridgeServerSnapshot {
   serverId: string;
   slug: string;
   name: string;
-  /** Tools usable this turn (namespaced, within the provider name cap). */
+  /** Tools usable this turn, namespaced. */
   tools: McpBridgeTool[];
-  /** Namespaced names skipped for exceeding {@link MCP_TOOL_NAME_MAX_LENGTH}. */
-  overlongToolNames: string[];
   /** False when the server failed to connect or list within the budget. */
   listed: boolean;
   /**
@@ -91,7 +97,9 @@ export type McpBridgeScope =
  *
  * A server that fails to connect or list within the budget is reported with
  * `listed: false` and logged — it never fails the turn or hides other
- * servers' tools.
+ * servers' tools. One that missed the budget gets a short one for a while, or
+ * every message would wait for it. Each listing still starts a connect that
+ * goes on past the budget, so its tools are back one listing after it answers.
  *
  * // Usage: const servers = await listMcpBridgeServers(db, userId, { environmentId })
  */
@@ -105,15 +113,21 @@ export async function listMcpBridgeServers(
   return Promise.all(
     rows.map(async (row) => {
       const snapshot = unlistedSnapshot(row, false);
+      const silentKey = JSON.stringify([userId, row.id, row.updatedAt]);
+      const missedAt = silentSince.get(silentKey);
+      const wasSilent = missedAt !== undefined && Date.now() - missedAt < SILENT_SERVER_MEMORY_MS;
+      const budgetMs = wasSilent ? SILENT_SERVER_BUDGET_MS : MCP_TOOL_LIST_BUDGET_MS;
       try {
-        const tools = await withBudget(
-          listMcpToolsCached(userId, toMcpRuntimeConfig(row)),
-          MCP_TOOL_LIST_BUDGET_MS,
-          `MCP server "${row.slug}" did not list tools within ${MCP_TOOL_LIST_BUDGET_MS}ms.`
+        const tools = await withPromiseTimeout(
+          () => listMcpToolsCached(userId, toMcpRuntimeConfig(row)),
+          `MCP server "${row.slug}" did not list tools within ${budgetMs}ms.`,
+          budgetMs,
+          () => {
+            if (!wasSilent) silentSince.set(silentKey, Date.now());
+          }
         );
-        const bridged = toBridgeTools(row, tools);
-        snapshot.tools = bridged.tools;
-        snapshot.overlongToolNames = bridged.overlongToolNames;
+        silentSince.delete(silentKey);
+        snapshot.tools = toBridgeTools(row, tools);
         snapshot.listed = true;
       } catch (error) {
         logger.warn('server_tools_unavailable', { serverSlug: row.slug, error });
@@ -163,7 +177,6 @@ function unlistedSnapshot(row: McpServerSelect, runtimeDenied: boolean): McpBrid
     slug: row.slug,
     name: row.name,
     tools: [],
-    overlongToolNames: [],
     listed: false,
     runtimeDenied,
   };
@@ -267,20 +280,10 @@ export function getMcpServerRowBySlug(
     .executeTakeFirst();
 }
 
-function toBridgeTools(
-  row: McpServerSelect,
-  tools: McpToolDescriptor[]
-): { tools: McpBridgeTool[]; overlongToolNames: string[] } {
-  const bridged: McpBridgeTool[] = [];
-  const overlongToolNames: string[] = [];
-  for (const tool of tools) {
+function toBridgeTools(row: McpServerSelect, tools: McpToolDescriptor[]): McpBridgeTool[] {
+  return tools.map((tool) => {
     const name = buildMcpToolName(row.slug, tool.name);
-    if (name.length > MCP_TOOL_NAME_MAX_LENGTH) {
-      logger.warn('tool_name_too_long', { serverSlug: row.slug, toolName: tool.name });
-      overlongToolNames.push(name);
-      continue;
-    }
-    bridged.push({
+    return {
       name,
       serverName: row.name,
       serverSlug: row.slug,
@@ -290,9 +293,8 @@ function toBridgeTools(
         description: `[${row.name}] ${tool.description}`.trim(),
         parameters: normalizeInputSchema(tool.inputSchema),
       },
-    });
-  }
-  return { tools: bridged, overlongToolNames };
+    };
+  });
 }
 
 /** Passes JSON Schema through verbatim; anything malformed becomes a no-arg tool. */
@@ -301,16 +303,4 @@ function normalizeInputSchema(inputSchema: unknown): Record<string, unknown> {
     return inputSchema as Record<string, unknown>;
   }
   return { type: 'object', properties: {} };
-}
-
-async function withBudget<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }

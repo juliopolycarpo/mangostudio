@@ -13,7 +13,7 @@ import { PromptSettings } from '../../../src/components/settings/PromptSettings'
 import { useGlobalSettings } from '../../../src/hooks/use-global-settings';
 import { render, screen, waitFor } from '../../support/harness/render';
 import { chooseOption } from '../../support/harness/select';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const TITLE_MODELS = [
   {
@@ -30,8 +30,9 @@ function PromptSettingsHarness() {
   return (
     <PromptSettings
       promptSettings={settings.promptSettings}
-      onTextSystemPromptChange={settings.setTextSystemPrompt}
-      onImageSystemPromptChange={settings.setImageSystemPrompt}
+      onTextSystemPromptSave={settings.saveTextSystemPrompt}
+      onImageSystemPromptSave={settings.saveImageSystemPrompt}
+      onRuleFilePathSave={settings.saveRuleFilePath}
       onUpdateRuleFile={settings.updateRuleFileSetting}
       onAddCustomRule={settings.addCustomRule}
       onRemoveCustomRule={settings.removeCustomRule}
@@ -44,8 +45,6 @@ function GeneralSettingsHarness() {
 
   return (
     <GeneralSettings
-      imageQuality={settings.globalImageQuality}
-      setImageQuality={settings.setGlobalImageQuality}
       chatTitleSettings={settings.chatTitleSettings}
       availableTitleModels={TITLE_MODELS}
       setChatAutoRenameEnabled={settings.setChatAutoRenameEnabled}
@@ -101,15 +100,13 @@ function getLatestRequestBody(
 }
 
 describe('app settings pages integration', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
     window.localStorage.setItem('mangostudio:locale', 'en');
-    fetchScenario.install();
   });
 
   afterEach(() => {
-    fetchScenario.restore();
     window.localStorage.clear();
   });
 
@@ -153,7 +150,7 @@ describe('app settings pages integration', () => {
       );
 
       expect(body.promptSettings.textSystemPrompt).toBe('Updated prompt from UI');
-      expect(body.globalImageQuality).toBe(DEFAULT_APP_SETTINGS.globalImageQuality);
+      expect(body.chatTitleSettings).toEqual(DEFAULT_APP_SETTINGS.chatTitleSettings);
     });
 
     const persistedSettings = getLatestRequestBody(
@@ -176,39 +173,14 @@ describe('app settings pages integration', () => {
     });
   });
 
-  it('loads general settings from /api/settings/app and persists image quality changes', async () => {
-    const user = userEvent.setup();
-    const initialSettings: AppSettings = {
-      ...DEFAULT_APP_SETTINGS,
-      globalImageQuality: '2K',
-    };
-
-    fetchScenario.respondWithJson('GET', '/api/settings/app', {
-      body: initialSettings,
-    });
-    fetchScenario.respondWithJson('PUT', '/api/settings/app', {
-      body: {
-        ...initialSettings,
-        globalImageQuality: '4K',
-      },
-    });
-
+  // The image tool has its own default under Settings > Tools, and that one acts.
+  it('offers no second image quality default on general settings', async () => {
     render(<GeneralSettingsHarness />);
 
-    await screen.findByText('Default image quality');
+    await screen.findByLabelText('Language');
 
-    await user.click(screen.getByRole('button', { name: '4K' }));
-
-    await waitFor(() => {
-      const body = getLatestRequestBody(
-        fetchScenario.fetchMock.mock.calls,
-        '/api/settings/app',
-        'PUT'
-      );
-
-      expect(body.globalImageQuality).toBe('4K');
-      expect(body.promptSettings).toEqual(DEFAULT_APP_SETTINGS.promptSettings);
-    });
+    expect(screen.queryByText(/image quality/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: '4K' })).toBeNull();
   });
 
   it('persists chat title auto rename decisions from general settings', async () => {
@@ -249,6 +221,25 @@ describe('app settings pages integration', () => {
 
       expect(body.chatTitleSettings.autoRenameEnabled).toBe(false);
       expect(body.chatTitleSettings.promptPrefixLength).toBe(30);
+    });
+  });
+
+  it('turns the sub-agent cards off from general settings', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
+    fetchScenario.respondWithJson('PUT', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
+    render(<GeneralSettingsHarness />);
+
+    const cardsToggle = await screen.findByLabelText('Show sub-agent cards');
+    expect(cardsToggle).toBeChecked();
+    fireEvent.click(cardsToggle);
+
+    await waitFor(() => {
+      const body = getLatestRequestBody(
+        fetchScenario.fetchMock.mock.calls,
+        '/api/settings/app',
+        'PUT'
+      );
+      expect(body.multiAgentSettings.traceVisibility).toBe('off');
     });
   });
 
@@ -405,6 +396,39 @@ describe('app settings pages integration', () => {
       expect(body.workspaceSettings.sidePanel).toEqual(
         expectedSettings.workspaceSettings.sidePanel
       );
+    });
+  });
+
+  it('saves a delegation limit only once the number is complete', async () => {
+    const initialSettings: AppSettings = {
+      ...DEFAULT_APP_SETTINGS,
+      multiAgentSettings: { ...DEFAULT_APP_SETTINGS.multiAgentSettings, enabled: true },
+    };
+    const putCalls = () =>
+      fetchScenario.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').length;
+    fetchScenario.respondWithJson('GET', '/api/settings/app', { body: initialSettings });
+    fetchScenario.respondWithJson('PUT', '/api/settings/app', { body: initialSettings });
+
+    render(<GeneralSettingsHarness />);
+    const maxCalls = await screen.findByLabelText('Max subagent calls');
+    await waitFor(() => expect(maxCalls).toBeEnabled());
+
+    // An emptied field used to read as 0 and jump to the minimum, so typing 5
+    // after it gave 15.
+    fireEvent.change(maxCalls, { target: { value: '' } });
+    expect(maxCalls).toHaveValue(null);
+    fireEvent.change(maxCalls, { target: { value: '5' } });
+    expect(maxCalls).toHaveValue(5);
+    expect(putCalls()).toBe(0);
+    fireEvent.blur(maxCalls);
+
+    await waitFor(() => {
+      const body = getLatestRequestBody(
+        fetchScenario.fetchMock.mock.calls,
+        '/api/settings/app',
+        'PUT'
+      );
+      expect(body.multiAgentSettings.maxSubagentCalls).toBe(5);
     });
   });
 });

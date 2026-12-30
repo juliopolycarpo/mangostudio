@@ -115,7 +115,7 @@ async fn a_hub_on_an_older_wire_minor_negotiates_down_and_is_served() {
 }
 
 /// The hub's `hello.capabilities.hub` names every audit line the stdio
-/// child writes after the handshake, as `session.ts` did through `setHub`.
+/// child writes after the handshake.
 #[tokio::test]
 async fn a_hub_hello_identity_names_the_stdio_childs_next_audit_line() {
     let home = scratch_home("hub-identity");

@@ -38,73 +38,23 @@ import {
   FORM_BODY_ROUTES,
   OPEN_BODY_ROUTES,
 } from '../../support/fixtures/strict-body-routes';
+import {
+  baselineBodyFor,
+  concretePath,
+  type RegisteredRoute,
+  registeredRoutes,
+} from '../../support/route-samples';
 
 const UNKNOWN_FIELD = 'unknownFieldFromContractTest';
 
-interface BodyRoute {
-  key: string;
-  method: string;
-  path: string;
-  schema: TSchema;
-  params: TSchema | undefined;
+interface BodyRoute extends RegisteredRoute {
+  readonly body: TSchema;
 }
 
 function bodyRoutes(): BodyRoute[] {
-  const routes = (
-    app as unknown as {
-      routes: { method: string; path: string; hooks?: { body?: unknown; params?: unknown } }[];
-    }
-  ).routes;
-  return routes.flatMap((route) => {
-    const body = route.hooks?.body;
-    if (route.method === 'WS' || typeof body !== 'object' || body === null) return [];
-    return [
-      {
-        key: `${route.method} ${route.path}`,
-        method: route.method,
-        path: route.path,
-        schema: body as TSchema,
-        params: route.hooks?.params as TSchema | undefined,
-      },
-    ];
-  });
-}
-
-/** A concrete URL for a route pattern, using the params schema's own valid values where it has one. */
-function concretePath(route: BodyRoute): string {
-  let sample: Record<string, unknown> = {};
-  try {
-    sample = route.params ? (Value.Create(route.params) as Record<string, unknown>) : {};
-  } catch {
-    // A constrained params schema TypeBox cannot create; the placeholder below stands in.
-  }
-  return route.path.replace(/:([A-Za-z0-9_]+)/g, (_match, name: string) => {
-    // `Value.Create` yields '' for an unconstrained string, which would drop the segment.
-    const created = sample[name];
-    return encodeURIComponent(typeof created === 'string' && created ? created : 'sample');
-  });
-}
-
-const baselines = new Map<string, unknown>();
-
-/**
- * A body valid for the route's schema: a fixture when one exists, else the
- * schema's own minimal value. TypeBox cannot create a pattern- or format-
- * constrained string, so such a route needs a fixture; `undefined` marks that.
- */
-function baselineFor(route: BodyRoute): unknown {
-  if (!baselines.has(route.key)) {
-    let baseline: unknown = BASELINE_BODIES[route.key];
-    if (baseline === undefined) {
-      try {
-        baseline = Value.Create(route.schema);
-      } catch {
-        baseline = undefined;
-      }
-    }
-    baselines.set(route.key, baseline);
-  }
-  return baselines.get(route.key);
+  return registeredRoutes(app).filter(
+    (route): route is BodyRoute => route.method !== 'WS' && route.body !== undefined
+  );
 }
 
 /**
@@ -158,12 +108,12 @@ interface JsonSchemaNode {
 function probeBaselineFor(route: BodyRoute): unknown {
   if (BASELINE_BODIES[route.key] !== undefined) return BASELINE_BODIES[route.key];
   try {
-    const full = createFull(route.schema);
-    if (Value.Check(route.schema, full)) return full;
+    const full = createFull(route.body);
+    if (Value.Check(route.body, full)) return full;
   } catch {
     // fall through to the minimal baseline
   }
-  return baselineFor(route);
+  return baselineBodyFor(route);
 }
 
 /** Every plain object inside `value`, as the path of keys and indexes that reaches it. */
@@ -260,7 +210,7 @@ function containsFile(schema: unknown, seen = new WeakSet<object>()): boolean {
 }
 
 const allBodyRoutes = bodyRoutes();
-const routes = allBodyRoutes.filter((route) => !containsFile(route.schema));
+const routes = allBodyRoutes.filter((route) => !containsFile(route.body));
 const openKeys = new Set(Object.values(OPEN_BODY_ROUTES).flatMap((group) => group.routes));
 
 const formSupport = new Map<string, Promise<boolean>>();
@@ -281,7 +231,7 @@ function carriesBaseline(
   const key = `${encoding} ${route.key}`;
   let answer = formSupport.get(key);
   if (!answer) {
-    answer = send(route, baselineFor(route), encoding).then(
+    answer = send(route, baselineBodyFor(route), encoding).then(
       ({ status }) => status !== 422 && status !== 415
     );
     formSupport.set(key, answer);
@@ -299,10 +249,9 @@ const MIN_FORM_COVERAGE = 9;
 
 /** The routes whose root schema TypeBox rejects an unknown top-level field on. */
 const closedRoutes = routes.filter((route) => {
-  const baseline = baselineFor(route);
+  const baseline = baselineBodyFor(route);
   return (
-    Value.Check(route.schema, baseline) &&
-    !Value.Check(route.schema, withUnknownFieldAt(baseline, []))
+    Value.Check(route.body, baseline) && !Value.Check(route.body, withUnknownFieldAt(baseline, []))
   );
 });
 
@@ -319,7 +268,7 @@ describe('request bodies reject unknown fields (route table contract)', () => {
     // `closedBodies` mount did not reach (registered before it, or on an app
     // built without it) and silently drops a misspelled field.
     const stillClosed = allBodyRoutes
-      .filter((route) => declaresClosedObject(route.schema))
+      .filter((route) => declaresClosedObject(route.body))
       .map((route) => route.key);
     expect(
       stillClosed,
@@ -329,7 +278,7 @@ describe('request bodies reject unknown fields (route table contract)', () => {
 
   it('treats exactly the multipart routes as form bodies', () => {
     const forms = allBodyRoutes
-      .filter((route) => containsFile(route.schema))
+      .filter((route) => containsFile(route.body))
       .map((route) => route.key)
       .sort();
     expect(forms, 'expected FORM_BODY_ROUTES to name every t.File body route and no other').toEqual(
@@ -339,7 +288,7 @@ describe('request bodies reject unknown fields (route table contract)', () => {
 
   it('has a valid baseline body for every route, so every 422 below is the unknown field', () => {
     const unusable = routes
-      .filter((route) => !Value.Check(route.schema, baselineFor(route)))
+      .filter((route) => !Value.Check(route.body, baselineBodyFor(route)))
       .map((route) => route.key);
     expect(
       unusable,
@@ -371,7 +320,7 @@ describe('request bodies reject unknown fields (route table contract)', () => {
       it('answers an unknown top-level field with the ApiErrorResponse 422', async () => {
         await expectRejectedAsInvalidBody(
           route,
-          withUnknownFieldAt(baselineFor(route), []),
+          withUnknownFieldAt(baselineBodyFor(route), []),
           'top level'
         );
       });
@@ -379,7 +328,7 @@ describe('request bodies reject unknown fields (route table contract)', () => {
       it('answers the unknown field in a +json body the same way', async () => {
         await expectRejectedAsInvalidBody(
           route,
-          withUnknownFieldAt(baselineFor(route), []),
+          withUnknownFieldAt(baselineBodyFor(route), []),
           'top level, text/x+json',
           'plusJson'
         );
@@ -390,7 +339,7 @@ describe('request bodies reject unknown fields (route table contract)', () => {
           if (!(await carriesBaseline(route, encoding))) return;
           await expectRejectedAsInvalidBody(
             route,
-            withUnknownFieldAt(baselineFor(route), []),
+            withUnknownFieldAt(baselineBodyFor(route), []),
             `top level, ${encoding}`,
             encoding
           );
@@ -449,7 +398,7 @@ describe('request bodies reject unknown fields (route table contract)', () => {
     const route = allBodyRoutes.find((candidate) => candidate.key === 'POST /api/api-keys/');
     expect(route, 'expected the route table to hold POST /api/api-keys/').toBeDefined();
     if (!route) return;
-    const coerced = { ...(baselineFor(route) as object), expiresInDays: '5' };
+    const coerced = { ...(baselineBodyFor(route) as object), expiresInDays: '5' };
 
     expect(
       (await send(route, coerced)).status,
@@ -464,10 +413,10 @@ describe('request bodies reject unknown fields (route table contract)', () => {
 
   for (const route of routes) {
     const baseline = probeBaselineFor(route);
-    if (!Value.Check(route.schema, baseline)) continue;
+    if (!Value.Check(route.body, baseline)) continue;
     const nested = objectPaths(baseline)
       .filter((path) => path.length > 0)
-      .filter((path) => !Value.Check(route.schema, withUnknownFieldAt(baseline, path)));
+      .filter((path) => !Value.Check(route.body, withUnknownFieldAt(baseline, path)));
     for (const path of nested) {
       it(`${route.key}: rejects an unknown field in nested object ${path.join('.')}`, async () => {
         await expectRejectedAsInvalidBody(

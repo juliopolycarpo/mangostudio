@@ -22,7 +22,7 @@ scripts/
 ├── fix.ts            Apply Bun lint and format fixes (bun run fix)
 ├── test.ts           Run unit/integration/e2e/coverage lanes, whole, sharded, or --changed (bun run test; --rust adds nextest and doctests)
 ├── run-test-workers.ts
-│                     Run one test lane in worker processes with one merged report (API unit/integration, root test:scripts:workers)
+│                     Run one test lane wide with one report: Bun's workers (API unit, root test:scripts:workers) or processes (API integration)
 ├── run-weighted-shard.ts
 │                     Run a lane's bun test command for one CI shard by tracked weights (API integration test:coverage:integration)
 ├── verify.ts         check → test --coverage → build --all (bun run verify)
@@ -62,8 +62,10 @@ importing the specific module in new code:
 | `summary.ts`               | Pass/fail reporting + exit handling                                                                      |
 | `github-retry.ts`          | One retry policy for GitHub reads over `fetch` and `gh`, async or blocking; built-ins, safe pre-install  |
 | `fs.ts`                    | Cross-platform `removePaths` (no spawned `rm`)                                                           |
+| `clean-paths.ts`           | Per-workspace directories `clean` removes, read from the root manifest's `workspaces`                    |
 | `fs-assert.ts`             | `assertFile`/`assertDirectory` (throw) + `fileError` (collect)                                           |
-| `script-guards.ts`         | Dependency-free JSON object and integer guards (one failure format), SHA-256 digests, `toPosixPath`      |
+| `path-containment.ts`      | `isInside(parent, child)`, the one lexical containment check; Node only                                  |
+| `script-guards.ts`         | Dependency-free JSON, integer, repository and commit guards, SHA-256 digests, `toPosixPath`              |
 | `config.ts`                | Workspace definitions + root lint/format path lists                                                      |
 | `import-cycles.ts`         | TypeScript-resolved JS/TS graph scan shared by workspace checks and QA                                   |
 | `import-cycle-command.ts`  | Builds the scanner's argv without loading the compiler                                                   |
@@ -79,7 +81,7 @@ importing the specific module in new code:
 | `runtime-build.ts`         | Cargo runtime per release target: triple map, glibc floor, prebuilt-dir resolution, staged-binary checks |
 | `executable-header.ts`     | ELF / Mach-O / PE header reader: format, CPU, ELF interpreter, highest `GLIBC_` version                  |
 | `test-workers.ts`          | Test-lane worker plan, weighted partition, strict verdict, JUnit merge (+ test-worker-process.ts)        |
-| `test-lane-weights.ts`     | Tracked per-file weights that balance the root and API integration lanes' workers and CI shards          |
+| `test-lane-weights.ts`     | Tracked per-file weights that balance the API integration lane's workers and CI shards                   |
 | `weighted-shard.ts`        | Rewrites a `--shard=i/N` lane command into the shard's weighted file list                                |
 | `junit-report.ts`          | Reads Bun's JUnit XML; shared by the QA gate and the worker lanes                                        |
 | `actions-lint/`            | Pinned workflow static analysis: manifest, bootstrap, tasks                                              |
@@ -178,10 +180,10 @@ hash cache in `.mango/pass-stamps` means unchanged files are not read again. The
   still running. A child registered after `stopping` is still sent SIGTERM. A nested runner starts
   none; the guardian of the runner above covers its group. The cost is one extra Bun process per
   root runner, which the runner does not wait for: about 1 ms on a `runCommand` call.
-  - **Test workers.** A lane that splits (`scripts/run-test-workers.ts`) starts a guardian of its
-    own for its workers, which it spawns without `runCommand`. Killing the root runner already
-    reached them through the lane's group. Killing the lane script alone did not: its six root-lane
-    workers ran on until their files finished, and with the guardian they are gone within 2 s. The
+  - **Test workers.** The lane runner (`scripts/run-test-workers.ts`) starts a guardian of its
+    own for the processes of its lane, which it spawns without `runCommand`. Killing the root runner already
+    reached them through the lane's group. Killing the lane script alone did not: six
+    root-lane workers ran on until their files finished, and with the guardian they are gone within 2 s. The
     coverage runner needs none: its lanes are not detached and stay in the group the runner above
     signals.
     A lane script started under Bun's `--no-orphans` policy loses its guardian with it, because Bun
@@ -269,8 +271,8 @@ a `.cargo/registry/` path, a `/home/runner/` path or this machine's Cargo home.
 
 ### Build backups and smoke commands
 
-Frontend bundle and metafile staging/backup paths, including `dist.aside-*`,
-are gitignored so parked outputs cannot change Turbo's frontend task hash.
+Frontend bundle and metafile staging/backup paths (`.dist-backup-*` and its
+siblings) are gitignored so parked outputs cannot change Turbo's frontend task hash.
 The publishing transaction is described in
 [Frontend Build](../docs/architecture/frontend-build.md).
 
@@ -333,9 +335,9 @@ unprivileged inside CI (`ci.yml`); publishing runs in the trusted
 - `collect-test-metrics.ts` — emit the test fragment (suite outcome, duration,
   failure counts and error headlines, coverage summaries) in the Test workflow's
   merge job, from the JUnit reports and coverage all shards produced.
-- `junit-results.ts` — parse `<testcase>` outcomes out of a JUnit report and say
-  whether the report is demonstrably whole. Replaced 269 lines of runner-log
-  regex.
+- `junit-results.ts` — parse `<testcase>` outcomes out of a JUnit report, count
+  unhandled errors apart from failed tests, and say whether the report is
+  demonstrably whole. The merge fails on a missing or cut-off one.
 - `results/` — fold each lane's reports and process receipts across the expected
   job set into one measurement per lane: `partial` for a lost, cut-off or
   timed-out job, `unavailable` for nothing readable, retries deduplicated by
@@ -358,11 +360,6 @@ unprivileged inside CI (`ci.yml`); publishing runs in the trusted
   test starts failing and verifies that the explicit input invalidates it.
 - `policy/` — the verdict as a pure function (`pass` / `fail` / `incomplete`)
   with a truth-table test; `render/verdict.ts` only words it.
-- `unhandled-errors.ts` — the one signal JUnit cannot carry, for either runner:
-  Vitest's reporter never receives the run's unhandled errors, and Bun's
-  between-tests block never reaches its report either. Each shard extracts both
-  from its own log. A missing log exits 1 naming the path; the merge treats a
-  missing, empty or malformed report as an unknown count, never zero.
 - `merge-lcov-shards.ts` — merge per-shard Bun LCOV. Not a concatenation and not
   a union; see `docs/reference/testing.md` for why the naive merge reports a
   coverage regression that did not happen. Order-independent, and it fails
@@ -440,9 +437,7 @@ unprivileged inside CI (`ci.yml`); publishing runs in the trusted
   missing baseline. Anything else makes the baseline unavailable.
 - `publish/managed-comments.mjs` — publisher that updates each comment in
   place by its own marker (update-or-create), removes duplicates per marker,
-  deletes legacy comments (the retired combined report included) only after
-  both replacements are written, and skips publishing when the PR head has
-  moved on.
+  and skips publishing when the PR head has moved on.
 
 ### Check result report
 
@@ -512,6 +507,7 @@ Run by `.github/workflows/release.yml`; each is also runnable locally:
 | `publish-summary.sh`       | Render a per-channel ✅/❌ publish table into the GitHub step summary                                                                                                      |
 | `retry.sh`                 | `retry_command` helper sourced by workflow shell steps                                                                                                                     |
 | `publish-release.sh`       | `publish_release` helper: one `gh release create` (draft → upload → publish); never edits or uploads onto an already-published release, since immutable releases forbid it |
+| `newer-stable-release.sh`  | `newer_stable_release` helper: the published stable release newer than a version, if any; the release jobs ask it before they move a current-version name                  |
 | `prune-canary-releases.ts` | Delete old per-commit canary pre-releases and their tags, keeping the newest few (`--keep`, default 14), plus every leftover canary draft                                  |
 
 ## examples/ — maintainer samples
@@ -639,29 +635,16 @@ home. Resource errors, missing terminal evidence or remaining resource identitie
 removal when the separate native scope is empty. Missing pre-readiness samples alone remain a cost
 failure when successful terminal evidence proves no identities remain. These observations do not
 prove containment of previously unseen descendants that detach into
-another session. Untimed runtime version identification uses observation barriers and bounded
-cancellation; failed setup is retained separately from measured samples. Resource initialization,
+another session. The runtime's version is read before the samples, with a time limit; a failure there
+is recorded separately from measured samples. Resource initialization,
 readiness observations and output settlement also have explicit bounds. Existing readiness events
 and measurement deadlines remain unchanged.
 
 Both startup scripts accept `--warmups`, `--output` and Linux `--resources`. Receipts retain
-warmups and failures, binary hashes and checkout identity. `--output` enables synced per-attempt JSONL events and atomic checkpoints; `--journal` selects a separate event path. The study driver enables both so an outer timeout preserves earlier samples. Resource observations distinguish sampled
+warmups and failures, binary hashes and checkout identity. `--output` enables synced per-attempt JSONL events and atomic checkpoints; `--journal` selects a separate event path. An outer timeout then leaves the earlier samples in place. Resource observations distinguish sampled
 process-tree RSS/CPU from single-process peak RSS and preserve unavailable data as null. HTTP startup
 also matches the isolated child state before accepting readiness. Run under a process supervisor when
 qualifying cleanup for a complete study.
-
-`rust-costs.ts` prints a fixed baseline schedule by default. `--execute --out <fresh-directory>` runs
-three empty-target releases per Rust artifact, ten no-op runtime builds and ten version-restamp builds,
-with eight jobs and the unchanged shipping profile. `--attribution` qualifies symbol attribution by
-matching code-section hashes. `--startup-hub <compiled-hub>` adds the three startup modes using two
-warmups and twenty measured attempts each. The driver retains raw failed attempts and checks allocated
-disk use between attempts. Run on an idle host after building and qualifying the harness; see
-[`runtime-metrics.md`](../docs/reference/runtime-metrics.md#requalifying-the-current-baseline) for
-cache, disk, resource and artifact-source limits. These are repeated baseline workloads; the driver
-selects no optimization candidate. Executable batches reject inherited compiler/profile/cache/output
-selectors and seal ancestor/Cargo-home configuration slots. `RUSTC_BOOTSTRAP` and `RUSTC_STAGE` must be
-unset; empty values are also rejected. Unsupported includes and external build
-configuration are refused; receipts contain paths and hashes rather than configuration values.
 
 `grep.ts` drives `fs.grep` on the real runtime binary, one fresh child (and `MANGO_HOME`) per
 sample so peak RSS (`VmHWM`, Linux) belongs to that scenario alone. Each sample times only the
@@ -723,8 +706,15 @@ so the fake provider listens on a global IPv6 address of the host. Compare revis
 `--hub-dir` at each checkout; with a 1-minute load average above about 6, trust the byte and commit
 counts over CPU.
 
+Its `external-*` scenarios replay an external agent's turn through the checkout's transcript writer
+in a fresh child (`external-turn-replay.ts`), with no hub, provider or runtime: 40, 150 and 230 tool
+activities, the last just under the 2 MiB payload limit, and 150 from a vendor that withholds its
+reasoning. They report the bytes written (`wchar`, exact) and how long checkpoints blocked the event
+loop, in total and at worst. `--counts` and `--hub-binary` do not apply to them.
+
 ```bash
 bun run scripts/bench/checkpoint-writes.ts --runs 3 --counts
+bun run scripts/bench/checkpoint-writes.ts --scenario external-tools-150,external-withheld-150
 bun run scripts/bench/checkpoint-writes.ts --hub-dir ../base-checkout --scenario tools-20x65k --json
 ```
 
@@ -791,14 +781,12 @@ bun run contracts:emit    # regenerate
 bun run contracts:check   # diff instead of writing (what `bun run check` runs)
 ```
 
-| Artifact                     | What it describes                                                            |
-| ---------------------------- | ---------------------------------------------------------------------------- |
-| `catalog.json`               | Every method, its params/result schemas, capabilities, events and manifest   |
-| `runtime-home.schema.json`   | `runtime.json`, `credentials.json`, one line of `audit.log`                  |
-| `manifest.schema.json`       | `hello.capabilities`, plus the hub identity announced back                   |
-| `health.schema.json`         | `health --json` and the `runtime.health` result                              |
-| `install-output.schema.json` | One frame of an install run's output stream                                  |
-| `strings.json`               | What nothing derives: stderr signature, exit code, token prefix, slot layout |
+| Artifact                   | What it describes                                                            |
+| -------------------------- | ---------------------------------------------------------------------------- |
+| `catalog.json`             | Every method, its params/result schemas, capabilities, events and manifest   |
+| `runtime-home.schema.json` | `runtime.json`, `credentials.json`, one line of `audit.log`                  |
+| `manifest.schema.json`     | `hello.capabilities`, plus the hub identity announced back                   |
+| `strings.json`             | What nothing derives: stderr signature, exit code, token prefix, slot layout |
 
 It needs no third-party binary and no network, so it runs
 inside `bun run check` rather than in a workflow of its own — including on a scoped `--staged` run,
@@ -824,8 +812,7 @@ Nothing under `generated/` is formatted; see `bunfig.toml` for the current exclu
   A positive `toContain` over the whole file passes when the text sits in any other job,
   step or comment. Absence assertions (`not.toContain`) may stay whole-file, and a
   `toMatch` anchored at column zero (`/^permissions: \{\}$/m`) can only match a top-level
-  key. `workflow-hygiene.unit.test.ts` scans the workflow policy tests for the rest; when
-  a workflow-wide fact is the point (a count, a single-step composite), put
+  key. When a workflow-wide fact is the point (a count, a single-step composite), put
   `// whole-file: <reason>` on the line above.
 - **Guard untrusted JSON with `lib/script-guards.ts`**, not a private `object()`/`positive()` copy:
   its failures name the label, the expected shape and the received value. It imports only

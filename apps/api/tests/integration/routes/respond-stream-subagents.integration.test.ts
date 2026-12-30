@@ -2,11 +2,13 @@ import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import type { AgentTurnRequest } from '../../../src/services/providers/types';
+import type { RegisteredTool } from '../../../src/services/tools/types';
 import { insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
 import {
   buildRespondStreamRequest,
+  createTestStreamDb,
   makeRegisteredTool,
   mockDbWithMessageCapture,
   mockMultiAgentAppSettings,
@@ -18,6 +20,7 @@ import {
   mockVerifiedChatOwnership,
   parsePersistedParts,
   parseSseEvents,
+  realGetTool,
   resetStreamTestState,
 } from './_respond-stream-helpers';
 
@@ -45,75 +48,283 @@ afterEach(() => {
 });
 
 describe('POST /respond/stream — subagent delegation', () => {
-  it('streams subagent lifecycle events and persists a delegation trace', async () => {
-    const dbMock = mockDbWithMessageCapture(TEST_USER.id);
-    const parentToolResults: string[] = [];
+  it.each(['on', 'off'] as const)(
+    'streams subagent lifecycle events and persists a delegation trace with cards %s',
+    async (traceVisibility) => {
+      const dbMock = mockDbWithMessageCapture(TEST_USER.id);
+      const parentToolResults: string[] = [];
+
+      await mockVerifiedChatOwnership();
+      await mockMultiAgentAppSettings({ traceVisibility });
+      mockSubagentAgentSettings();
+
+      await mockProviderRegistry(async function* streamDelegationLifecycle(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.agentId === 'user:explorer') {
+          yield { type: 'assistant_text_delta', text: 'Found the relevant files.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+
+        if (req.toolResults) {
+          parentToolResults.push(req.toolResults[0]?.result ?? '');
+          yield { type: 'assistant_text_delta', text: 'Used Explore.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+
+        yield { type: 'tool_call_started', callId: 'delegate-1', name: 'delegate_to_agent' };
+        yield {
+          type: 'tool_call_completed',
+          callId: 'delegate-1',
+          name: 'delegate_to_agent',
+          arguments: JSON.stringify({
+            agentId: 'user:explorer',
+            task: 'Find the relevant files for this feature.',
+            expectedOutput: 'Concise file summary.',
+          }),
+        };
+        yield { type: 'turn_completed', providerState: null };
+      });
+
+      await mockModule('../../../src/db/database', dbMock.moduleFactory);
+
+      const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+      restoreAuth = restore;
+
+      const response = await app.handle(
+        buildRespondStreamRequest({
+          chatId: 'test-chat',
+          prompt: 'Use an explorer.',
+          model: 'test-model',
+          agentMode: 'agent',
+          agentId: 'default',
+        })
+      );
+
+      expect(response.status).toBe(200);
+      const sseEvents = parseSseEvents(await response.text());
+
+      expect(sseEvents.map((event) => event.type)).toContain('subagent_started');
+      expect(sseEvents.map((event) => event.type)).toContain('subagent_text');
+      expect(sseEvents.map((event) => event.type)).toContain('subagent_completed');
+      expect(parentToolResults[0]).toContain('Found the relevant files.');
+
+      const aiMessage = dbMock.insertedMessages.find((message) => message.role === 'ai');
+      expect(aiMessage).toBeDefined();
+      const parts = parsePersistedParts(aiMessage?.parts);
+      expect(parts.find((part) => part.type === 'subagent_trace')).toMatchObject({
+        type: 'subagent_trace',
+        toolCallId: 'delegate-1',
+        agentId: 'user:explorer',
+        status: 'completed',
+        summary: 'Found the relevant files.',
+      });
+    }
+  );
+
+  it("shows a subagent's image in the parent message and lists it in the gallery", async () => {
+    const insertedMessages: Array<Record<string, unknown>> = [];
+    const galleryRows: Array<Record<string, unknown>> = [];
+    const childToolResults: string[] = [];
 
     await mockVerifiedChatOwnership();
-    mockSubagentAgentSettings();
-
-    await mockProviderRegistry(async function* streamDelegationLifecycle(req: AgentTurnRequest) {
-      await Promise.resolve();
-      if (req.agentId === 'user:explorer') {
-        yield { type: 'assistant_text_delta', text: 'Found the relevant files.' };
-        yield { type: 'turn_completed', providerState: null };
-        return;
-      }
-
-      if (req.toolResults) {
-        parentToolResults.push(req.toolResults[0]?.result ?? '');
-        yield { type: 'assistant_text_delta', text: 'Used Explore.' };
-        yield { type: 'turn_completed', providerState: null };
-        return;
-      }
-
-      yield { type: 'tool_call_started', callId: 'delegate-1', name: 'delegate_to_agent' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'delegate-1',
-        name: 'delegate_to_agent',
-        arguments: JSON.stringify({
-          agentId: 'user:explorer',
-          task: 'Find the relevant files for this feature.',
-          expectedOutput: 'Concise file summary.',
-        }),
-      };
-      yield { type: 'turn_completed', providerState: null };
+    mockSubagentAgentSettings({
+      subagentOverrides: { toolNames: ['generate_image'], toolsEnabled: true },
     });
-
-    await mockModule('../../../src/db/database', dbMock.moduleFactory);
-
+    await mockProviderRegistry(
+      async function* streamSubagentImage(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.toolResults) {
+          if (req.agentId === 'user:explorer') {
+            childToolResults.push(req.toolResults[0]?.result ?? '');
+          }
+          yield { type: 'assistant_text_delta', text: 'I made the logo.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+        const [callId, name, args] =
+          req.agentId === 'user:explorer'
+            ? ['image-1', 'generate_image', { prompt: 'A mango logo', model: 'test-image-model' }]
+            : ['delegate-1', 'delegate_to_agent', { agentId: 'user:explorer', task: 'Logo.' }];
+        yield { type: 'tool_call_completed', callId, name, arguments: JSON.stringify(args) };
+        yield { type: 'turn_completed', providerState: null };
+      },
+      { generateImage: () => Promise.resolve({ imageUrl: '/images/subagent-logo.png' }) }
+    );
+    const db = createTestStreamDb({
+      userId: TEST_USER.id,
+      insertedMessages,
+      onInsert: (table, values) => {
+        if (table === 'generated_images') galleryRows.push({ ...values });
+      },
+    });
+    await mockModule('../../../src/db/database', () => ({ getDb: () => db }));
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
     restoreAuth = restore;
 
     const response = await app.handle(
       buildRespondStreamRequest({
         chatId: 'test-chat',
-        prompt: 'Use an explorer.',
+        prompt: 'Have a logo made.',
         model: 'test-model',
         agentMode: 'agent',
         agentId: 'default',
       })
     );
+    const events = parseSseEvents(await response.text());
 
-    expect(response.status).toBe(200);
-    const sseEvents = parseSseEvents(await response.text());
-
-    expect(sseEvents.map((event) => event.type)).toContain('subagent_started');
-    expect(sseEvents.map((event) => event.type)).toContain('subagent_text');
-    expect(sseEvents.map((event) => event.type)).toContain('subagent_completed');
-    expect(parentToolResults[0]).toContain('Found the relevant files.');
-
-    const aiMessage = dbMock.insertedMessages.find((message) => message.role === 'ai');
-    expect(aiMessage).toBeDefined();
-    const parts = parsePersistedParts(aiMessage?.parts);
-    expect(parts.find((part) => part.type === 'subagent_trace')).toMatchObject({
-      type: 'subagent_trace',
+    expect(childToolResults[0]).toContain('/images/subagent-logo.png');
+    const image = {
       toolCallId: 'delegate-1',
-      agentId: 'user:explorer',
-      status: 'completed',
-      summary: 'Found the relevant files.',
+      prompt: 'A mango logo',
+      imageUrl: '/images/subagent-logo.png',
+      modelName: 'test-image-model',
+    };
+    expect(events.filter(({ type }) => type === 'image_generation_completed')).toMatchObject([
+      image,
+    ]);
+    const aiMessage = insertedMessages.find((message) => message.role === 'ai');
+    const imageParts = parsePersistedParts(aiMessage?.parts).filter(
+      (part) => part.type === 'generated_image'
+    );
+    expect(imageParts).toMatchObject([{ ...image, status: 'completed' }]);
+    expect(galleryRows).toMatchObject([
+      { ...image, userId: TEST_USER.id, metadataJson: '{"quality":"1K"}' },
+    ]);
+  });
+
+  it("tells the subagent's model and trace that its image call missed an image", async () => {
+    let providerCalls = 0;
+    const childToolResults: AgentTurnRequest['toolResults'] = [];
+    const insertedMessages: Array<Record<string, unknown>> = [];
+
+    await mockVerifiedChatOwnership();
+    mockSubagentAgentSettings({
+      subagentOverrides: { toolNames: ['generate_image'], toolsEnabled: true },
     });
+    await mockProviderRegistry(
+      async function* streamFailedSubagentImage(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.toolResults) {
+          if (req.agentId === 'user:explorer') childToolResults.push(...req.toolResults);
+          yield { type: 'assistant_text_delta', text: 'No logo.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+        const [callId, name, args] =
+          req.agentId === 'user:explorer'
+            ? [
+                'image-1',
+                'generate_image',
+                { prompt: 'A mango logo', model: 'test-image-model', count: 2 },
+              ]
+            : ['delegate-1', 'delegate_to_agent', { agentId: 'user:explorer', task: 'Logo.' }];
+        yield { type: 'tool_call_completed', callId, name, arguments: JSON.stringify(args) };
+        yield { type: 'turn_completed', providerState: null };
+      },
+      {
+        generateImage: () => {
+          providerCalls += 1;
+          return providerCalls === 1
+            ? Promise.resolve({ imageUrl: '/images/subagent-logo.png' })
+            : Promise.reject(new Error('image quota exhausted'));
+        },
+      }
+    );
+    const db = createTestStreamDb({ userId: TEST_USER.id, insertedMessages });
+    await mockModule('../../../src/db/database', () => ({ getDb: () => db }));
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      buildRespondStreamRequest({
+        chatId: 'test-chat',
+        prompt: 'Have a logo made.',
+        model: 'test-model',
+        agentMode: 'agent',
+        agentId: 'default',
+      })
+    );
+    await response.text();
+
+    expect(childToolResults).toMatchObject([{ callId: 'image-1', isError: true }]);
+    expect(childToolResults[0]?.result).toContain('image quota exhausted');
+    expect(childToolResults[0]?.result).toContain('Made 1 of 2 images');
+    const aiMessage = insertedMessages.find((message) => message.role === 'ai');
+    const trace = parsePersistedParts(aiMessage?.parts).find(
+      (part) => part.type === 'subagent_trace'
+    );
+    expect(trace).toMatchObject({ tools: [{ callId: 'image-1', isError: true }] });
+  });
+
+  it("ends a subagent's image call at the tool's configured time limit", async () => {
+    const childToolResults: AgentTurnRequest['toolResults'] = [];
+    let providerSignal: AbortSignal | undefined;
+    // The real tool with a limit below the 5s a user can save, so the test is quick.
+    const imageTool = realGetTool('generate_image') as RegisteredTool;
+
+    await mockVerifiedChatOwnership();
+    // Far longer than the tool's limit, so only that limit can end the call in time.
+    await mockMultiAgentAppSettings({ timeoutMs: 3_000 });
+    mockSubagentAgentSettings({
+      subagentOverrides: { toolNames: ['generate_image'], toolsEnabled: true },
+    });
+    await mockToolsModule([
+      {
+        ...imageTool,
+        settings: {
+          ...imageTool.settings,
+          defaultParameters: { ...imageTool.settings.defaultParameters, timeoutSeconds: 0.05 },
+          parameterDescriptors: imageTool.settings.parameterDescriptors.map((descriptor) =>
+            descriptor.name === 'timeoutSeconds' ? { ...descriptor, min: 0 } : descriptor
+          ),
+        },
+      },
+      makeRegisteredTool('delegate_to_agent', 'delegate', () => Promise.resolve({})),
+    ]);
+    await mockProviderRegistry(
+      async function* streamSlowSubagentImage(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.toolResults) {
+          if (req.agentId === 'user:explorer') childToolResults.push(...req.toolResults);
+          yield { type: 'assistant_text_delta', text: 'It took too long.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+        const [callId, name, args] =
+          req.agentId === 'user:explorer'
+            ? ['image-1', 'generate_image', { prompt: 'A mango logo', model: 'test-image-model' }]
+            : ['delegate-1', 'delegate_to_agent', { agentId: 'user:explorer', task: 'Logo.' }];
+        yield { type: 'tool_call_completed', callId, name, arguments: JSON.stringify(args) };
+        yield { type: 'turn_completed', providerState: null };
+      },
+      {
+        generateImage: (request) => {
+          providerSignal = request.signal as AbortSignal;
+          return new Promise<never>(() => undefined);
+        },
+      }
+    );
+    const db = createTestStreamDb({ userId: TEST_USER.id, insertedMessages: [] });
+    await mockModule('../../../src/db/database', () => ({ getDb: () => db }));
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      buildRespondStreamRequest({
+        chatId: 'test-chat',
+        prompt: 'Have a logo made.',
+        model: 'test-model',
+        agentMode: 'agent',
+        agentId: 'default',
+      })
+    );
+    await response.text();
+
+    expect(childToolResults).toMatchObject([{ callId: 'image-1', isError: true }]);
+    expect(childToolResults[0]?.result).toContain('timed out after 50ms');
+    expect(providerSignal?.aborted).toBe(true);
   });
 
   it('forces a summarize follow-up turn when the subagent runs tools but never streams text', async () => {
@@ -178,235 +389,109 @@ describe('POST /respond/stream — subagent delegation', () => {
     expect(summarizeTurnCount).toBe(1);
   });
 
-  it('retries once and falls back when the delegation response is missing or invalid', async () => {
-    const parentToolResults: string[] = [];
-    let callCount = 0;
-
-    await mockVerifiedChatOwnership();
-    mockSubagentAgentSettings();
-
-    mockSubagentRunner(() => ({
-      runSubagentTurn: () => {
-        callCount += 1;
-        if (callCount === 1) return Promise.resolve({});
-        return Promise.resolve({
-          agentId: 'user:explorer',
-          agentName: 'Explore',
-          status: 'completed',
-          summary: 'Recovered response.',
-          messages: [{ role: 'assistant', text: 'Recovered response.' }],
-          toolCallCount: 0,
-          tools: [],
-          durationMs: 1,
-          trace: {
-            type: 'subagent_trace',
-            toolCallId: '',
-            agentId: 'user:explorer',
-            agentName: 'Explore',
-            status: 'completed',
-            summary: 'Recovered response.',
-            toolCallCount: 0,
-            lastMessage: 'Recovered response.',
-            messages: [{ role: 'assistant', text: 'Recovered response.' }],
-            tools: [],
-          },
-        });
+  it.each([
+    {
+      outcome: 'writes its summary',
+      summaryTurn: [
+        { type: 'assistant_text_delta', text: 'Two files matter.' },
+        { type: 'turn_completed', providerState: null },
+      ],
+      finalEvent: 'subagent_completed',
+      parentReads: {
+        status: 'completed',
+        summary: 'Let me look.\n\nTwo files matter.',
+        toolCallCount: 1,
       },
-    }));
-
-    await mockSubagentTools();
-
-    await mockProviderRegistry(async function* streamDelegationRetry(req: AgentTurnRequest) {
-      await Promise.resolve();
-      if (req.toolResults) {
-        parentToolResults.push(req.toolResults[0]?.result ?? '');
-        yield { type: 'assistant_text_delta', text: 'OK' };
-        yield { type: 'turn_completed', providerState: null };
-        return;
-      }
-
-      yield { type: 'tool_call_started', callId: 'delegate-1', name: 'delegate_to_agent' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'delegate-1',
-        name: 'delegate_to_agent',
-        arguments: JSON.stringify({ agentId: 'user:explorer', task: 'Test retry.' }),
-      };
-      yield { type: 'turn_completed', providerState: null };
-    });
-
-    await mockModule('../../../src/db/database', mockPassThroughDb(TEST_USER.id));
-
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(
-      buildRespondStreamRequest({
-        chatId: 'test-chat',
-        prompt: 'Use an explorer.',
-        model: 'test-model',
-        agentMode: 'agent',
-        agentId: 'default',
-      })
-    );
-
-    expect(response.status).toBe(200);
-    await response.text();
-    expect(parentToolResults[0]).toContain('Recovered response.');
-    expect(callCount).toBe(2);
-  });
-
-  it('recovers a delegation response from cache when the subagent streamed text but returned an invalid result', async () => {
-    const parentToolResults: string[] = [];
-    let callCount = 0;
-
-    await mockVerifiedChatOwnership();
-    await mockMultiAgentAppSettings();
-    mockSubagentAgentSettings();
-
-    mockSubagentRunner(() => ({
-      runSubagentTurn: (input: {
-        request: { task: string };
-        onEvent?: (event: unknown) => void;
-      }) => {
-        callCount += 1;
-        input.onEvent?.({
-          type: 'started',
-          agentId: 'user:explorer',
-          agentName: 'Explore',
-          task: input.request.task,
-        });
-        input.onEvent?.({ type: 'text', agentId: 'user:explorer', text: 'Recovered via stream.' });
-        input.onEvent?.({
-          type: 'completed',
-          agentId: 'user:explorer',
-          agentName: 'Explore',
-          summary: 'Recovered via stream.',
-          toolCallCount: 0,
-        });
-        return Promise.resolve({});
+    },
+    {
+      outcome: 'is refused by the provider',
+      summaryTurn: [{ type: 'turn_error', error: 'HTTP 529 overloaded' }],
+      finalEvent: 'subagent_failed',
+      parentReads: {
+        status: 'failed',
+        error: 'HTTP 529 overloaded',
+        summary:
+          'Subagent could not write its final summary: HTTP 529 overloaded\nTools executed: noop.\nText before the failure:\nLet me look.',
+        toolCallCount: 1,
       },
-    }));
-
-    await mockSubagentTools();
-
-    await mockProviderRegistry(async function* streamCacheRecovery(req: AgentTurnRequest) {
-      await Promise.resolve();
-      if (req.toolResults) {
-        parentToolResults.push(req.toolResults[0]?.result ?? '');
-        yield { type: 'assistant_text_delta', text: 'OK' };
+    },
+  ])(
+    'answers the last tool call at the turn limit when the subagent $outcome',
+    async ({ summaryTurn, finalEvent, parentReads }) => {
+      const parentToolResults: string[] = [];
+      const explorerRequests: AgentTurnRequest[] = [];
+      await mockVerifiedChatOwnership();
+      mockSubagentAgentSettings({
+        subagentOverrides: { toolNames: ['noop'], toolsEnabled: true },
+      });
+      await mockSubagentTools();
+      await mockProviderRegistry(async function* streamTurnLimit(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.agentId === 'user:explorer') {
+          explorerRequests.push(req);
+          if (explorerRequests.length > 1) {
+            yield* summaryTurn;
+            return;
+          }
+          yield { type: 'assistant_text_delta', text: 'Let me look.' };
+          yield { type: 'tool_call_started', callId: 'noop-1', name: 'noop' };
+          yield { type: 'tool_call_completed', callId: 'noop-1', name: 'noop', arguments: '{}' };
+          yield { type: 'turn_completed', providerState: 'state-with-noop-1' };
+          return;
+        }
+        if (req.toolResults) {
+          parentToolResults.push(req.toolResults[0]?.result ?? '');
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+        yield { type: 'tool_call_started', callId: 'delegate-1', name: 'delegate_to_agent' };
+        yield {
+          type: 'tool_call_completed',
+          callId: 'delegate-1',
+          name: 'delegate_to_agent',
+          arguments: JSON.stringify({ agentId: 'user:explorer', task: 'Look.', maxTurns: 1 }),
+        };
         yield { type: 'turn_completed', providerState: null };
-        return;
-      }
+      });
+      await mockModule('../../../src/db/database', mockPassThroughDb(TEST_USER.id));
+      const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+      restoreAuth = restore;
 
-      yield { type: 'tool_call_started', callId: 'delegate-1', name: 'delegate_to_agent' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'delegate-1',
-        name: 'delegate_to_agent',
-        arguments: JSON.stringify({ agentId: 'user:explorer', task: 'Stream then drop.' }),
-      };
-      yield { type: 'turn_completed', providerState: null };
-    });
+      const response = await app.handle(
+        buildRespondStreamRequest({
+          chatId: 'test-chat',
+          prompt: 'Use an explorer.',
+          model: 'test-model',
+          agentMode: 'agent',
+          agentId: 'default',
+        })
+      );
+      const eventTypes = parseSseEvents(await response.text()).map((event) => event.type);
 
-    await mockModule('../../../src/db/database', mockPassThroughDb(TEST_USER.id));
+      expect(JSON.parse(parentToolResults[0] ?? 'null')).toMatchObject(parentReads);
+      expect(explorerRequests).toHaveLength(2);
+      expect(explorerRequests[1]).toMatchObject({
+        providerState: 'state-with-noop-1',
+        toolResults: [{ callId: 'noop-1', name: 'noop' }],
+        toolDefinitions: [{ name: 'noop' }],
+        toolChoice: 'none',
+      });
+      expect(eventTypes).toContain(finalEvent);
+    }
+  );
 
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(
-      buildRespondStreamRequest({
-        chatId: 'test-chat',
-        prompt: 'Use an explorer.',
-        model: 'test-model',
-        agentMode: 'agent',
-        agentId: 'default',
-      })
-    );
-
-    expect(response.status).toBe(200);
-    const sseEvents = parseSseEvents(await response.text());
-    expect(sseEvents.map((event) => event.type)).toContain('subagent_text');
-    expect(parentToolResults[0]).toContain('Recovered via stream.');
-    expect(callCount).toBe(1);
-  });
-
-  it('retries up to 3 times then returns a structured fallback when a subagent produces no output', async () => {
+  it('gives the parent a timeout result when the subagent never answers', async () => {
     const parentToolResults: string[] = [];
-    let callCount = 0;
-
-    await mockVerifiedChatOwnership();
-    await mockMultiAgentAppSettings();
-    mockSubagentAgentSettings();
-
-    mockSubagentRunner(() => ({
-      runSubagentTurn: () => {
-        callCount += 1;
-        return Promise.resolve({});
-      },
-    }));
-
-    await mockSubagentTools();
-
-    await mockProviderRegistry(async function* streamNoOutputFallback(req: AgentTurnRequest) {
-      await Promise.resolve();
-      if (req.toolResults) {
-        parentToolResults.push(req.toolResults[0]?.result ?? '');
-        yield { type: 'assistant_text_delta', text: 'OK' };
-        yield { type: 'turn_completed', providerState: null };
-        return;
-      }
-
-      yield { type: 'tool_call_started', callId: 'delegate-1', name: 'delegate_to_agent' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'delegate-1',
-        name: 'delegate_to_agent',
-        arguments: JSON.stringify({ agentId: 'user:explorer', task: 'No output.' }),
-      };
-      yield { type: 'turn_completed', providerState: null };
-    });
-
-    await mockModule('../../../src/db/database', mockPassThroughDb(TEST_USER.id));
-
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(
-      buildRespondStreamRequest({
-        chatId: 'test-chat',
-        prompt: 'Use an explorer.',
-        model: 'test-model',
-        agentMode: 'agent',
-        agentId: 'default',
-      })
-    );
-
-    expect(response.status).toBe(200);
-    await response.text();
-    expect(parentToolResults[0]).toContain('Subagent failed to produce a final response.');
-    expect(callCount).toBe(4);
-  }, 20_000);
-
-  it('forces a timeout fallback when the subagent never resolves', async () => {
-    const parentToolResults: string[] = [];
-    let callCount = 0;
 
     await mockVerifiedChatOwnership();
     await mockMultiAgentAppSettings({ timeoutMs: 25 });
     mockSubagentAgentSettings();
 
-    mockSubagentRunner(() => ({
-      runSubagentTurn: () => {
-        callCount += 1;
-        return new Promise(() => undefined);
-      },
-    }));
-
     await mockSubagentTools();
 
     await mockProviderRegistry(async function* streamTimeoutFallback(req: AgentTurnRequest) {
       await Promise.resolve();
+      if (req.agentId === 'user:explorer') await new Promise(() => undefined);
       if (req.toolResults) {
         parentToolResults.push(req.toolResults[0]?.result ?? '');
         yield { type: 'assistant_text_delta', text: 'OK' };
@@ -442,8 +527,8 @@ describe('POST /respond/stream — subagent delegation', () => {
     expect(response.status).toBe(200);
     await response.text();
     expect(parentToolResults[0]).toContain('"status":"timeout"');
-    expect(callCount).toBe(1);
-  }, 20_000);
+    expect(parentToolResults[0]).toContain('Subagent timed out after 25ms.');
+  });
 
   it('runs 1000+ delegation cycles with 0% empty tool results', async () => {
     let delegationIndex = 0;
@@ -552,9 +637,5 @@ async function* streamExplorerToolTurn(
 }
 
 function isExplorerSummarizeTurn(req: AgentTurnRequest): boolean {
-  return (
-    (req.toolDefinitions?.length ?? 0) === 0 &&
-    typeof req.prompt === 'string' &&
-    req.prompt.length > 0
-  );
+  return req.toolChoice === 'none' && typeof req.prompt === 'string' && req.prompt.length > 0;
 }

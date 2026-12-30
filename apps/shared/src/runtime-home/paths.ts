@@ -21,7 +21,7 @@
  * import did.
  */
 
-import { RUNTIME_SLOTS, type RuntimeSlot } from './choices';
+import type { RuntimeSlot } from './choices';
 
 export const MANGO_HOME_DIR_NAME = '.mango';
 export const RUNTIME_HOME_DIR_NAME = 'runtime';
@@ -150,36 +150,4 @@ export function runtimeSlotVersionBinaryPath(
     runtimeSlotVersionDir(slot, version, options),
     runtimeBinaryName(options.platform)
   );
-}
-
-/**
- * Which slot a path belongs to, or null when it is outside the home entirely.
- *
- * A runtime has to answer this about its own executable: the same binary serves
- * a `host` install and an ssh-pushed `remote` one, and only its location says
- * which consent file governs it. A prefix match must land on a boundary —
- * `…/runtime/remotely` is not the `remote` slot.
- *
- * Comparison follows the target's own rules rather than one set for both.
- * Windows accepts either separator and matches without regard to case, so a
- * binary reported as `C:\USERS\…` has to find the config that governs it. Posix
- * does neither: there, `\` is an ordinary character in a file's name, and
- * treating it as a separator would place `…/runtime/host\x` — a file outside
- * every slot — under `host`, which is the slot that means full consent.
- */
-export function runtimeSlotForPath(path: string, options: RuntimeHomeOptions): RuntimeSlot | null {
-  const windows = options.platform === 'win32';
-  const separator = separatorFor(options.platform);
-  const normalize = (value: string): string => {
-    const spelled = windows ? value.replaceAll('/', separator) : value;
-    const trimmed = trimTrailingSeparators(spelled, windows);
-    return windows ? trimmed.toLowerCase() : trimmed;
-  };
-  const candidate = normalize(path);
-
-  for (const slot of RUNTIME_SLOTS) {
-    const root = normalize(runtimeSlotDir(slot, options));
-    if (candidate === root || candidate.startsWith(`${root}${separator}`)) return slot;
-  }
-  return null;
 }

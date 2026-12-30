@@ -13,9 +13,8 @@
  * So this walks the real import graph instead: every shared subpath the
  * frontend imports, transitively, and it names the file that reintroduced the
  * builtin or Node global. Node-touching shared code is fine — it just needs its own export
- * subpath (`@mangostudio/shared/environments/detection` and
- * `@mangostudio/shared/library/host` are the existing examples) that only the
- * hub and the runtime import.
+ * subpath (`@mangostudio/shared/library/host`, for example) that only the hub
+ * imports.
  */
 
 import { describe, expect, it } from 'bun:test';

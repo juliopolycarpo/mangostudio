@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  deferToMacrotask,
   heldTailDelay,
   HeldTailTimer,
   scheduleUnrefTimer,
@@ -65,6 +66,22 @@ describe('HeldTailTimer', () => {
     clock.advance(100);
 
     expect({ fired, scheduled: clock.scheduled }).toEqual({ fired: 0, scheduled: 0 });
+  });
+});
+
+describe('deferToMacrotask', () => {
+  it('runs the callback after the microtasks that are already queued', async () => {
+    const order: string[] = [];
+    const deferred = new Promise<void>((resolve) => {
+      deferToMacrotask(() => {
+        order.push('deferred');
+        resolve();
+      });
+    });
+    await Promise.resolve().then(() => order.push('microtask'));
+    await deferred;
+
+    expect(order).toEqual(['microtask', 'deferred']);
   });
 });
 

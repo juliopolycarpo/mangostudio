@@ -1,5 +1,5 @@
 //! The stdio transport: exactly one session, spoken over this process's own
-//! standard input and output. Mirrors `cli.ts`'s `serveStdio`.
+//! standard input and output.
 //!
 //! **stdout carries protocol frames and nothing else** — guaranteed here by
 //! never writing to it directly; every write goes through
@@ -18,7 +18,8 @@ use crate::consent::invocation::stdio_consent;
 use crate::runtime_home::resolve_runtime_slot_for_current_exe;
 use crate::supervisor::{ShutdownSignals, join_owned};
 use crate::transport::{
-    UpdateRestart, build_host_with_restart, hello_capabilities, runtime_peer, start_session,
+    StartupWatch, UpdateRestart, build_host_with_restart, hello_capabilities, runtime_peer,
+    start_session,
 };
 
 /// Shorter than [`mango_protocol::session::DEFAULT_HANDSHAKE_TIMEOUT`]: a
@@ -29,25 +30,16 @@ use crate::transport::{
 pub const STDIO_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs one stdio session end to end: consent, handshake, serve, and a
-/// clean shutdown on `SIGINT`/`SIGTERM` — returning the process exit code
-/// `cli.rs` should use.
-///
-/// # Errors
-/// [`std::io::Error`] only from registering the platform's own signal
-/// handlers (`tokio::signal::ctrl_c`/`signal::unix::signal`) before the
-/// session is built — see the module docs on why that registration happens
-/// first.
-pub async fn run(runtime_version: &str, mango_home: &std::path::Path) -> std::io::Result<i32> {
-    run_with_signals(runtime_version, mango_home, ShutdownSignals::install()?).await
-}
-
-/// Runs one stdio session with signal handlers that the synchronous CLI
-/// installed before entering the async runtime.
-pub(crate) async fn run_with_signals(
+/// clean shutdown on `SIGINT`/`SIGTERM`, returning the process exit code
+/// `cli.rs` should use. The synchronous CLI installs `signals` before it
+/// enters the async runtime, so a signal that arrives early is not lost.
+pub(crate) async fn run(
     runtime_version: &str,
     mango_home: &std::path::Path,
     mut signals: ShutdownSignals,
+    startup: StartupWatch,
 ) -> std::io::Result<i32> {
+    startup.step("consent");
     let slot = resolve_runtime_slot_for_current_exe(mango_home);
     let consent = stdio_consent(slot, mango_home);
     if let Some(refusal) = consent.refusal {
@@ -55,9 +47,11 @@ pub(crate) async fn run_with_signals(
         return Ok(1);
     }
 
+    startup.step("methods");
     let restart = UpdateRestart::for_current_exe(mango_home);
     let host = build_host_with_restart(slot, mango_home, runtime_version, &restart);
     let restart = restart.requested();
+    startup.step("capabilities");
     // No request is in flight yet to cancel this against — a fresh token
     // that never fires, bounded only by `GIT_PROBE_TIMEOUT` internally. See
     // `hello_capabilities`'s own doc comment.
@@ -74,6 +68,9 @@ pub(crate) async fn run_with_signals(
         host.update,
         slot.as_str(),
     );
+
+    // `hello` is on its way, and the wait for the hub's has its own limit.
+    drop(startup);
 
     // A signal races the driver to completion: a peer that closes on its
     // own first must not wait for a signal that may never come, and a

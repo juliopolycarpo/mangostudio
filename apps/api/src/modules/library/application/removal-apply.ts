@@ -25,55 +25,47 @@ import { getLibraryLocation } from '@mangostudio/shared/library/host';
 import type { RuntimeLibraryRemoveParams } from '@mangostudio/shared/runtime-contract';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
+import { compareText } from '../../../lib/compare-text';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { constantTimeEquals } from '../../../utils/hash';
 import { LibraryRequestError } from '../domain/library-request-error';
 import { backupPolicyFor } from '../infrastructure/backup-roots';
-import { type BackupStoreDeps, defaultBackupStoreDeps } from '../infrastructure/backup-store';
 import { createLibraryPathEnv, libraryWritePathEnv } from '../infrastructure/location-probe';
 import { serializeLibraryWrite } from './apply-queue';
 import { recordWrittenBackup } from './backup-inventory';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
-import { compareText } from './preview-state';
+import {
+  type LibraryWriteBookkeeping,
+  type MachineBatches,
+  runMachineBatches,
+  settleLibraryWrite,
+} from './machine-batches';
+import { requireActiveProfileId } from './preview-request';
+import { placementKey } from './preview-state';
 import { previewLibraryRemoval } from './removal-preview';
+import { unconfirmedBatchFailures } from './unconfirmed-batch';
 
 /** Matches library reads: hub deadline sits above runtime write work. */
 const LIBRARY_WRITE_TIMEOUT_MS = 60_000;
 
-export interface RemovalApplyDeps {
+/** One machine's `library.remove`, before the backup policy of its connection is added. */
+export type LibraryRemoveBatch = Omit<
+  RuntimeLibraryRemoveParams,
+  'backupRoot' | 'retentionCount' | 'retentionBytes'
+>;
+
+export interface RemovalApplyDeps extends LibraryWriteBookkeeping {
   preview(userId: string, request: RemovalPreviewRequest): Promise<RemovalPreview>;
   /** Layout of one machine; see `PropagationApplyDeps.pathEnv`. */
   pathEnv(environmentId: string): PathEnv;
-  backup: BackupStoreDeps;
   /** Stands in for the RuntimeClient; tests inject transport failures and runtime faults. */
-  runtimeRemove?: (params: RuntimeLibraryRemoveParams) => Promise<RemovalApply>;
-  /** Which machine the copies are removed from; see `PropagationApplyDeps`. */
-  environmentId: string;
-  /** Files the produced backup set in the hub-side listing index. */
-  recordBackup: (
-    userId: string,
-    input: {
-      readonly environmentId: string;
-      readonly backupId: string;
-      readonly operation: 'propagation' | 'removal';
-      readonly pinned: boolean;
-      readonly createdAtMs: number;
-    }
-  ) => Promise<void>;
-  /**
-   * Drops cached location health for machines this removal touched. See
-   * `PropagationApplyDeps.resetCaches`.
-   */
-  resetCaches(rows: Iterable<{ readonly environmentId: string }>): void;
+  runtimeRemove?: (batch: LibraryRemoveBatch) => Promise<RemovalApply>;
 }
 
 function resolveDeps(overrides: Partial<RemovalApplyDeps>): RemovalApplyDeps {
   return {
     preview: overrides.preview ?? previewLibraryRemoval,
     pathEnv: overrides.pathEnv ?? (() => createLibraryPathEnv()),
-    backup: overrides.backup ?? defaultBackupStoreDeps,
-    environmentId: overrides.environmentId ?? LOCAL_ENVIRONMENT_ID,
     recordBackup: overrides.recordBackup ?? recordWrittenBackup,
     resetCaches: overrides.resetCaches ?? resetLibraryCachesForEnvironments,
     ...(overrides.runtimeRemove && { runtimeRemove: overrides.runtimeRemove }),
@@ -93,14 +85,7 @@ async function runRemoval(
   request: RemovalApplyRequest,
   deps: RemovalApplyDeps
 ): Promise<RemovalApply> {
-  try {
-    assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
+  requireActiveProfileId(userId, request.profileId);
 
   const preview = await deps.preview(userId, request.request);
   // The state hash matters more here than it does in propagation. Between
@@ -136,159 +121,100 @@ async function runRemoval(
     else batches.set(operation.environmentId, [wire]);
   }
 
+  const removalResult = await settleLibraryWrite(
+    {
+      userId,
+      operation: 'removal',
+      // Pinned when it holds someone's last copy: the set is the only remaining
+      // instance of that resource, and the index has to know that before
+      // retention on the owning machine is ever asked about it.
+      pinned: plan.lastCopyResourceKeys.length > 0,
+      environmentIds: batches.keys(),
+      write: () => runRemovalAcrossEnvironments(userId, batches, plan, deps),
+      changedRows: (result) => result.removed,
+    },
+    deps
+  );
   // The plan's own `kept` entries are merged here rather than shipped and
   // echoed: the hub decided them, and the engine returns only what it kept
   // itself — rolled back, or never attempted.
-  let removalResult: RemovalApply;
-  try {
-    removalResult = await runRemovalAcrossEnvironments(userId, batches, plan, deps);
-  } catch (error) {
-    // A throw from the engine is not proof that nothing was deleted: machines
-    // are removed from one after another, so an earlier one may already be
-    // missing copies. Over-invalidating costs one rescan; under-invalidating
-    // reports the pre-removal matrix as current.
-    deps.resetCaches([...batches.keys()].map((environmentId) => ({ environmentId })));
-    throw error;
-  }
-  // Ahead of the backup indexing below: once copies are gone, the cached
-  // location health for those machines is wrong whatever the index does.
-  deps.resetCaches([...removalResult.removed, ...removalResult.backups]);
-  // Pinned when it holds someone's last copy: the set is the only remaining
-  // instance of that resource, and the index has to know that before retention
-  // on the owning machine is ever asked about it.
-  for (const handle of removalResult.backups) {
-    await deps
-      .recordBackup(userId, {
-        environmentId: handle.environmentId,
-        backupId: handle.backupId,
-        operation: 'removal',
-        pinned: plan.lastCopyResourceKeys.length > 0,
-        createdAtMs: Date.now(),
-      })
-      .catch((error: unknown) => {
-        console.error('[library] Could not index the backup set for this removal:', error);
-      });
-  }
   return { ...removalResult, kept: [...plan.kept, ...removalResult.kept] };
 }
 
 /**
- * One removal batch per machine, in a fixed order.
+ * Runs one removal batch per machine, by the rules of {@link runMachineBatches}.
  *
- * A machine that fails stops the rest, and it matters more here than it does in
- * propagation: every batch already gone is a set of files that only exist inside
- * a backup, so the fewer machines a failed removal has touched, the less there
- * is to put back.
+ * Stopping at the first failure matters more here than it does in propagation:
+ * every batch already gone is a set of files that only exist inside a backup,
+ * so the fewer machines a failed removal has touched, the less there is to put
+ * back.
  */
 async function runRemovalAcrossEnvironments(
   userId: string,
-  batches: ReadonlyMap<string, PreparedRemovalOperation[]>,
+  batches: MachineBatches<PreparedRemovalOperation>,
   plan: RemovalPlan,
   deps: RemovalApplyDeps
 ): Promise<RemovalApply> {
-  const removed: RemovalApply['removed'] = [];
-  const kept: RemovalApply['kept'] = [];
-  const failed: RemovalApply['failed'] = [];
-  const backups: RemovalApply['backups'] = [];
-  let partial = false;
+  const { results, notReached, partial, backups, backupId } = await runMachineBatches<
+    PreparedRemovalOperation,
+    RemovalApply
+  >(batches, {
+    write: (environmentId, operations) =>
+      runWriteEngine(userId, environmentId, operations, plan, deps),
+    changedRows: (batch) => batch.removed,
+    unconfirmed: (environmentId, operations, error) => ({
+      partial: true,
+      removed: [],
+      kept: [],
+      failed: unconfirmedBatchFailures(environmentId, operations, 'remove-failed', error),
+      backups: [],
+    }),
+  });
 
-  const pending = [...batches];
-  for (const [index, [environmentId, operations]] of pending.entries()) {
-    const batch = await runWriteEngine(userId, operations, plan, deps.pathEnv(environmentId), {
-      ...deps,
+  // Machines after a failure never ran: their placements still count as kept,
+  // the same way the runtime reports the rest of a machine it stopped on.
+  const notAttempted = notReached.flatMap(([environmentId, operations]) =>
+    operations.map(({ resourceKey, locationId }) => ({
+      resourceKey,
       environmentId,
-    });
-    removed.push(...batch.removed);
-    kept.push(...batch.kept);
-    failed.push(...batch.failed);
-    backups.push(...batch.backups);
-    partial ||= batch.partial;
-    // A clean compensation only covers *that* machine's own disk: once an
-    // earlier machine already landed a backup, this failure still leaves the
-    // removal partially done overall.
-    if (batch.failed.length > 0) {
-      if (backups.length > batch.backups.length) partial = true;
-      // Machines after this one never ran: their placements still count as
-      // kept, the same way `notAttempted` reports a mid-machine stop.
-      for (const [skippedEnvironmentId, skipped] of pending.slice(index + 1)) {
-        for (const operation of skipped) {
-          kept.push({
-            resourceKey: operation.resourceKey,
-            environmentId: skippedEnvironmentId,
-            locationId: operation.locationId,
-            reason: 'not-attempted',
-          });
-        }
-      }
-      break;
-    }
-  }
+      locationId,
+      reason: 'not-attempted' as const,
+    }))
+  );
 
   return {
     partial,
-    removed,
-    kept,
-    failed,
+    removed: results.flatMap((batch) => batch.removed),
+    kept: [...results.flatMap((batch) => batch.kept), ...notAttempted],
+    failed: results.flatMap((batch) => batch.failed),
     backups,
-    // Only when one machine was touched: a cross-machine removal has one
-    // irreplaceable set per machine, and naming one is how a user restores half
-    // of what they lost believing they restored all of it.
-    ...(backups.length === 1 && { backupId: backups[0].backupId }),
+    ...(backupId !== undefined && { backupId }),
   };
 }
 
-function runWriteEngine(
+async function runWriteEngine(
   userId: string,
+  environmentId: string,
   operations: readonly PreparedRemovalOperation[],
   plan: RemovalPlan,
-  env: PathEnv,
   deps: RemovalApplyDeps
 ): Promise<RemovalApply> {
-  const params = toRuntimeRemoveParams(operations, plan, env, deps);
-  return deps.runtimeRemove ? deps.runtimeRemove(params) : runtimeRemove(userId, params, deps);
-}
-
-async function runtimeRemove(
-  userId: string,
-  params: RuntimeLibraryRemoveParams,
-  deps: RemovalApplyDeps
-): Promise<RemovalApply> {
-  const client = await getRuntimeClient(userId, deps.environmentId);
-  // Resolved from the connection: a remote store roots at the target's home.
-  const policy = backupPolicyFor(client, deps.environmentId);
-  return await client.library.remove(
-    {
-      ...params,
-      backupRoot: policy.backupRoot,
-      retentionCount: policy.retentionCount,
-      retentionBytes: policy.retentionBytes,
-    },
-    { timeoutMs: LIBRARY_WRITE_TIMEOUT_MS }
-  );
-}
-
-function toRuntimeRemoveParams(
-  operations: readonly PreparedRemovalOperation[],
-  plan: RemovalPlan,
-  env: PathEnv,
-  deps: RemovalApplyDeps
-): RuntimeLibraryRemoveParams {
-  const backup = deps.backup;
-  return {
-    backupRoot: backup.backupDir(),
-    retentionCount: backup.retentionCount(),
-    retentionBytes: backup.retentionBytes(),
-    environmentId: deps.environmentId,
+  const batch: LibraryRemoveBatch = {
+    environmentId,
     // Hub pins reach Local only; see `libraryWritePathEnv`.
-    pathEnv: libraryWritePathEnv(env.workspaceRoot, deps.environmentId),
+    pathEnv: libraryWritePathEnv(deps.pathEnv(environmentId).workspaceRoot, environmentId),
     operations,
     lastCopyResourceKeys: [...plan.lastCopyResourceKeys],
   };
-}
+  if (deps.runtimeRemove) return await deps.runtimeRemove(batch);
 
-/** A copy is the machine and the location; neither identifies one alone. */
-function placementKey(environmentId: string, locationId: string): string {
-  return `${environmentId}\u001f${locationId}`;
+  const client = await getRuntimeClient(userId, environmentId);
+  // Resolved from the connection: a remote store roots at the target's home.
+  const { backupRoot, retentionCount, retentionBytes } = backupPolicyFor(client, environmentId);
+  return await client.library.remove(
+    { ...batch, backupRoot, retentionCount, retentionBytes },
+    { timeoutMs: LIBRARY_WRITE_TIMEOUT_MS }
+  );
 }
 
 interface PlannedRemoval {
@@ -399,7 +325,7 @@ function planRemoval(preview: RemovalPreview, request: RemovalApplyRequest): Rem
           `"${entry.resourceKey}" cannot be removed from "${location.locationId}" (${location.blockedReason ?? location.operation}).`
         );
       }
-      if (location.path === null || location.contentHash === undefined) {
+      if (location.path === null) {
         throw validationError(
           `The preview has no readable copy of "${entry.resourceKey}" at "${location.locationId}".`
         );
@@ -419,7 +345,8 @@ function planRemoval(preview: RemovalPreview, request: RemovalApplyRequest): Rem
         // says that location stores trees.
         kind: definition.layout === 'directory-of-dirs' ? 'directory' : 'file',
         expectedPath: location.path,
-        expectedContentHash: location.contentHash,
+        // A link into a folder outside its location is offered without a hash.
+        expectedContentHash: location.contentHash ?? '',
         lastCopy: false,
       });
     }
@@ -443,12 +370,35 @@ function planRemoval(preview: RemovalPreview, request: RemovalApplyRequest): Rem
     markLastCopy(operations, entry);
   }
 
+  assertSharingCopiesRemoved(preview, operations);
   operations.sort(
     (left, right) =>
       compareText(left.resourceKey, right.resourceKey) ||
       compareText(left.locationId, right.locationId)
   );
   return { operations, kept, lastCopyResourceKeys };
+}
+
+/**
+ * Refuses to keep a copy that cannot outlive one of the removals: the response
+ * would list it as kept while its file is gone.
+ */
+function assertSharingCopiesRemoved(
+  preview: RemovalPreview,
+  operations: readonly PlannedRemoval[]
+): void {
+  const keyOf = (environmentId: string, copy: { resourceKey: string; locationId: string }) =>
+    `${copy.resourceKey}\u001f${placementKey(environmentId, copy.locationId)}`;
+  const removed = new Set(operations.map((operation) => keyOf(operation.environmentId, operation)));
+  for (const { resourceKey, locations } of preview.entries) {
+    for (const { environmentId, locationId, removesWith = [] } of locations) {
+      const kept = removesWith.find((copy) => !removed.has(keyOf(environmentId, copy)));
+      if (!kept || !removed.has(keyOf(environmentId, { resourceKey, locationId }))) continue;
+      throw validationError(
+        `Removing "${resourceKey}" from "${locationId}" on "${environmentId}" would also take the copy of "${kept.resourceKey}" at "${kept.locationId}", which is the same file. Remove both or keep both.`
+      );
+    }
+  }
 }
 
 /** Flags this entry's planned removals so the response can say which copy was the last. */

@@ -4,6 +4,7 @@ import {
   assertValidPort,
   DEFAULT_LOG_LINES,
   parseDoctorArgs,
+  parseKillServerArgs,
   parseLogsArgs,
   parseServeArgs,
   parseServiceArgs,
@@ -90,6 +91,23 @@ describe('parseServeArgs', () => {
       detached: false,
     });
   });
+
+  it.each([
+    ['[::]', '::', undefined],
+    ['::', '::', undefined],
+    ['::1', '::1', undefined],
+    ['[::1]:4555', '::1', 4555],
+    ['[fd00::5]', 'fd00::5', undefined],
+  ])('parses the IPv6 target %s', (target, host, port) => {
+    expect(parseServeArgs([target])).toEqual({ host, port, detached: false });
+  });
+
+  it.each(['[localhost]', '[::1]4555', '[::1]:', '[::1', ':::3001', 'fd00::5:abcde'])(
+    'refuses the IPv6 target %s',
+    (target) => {
+      expect(() => parseServeArgs([target])).toThrow(CliError);
+    }
+  );
 
   it('rejects an unknown option', () => {
     expect(() => parseServeArgs(['--bogus'])).toThrow(CliError);
@@ -213,7 +231,16 @@ describe('parseStatusArgs', () => {
   it('accepts --json and nothing else', () => {
     expect(parseStatusArgs([])).toEqual({ json: false });
     expect(parseStatusArgs(['--json'])).toEqual({ json: true });
-    expect(() => parseStatusArgs(['--verbose'])).toThrow(CliError);
+    expect(() => parseStatusArgs(['--verbose'])).toThrow('Unknown option for status: --verbose');
+    expect(() => parseStatusArgs(['toString'])).toThrow('Unknown option for status: toString');
+  });
+});
+
+describe('parseKillServerArgs', () => {
+  it('accepts --force and nothing else', () => {
+    expect(parseKillServerArgs([])).toEqual({ force: false });
+    expect(parseKillServerArgs(['--force'])).toEqual({ force: true });
+    expect(() => parseKillServerArgs(['--now'])).toThrow('Unknown option for killserver: --now');
   });
 });
 
@@ -301,7 +328,7 @@ describe('parseUpgradeArgs', () => {
     // rollback — moving the pointer and restarting the hub — under a flag
     // that means "resolve and report, change nothing" everywhere else.
     expect(() => parseUpgradeArgs(['--rollback', '--check', '--yes'])).toThrow(
-      /--rollback has nothing to preview/
+      'upgrade --rollback has nothing to preview; drop --check to roll back.'
     );
   });
 

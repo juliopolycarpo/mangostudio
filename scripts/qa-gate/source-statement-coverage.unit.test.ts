@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../tests/support/scratch-dirs';
 import { readCoveredSources } from './lcov-sources';
 import { sourceStatementCoverageFromSources } from './source-statement-coverage';
+
+const makeDir = useScratchDirs();
 
 /**
  * The read-then-count pair, composed here rather than exported from the module.
@@ -15,8 +17,6 @@ import { sourceStatementCoverageFromSources } from './source-statement-coverage'
 const readSourceStatementCoverageSummary = async (lcovPath: string, baseDir: string) =>
   sourceStatementCoverageFromSources(await readCoveredSources(lcovPath, baseDir));
 
-const tempDirs: string[] = [];
-
 interface RepoFixture {
   readonly lcovPath: string;
   readonly workspaceDir: string;
@@ -24,8 +24,7 @@ interface RepoFixture {
 
 // Mirrors the CI layout: LCOV under .mango/artifacts, sources under apps/api.
 const makeRepo = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'mango-source-statements-'));
-  tempDirs.push(dir);
+  const dir = makeDir('mango-source-statements-');
   await mkdir(join(dir, 'apps/api/src'), { recursive: true });
   await mkdir(join(dir, '.mango/artifacts/coverage/api'), { recursive: true });
   return dir;
@@ -41,10 +40,6 @@ const writeFixture = async (sourceText: string | null, lcovText: string): Promis
   await Promise.all(writes);
   return { lcovPath, workspaceDir: join(repoDir, 'apps/api') };
 };
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
 
 describe('readSourceStatementCoverageSummary', () => {
   it('counts executable statements and skips type-only declarations', async () => {

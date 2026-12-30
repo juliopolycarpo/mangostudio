@@ -1,8 +1,4 @@
-import type {
-  ChatRunnerConfiguration,
-  ContextCompactionResponse,
-  ContextInfo,
-} from '@mangostudio/shared/chat';
+import type { ContextCompactionResponse, ContextInfo } from '@mangostudio/shared/chat';
 import type { MessagePart, ProviderType } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
@@ -12,22 +8,33 @@ import {
   computeContextSnapshot,
 } from '../../../services/providers/core/context-policy';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
+import { getProvider } from '../../../services/providers/core/provider-registry';
 import { generateId } from '../../../utils/id';
+import { runTrackedReply } from '../../generation/application/reply-shutdown';
 import { resolveModel } from '../../generation/application/resolve-model';
+import { resolveRunnerAgentProfile } from '../../generation/application/resolve-runner-agent';
+import { selectTurnModel } from '../../generation/application/select-turn-model';
+import { ProviderReplyError } from '../../generation/application/turn-failure';
 import {
   persistAiResponse,
   updateChatAfterTurn,
 } from '../../generation/infrastructure/conversation-persistence';
-import { loadHistory } from '../../messages/infrastructure/message-repository';
+import {
+  findLastUsedTextModel,
+  loadHistory,
+  loadRichHistory,
+} from '../../messages/infrastructure/message-repository';
 import { ChatNotFoundError } from '../domain/chat-ownership';
-import { createChat, getById, updateChat } from '../infrastructure/chat-repository';
+import {
+  type ChatRecord,
+  createChat,
+  getById,
+  updateChat,
+} from '../infrastructure/chat-repository';
 
 const SUMMARY_SYSTEM_PROMPT =
-  'Summarize the conversation for context compaction. Keep facts, goals, constraints, decisions, and open questions. Be concise and faithful. Do not mention the act of summarizing.';
+  'Summarize the conversation for context compaction. Keep facts, goals, constraints, decisions, open questions, and the names of attached files. Be concise and faithful. Do not mention the act of summarizing.';
 
 export class EmptyChatCompactionError extends Error {
   constructor(chatId: string) {
@@ -49,7 +56,15 @@ export class ExternalChatCompactionUnsupportedError extends Error {
   }
 }
 
-function assertCompactable(chat: OwnedChat): void {
+/** A turn is still writing its answer, which a summary made now would cut off. */
+export class ChatTurnRunningCompactionError extends Error {
+  constructor(chatId: string) {
+    super(`Chat "${chatId}" has a turn running; compact it once the turn ends.`);
+    this.name = 'ChatTurnRunningCompactionError';
+  }
+}
+
+function assertCompactable(chat: ChatRecord): void {
   if (chat.runner.kind === 'external') throw new ExternalChatCompactionUnsupportedError(chat.id);
 }
 
@@ -59,18 +74,6 @@ export interface CompactChatInput {
   model?: string;
   /** Aborts the vendor call, e.g. when the HTTP client disconnects. */
   signal?: AbortSignal;
-}
-
-interface OwnedChat {
-  id: string;
-  title: string;
-  model: string | null;
-  textModel: string | null;
-  imageModel: string | null;
-  environmentId: string;
-  runner: ChatRunnerConfiguration;
-  workdir: string | null;
-  restrictToolsToWorkdir: boolean | null;
 }
 
 function buildSummaryParts(
@@ -97,21 +100,29 @@ async function loadOwnedChat(
   chatId: string,
   userId: string,
   db: Kysely<Database>
-): Promise<OwnedChat> {
+): Promise<ChatRecord> {
   const chat = await getById(chatId, db);
   if (chat?.userId !== userId) throw new ChatNotFoundError(chatId);
+  return chat;
+}
 
-  return {
-    id: chat.id,
-    title: chat.title,
-    model: chat.model,
-    textModel: chat.textModel,
-    imageModel: chat.imageModel,
-    environmentId: chat.environmentId,
-    runner: chat.runner,
-    workdir: chat.workdir,
-    restrictToolsToWorkdir: chat.restrictToolsToWorkdir,
-  };
+/**
+ * The time to store the summary under: that of the newest message there is now.
+ * The history restarts at the summary, so it has to sort after what it covers
+ * and before anything sent while it is written. Call it before the history is
+ * read: a message stored in between is then summarized and kept, never lost.
+ */
+async function readCompactionBoundary(
+  chatId: string,
+  db: Kysely<Database>
+): Promise<number | undefined> {
+  const newest = await db
+    .selectFrom('messages')
+    .select((eb) => [eb.fn.max('timestamp').as('timestamp'), eb.fn.max('isGenerating').as('busy')])
+    .where('chatId', '=', chatId)
+    .executeTakeFirst();
+  if (newest?.busy) throw new ChatTurnRunningCompactionError(chatId);
+  return newest?.timestamp ?? undefined;
 }
 
 function formatSummaryPrompt(history: Awaited<ReturnType<typeof loadHistory>>): string {
@@ -122,36 +133,37 @@ function formatSummaryPrompt(history: Awaited<ReturnType<typeof loadHistory>>): 
 
 async function generateSummary(params: {
   modelName: string;
-  providerType?: ProviderType;
+  providerType: ProviderType;
   userId: string;
   chatId: string;
-  environmentId: string;
   signal?: AbortSignal;
   db: Kysely<Database>;
 }): Promise<string> {
   const history = await loadHistory(params.chatId, {}, params.db);
   if (history.length === 0) throw new EmptyChatCompactionError(params.chatId);
 
-  const provider = params.providerType
-    ? getProvider(params.providerType)
-    : await getProviderForModel(params.modelName, params.userId);
+  const provider = getProvider(params.providerType);
   // A summary of a long chat can take minutes, so it is bounded by the vendor's
   // silence rather than by a whole-response deadline.
-  const result = await generateTextWithIdleDeadline(provider, {
-    userId: params.userId,
-    environmentId: params.environmentId,
-    chatId: params.chatId,
-    history: [],
-    prompt: formatSummaryPrompt(history),
-    systemPrompt: SUMMARY_SYSTEM_PROMPT,
-    modelName: params.modelName,
-    signal: params.signal,
-    generationConfig: {
-      thinkingEnabled: false,
-      reasoningEffort: 'medium',
-      enableProviderCompaction: false,
-    },
-  });
+  const result = await runTrackedReply(params.userId, params.signal, (signal) =>
+    generateTextWithIdleDeadline(provider, {
+      userId: params.userId,
+      history: [],
+      prompt: formatSummaryPrompt(history),
+      systemPrompt: SUMMARY_SYSTEM_PROMPT,
+      modelName: params.modelName,
+      signal,
+      generationConfig: {
+        thinkingEnabled: false,
+        reasoningEffort: 'medium',
+        enableProviderCompaction: false,
+      },
+    }).catch((error: unknown) => {
+      // An abort is not the vendor's refusal, and a deadline has its own answer.
+      if (signal.aborted || error instanceof GenerationDeadlineError) throw error;
+      throw new ProviderReplyError(error);
+    })
+  );
 
   return result.text.trim();
 }
@@ -162,33 +174,37 @@ async function persistSummaryMessage(params: {
   modelName: string;
   summary: string;
   event: 'chat_compacted' | 'summary_handoff';
+  /** Where the summary sorts in the transcript; now when omitted. */
+  timestamp?: number;
   db: Kysely<Database>;
 }): Promise<{ summaryMessageId: string; contextInfo: ContextInfo }> {
   const summaryMessageId = generateId();
-  const timestamp = Date.now();
-  const parts = buildSummaryParts(params.event, params.summary);
-  const snapshot = buildPersistedContextSnapshot(
-    computeContextSnapshot({
-      modelName: params.modelName,
-      history: [{ id: summaryMessageId, role: 'ai', text: params.summary, parts }],
-      mode: 'compacted',
-    })
-  );
+  const now = Date.now();
 
   await persistAiResponse(
     {
       id: summaryMessageId,
       chatId: params.chatId,
       text: params.summary,
-      parts,
+      parts: buildSummaryParts(params.event, params.summary),
       providerState: null,
-      timestamp,
+      timestamp: params.timestamp ?? now,
       generationTime: '0.0s',
       modelName: params.modelName,
     },
-    params.db
+    params.db,
+    // A boundary is the place itself: what was sent meanwhile stays after the summary.
+    { keepTimestamp: params.timestamp !== undefined }
   );
 
+  const snapshot = buildPersistedContextSnapshot(
+    computeContextSnapshot({
+      modelName: params.modelName,
+      // The summary and whatever was sent while it was written.
+      history: await loadRichHistory(params.chatId, {}, params.db),
+      mode: 'compacted',
+    })
+  );
   await params.db
     .updateTable('chats')
     .set({
@@ -200,9 +216,31 @@ async function persistSummaryMessage(params: {
   // A compaction writes a summary message and moves the chat to the top of the
   // list. No feed row — nobody ran a turn — but the helper still tells every
   // other tab, which would otherwise show the pre-compaction ordering.
-  await updateChatAfterTurn(params.chatId, params.userId, timestamp, params.db);
+  await updateChatAfterTurn(params.chatId, params.userId, now, params.db);
 
   return { summaryMessageId, contextInfo: toContextInfo(snapshot) };
+}
+
+/** A summary sends the whole history, so an unnamed model follows the chat's own order. */
+async function resolveSummaryModel(
+  chat: Awaited<ReturnType<typeof loadOwnedChat>>,
+  input: CompactChatInput,
+  db: Kysely<Database>
+) {
+  const { profile } = await resolveRunnerAgentProfile({
+    db,
+    userId: input.userId,
+    runner: chat.runner,
+  });
+  const resolvedModel = await resolveModel({
+    requestedModel: await selectTurnModel(
+      { chat, chatId: input.chatId, requestedModel: input.model, agentModel: profile.model },
+      db
+    ),
+    userId: input.userId,
+    type: 'text',
+  });
+  return { resolvedModel, agentModel: profile.model };
 }
 
 export async function compactChatUseCase(
@@ -211,17 +249,13 @@ export async function compactChatUseCase(
 ): Promise<ContextCompactionResponse> {
   const chat = await loadOwnedChat(input.chatId, input.userId, db);
   assertCompactable(chat);
-  const resolvedModel = await resolveModel({
-    requestedModel: input.model,
-    userId: input.userId,
-    type: 'text',
-  });
+  const { resolvedModel } = await resolveSummaryModel(chat, input, db);
+  const boundary = await readCompactionBoundary(input.chatId, db);
   const summary = await generateSummary({
     modelName: resolvedModel.modelId,
     providerType: resolvedModel.providerType,
     userId: input.userId,
     chatId: input.chatId,
-    environmentId: chat.environmentId,
     signal: input.signal,
     db,
   });
@@ -231,6 +265,7 @@ export async function compactChatUseCase(
     modelName: resolvedModel.modelId,
     summary,
     event: 'chat_compacted',
+    timestamp: boundary,
     db,
   });
 
@@ -243,17 +278,15 @@ export async function summarizeToNewChatUseCase(
 ): Promise<ContextCompactionResponse> {
   const sourceChat = await loadOwnedChat(input.chatId, input.userId, db);
   assertCompactable(sourceChat);
-  const resolvedModel = await resolveModel({
-    requestedModel: input.model,
-    userId: input.userId,
-    type: 'text',
-  });
+  const { resolvedModel, agentModel } = await resolveSummaryModel(sourceChat, input, db);
+  // The new chat would start without the rest of the answer. The boundary itself
+  // is not needed: the summary goes to a chat that holds nothing else.
+  await readCompactionBoundary(input.chatId, db);
   const summary = await generateSummary({
     modelName: resolvedModel.modelId,
     providerType: resolvedModel.providerType,
     userId: input.userId,
     chatId: input.chatId,
-    environmentId: sourceChat.environmentId,
     signal: input.signal,
     db,
   });
@@ -271,7 +304,14 @@ export async function summarizeToNewChatUseCase(
     nextChat.id,
     input.userId,
     {
-      textModel: sourceChat.textModel ?? undefined,
+      // The new chat holds only the summary, so it cannot tell which model the
+      // conversation was on. Without this it would move to the first available.
+      // A model of the agent's stays the agent's: stored here, it would outrank it.
+      textModel:
+        sourceChat.textModel ??
+        (sourceChat.model || agentModel
+          ? undefined
+          : await findLastUsedTextModel(input.chatId, db)),
       imageModel: sourceChat.imageModel ?? undefined,
       runner: sourceChat.runner,
       workdir: sourceChat.workdir,

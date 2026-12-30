@@ -20,6 +20,7 @@ import { ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
 import { ChatDockNotice } from './ChatPageNotices';
@@ -51,12 +52,14 @@ export function DeprecatedModelNotice({
         role="status"
         aria-live="polite"
         className="p-4"
-        title={labels.title.replace('{provider}', details.provider ?? '')}
+        title={formatMessage(labels.title, { provider: details.provider ?? '' })}
       >
         <div className="space-y-1">
-          <p className="text-xs">{labels.body.replace('{model}', details.modelId ?? '')}</p>
+          <p className="text-xs">{formatMessage(labels.body, { model: details.modelId ?? '' })}</p>
           {targetId && !runnerAvailable ? (
-            <p className="text-xs">{labels.runnerUnavailable.replace('{target}', targetId)}</p>
+            <p className="text-xs">
+              {formatMessage(labels.runnerUnavailable, { target: targetId })}
+            </p>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2 pt-3">
@@ -71,7 +74,7 @@ export function DeprecatedModelNotice({
               disabled={isForking}
               onClick={() => onContinueWithRunner(targetId)}
             >
-              {labels.continueInNewChat.replace('{target}', targetId)}
+              {formatMessage(labels.continueInNewChat, { target: targetId })}
               <ArrowRight size={ICON_SM} />
             </Button>
           ) : null}

@@ -102,27 +102,6 @@ function isContextSeverity(value: unknown): value is ContextSeverity {
 }
 
 /** Policy action recommended by the context engine. */
-export type ContextAction =
-  | 'continue_stateful'
-  | 'continue_replay'
-  | 'compact_then_continue'
-  | 'summarize_then_continue'
-  | 'hard_stop';
-
-/**
- * Rough token estimate. ~4 chars per token for English.
- * Providers report exact counts after the call; this is a pre-call estimate.
- *
- * Known limitations:
- *   - Undercounts CJK (Chinese/Japanese/Korean) text, where 1 character ≈ 1-2 tokens.
- *   - Overcounts for code, where tokens often map to whole keywords or symbols.
- *   - Does not account for special tokens (BOS, EOS, role separators).
- * For accuracy, use tiktoken or a provider-specific tokenizer.
- */
-export function estimateTokenCount(text: string): number {
-  return Math.ceil(text.length / 4);
-}
-
 /**
  * Curated per-model context input token limits.
  * Keys are lowercase exact model IDs. Tier-1 in the three-tier lookup.
@@ -131,7 +110,7 @@ export function estimateTokenCount(text: string): number {
  *   OpenAI:    https://platform.openai.com/docs/models
  *   Gemini:    https://ai.google.dev/gemini-api/docs/models
  *   DeepSeek:  https://api-docs.deepseek.com/
- *   Anthropic: https://docs.anthropic.com/en/docs/about-claude/models
+ *   Anthropic: https://platform.claude.com/docs/en/models/overview
  */
 const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   // OpenAI GPT-4o family
@@ -187,6 +166,7 @@ const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   'gemini-1.5-flash-002': 1_048_576,
   'gemini-1.5-flash-8b': 1_048_576,
   // DeepSeek
+  'deepseek-flash': 1_048_576,
   'deepseek-v4-flash': 1_048_576,
   'deepseek-v4-pro': 1_048_576,
   'deepseek-chat': 65_536,
@@ -208,7 +188,7 @@ const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   'claude-3-5-sonnet-20241022': 200_000,
   'claude-3-5-haiku-20241022': 200_000,
   'claude-3-7-sonnet-20250219': 200_000,
-  // Anthropic Claude 4.x snapshots — all 200k context
+  // Anthropic Claude 4 up to 4.5 — 200k context
   'claude-opus-4-20250514': 200_000,
   'claude-sonnet-4-20250514': 200_000,
   'claude-opus-4-1-20250805': 200_000,
@@ -219,10 +199,17 @@ const MODEL_CONTEXT_LIMITS: Record<string, number> = {
   'claude-opus-4': 200_000,
   'claude-sonnet-4': 200_000,
   'claude-haiku-4': 200_000,
-  // Anthropic Claude 5.x — 1M standard window (models overview, 2026-09)
-  'claude-fable-5-1': 1_000_000,
-  'claude-opus-5-5': 1_000_000,
-  'claude-sonnet-5-5': 1_000_000,
+  // Anthropic Claude 4.6 and later — 1M is the standard window, no beta header
+  // (models overview, 2026-12). Each key also covers later minors of its line.
+  'claude-opus-4-6': 1_000_000,
+  'claude-opus-4-7': 1_000_000,
+  'claude-opus-4-8': 1_000_000,
+  'claude-sonnet-4-6': 1_000_000,
+  'claude-fable-5': 1_000_000,
+  'claude-haiku-5': 1_000_000,
+  'claude-mythos-5': 1_000_000,
+  'claude-opus-5': 1_000_000,
+  'claude-sonnet-5': 1_000_000,
 };
 
 /**
@@ -284,15 +271,9 @@ export function getModelContextLimit(modelName: string): number {
     return 1_048_576;
   }
 
-  // Claude 3+ and Claude 4 models, and the named families (sonnet/opus/haiku/fable) → 200k
-  if (
-    lower.startsWith('claude-3') ||
-    lower.startsWith('claude-4') ||
-    lower.startsWith('claude-sonnet') ||
-    lower.startsWith('claude-opus') ||
-    lower.startsWith('claude-haiku') ||
-    lower.startsWith('claude-fable')
-  ) {
+  // Any other Claude → 200k, the smallest window a Claude has. Too low only warns
+  // early; too high lets a chat run into the vendor's limit.
+  if (lower.startsWith('claude-')) {
     return 200_000;
   }
 
@@ -353,25 +334,4 @@ export function computeContextSnapshot(params: {
     estimatedUsageRatio: Math.min(ratio, 1),
     mode: params.mode,
   };
-}
-
-/**
- * Recommend an action based on context pressure.
- *
- * Thresholds (product defaults):
- *   0-69%   → normal (continue as-is)
- *   70-84%  → informational (continue, maybe log)
- *   85-91%  → warning (continue but warn user)
- *   92-96%  → degradation risk (consider compaction)
- *   97%+    → hard protection (stop or compact)
- */
-export function recommendContextAction(snapshot: ContextSnapshot): ContextAction {
-  const ratio = snapshot.estimatedUsageRatio;
-  if (ratio < 0.92) {
-    return snapshot.mode === 'stateful' ? 'continue_stateful' : 'continue_replay';
-  }
-  if (ratio < 0.97) {
-    return 'compact_then_continue';
-  }
-  return 'hard_stop';
 }

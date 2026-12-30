@@ -24,9 +24,7 @@ describe('i18n provider-neutral copy', () => {
 
   it('provides generation error fallback labels', () => {
     expect(en.errors.textGenerationFailed).toBe('Failed to get a response. Please try again.');
-    expect(en.errors.imageGenerationFailed).toBe('Failed to generate image. Please try again.');
     expect(ptBR.errors.textGenerationFailed).toBe('Falha ao obter uma resposta. Tente novamente.');
-    expect(ptBR.errors.imageGenerationFailed).toBe('Falha ao gerar imagem. Tente novamente.');
   });
 
   it('provides accessibility labels', () => {
@@ -76,18 +74,5 @@ describe('i18n provider-neutral copy', () => {
     expect(en.settings.connectors.chatgptPortBusyError).toContain('1455');
     expect(ptBR.settings.connectors.chatgptSignInButton).toBe('Entrar com ChatGPT');
     expect(ptBR.settings.connectors.chatgptPortBusyError).toContain('1455');
-  });
-
-  it('tells both locales to re-read as text after a byte view', () => {
-    const path = '/tmp/notes.txt';
-    const english = en.tools.errors.lineNumbersUnobserved.replace('{path}', path);
-    const portuguese = ptBR.tools.errors.lineNumbersUnobserved.replace('{path}', path);
-
-    expect(english).toContain(path);
-    expect(portuguese).toContain(path);
-    expect(english).toMatch(/Re-read the file as text/);
-    expect(portuguese).toMatch(/como texto/);
-    expect(english).not.toContain('{path}');
-    expect(portuguese).not.toContain('{path}');
   });
 });

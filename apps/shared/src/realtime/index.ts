@@ -1,5 +1,7 @@
+export { type GitWriteOperation, gitWriteScopes } from './git-write-scopes';
 export {
   ACTIVITY_TOPIC,
+  CHAT_ACTIVITY_TOPIC,
   CHATS_TOPIC,
   ENVIRONMENTS_TOPIC,
   EXTERNAL_AGENTS_TOPIC,
@@ -44,6 +46,7 @@ export {
   type RepoKey,
   RepoKeySchema,
   repoTopic,
+  RevisionedWriteHeadersSchema,
   SETTINGS_SCOPES,
   SETTINGS_TOPIC,
   type SettingsScope,

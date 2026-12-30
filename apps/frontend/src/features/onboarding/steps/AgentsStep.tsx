@@ -11,7 +11,6 @@ import type { ChatRunnerConfiguration } from '@mangostudio/shared/chat';
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
 import type { LoadedMessages } from '@mangostudio/shared/i18n';
 import type { OnboardingState } from '@mangostudio/shared/onboarding';
-import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
 
 import { PickOneRow } from '@/components/settings/PickOneRow';
@@ -25,11 +24,12 @@ import {
   externalAgentSelectable,
   useExternalAgents,
 } from '@/features/external-agents/useExternalAgents';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { catalogQueryOptions } from '@/hooks/use-model-catalog';
 import { agentIdentityTokens, MANGO_IDENTITY } from '@/lib/agent-identity';
 
 import { StepFrame } from '../StepFrame';
+import { useHasModel } from '../use-has-model';
 
 interface AgentsStepProps {
   readonly environmentId: string;
@@ -74,19 +74,13 @@ function IdentityDot({ dotClassName }: { readonly dotClassName: string }) {
 }
 
 export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsStepProps) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.agents;
   const groupName = useId();
   const external = useExternalAgents(environmentId);
-  // Loaded here rather than by the route: a catalog that cannot be read is one
-  // of the things setup exists to fix, so it must not be able to stop this page
-  // from rendering. A failure reads as "no model", which is what it means for
-  // the choice on offer.
-  // Setup has no bootstrap panel to retry through, so a catalog that failed is
-  // asked for again whenever this step mounts.
-  const catalog = useQuery({ ...catalogQueryOptions(), retryOnMount: true });
-  const hasModel = (catalog.data?.textModels.length ?? 0) > 0;
-  const noModel = !catalog.isPending && !hasModel;
+  // The hub describes every CLI it knows, whether or not it is on the machine.
+  const installedAgents = external.agents.filter((agent) => agent.installed);
+  const noModel = useHasModel() === false;
   // A write in flight refuses the pick rather than disabling the rows: it is
   // over in a moment, and a disabled row reads as a runner that cannot be used.
   // The radios are controlled, so a refused pick leaves the current one checked.
@@ -122,20 +116,23 @@ export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsS
 
         <div className="space-y-2 pt-1">
           <MicroLabel as="p">{s.cliHeading}</MicroLabel>
+          {external.isError ? (
+            <Callout tone="warning" data-testid="onboarding-agents-failed">
+              {s.probeFailed}
+            </Callout>
+          ) : null}
           {external.isLoading ? (
             <div className="flex justify-center py-4">
               <Spinner size="md" label={t.common.loading} />
             </div>
-          ) : external.isError ? (
-            // A refused probe and a machine with no CLIs on it both arrive as an
+          ) : installedAgents.length === 0 ? (
+            // A refused probe and a machine with no CLIs on it both end as an
             // empty list. Only one of them is an answer, and telling the person
             // "none found" about the other sends them to install what they have.
-            <Callout tone="warning" data-testid="onboarding-agents-failed">
-              {s.probeFailed}
-            </Callout>
-          ) : external.agents.length === 0 ? (
-            <p className="text-sm text-fg-muted">{s.noneFound}</p>
-          ) : isolationWithdrawn(external.agents) ? (
+            external.isError ? null : (
+              <p className="text-sm text-fg-muted">{s.noneFound}</p>
+            )
+          ) : isolationWithdrawn(installedAgents) ? (
             // Local's agent sign-ins belong to the OS account the hub runs as.
             // Once a second person has an account here they are no longer this
             // person's to use, and pretending otherwise would offer a runner
@@ -145,7 +142,7 @@ export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsS
             </Callout>
           ) : (
             <ul className="space-y-2">
-              {external.agents.map((agent) => (
+              {installedAgents.map((agent) => (
                 <AgentOption
                   key={agent.targetId}
                   agent={agent}
@@ -202,7 +199,7 @@ function AgentOption({
   readonly checked: boolean;
   readonly onSelect: () => void;
 }) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.agents;
   const selectable = externalAgentSelectable(agent);
   const badge = authBadge(agent, s);

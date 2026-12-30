@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:tes
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
 import { fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
+import { Dialog } from '../../../src/components/ui/Dialog';
 import {
   onGithubCreatePrRequest,
   requestGithubCreatePr,
@@ -39,10 +40,19 @@ void mock.module('../../../src/features/chat/hooks/use-chat-todos', () => ({
 // Counts mounts: opening a collapsed rail onto another panel must never mount this one first.
 const gitPanelMounts = { count: 0 };
 function GitPanelStub({ chatId }: { chatId: string }) {
+  const [stashOpen, setStashOpen] = useState(false);
   useEffect(() => {
     gitPanelMounts.count += 1;
   }, []);
-  return <div data-testid="git-panel-content">{chatId}</div>;
+  return (
+    <>
+      <div data-testid="git-panel-content">{chatId}</div>
+      <button type="button" onClick={() => setStashOpen(true)}>
+        Stash
+      </button>
+      {stashOpen ? <Dialog title="Stash changes" onClose={() => setStashOpen(false)} /> : null}
+    </>
+  );
 }
 
 void mock.module('../../../src/features/workspace/GitPanel', () => ({ GitPanel: GitPanelStub }));
@@ -147,6 +157,74 @@ describe('WorkspaceRail', () => {
     expect(window.localStorage.getItem(railCollapsedStorageKey('chat-1'))).toBeNull();
   });
 
+  it('comes back to the panel that was open in each chat', async () => {
+    const user = userEvent.setup();
+    const settings = {
+      ...DEFAULT_WORKSPACE_SETTINGS.sidePanel,
+      panelOrder: ['git', 'todos'] as const,
+    };
+    const pressed = (panel: string) =>
+      screen.getByRole('button', { name: `Show ${panel} panel` }).getAttribute('aria-pressed');
+    const show = (chatId: string) =>
+      renderRail({ chatId, settings: { ...settings, panelOrder: [...settings.panelOrder] } });
+
+    const first = show('chat-1');
+    await user.click(await screen.findByRole('button', { name: 'Show Task list panel' }));
+    first.unmount();
+
+    const other = show('chat-2');
+    expect(pressed('Repository')).toBe('true');
+    other.unmount();
+
+    // The todo panel is offered only once the todos are read; the choice waits for them.
+    show('chat-1');
+    await screen.findByRole('button', { name: 'Show Task list panel' });
+    expect(pressed('Task list')).toBe('true');
+    expect(await screen.findByText('Verify the workspace rail')).toBeVisible();
+  });
+
+  it('moves to the first panel a picked folder brings, when no panel was chosen', () => {
+    const view = renderRail({ workdir: null });
+    const pressed = () =>
+      screen
+        .getAllByRole('button', { name: /^Show .* panel$/ })
+        .filter((button) => button.getAttribute('aria-pressed') === 'true')
+        .map((button) => button.getAttribute('aria-label'));
+    expect(pressed()).not.toEqual(['Show Repository panel']);
+
+    view.rerender(
+      <WorkspaceRail
+        chatId="chat-1"
+        workdir="/srv/projects/mango"
+        settings={DEFAULT_WORKSPACE_SETTINGS.sidePanel}
+      />
+    );
+
+    expect(pressed()).toEqual(['Show Repository panel']);
+  });
+
+  it('keeps the panel in use when the first todo brings one that comes before it', async () => {
+    const settings: typeof DEFAULT_WORKSPACE_SETTINGS.sidePanel = {
+      ...DEFAULT_WORKSPACE_SETTINGS.sidePanel,
+      panelOrder: ['todos', 'git'],
+    };
+    const todos = mocks.todos.splice(0);
+    try {
+      const view = renderRail({ settings });
+      await userEvent.setup().click(await screen.findByRole('button', { name: 'Stash' }));
+
+      mocks.todos.push(...todos);
+      view.rerender(
+        <WorkspaceRail chatId="chat-1" workdir="/srv/projects/mango" settings={settings} />
+      );
+
+      expect(screen.getByRole('button', { name: 'Show Task list panel' })).toBeVisible();
+      expect(screen.getByRole('dialog', { name: 'Stash changes' })).toBeVisible();
+    } finally {
+      mocks.todos.splice(0, mocks.todos.length, ...todos);
+    }
+  });
+
   // The current-item mark says "this panel is open". Folded down to the dock,
   // nothing is open, and a mark on whichever panel happened to be selected read
   // as a choice the person never made.
@@ -218,6 +296,38 @@ describe('WorkspaceRail', () => {
     expect(screen.queryByRole('dialog', { name: 'Agent side panel' })).not.toBeInTheDocument();
     // Closing hands focus back to the trigger that opened the drawer.
     expect(screen.getByRole('button', { name: 'Open agent side panel' })).toHaveFocus();
+  });
+
+  it('keeps the drawer open when Escape closes a dialog opened from its panel', async () => {
+    const user = userEvent.setup();
+    setDesktopMediaQuery(false);
+    renderRail({ triggerSlot: mountTriggerSlot() });
+    await user.click(screen.getByRole('button', { name: 'Open agent side panel' }));
+    await user.click(await screen.findByRole('button', { name: 'Stash' }));
+    expect(screen.getByRole('dialog', { name: 'Stash changes' })).toBeVisible();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Stash changes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Agent side panel' })).toBeVisible();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Agent side panel' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open agent side panel' })).toHaveFocus();
+  });
+
+  it('keeps Tab inside the mobile drawer, in both directions', async () => {
+    const user = userEvent.setup();
+    setDesktopMediaQuery(false);
+    renderRail({ triggerSlot: mountTriggerSlot() });
+    await user.click(screen.getByRole('button', { name: 'Open agent side panel' }));
+    const last = await screen.findByRole('button', { name: 'Stash' });
+    const first = screen.getByRole('button', { name: 'Show Repository panel' });
+
+    last.focus();
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(last).toHaveFocus();
   });
 
   it('draws the mobile trigger into the composer slot, and nowhere else', () => {

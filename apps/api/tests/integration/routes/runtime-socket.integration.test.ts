@@ -20,6 +20,7 @@ import { Elysia } from 'elysia';
 import { websocket } from 'elysia/websocket';
 
 import { getDb } from '../../../src/db/database';
+import { loadConfigForTest } from '../../../src/lib/config';
 import { createRuntimePairingService } from '../../../src/modules/environments/application/runtime-pairing-service';
 import { createRuntimeSocketRoutes } from '../../../src/modules/environments/http/runtime-socket-routes';
 import { createEnvironmentRepository } from '../../../src/modules/environments/infrastructure/environment-repository';
@@ -35,6 +36,8 @@ import {
   fixedConsent,
   type TestHandler,
 } from '../../support/runtime-fixture';
+import { BASE_TEST_AUTH } from '../../support/setup/test-environment';
+import { waitUntil } from '../../support/wait-until';
 
 const TEST_USER = {
   id: 'runtime-socket-user',
@@ -180,17 +183,13 @@ async function startHub(options: StartHubOptions = {}) {
     url: `ws://127.0.0.1:${port}/api/runtime`,
     /** Resolves once the manager has finished adopting `count` connections. */
     whenAdopted: (count: number) =>
-      waitFor(() => adoptions >= count, `${count} adoption(s); the manager finished ${adoptions}`),
+      waitUntil(
+        () => adoptions >= count,
+        `${count} adoption(s)`,
+        undefined,
+        () => `the manager finished ${adoptions}`
+      ),
   };
-}
-
-/** Resolves once `predicate` holds, so a test never races the route's own turns. */
-async function waitFor(predicate: () => boolean, expected: string): Promise<void> {
-  for (let attempt = 0; attempt < 400; attempt += 1) {
-    if (predicate()) return;
-    await Bun.sleep(5);
-  }
-  throw new Error(`Timed out; expected ${expected}.`);
 }
 
 interface DialedRuntime {
@@ -208,10 +207,11 @@ interface DialedRuntime {
 async function dialRuntime(
   url: string,
   token: string,
-  handlers: Partial<Record<RuntimeMethod, TestHandler>> = {}
+  handlers: Partial<Record<RuntimeMethod, TestHandler>> = {},
+  headers: Record<string, string> = {}
 ): Promise<DialedRuntime> {
   const port = await connectWebSocket(url, {
-    headers: { authorization: `Bearer ${token}` },
+    headers: { ...headers, authorization: `Bearer ${token}` },
   });
   const session = serveFakeRuntime(
     port,
@@ -471,6 +471,39 @@ describe('runtime dial-in socket', () => {
     const second = await dialRuntime(hub.url, hub.issued.token);
 
     expect((await second.closed).code).toBe(CLOSE_CODES.RATE_LIMITED);
+  });
+
+  it.each([
+    [
+      'the hop the proxy wrote, not the one the dialer claims',
+      '192.0.2.1, 203.0.113.5',
+      '192.0.2.2, 203.0.113.5',
+    ],
+    ['the IPv6 network, not the single address', '2001:db8:1:2::1', '2001:db8:1:2::2'],
+  ])('counts upgrades by %s', async (_rule, firstHops, secondHops) => {
+    loadConfigForTest({
+      auth: { ...BASE_TEST_AUTH },
+      security: { trustProxy: true, allowDirectLoopback: true, allowSignUp: true },
+    });
+    const hub = await startHub({ upgradeLimit: { max: 1, windowMs: 60_000 } });
+    const dialAs = (hops: string) =>
+      dialRuntime(hub.url, hub.issued.token, echoHandlers('first'), {
+        'x-forwarded-for': hops,
+      });
+
+    const first = await dialAs(firstHops);
+    await first.ready;
+    await hub.whenAdopted(1);
+    const second = await dialAs(secondHops);
+
+    const outcome = await Promise.race([
+      second.closed.then((closure) => closure.code),
+      hub.whenAdopted(2).then(() => 'adopted'),
+    ]);
+    expect(
+      outcome,
+      `expected the second upgrade to close with: ${CLOSE_CODES.RATE_LIMITED} | received: ${outcome}`
+    ).toBe(CLOSE_CODES.RATE_LIMITED);
   });
 
   it('names an unsupported protocol rather than blaming the environment', async () => {

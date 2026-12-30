@@ -1,9 +1,6 @@
 //! `probing.runtimes`, `probing.version-managers`, `probing.agent-clis`:
 //! the RPC layer over `crate::probing::detection`, `crate::probing::host`
-//! and `crate::probing::locations`, mirroring
-//! `apps/runtime/src/services/probing/service.ts`'s three functions
-//! (`probeRuntimes`/`probeVersionManagers`/`probeAgentClis`) exactly — see
-//! each handler's own doc comment for its algorithmic source of truth.
+//! and `crate::probing::locations`.
 //!
 //! Every handler below takes a plain [`CancellationToken`], never a
 //! [`CallContext`], mirroring the split `crate::health`'s own
@@ -18,6 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use futures_util::future::join_all;
 use mango_protocol::error::{RemoteError, codes};
 use mango_protocol::session::CallContext;
 use serde::{Deserialize, Serialize};
@@ -30,11 +28,15 @@ use super::detection::agent_cli_definitions::{
     AGENT_CLI_DEFINITIONS, AgentAuthDefinition, AgentCliDefinition, AgentTargetId,
     ExternalAgentCliDefinition,
 };
-use super::detection::auth_signal::{self, AuthSignalResult, probe_auth_file, probe_config_key};
+use super::detection::auth_signal::{
+    self, AuthSignalResult, credentials_stored_elsewhere, probe_auth_file, probe_config_key,
+};
 use super::detection::binary_scan::{
     BinaryScanDeps, BinaryScanOptions, RuntimeDefinition, RuntimeScanResult, scan_runtime,
 };
-use super::detection::duplicate_analysis::{RuntimeAnalysisOptions, analyze_runtime_scan};
+use super::detection::duplicate_analysis::{
+    RuntimeAnalysisOptions, analyze_runtime_scan, settle_off_path_finding,
+};
 use super::detection::fnm::{FnmDetectionOptions, detect_fnm};
 use super::detection::node_release_schedule::NODE_RELEASE_SCHEDULE;
 use super::detection::nvm::{NvmDetectionOptions, NvmFileSystem, detect_nvm};
@@ -46,7 +48,7 @@ use super::detection::runtime_definitions::{
 use super::detection::types::{
     AgentAuthSignal, ConsumerVersionRequirement, MinimumRuntimeVersion, RuntimeFinding,
     RuntimeFindingCode, RuntimeHealth, RuntimeId, RuntimeInstallation, RuntimeOrigin,
-    RuntimeStatus, VersionManagerId, VersionManagerStatus, finding_params, wire_str,
+    RuntimeStatus, VersionManagerId, VersionManagerStatus, wire_str,
 };
 use super::detection::version_manager_support::ManagedVersionFileSystem;
 use super::detection::winget_ownership::{WingetOwnership, mark_winget_owned_node_installations};
@@ -155,15 +157,9 @@ fn cancelled_error(method: &str) -> RemoteError {
     RemoteError::new(codes::CANCELLED, format!("{method} was cancelled"))
 }
 
-/// Mirrors `RuntimeToolArgumentError`'s own wire shape exactly
-/// (`toRemoteError` in `apps/runtime/src/errors.ts`): `INTERNAL` carrying
-/// `details.kind: "tool_argument"`, not a dedicated `INVALID_PARAMS` — the
-/// TypeScript reference's own fallthrough branch maps every
-/// `RuntimeServiceError` other than a consent denial or a refused update
-/// this way, and `"tool_argument"` is one of
-/// [`mangostudio_runtime_contract::errors::RUNTIME_SERVICE_ERROR_KINDS`]'s
-/// declared kinds — the closest match this crate's own error vocabulary
-/// offers, and the one this handler's own reference actually uses.
+/// Answers `INTERNAL` with `details.kind: "tool_argument"`, not
+/// `INVALID_PARAMS`: the hub reads the kind, which is one of
+/// [`mangostudio_runtime_contract::errors::RUNTIME_SERVICE_ERROR_KINDS`].
 fn unknown_id_error(label: &str, unknown: &[String]) -> RemoteError {
     tool_argument(format!("Unknown {label}: {}.", unknown.join(", ")))
 }
@@ -186,14 +182,12 @@ fn build_binary_scan_options(budget: &Option<ProbeBudget>) -> BinaryScanOptions 
 
 // --- probing.runtimes -----------------------------------------------
 
-/// The five runtimes `probing.runtimes` can scan, in declaration order —
-/// this crate's mirror of `DEFAULT_ADAPTERS.runtimeDefinitions`. Note this
+/// The five runtimes `probing.runtimes` can scan, in declaration order. This
 /// is a strict subset of [`RuntimeId`]'s ten wire values: `nvm` and the
 /// four agent-CLI ids are valid `ids` per the catalog schema (they share
 /// one wire enum with `probing.agent-clis`) but name no [`RuntimeDefinition`]
-/// here, so requesting one of them is refused by [`select_runtime_definitions`]
-/// exactly the way `selectById` refuses it in `service.ts` — a request
-/// this method's own wire schema accepts but its actual definition table
+/// here, so [`select_runtime_definitions`] refuses a request for one of them:
+/// this method's own wire schema accepts it but its actual definition table
 /// cannot answer.
 fn runtime_definitions_table() -> [RuntimeDefinition; 5] {
     [
@@ -250,14 +244,12 @@ fn with_winget_ownership(
     mark_winget_owned_node_installations(&installations, program_files)
 }
 
-/// Builds the `probing.runtimes` result, mirroring `probeRuntimes` in
-/// `service.ts`: every requested (or all five) [`RuntimeDefinition`] is
-/// scanned concurrently, alongside the one winget-ownership probe the
-/// whole call shares when `needsWingetOwnership`'s own condition holds
-/// (win32, Node among the requested ids) — never one probe per
-/// definition. `cancel` is re-checked once every scan (and the winget
-/// probe) has settled, mirroring `throwIfAborted(signal)`'s own call
-/// right before the final result is built.
+/// Builds the `probing.runtimes` result: every requested (or all five)
+/// [`RuntimeDefinition`] is scanned concurrently, alongside the one
+/// winget-ownership probe the whole call shares when
+/// [`needs_winget_ownership`] holds — never one probe per definition.
+/// `cancel` is re-checked once every scan (and the winget probe) has
+/// settled, right before the final result is built.
 async fn handle_probe_runtimes(
     params: ProbeRuntimesParams,
     cancel: CancellationToken,
@@ -272,36 +264,38 @@ async fn handle_probe_runtimes(
 
     let needs_winget = needs_winget_ownership(&path_env.platform, &definitions);
 
-    let mut scan_tasks: tokio::task::JoinSet<(usize, RuntimeScanResult)> =
-        tokio::task::JoinSet::new();
-    for (index, definition) in definitions.iter().copied().enumerate() {
+    let scans = join_all(definitions.iter().map(|definition| {
         let deps: Arc<dyn BinaryScanDeps> = Arc::new(host::RealBinaryScanDeps::new(
             Arc::clone(&path_env),
             cancel.clone(),
         ));
-        let options = build_binary_scan_options(&params.budget);
-        scan_tasks.spawn(async move {
-            let scan = scan_runtime(&definition, deps, options).await;
-            (index, scan)
-        });
-    }
-
-    // Runs alongside every spawned scan above, not after it — see
+        let mut options = build_binary_scan_options(&params.budget);
+        let path_env = Arc::clone(&path_env);
+        let id = definition.id;
+        async move {
+            // What `auto` runs is an installation whether or not this process's PATH has it: a
+            // hub that runs as a service, or was up before nvm was installed, does not.
+            options.extra_dirs = mangostudio_runtime_core::blocking::run_blocking(move || {
+                toolchain::auto_directory(&path_env, id, &toolchain::NativeToolchainFs)
+            })
+            .await
+            .into_iter()
+            .collect();
+            scan_runtime(definition, deps, options).await
+        }
+    }));
+    // Runs alongside every scan above, not after it — see
     // `crate::probing::host::probe_winget_ownership`'s own doc comment for
     // why paying for `winget list` sequentially behind a Windows Node
     // probe would nearly triple the wall-clock cost of a plain scan.
-    let winget_ownership = if needs_winget {
-        Some(host::probe_winget_ownership(&cancel).await)
-    } else {
-        None
+    let winget_ownership = async {
+        if needs_winget {
+            Some(host::probe_winget_ownership(&cancel).await)
+        } else {
+            None
+        }
     };
-
-    let mut scans: Vec<Option<RuntimeScanResult>> = (0..definitions.len()).map(|_| None).collect();
-    while let Some(result) = scan_tasks.join_next().await {
-        let (index, scan) =
-            result.expect("a probing.runtimes scan task must not panic under normal operation");
-        scans[index] = Some(scan);
-    }
+    let (scans, winget_ownership) = tokio::join!(scans, winget_ownership);
 
     if cancel.is_cancelled() {
         return Err(cancelled_error("probing.runtimes"));
@@ -309,10 +303,7 @@ async fn handle_probe_runtimes(
 
     let probed_at_ms = now_ms();
     let mut statuses = Vec::with_capacity(definitions.len());
-    for (index, definition) in definitions.iter().enumerate() {
-        let scan = scans[index]
-            .take()
-            .expect("every spawned scan task completed above");
+    for (definition, scan) in definitions.iter().zip(scans) {
         // Only Node needs this: winget's own MSI and the nodejs.org MSI
         // are indistinguishable by path, so `system` there is ambiguous
         // in a way no other runtime's `system` is.
@@ -367,6 +358,7 @@ async fn handle_probe_runtimes(
                 )
             })
             .await;
+            settle_off_path_finding(&mut status);
         }
         statuses.push(status);
     }
@@ -396,8 +388,7 @@ fn formatted_manager_version(
     (definition.parse_version)(raw).map(|parsed| parsed.to_string())
 }
 
-/// Builds the `probing.version-managers` result, mirroring
-/// `probeVersionManagers` in `service.ts`: a Node scan (to learn which
+/// Builds the `probing.version-managers` result: a Node scan (to learn which
 /// installed version, if any, each manager's own effective path is) and,
 /// only when fnm was requested, an fnm scan (for its own `--version`
 /// string) run concurrently; then `detect_nvm`/`detect_fnm` for every
@@ -674,6 +665,20 @@ fn probe_agent_auth(
     platform: &str,
 ) -> AuthSignalResult {
     match auth {
+        AgentAuthDefinition::FileUnlessStoredElsewhere {
+            file_name,
+            config_name,
+            store_key,
+        } => {
+            let fs = &host::RealAuthSignalFs;
+            let config = join_path(platform, &[config_home, config_name]);
+            let path = join_path(platform, &[config_home, file_name]);
+            probe_auth_file(
+                &path,
+                credentials_stored_elsewhere(&config, store_key, fs),
+                fs,
+            )
+        }
         AgentAuthDefinition::File {
             file_name,
             unknown_when_missing,
@@ -710,9 +715,11 @@ fn map_runtime_findings(
         .map(|finding| {
             if finding.code == RuntimeFindingCode::NotFound {
                 RuntimeFinding {
-                    code: RuntimeFindingCode::CliNotInstalled,
-                    params: finding_params(&[("targetId", wire_str(&target_id))]),
-                    severity: None,
+                    severity: finding.severity,
+                    ..RuntimeFinding::new(
+                        RuntimeFindingCode::CliNotInstalled,
+                        &[("targetId", wire_str(&target_id))],
+                    )
                 }
             } else {
                 finding
@@ -741,14 +748,13 @@ fn append_location_findings(findings: &mut Vec<RuntimeFinding>, locations: &[Loc
         if !reported_paths.insert(path.clone()) {
             continue;
         }
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::LocationUnwritable,
-            params: finding_params(&[
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::LocationUnwritable,
+            &[
                 ("locationId", location.id.to_string()),
                 ("path", path.clone()),
-            ]),
-            severity: None,
-        });
+            ],
+        ));
     }
 }
 
@@ -813,11 +819,10 @@ async fn describe_self_agent(
 
     let mut findings = Vec::new();
     if !config_home_exists {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::ConfigHomeMissing,
-            params: finding_params(&[("configHome", config_home.clone())]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::ConfigHomeMissing,
+            &[("configHome", config_home.clone())],
+        ));
     }
     append_location_findings(&mut findings, &location_statuses);
 
@@ -914,22 +919,20 @@ async fn describe_external_agent(
         .iter()
         .any(|finding| finding.code == RuntimeFindingCode::CliNotInstalled);
     if cli_installed && !config_home_exists {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::ConfigHomeMissing,
-            params: finding_params(&[("configHome", config_home.clone())]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::ConfigHomeMissing,
+            &[("configHome", config_home.clone())],
+        ));
     }
     if cli_installed
         && config_home_exists
         && !auth.authenticated
         && auth.auth_signal != AgentAuthSignal::Unknown
     {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::NotAuthenticated,
-            params: finding_params(&[("targetId", wire_str(&target_id))]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::NotAuthenticated,
+            &[("targetId", wire_str(&target_id))],
+        ));
     }
     append_location_findings(&mut findings, &location_statuses);
 
@@ -949,8 +952,7 @@ async fn describe_external_agent(
     }
 }
 
-/// Builds the `probing.agent-clis` result, mirroring `probeAgentClis` in
-/// `service.ts`: every requested (or all four) [`AgentCliDefinition`] is
+/// Builds the `probing.agent-clis` result: every requested (or all four) [`AgentCliDefinition`] is
 /// described concurrently — `mangostudio` through [`describe_self_agent`],
 /// every vendor CLI through [`describe_external_agent`].
 async fn handle_probe_agent_clis(
@@ -965,46 +967,32 @@ async fn handle_probe_agent_clis(
     ));
     let definitions = select_agent_definitions(params.target_ids.as_deref())?;
 
-    let mut tasks: tokio::task::JoinSet<(usize, AgentCliStatus)> = tokio::task::JoinSet::new();
-    for (index, definition) in definitions.iter().copied().enumerate() {
-        let path_env = Arc::clone(&path_env);
-        let cancel = cancel.clone();
+    let statuses = join_all(definitions.iter().copied().map(|definition| {
         let installable = params
             .installable
             .as_ref()
             .and_then(|map| map.get(&definition.target_id()))
             .copied()
             .unwrap_or(false);
-        let budget = params.budget.clone();
-        let self_params = params.self_.clone();
-        tasks.spawn(async move {
-            let status = match definition {
+        let (path_env, cancel, params) = (&path_env, &cancel, &params);
+        async move {
+            match definition {
                 AgentCliDefinition::SelfTarget => {
-                    describe_self_agent(&path_env, &self_params).await
+                    describe_self_agent(path_env, &params.self_).await
                 }
                 AgentCliDefinition::Cli(cli) => {
-                    describe_external_agent(cli, &path_env, &cancel, installable, &budget).await
+                    describe_external_agent(cli, path_env, cancel, installable, &params.budget)
+                        .await
                 }
-            };
-            (index, status)
-        });
-    }
-
-    let mut statuses: Vec<Option<AgentCliStatus>> = (0..definitions.len()).map(|_| None).collect();
-    while let Some(result) = tasks.join_next().await {
-        let (index, status) =
-            result.expect("a probing.agent-clis task must not panic under normal operation");
-        statuses[index] = Some(status);
-    }
+            }
+        }
+    }))
+    .await;
 
     if cancel.is_cancelled() {
         return Err(cancelled_error("probing.agent-clis"));
     }
 
-    let statuses: Vec<AgentCliStatus> = statuses
-        .into_iter()
-        .map(|status| status.expect("every spawned task completed above"))
-        .collect();
     Ok(json!({ "statuses": statuses }))
 }
 
@@ -1013,6 +1001,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::probing::detection::types::finding_params;
     use crate::test_support::scratch_dir;
     use mangostudio_runtime_core::serve::runtime_contract;
 
@@ -1091,6 +1080,61 @@ mod tests {
         assert_eq!(statuses[0]["id"], "bun");
         assert_eq!(statuses[0]["effective"]["version"], "1.2.3");
         assert_eq!(statuses[0]["health"], "ok");
+    }
+
+    /// Node installed by nvm while the hub runs: its folder is on no PATH the hub has.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_runtimes_lists_the_nvm_default_that_is_not_on_path() {
+        let dir = scratch_dir("runtimes-nvm-default");
+        let bin = dir.join("nvm/versions/node/v24.1.0/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        fake_binary_on_path(&bin, "node", "v24.1.0");
+        std::fs::create_dir_all(dir.join("nvm/alias")).unwrap();
+        std::fs::write(dir.join("nvm/nvm.sh"), "").unwrap();
+        std::fs::write(dir.join("nvm/alias/default"), "v24.1.0\n").unwrap();
+        let empty = dir.join("empty-path");
+        std::fs::create_dir(&empty).unwrap();
+        let mut env = params_with_path(&empty);
+        env.insert("NVM_DIR".into(), dir.join("nvm").to_string_lossy().into());
+
+        let result = handle_probe_runtimes(
+            ProbeRuntimesParams {
+                ids: Some(vec![RuntimeId::Node]),
+                path_env: Some(PathEnvOverride { env: Some(env) }),
+                ..Default::default()
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let status = &result["statuses"][0];
+        // This machine may have a Node in /usr/local/bin too, so look for ours by its folder.
+        let listed = status["installations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["rawPath"] == json!(bin.join("node")))
+            .unwrap_or_else(|| {
+                panic!("expected nvm's default Node to be listed | received: {status}")
+            });
+        assert_eq!(
+            (&listed["version"], &listed["effective"]),
+            (&json!("v24.1.0"), &json!(false))
+        );
+        assert_eq!(
+            (
+                &status["autoSelection"]["reason"],
+                &status["autoSelection"]["installationPath"]
+            ),
+            (&json!("manager-default"), &listed["path"]),
+            "expected the automatic choice to name the listed Node | received: {status}"
+        );
+        assert_eq!(
+            status["health"], "ok",
+            "expected no warning about a Node that processes run | received: {status}"
+        );
     }
 
     #[cfg(unix)]
@@ -1603,9 +1647,10 @@ mod tests {
         assert_eq!(statuses[0]["health"], "missing");
         let findings = statuses[0]["findings"].as_array().unwrap();
         assert!(
-            findings
-                .iter()
-                .any(|finding| finding["code"] == "cli-not-installed")
+            findings.iter().any(|finding| {
+                finding["code"] == "cli-not-installed" && finding["severity"] == "info"
+            }),
+            "expected an absent optional CLI as detail | received {findings:?}"
         );
     }
 

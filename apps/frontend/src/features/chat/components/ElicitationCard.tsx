@@ -5,6 +5,7 @@
  * is still streaming.
  */
 
+import type { Messages } from '@mangostudio/shared/i18n';
 import type {
   McpElicitationField,
   McpElicitationStatus,
@@ -12,7 +13,7 @@ import type {
 } from '@mangostudio/shared/mcp';
 import type { MessagePart } from '@mangostudio/shared/types';
 import { useQueryClient } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -20,6 +21,9 @@ import { FIELD_CLASS } from '@/components/ui/Input';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { messageKeys } from '@/features/chat/queries';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
+import { discardUnsentDraft, keepUnsentDraft, readUnsentDraft } from '@/lib/unsent-drafts';
+import { resolveApiErrorMessage } from '@/lib/utils';
 import { McpElicitationGoneError, respondMcpElicitation } from '@/services/mcp-elicitation-service';
 
 import { ChoiceButton } from './ChoiceButton';
@@ -39,28 +43,46 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
   const { t } = useI18n();
   const labels = t.chat.elicitation;
   const queryClient = useQueryClient();
-  const [values, setValues] = useState<Record<string, FieldValue>>(() =>
-    initialValues(part.fields)
+  // Kept outside the row, which unmounts when it scrolls away. Memory only: a field may
+  // hold a secret.
+  const draftKey = `elicitation:${part.elicitationId}`;
+  const [values, setValues] = useState<Record<string, FieldValue>>(
+    () => readUnsentDraft(draftKey) ?? initialValues(part.fields)
   );
   const [optimisticStatus, setOptimisticStatus] = useState<McpElicitationStatus | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Whether `values` are what was sent from here. They are stored nowhere, so a reload, a
+  // remount or an answer from another page leaves only the server's defaults.
+  const [sentFromHere, setSentFromHere] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The server part is authoritative: any terminal status streamed or
   // refetched into the prop wins over local submission state.
   const status = part.status !== 'pending' ? part.status : (optimisticStatus ?? 'pending');
   const interactive = status === 'pending';
+  const showsValues = interactive || (status === 'accepted' && sentFromHere);
+  // Answered, declined or cancelled, here or elsewhere: the typed values are spent.
+  useEffect(() => {
+    if (!interactive) discardUnsentDraft(draftKey);
+  }, [interactive, draftKey]);
 
   const setField = (name: string, value: FieldValue) => {
-    setValues((current) => ({ ...current, [name]: value }));
+    const next = { ...values, [name]: value };
+    setValues(next);
+    keepUnsentDraft(draftKey, next);
   };
 
-  const requiredFilled = part.fields.every((field) => {
-    if (!field.required) return true;
+  // What the browser cannot check: blank text, and options that are buttons.
+  const canSubmit = part.fields.every((field) => {
     const value = values[field.name];
+    if (field.kind === 'multi_enum') {
+      const count = Array.isArray(value) ? value.length : 0;
+      if (count === 0) return !field.required;
+      return count >= (field.minItems ?? 1) && count <= (field.maxItems ?? count);
+    }
+    if (!field.required) return true;
     if (field.kind === 'boolean') return typeof value === 'boolean';
-    if (field.kind === 'multi_enum') return Array.isArray(value) && value.length > 0;
     if (field.kind === 'number' || field.kind === 'integer') {
-      return typeof value === 'number' && !Number.isNaN(value);
+      return typeof value === 'number';
     }
     return typeof value === 'string' && value.trim().length > 0;
   });
@@ -69,17 +91,22 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
     if (!interactive || submitting) return;
     setSubmitting(true);
     setError(null);
+    // Set before the request: the streamed status can arrive ahead of its response.
+    setSentFromHere(body.action === 'accept');
     try {
       const result = await respondMcpElicitation(part.elicitationId, body);
+      // Also here: the card may be gone, and its effect with it.
+      discardUnsentDraft(draftKey);
       setOptimisticStatus(result.status);
     } catch (respondError) {
+      setSentFromHere(false);
       if (respondError instanceof McpElicitationGoneError) {
         // Stale card: the server already resolved this elicitation. Refetch
         // the owning messages so the persisted terminal state (if any)
         // replaces the pending prop instead of inventing a status here.
         await queryClient.invalidateQueries({ queryKey: messageKeys.lists() });
       } else {
-        setError(labels.submitError);
+        setError(resolveApiErrorMessage(respondError, labels.submitError));
       }
     } finally {
       setSubmitting(false);
@@ -100,61 +127,80 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
       label={title}
       action={
         <span className="terminal-chip">
-          {labels.fromServer.replace('{server}', part.serverSlug)}
+          {formatMessage(labels.fromServer, { server: part.serverSlug })}
         </span>
       }
       className="w-full max-w-(--timeline-card-max) gap-4 text-sm text-fg"
     >
       <p className="whitespace-pre-wrap font-medium text-fg">{part.message}</p>
 
-      {part.fields.map((field) => (
-        <FieldEditor
-          key={field.name}
-          field={field}
-          value={values[field.name]}
-          interactive={interactive}
-          multiSelectHint={labels.multiSelectHint}
-          requiredHint={labels.requiredHint}
-          booleanTrue={labels.booleanTrue}
-          booleanFalse={labels.booleanFalse}
-          onChange={(value) => setField(field.name, value)}
-        />
-      ))}
+      {/* A form, so the browser checks each input against the limits the server
+          gave (range, length, email, URL) and names the field that fails. */}
+      <form
+        className="contents"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void respond({ action: 'accept', content: buildContent(part.fields, values) });
+        }}
+      >
+        {!showsValues && (
+          <>
+            {part.fields.length > 0 && (
+              <ul className="space-y-1">
+                {part.fields.map((field) => (
+                  <li key={field.name} className="font-medium text-fg">
+                    {field.title ?? field.name}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {status === 'accepted' && (
+              <p className="text-xs text-fg-muted">{labels.answersNotKept}</p>
+            )}
+          </>
+        )}
 
-      {interactive && error && <Callout tone="danger" title={error} />}
+        {showsValues &&
+          part.fields.map((field) => (
+            <FieldEditor
+              key={field.name}
+              field={field}
+              value={values[field.name]}
+              interactive={interactive}
+              multiSelectHint={multiSelectHint(field, labels)}
+              requiredHint={labels.requiredHint}
+              booleanTrue={labels.booleanTrue}
+              booleanFalse={labels.booleanFalse}
+              onChange={(value) => setField(field.name, value)}
+            />
+          ))}
 
-      {interactive && (
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={submitting}
-            onClick={() => void respond({ action: 'cancel' })}
-          >
-            {labels.cancel}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={submitting}
-            onClick={() => void respond({ action: 'decline' })}
-          >
-            {labels.decline}
-          </Button>
-          <Button
-            type="button"
-            disabled={!requiredFilled || submitting}
-            onClick={() =>
-              void respond({
-                action: 'accept',
-                content: buildContent(part.fields, values),
-              })
-            }
-          >
-            {labels.submit}
-          </Button>
-        </div>
-      )}
+        {interactive && error && <Callout tone="danger" title={error} />}
+
+        {interactive && (
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => void respond({ action: 'cancel' })}
+            >
+              {labels.cancel}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => void respond({ action: 'decline' })}
+            >
+              {labels.decline}
+            </Button>
+            <Button type="submit" disabled={!canSubmit || submitting}>
+              {labels.submit}
+            </Button>
+          </div>
+        )}
+      </form>
     </SectionCard>
   );
 }
@@ -287,11 +333,14 @@ function FieldEditor({
           max={field.maximum}
           minLength={field.minLength}
           maxLength={field.maxLength}
-          step={field.kind === 'integer' ? 1 : undefined}
+          // `any`: the default step refuses decimals, and seconds in a date-time.
+          step={field.kind === 'integer' ? 1 : 'any'}
           onChange={(event) => {
             if (field.kind === 'number' || field.kind === 'integer') {
+              // Also empty while the text is only the start of a number, as in "-" or
+              // "1e". React writes any other value back over that text.
               const next = event.target.value;
-              onChange(next === '' ? Number.NaN : Number(next));
+              onChange(next === '' ? '' : Number(next));
               return;
             }
             onChange(event.target.value);
@@ -303,16 +352,43 @@ function FieldEditor({
   );
 }
 
+/** How many options the field takes, when the server set a limit. */
+function multiSelectHint(
+  field: McpElicitationField,
+  labels: Messages['chat']['elicitation']
+): string {
+  if (field.minItems === undefined && field.maxItems === undefined) return labels.multiSelectHint;
+  const min = Math.max(field.minItems ?? 1, 1);
+  const max = field.maxItems ?? field.options?.length ?? min;
+  return formatMessage(labels.multiSelectCountHint, {
+    count: min === max ? String(min) : `${min}-${max}`,
+  });
+}
+
+/**
+ * The instant as a `datetime-local` input takes it: local time, no zone. Empty
+ * for text that is not a date, which the input would refuse as well.
+ */
+function toDateTimeLocal(instant: string): string {
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) return '';
+  const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  // The form the input itself uses: seconds only when there are any.
+  return shifted.toISOString().replace(/(:00)?\.000Z$|Z$/, '');
+}
+
 function initialValues(fields: ReadonlyArray<McpElicitationField>): Record<string, FieldValue> {
   const values: Record<string, FieldValue> = {};
   for (const field of fields) {
     if (field.default !== undefined) {
-      values[field.name] = field.default;
+      values[field.name] =
+        field.format === 'date-time' && typeof field.default === 'string'
+          ? toDateTimeLocal(field.default)
+          : field.default;
       continue;
     }
     if (field.kind === 'boolean') values[field.name] = false;
     else if (field.kind === 'multi_enum') values[field.name] = [];
-    else if (field.kind === 'number' || field.kind === 'integer') values[field.name] = Number.NaN;
     else values[field.name] = '';
   }
   return values;
@@ -327,7 +403,7 @@ function buildContent(
     const value = values[field.name];
     if (value === undefined) continue;
     if (field.kind === 'number' || field.kind === 'integer') {
-      if (typeof value !== 'number' || Number.isNaN(value)) continue;
+      if (typeof value !== 'number') continue;
       content[field.name] = value;
       continue;
     }
@@ -342,7 +418,8 @@ function buildContent(
       continue;
     }
     if (typeof value !== 'string' || value.trim().length === 0) continue;
-    content[field.name] = value;
+    // The input's value has no time zone, and the MCP `date-time` format needs one.
+    content[field.name] = field.format === 'date-time' ? new Date(value).toISOString() : value;
   }
   return content;
 }

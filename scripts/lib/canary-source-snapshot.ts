@@ -1,7 +1,20 @@
 import type { CanaryApprovalApi } from './canary-approval';
-import { type CanarySource, canarySourceRunsQuery, selectCanarySource } from './canary-source';
-import { isValidSemver, normalizeVersion } from './release-version';
-import { requireJsonRecord, requirePositiveSafeInteger, sha256OfBytes } from './script-guards';
+import {
+  type CanarySource,
+  canarySourceRunsQuery,
+  sameCanarySource,
+  selectCanarySource,
+} from './canary-source';
+import { isCanaryVersionOf } from './canary-version';
+import { parseGitHubTimestamp } from './github-timestamp';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+  sha256OfBytes,
+} from './script-guards';
+import { workflowRunJobsPath } from './workflow-run-jobs';
 
 /** One canary execution remains tied to this selection across full workflow reruns. */
 interface CanarySourceSnapshot {
@@ -93,10 +106,7 @@ export async function resolveCanarySourceSnapshot(
     };
   }
   const allJobs = (
-    await deps.github.list(
-      `${base}/actions/runs/${execution.runId}/jobs?filter=all&per_page=100`,
-      'jobs'
-    )
+    await deps.github.list(workflowRunJobsPath(execution.repository, execution.runId), 'jobs')
   )
     .map((job) => requireJsonRecord(job, 'source job'))
     .filter((job) => job.name === SOURCE_JOB);
@@ -153,8 +163,8 @@ export async function resolveCanarySourceSnapshot(
   );
   if (historical.run_number !== current.run_number)
     throw new Error('Invalid source producer history: expected original canary run number');
-  const started = timestamp(original.started_at, 'source job start');
-  const completed = timestamp(original.completed_at, 'source job completion');
+  const started = parseGitHubTimestamp(original.started_at, 'source job start');
+  const completed = parseGitHubTimestamp(original.completed_at, 'source job completion');
   if (completed < started)
     throw new Error('Invalid source job timestamps: expected ordered interval');
   const artifactName = `canary-source-${execution.runId}-${attempt}`;
@@ -171,7 +181,7 @@ export async function resolveCanarySourceSnapshot(
   const association = requireJsonRecord(artifact.workflow_run, 'source artifact workflow_run');
   requirePositiveSafeInteger(association.repository_id, 'snapshot repository ID');
   requirePositiveSafeInteger(association.head_repository_id, 'snapshot head repository ID');
-  const created = timestamp(artifact.created_at, 'snapshot upload');
+  const created = parseGitHubTimestamp(artifact.created_at, 'snapshot upload');
   if (
     association.id !== execution.runId ||
     association.repository_id !== repositoryId ||
@@ -216,7 +226,7 @@ export async function resolveCanarySourceSnapshot(
   );
   assertCiRepositories(ci, execution.repository, repositoryId);
   const verified = selectCanarySource([ci], execution.repository, snapshot.source.workflowId);
-  if (!sameSource(snapshot.source, verified))
+  if (!sameCanarySource(snapshot.source, verified))
     throw new Error(
       'Invalid saved CI selection: expected exact successful historical run, attempt and metadata'
     );
@@ -248,7 +258,7 @@ export function writeCanarySourceSnapshot(
   if (
     typeof selection.restored !== 'boolean' ||
     selection.executionRevision !== identity.executionRevision ||
-    !/^[a-f0-9]{40}$/.test(identity.executionRevision) ||
+    !isCommitSha(identity.executionRevision) ||
     source.sourceSha !== identity.sourceSha
   )
     throw new Error(
@@ -264,7 +274,7 @@ export function writeCanarySourceSnapshot(
       identity.executionRevision
     );
     if (
-      !sameSource(snapshot.source, source) ||
+      !sameCanarySource(snapshot.source, source) ||
       snapshot.version !== identity.version ||
       snapshot.channel !== identity.channel
     )
@@ -341,10 +351,8 @@ function parseSource(raw: unknown): CanarySource {
   for (const key of ['runId', 'runAttempt', 'runNumber', 'workflowId'])
     requirePositiveSafeInteger(source[key], `CI ${key}`);
   if (
-    typeof source.repository !== 'string' ||
-    !/^[\w.-]+\/[\w.-]+$/.test(source.repository) ||
-    typeof source.sourceSha !== 'string' ||
-    !/^[a-f0-9]{40}$/.test(source.sourceSha) ||
+    !isGitHubRepository(source.repository) ||
+    !isCommitSha(source.sourceSha) ||
     source.workflowPath !== '.github/workflows/ci.yml' ||
     source.runUrl !== `https://github.com/${source.repository}/actions/runs/${source.runId}`
   )
@@ -363,14 +371,7 @@ function parseSource(raw: unknown): CanarySource {
   };
 }
 function validateVersion(version: string, channel: string, sha: string): void {
-  const short = sha.slice(0, 7);
-  const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
-  if (
-    !isValidSemver(version) ||
-    normalizeVersion(version) !== version ||
-    !version.endsWith(`-canary.${identifier}`) ||
-    channel !== 'canary'
-  )
+  if (!isCanaryVersionOf(version, sha) || channel !== 'canary')
     throw new Error(
       `Invalid selected application identity: expected canonical canary version for ${sha} and channel canary; received ${version}/${channel}`
     );
@@ -378,10 +379,7 @@ function validateVersion(version: string, channel: string, sha: string): void {
 function validateExecution(execution: CanarySourceExecution): void {
   requirePositiveSafeInteger(execution.runId, 'canary run ID');
   requirePositiveSafeInteger(execution.runAttempt, 'canary run attempt');
-  if (
-    !/^[\w.-]+\/[\w.-]+$/.test(execution.repository) ||
-    !/^[a-f0-9]{40}$/.test(execution.executionRevision)
-  )
+  if (!isGitHubRepository(execution.repository) || !isCommitSha(execution.executionRevision))
     throw new Error(
       'Invalid canary execution: expected owner/repository and full workflow execution SHA'
     );
@@ -432,20 +430,6 @@ function assertCiRepositories(raw: unknown, repository: string, id: number): voi
   )
     throw new Error('Invalid selected CI repository: expected current repository IDs and names');
 }
-function sameSource(left: CanarySource, right: CanarySource): boolean {
-  return (
-    [
-      'repository',
-      'sourceSha',
-      'runId',
-      'runAttempt',
-      'runNumber',
-      'workflowId',
-      'workflowPath',
-      'runUrl',
-    ] as const
-  ).every((key) => left[key] === right[key]);
-}
 async function workflow(
   deps: CanarySourceSnapshotDependencies,
   base: string,
@@ -463,22 +447,6 @@ async function get(deps: CanarySourceSnapshotDependencies, path: string): Promis
 }
 function ok(status: number, name: string): void {
   if (status !== 200) throw new Error(`Snapshot ${name}: expected HTTP200; received HTTP${status}`);
-}
-function timestamp(value: unknown, name: string): number {
-  if (
-    typeof value === 'string' &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)
-  ) {
-    const parsed = Date.parse(value);
-    if (
-      Number.isFinite(parsed) &&
-      new Date(parsed).toISOString() === (value.length === 20 ? value.replace('Z', '.000Z') : value)
-    )
-      return parsed;
-  }
-  throw new Error(
-    `Invalid ${name}: expected canonical UTC ISO timestamp; received ${JSON.stringify(value)}`
-  );
 }
 function unavailable(attempt: number, reason: string): Error {
   return new Error(

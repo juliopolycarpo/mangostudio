@@ -1,8 +1,7 @@
 //! The three CLI transport entry points: [`stdio`], [`serve`], and
 //! [`connect`].
 //!
-//! Each mirrors one `apps/runtime/src` module (`cli.ts`'s `serveStdio`,
-//! `serve.ts`, `connect.ts`) and wires the same building blocks —
+//! Each wires the same building blocks —
 //! [`crate::registry::Registry`], [`crate::consent`], [`crate::serve::serve`]
 //! — onto one of `mango_protocol`'s transports. See [`crate::supervisor`]
 //! for the ownership and state-transition model all three share, and this
@@ -19,6 +18,7 @@
 
 pub mod connect;
 pub mod serve;
+mod startup_watch;
 pub mod stdio;
 mod upgrade_head;
 
@@ -55,11 +55,11 @@ pub const RUNTIME_PEER_NAME: &str = "mangostudio-runtime";
 /// itself checked against `catalog.json` by that crate's own test, so this
 /// re-export can never drift from the topic the contract actually declares.
 pub(crate) use mangostudio_runtime_contract::catalog::RUNTIME_HEARTBEAT_TOPIC;
+pub(crate) use startup_watch::StartupWatch;
 
-/// Constant-time bearer-token comparison, mirroring `serve.ts`'s
-/// `tokensEqual` (`Buffer` lengths compared first — Node's own
-/// `timingSafeEqual` throws on a length mismatch rather than timing it —
-/// then a constant-time byte comparison of the equal-length remainder).
+/// Constant-time bearer-token comparison: lengths first, then a
+/// constant-time comparison of the equal-length bytes. Only the token's
+/// length can leak through timing.
 ///
 /// # Example
 ///
@@ -114,9 +114,7 @@ pub fn runtime_peer(runtime_version: &str) -> PeerInfo {
 /// A fresh [`Registry`] every time, never shared across connections:
 /// [`Registry::into_contract_handlers`] consumes it, matching one call to
 /// [`crate::serve::serve`] per session — a reconnect (`connect`'s redial, a
-/// new hub connection superseding the old one in `serve`) builds a new one,
-/// mirroring `apps/runtime/src/session.ts`'s `createRuntimeSession`, which
-/// takes a fresh `RuntimeHostDefinition` per call for the same reason.
+/// new hub connection superseding the old one in `serve`) builds a new one.
 pub(crate) struct SessionHost {
     pub registry: Registry,
     pub authorization: Arc<dyn Authorization>,
@@ -279,11 +277,12 @@ pub(crate) fn build_host_with_restart(
         Arc::new(SystemClock),
         exclusivity.clone(),
     );
+    let source = ConsentSource::new(slot, mango_home.to_path_buf());
     let external_agents = crate::external_agents::service::production_supervisor(
         slot,
         mango_home,
         runtime_version,
-        ConsentSource::new(slot, mango_home.to_path_buf()),
+        source.clone(),
     );
     let registry = crate::health::register(
         registry,
@@ -294,25 +293,12 @@ pub(crate) fn build_host_with_restart(
     );
     let registry = crate::workspace_methods::register(registry);
     let registry = crate::probing::register(registry);
-    let source = ConsentSource::new(slot, mango_home.to_path_buf());
-    let registry = crate::mcp::register(
-        registry,
-        runtime_version,
-        ConsentSource::new(slot, mango_home.to_path_buf()),
-    );
-    let registry =
-        crate::filesystem::register(registry, ConsentSource::new(slot, mango_home.to_path_buf()));
-    let registry =
-        crate::commands::register(registry, ConsentSource::new(slot, mango_home.to_path_buf()));
-    let registry =
-        crate::terminal::register(registry, ConsentSource::new(slot, mango_home.to_path_buf()));
-    let registry =
-        crate::library::register(registry, ConsentSource::new(slot, mango_home.to_path_buf()));
-    let registry = crate::install::register(
-        registry,
-        ConsentSource::new(slot, mango_home.to_path_buf()),
-        mango_home,
-    );
+    let registry = crate::mcp::register(registry, runtime_version, source.clone());
+    let registry = crate::filesystem::register(registry, source.clone());
+    let registry = crate::commands::register(registry, source.clone());
+    let registry = crate::terminal::register(registry, source.clone());
+    let registry = crate::library::register(registry, source.clone());
+    let registry = crate::install::register(registry, source.clone(), mango_home);
     let registry = crate::external_agents::service::register(registry, external_agents);
     let registry = crate::update::register(registry, &update, exclusivity);
     // Last: its answer is the finished registry.
@@ -374,9 +360,8 @@ pub(crate) async fn hello_capabilities(
 /// second time; never a detached, fire-and-forget timer).
 ///
 /// `at` is [`epoch_millis`], an integer — matching `runtime.heartbeat`'s
-/// declared schema (`{ "type": "integer" }`) and `serve.ts`'s own
-/// `Date.now()`, not [`crate::ports::wall_clock::format_iso8601_millis`]'s
-/// string. Every payload goes
+/// declared schema (`{ "type": "integer" }`), not
+/// [`crate::ports::wall_clock::format_iso8601_millis`]'s string. Every payload goes
 /// through [`crate::event_check::checked_emit`] rather than
 /// [`Session::emit`] directly, so a future drift back to the wrong shape
 /// fails this loop's own log instead of reaching a hub that validates
@@ -1057,86 +1042,22 @@ mod tests {
         );
     }
 
+    /// `implement` refuses a name the contract does not declare. This is the other half: a declared
+    /// method without a handler would answer `METHOD_UNSUPPORTED` to every call.
     #[test]
-    fn build_host_implements_exactly_the_current_method_families() {
+    fn build_host_implements_every_method_the_contract_declares() {
         let home = scratch_path("transport-build-host");
         let host = build_host(RuntimeSlot::Host, &home, "9.9.9");
-        assert_eq!(
-            host.registry.implemented_methods(),
-            vec![
-                "external-agent.cancel",
-                "external-agent.close",
-                "external-agent.discover",
-                "external-agent.list-sessions",
-                "external-agent.open",
-                "external-agent.refresh-account-usage",
-                "external-agent.respond",
-                "external-agent.start-review",
-                "external-agent.steer",
-                "external-agent.turn",
-                "fs.apply-patch",
-                "fs.create-file",
-                "fs.delete-file",
-                "fs.edit-file",
-                "fs.glob",
-                "fs.grep",
-                "fs.list-directory",
-                "fs.move-file",
-                "fs.read-file",
-                "fs.replace-range",
-                "fs.write-file",
-                "gh.exec",
-                "gh.mutate",
-                "git.exec",
-                "install.cancel",
-                "install.run",
-                "library.apply",
-                "library.backups",
-                "library.gc",
-                "library.locations",
-                "library.read",
-                "library.read-tree",
-                "library.remove",
-                "library.scan",
-                "library.settings-sources",
-                "library.undo",
-                "mcp.call-tool",
-                "mcp.connect",
-                "mcp.disconnect",
-                "mcp.elicit-response",
-                "mcp.get-prompt",
-                "mcp.list-prompts",
-                "mcp.list-resources",
-                "mcp.list-tools",
-                "mcp.read-resource",
-                "probing.agent-clis",
-                "probing.runtimes",
-                "probing.version-managers",
-                "runtime.discover",
-                "runtime.health",
-                "runtime.update.begin",
-                "runtime.update.chunk",
-                "runtime.update.commit",
-                "shell.run",
-                "snapshot.capture",
-                "snapshot.hash",
-                "snapshot.read-chunk",
-                "snapshot.release",
-                "snapshot.revert",
-                "snapshot.stage-chunk",
-                "terminal.ack",
-                "terminal.attach",
-                "terminal.close",
-                "terminal.detach",
-                "terminal.list",
-                "terminal.open",
-                "terminal.resize",
-                "terminal.write",
-                "workspace.browse",
-                "workspace.resolve-contained",
-                "workspace.validate",
-            ],
-            "the production registry must match its implemented method families"
+        let implemented = host.registry.implemented_methods();
+        let missing: Vec<&str> = mangostudio_runtime_contract::catalog::catalog()
+            .methods
+            .iter()
+            .map(|method| method.name.as_str())
+            .filter(|name| !implemented.contains(name))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "expected a handler for every declared method | received none for: {missing:?}"
         );
     }
 

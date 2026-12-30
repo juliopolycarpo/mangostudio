@@ -34,22 +34,43 @@ Para automação fora do navegador, use chaves de API com escopo (`x-api-key`). 
 
 ### Endpoints De Auth
 
-| Método | Path                      | Finalidade         |
-| ------ | ------------------------- | ------------------ |
-| `POST` | `/api/auth/sign-up/email` | Criar conta        |
-| `POST` | `/api/auth/sign-in/email` | Fazer login        |
-| `GET`  | `/api/auth/get-session`   | Obter sessão atual |
-| `POST` | `/api/auth/sign-out`      | Fazer logout       |
+| Método | Path                        | Finalidade                                                                              |
+| ------ | --------------------------- | --------------------------------------------------------------------------------------- |
+| `POST` | `/api/auth/sign-up/email`   | Criar conta                                                                             |
+| `POST` | `/api/auth/sign-in/email`   | Fazer login                                                                             |
+| `GET`  | `/api/auth/get-session`     | Obter sessão atual                                                                      |
+| `POST` | `/api/auth/sign-out`        | Fazer logout                                                                            |
+| `GET`  | `/api/auth/sign-up-status`  | Se um cadastro seria aceito: `{ "open": boolean }`                                      |
+| `POST` | `/api/auth/change-password` | Trocar a senha; `revokeOtherSessions: true` encerra todas as sessões e devolve uma nova |
+
+O cadastro cria a primeira conta do hub. Depois dela, responde 403 `SIGN_UP_CLOSED`, a menos que o
+hub esteja configurado com `ALLOW_SIGN_UP=true` ([Contas](../operations/deployment.md#contas)).
+
+### Endpoints De Conta
+
+Aceitam apenas uma sessão de navegador; uma chave de API é recusada com 403
+`API_KEY_SCOPE_FORBIDDEN`.
+
+| Método   | Path                        | Finalidade                                                                                                                                                                                                    |
+| -------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/account/sessions`     | Sessões da conta com navegador e idade, nunca um token                                                                                                                                                        |
+| `DELETE` | `/api/account/sessions/:id` | Encerrar uma outra sessão; 409 para a que está em uso                                                                                                                                                         |
+| `DELETE` | `/api/account/sessions`     | Encerrar todas as outras: `{ "ended": number }`                                                                                                                                                               |
+| `GET`    | `/api/account/deletion`     | O que uma exclusão deixa: `{ "machines": string[], "signUpAfter": "unchanged", "open" ou "closed", "databaseCopies": "none", "deleted" ou "kept" }`                                                           |
+| `DELETE` | `/api/account`              | Excluir a conta, `{ "password": string }`; 400 `WRONG_PASSWORD`, 409 enquanto uma requisição da conta não termina, 500 `ACCOUNT_KEY_NOT_REMOVED` ([o que sai](../operations/deployment.md#excluir-uma-conta)) |
 
 ## Endpoints De Chat
 
-| Método   | Path             | Auth | Finalidade                      |
-| -------- | ---------------- | ---- | ------------------------------- |
-| `GET`    | `/api/chats`     | Sim  | Paginar chats do usuário        |
-| `GET`    | `/api/chats/:id` | Sim  | Um chat pelo id                 |
-| `POST`   | `/api/chats`     | Sim  | Criar novo chat                 |
-| `PUT`    | `/api/chats/:id` | Sim  | Atualizar chat (título, modelo) |
-| `DELETE` | `/api/chats/:id` | Sim  | Deletar chat                    |
+| Método   | Path                              | Auth | Finalidade                                       |
+| -------- | --------------------------------- | ---- | ------------------------------------------------ |
+| `GET`    | `/api/chats`                      | Sim  | Paginar chats do usuário                         |
+| `GET`    | `/api/chats/overview`             | Sim  | Totais por pasta e harness                       |
+| `GET`    | `/api/chats/activity`             | Sim  | Chats com turno ativo e quais esperam por você   |
+| `GET`    | `/api/chats/:id`                  | Sim  | Um chat pelo id                                  |
+| `GET`    | `/api/chats/:id/deletion-preview` | Sim  | Número de imagens que a exclusão tira da galeria |
+| `POST`   | `/api/chats`                      | Sim  | Criar novo chat                                  |
+| `PUT`    | `/api/chats/:id`                  | Sim  | Atualizar chat (título, modelo)                  |
+| `DELETE` | `/api/chats/:id`                  | Sim  | Deletar chat                                     |
 
 `GET /api/chats` devolve uma página, `{ items, nextCursor }` (`ChatListPage` de
 `@mangostudio/shared/chat`), da atualização mais recente para a mais antiga. `limit` vai de 1 a 100
@@ -74,6 +95,15 @@ comuns e não responde a uma busca com menos de três caracteres.
 `GET /api/chats/:id` devolve o chat como a lista o mostra, para um cliente que guarda só algumas
 páginas da lista. Um chat inexistente e um chat de outra conta respondem igualmente 404 com
 `code: "NOT_FOUND"`.
+
+`GET /api/chats/activity` devolve `{ items: [{ chatId, state }] }` (`ChatActivityList` de
+`@mangostudio/shared/chat`), um item para cada chat da conta com um turno ativo. `state` é
+`waiting` enquanto o turno está parado esperando a pessoa (uma aprovação de ferramenta ou uma
+pergunta de um agente externo, ou um formulário MCP) e `answering` nos demais casos. Um chat
+ausente não tem turno ativo. O hub responde pela memória, então a lista fica vazia depois de um
+reinício. Um cartão de pergunta do `ask_user_question` encerra o turno, por isso esse chat não
+aparece. Respostas escritas por `POST /api/respond` e `POST /api/generate` também não aparecem.
+Leia a lista de novo a cada quadro do [tópico `chat-activity`](../architecture/realtime.md).
 
 Atualize um chat com `PUT /api/chats/:id` e `UpdateChatBodySchema`.
 
@@ -131,6 +161,36 @@ dele. A paginação continua avançando por elas.
 
 A geração direta usa `GenerateImageBodySchema`: `chatId` e `prompt` obrigatórios; `model`, `systemPrompt`, `promptSettings`, `referenceImageUrl` e `imageQuality` opcionais. Os schemas de geração ficam em `apps/shared/src/generation/schemas.ts`. Selecione `model` no catálogo configurado; o placeholder abaixo não recomenda um modelo de fornecedor.
 
+Quando o provedor recusa ou falha, `POST /api/respond` responde 502 com o motivo que a rota de
+streaming informa no evento `error`, e 504 quando o provedor para de responder. O código é
+`PROVIDER_ERROR`, a menos que um mais específico da tabela abaixo se aplique. Um limite de uso do
+provedor também é 502: 429 é o limite do próprio hub. Uma chave de API citada no texto do
+provedor é substituída. `POST /api/generate` responde a uma recusa, como a de um filtro de
+segurança, da mesma forma, assim como `POST /api/chats/:id/compact` e
+`POST /api/chats/:id/summarize-to-new-chat` quando o provedor se recusa a escrever o resumo.
+
+### Qual modelo responde
+
+`model` é opcional nas duas rotas de resposta. O hub usa o primeiro definido desta lista, e o
+composer segue a mesma ordem (`selectChatTextModel` em `@mangostudio/shared/generation`):
+
+1. `model` no request;
+2. o modelo escolhido para o chat (`textModel`, senão `model`);
+3. o modelo do agente que executa o turno (`agentId` do request, senão o agente do chat);
+4. o modelo da resposta de texto mais recente do chat;
+5. o primeiro modelo de texto disponível.
+
+A compactação, o "continuar em um novo chat" e a inspeção de capacidades resolvem um `model`
+ausente do mesmo jeito. Um subagente usa o modelo do próprio agente, senão o do turno que delegou.
+
+Um modelo só responde enquanto algum conector o mantém ligado. O catálogo também lista os modelos
+desligados, e um conector com todos os modelos desligados não serve nenhum. Um modelo nomeado por
+uma dessas fontes que esteja desligado, ou cujo conector não exista mais, não é trocado pelo próximo
+da lista, porque isso mandaria o histórico do chat para outro provedor. O turno responde 503 com
+`code: "PROVIDER_ERROR"` e
+`details: { "reason": "model-removed", "action": "select-model", "modelId" }`. A geração de imagem,
+os títulos e as mensagens de commit recusam esse modelo do mesmo jeito.
+
 ### Body Do Request De Streaming
 
 ```json
@@ -160,12 +220,12 @@ SSE com `Content-Type: text/event-stream`. Veja [../architecture/streaming.md](.
 
 ### Connectors
 
-| Método   | Path                                  | Auth | Finalidade                    |
-| -------- | ------------------------------------- | ---- | ----------------------------- |
-| `GET`    | `/api/settings/connectors`            | Sim  | Listar connectors             |
-| `POST`   | `/api/settings/connectors`            | Sim  | Adicionar connector           |
-| `DELETE` | `/api/settings/connectors/:id`        | Sim  | Remover connector             |
-| `PUT`    | `/api/settings/connectors/:id/models` | Sim  | Atualizar modelos habilitados |
+| Método   | Path                                  | Auth | Finalidade                  |
+| -------- | ------------------------------------- | ---- | --------------------------- |
+| `GET`    | `/api/settings/connectors`            | Sim  | Listar connectors           |
+| `POST`   | `/api/settings/connectors`            | Sim  | Adicionar connector         |
+| `DELETE` | `/api/settings/connectors/:id`        | Sim  | Remover connector           |
+| `PATCH`  | `/api/settings/connectors/:id/models` | Sim  | Ligar ou desligar um modelo |
 
 ### Provider Settings
 
@@ -192,6 +252,17 @@ SSE com `Content-Type: text/event-stream`. Veja [../architecture/streaming.md](.
 | `POST`   | `/api/settings/agents`          | Sim  | Criar um agente de usuário        |
 | `DELETE` | `/api/settings/agents/:agentId` | Sim  | Remover um agente de usuário      |
 | `POST`   | `/api/settings/agents/preview`  | Sim  | Pré-visualizar markdown de agente |
+
+Todo agente traz uma `revision` opaca. Envie esse valor sem alteração em `If-Match` ao salvar uma
+edição: se o agente mudou desde então, a resposta é 409 `CONFLICT` e nada é gravado. Em um agente
+Markdown, isso inclui uma mudança que outro programa fez no arquivo. Um `PUT` sem `If-Match`
+substitui o que está salvo. `PUT /api/mcp/servers/:id` aceita a `revision` de um servidor MCP do
+mesmo modo.
+
+Um agente Markdown também traz `frontmatter`: o texto entre as linhas `---` do arquivo. Envie-o de
+volta com a edição. O hub então reescreve só as entradas cujo campo mudou e mantém comentários,
+entradas aninhadas como `hooks` e chaves que não conhece exatamente como estão. Sem ele, o hub
+escreve o frontmatter de novo a partir dos campos e de `metadata`, que não guarda valores aninhados.
 
 ### Prompt Rules
 
@@ -242,6 +313,9 @@ sufixo limitado do arquivo, não o arquivo inteiro, então um log com linhas
 excepcionalmente longas pode responder com menos linhas do que as pedidas;
 `truncated` diz se o arquivo tem mais.
 
+Chaves de API não leem `GET /api/machine/logs`: o log cobre todas as contas do hub, e
+qualquer chave recebe `403` `API_KEY_SCOPE_FORBIDDEN`.
+
 Os POSTs de ação e `GET /api/machine/logs` só respondem em loopback (o log é a saída bruta
 do processo, sem redação): de qualquer outro lugar são `403`
 `PERMISSION_DENIED` com `details.reasons`. "Loopback" é o peer do socket, a menos
@@ -263,16 +337,33 @@ dicionários de i18n.
 
 ## Endpoints De Upload
 
-| Método | Path          | Auth | Finalidade                |
-| ------ | ------------- | ---- | ------------------------- |
-| `POST` | `/api/upload` | Sim  | Enviar arquivo attachment |
+| Método | Path               | Auth | Finalidade                              |
+| ------ | ------------------ | ---- | --------------------------------------- |
+| `POST` | `/api/upload/chat` | Sim  | Anexar um arquivo a um chat             |
+| `POST` | `/api/upload`      | Sim  | Guardar uma imagem, sem chat e sem dono |
+
+As duas recebem `multipart/form-data` e recusam um arquivo acima de 20 MB com 422.
+
+`/api/upload/chat` exige os campos `chatId` e `file`, e responde `{ attachment }`
+(`UploadChatAttachmentResponseSchema` de `@mangostudio/shared/chat`). Envie o `id` do anexo em
+`attachmentIds` do próximo turno. Um arquivo vazio, um tipo não aceito ou uma extensão que não
+corresponde ao conteúdo responde 400; um chat de outra conta responde 404. Veja
+[Attachments](../features/attachments.md).
+
+`/api/upload` exige o campo `image`, e responde `{ "imageUrl": "/uploads/<nome>" }`.
 
 ## Arquivos Estáticos
 
-| Método | Path                | Finalidade                  |
-| ------ | ------------------- | --------------------------- |
-| `GET`  | `/images/:filename` | Servir imagens geradas      |
-| `GET`  | `/uploads/:path`    | Servir attachments enviados |
+| Método        | Path                | Auth | Finalidade                  |
+| ------------- | ------------------- | ---- | --------------------------- |
+| `GET`         | `/images/:filename` | Sim  | Servir imagens geradas      |
+| `GET`, `HEAD` | `/uploads/:path`    | Sim  | Servir attachments enviados |
+
+Ambas aceitam o cookie de sessão ou uma chave de API. Um anexo de chat, ou uma imagem da galeria, só é
+servido ao dono; outra conta recebe o 404 de um arquivo inexistente. Arquivos sem dono registrado são
+servidos a toda conta autenticada que tenha a URL: imagens de `POST /api/upload`, uma imagem cujo turno
+ainda está em execução e imagens anteriores ao registro da galeria. As respostas levam
+`Cache-Control: private, no-cache` e um `ETag`, então o navegador pergunta de novo antes de mostrar a cópia.
 
 ## Formato Da Resposta De Erro
 
@@ -302,7 +393,7 @@ o padrão, então um cliente que não envia nada, envia `*/*` ou
 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457):
 
 ```http
-DELETE /api/chats/does-not-exist
+GET /api/chats/does-not-exist
 Accept: application/problem+json, application/json;q=0.9
 ```
 
@@ -356,14 +447,16 @@ resposta de erro que participa, e publica o schema como
 
 ### Códigos De Erro Comuns
 
-| Código                         | HTTP Status | Significado                                                                                                                                                     |
-| ------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UNAUTHORIZED`                 | 401         | Sessão ausente ou inválida                                                                                                                                      |
-| `OWNERSHIP`                    | 403         | Recurso não pertence ao usuário                                                                                                                                 |
-| `NOT_FOUND`                    | 404         | Recurso não existe                                                                                                                                              |
-| `VALIDATION`                   | 422         | Body de request ou semântica inválida                                                                                                                           |
-| `RATE_LIMITED`                 | 429         | Muitas requisições (ver `Retry-After`)                                                                                                                          |
-| `INTERNAL`                     | 500         | Erro inesperado do servidor                                                                                                                                     |
-| `PROVIDER_ERROR`               | 502 / 503   | Provedor de modelo falhou ou indisponível                                                                                                                       |
-| `PROVIDER_CREDENTIAL_REJECTED` | stream      | Um provedor respondeu 401 ou 403 à chave de um conector; corrija esse conector em Configurações (eventos de erro de stream e resultados de subagente com falha) |
-| `ENVIRONMENT_UNAVAILABLE`      | 503         | O runtime do ambiente de destino está inacessível (`details.reason`; `Retry-After` quando há nova tentativa agendada)                                           |
+| Código                         | HTTP Status           | Significado                                                                                                                                                                          |
+| ------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UNAUTHORIZED`                 | 401                   | Sessão ausente ou inválida                                                                                                                                                           |
+| `SIGN_UP_CLOSED`               | 403                   | O hub já tem conta e a configuração não abre o cadastro                                                                                                                              |
+| `OWNERSHIP`                    | 403                   | Recurso não pertence ao usuário                                                                                                                                                      |
+| `NOT_FOUND`                    | 404                   | Recurso não existe                                                                                                                                                                   |
+| `VALIDATION`                   | 400/415/422           | Body de request ou semântica inválida                                                                                                                                                |
+| `RATE_LIMITED`                 | 429                   | Muitas requisições (ver `Retry-After`)                                                                                                                                               |
+| `INTERNAL`                     | 500                   | Erro inesperado do servidor                                                                                                                                                          |
+| `PROVIDER_ERROR`               | 400 / 500 / 502 / 503 | Provedor de modelo falhou ou indisponível                                                                                                                                            |
+| `PROVIDER_CREDENTIAL_REJECTED` | 502, stream           | Um provedor respondeu 401 ou 403 à chave de um conector; corrija esse conector em Configurações (`POST /api/respond`, eventos de erro de stream e resultados de subagente com falha) |
+| `ENVIRONMENT_UNAVAILABLE`      | 503                   | O runtime do ambiente de destino está inacessível (`details.reason`; `Retry-After` quando há nova tentativa agendada)                                                                |
+| `GITHUB_WRITE_FAILED`          | 409 / 500             | Um pull request não foi aberto, marcado como pronto ou baixado por checkout (`details.operation`; `details.reason` quando a pessoa pode agir sobre a causa)                          |

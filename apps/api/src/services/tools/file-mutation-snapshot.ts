@@ -11,7 +11,9 @@ import {
 import { getDb } from '../../db/database';
 import type { FileCheckpointRowSource } from '../../db/types';
 import { getConfig } from '../../lib/config';
+import { createKeyedLock } from '../../lib/keyed-lock';
 import { createDiagnosticLogger } from '../../lib/logger';
+import { enforceChatRetention } from '../../modules/file-checkpoints/application/enforce-chat-retention';
 import {
   messageStagedUsage,
   stagedCaptureLimit,
@@ -26,19 +28,24 @@ import {
   storeCheckpointBlobStream,
 } from '../../modules/file-checkpoints/infrastructure/checkpoint-blob-store';
 import {
-  enforceChatRetention,
   findCheckpointRow,
   insertCheckpointRow,
   updateCheckpointAfterHash,
 } from '../../modules/file-checkpoints/infrastructure/checkpoint-repository';
+import {
+  openPendingWrite,
+  settlePendingWrite,
+} from '../../modules/file-checkpoints/infrastructure/uncheckpointed-source-repository';
+import { isActiveTurn } from '../../modules/generation/application/active-turn-registry';
 import { scheduleGitFileMutationInvalidation } from '../../modules/git/application/git-realtime-service';
 import { getRuntimeClient, runtimeStagesSnapshots } from '../runtime-client';
+import { provesNothingChanged } from '../runtime-client/unchanged-files';
 import type { ToolContext } from './types';
 
 const BINARY_SNIFF_BYTES = 8192;
 const BEFORE_MAX_BYTES = 128 * 1024;
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
-const persistenceLockTails = new Map<string, Promise<void>>();
+const persistenceLock = createKeyedLock();
 const logger = createDiagnosticLogger('file-checkpoints');
 
 /**
@@ -106,8 +113,10 @@ export async function snapshotCaptureParams(context: ToolContext): Promise<{
  * order, so nesting them is deadlock-free.
  *
  * The lock serializes mutation and persist. It does not undo the filesystem
- * write if blob or database I/O then fails, so that path still reports a tool
- * failure for a mutation that already landed and has no row to revert.
+ * write if the hub dies, the runtime is lost or blob or database I/O fails in
+ * between. A builtin call is therefore on record as a pending write from before
+ * the request until its rows are stored, and one that stays there makes revert
+ * say that it is not complete. A shell capture has a record of its own.
  *
  * `source` says how the rows were found. Builtin mutators (the default) snapshot
  * one path under its lock; `shell` rows come from comparing the workspace around
@@ -126,10 +135,61 @@ export async function withMutationPersistence<T>(
     return { result, captured: mutations.map(() => emptyCapturedBefore()) };
   }
 
+  const messageId = context.assistantMessageId;
   return await withPersistenceLocks(paths, async () => {
-    const { result, mutations } = await mutate();
-    return { result, captured: await persistLockedMutations(context, mutations, source) };
+    const settle = source === 'builtin' ? await recordPendingFileWrite(context, paths) : undefined;
+    let outcome: RuntimeMutationResult<T>;
+    try {
+      outcome = await mutate();
+    } catch (error) {
+      if (provesNothingChanged(error)) await settle?.();
+      else {
+        logger.warn('file_write_outcome_unknown', {
+          chatId: context.chatId,
+          messageId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      throw error;
+    }
+    const captured = await persistLockedMutations(context, outcome.mutations, source);
+    await settle?.();
+    return { result: outcome.result, captured };
   });
+}
+
+/**
+ * Records the write before the runtime is asked for it, and returns the call
+ * that removes the record. A record that cannot be stored refuses the write:
+ * nothing has changed yet, and a change nobody can name is worse. One that
+ * cannot be removed stays, which only warns more than it has to.
+ */
+async function recordPendingFileWrite(
+  context: ToolContext,
+  paths: readonly string[]
+): Promise<(() => Promise<void>) | undefined> {
+  const messageId = context.assistantMessageId;
+  if (!messageId) return undefined;
+  // A call cancelled while it waited for the lock is never sent.
+  context.signal?.throwIfAborted();
+  const db = context.db ?? getDb();
+  const id = await openPendingWrite(db, {
+    chatId: context.chatId,
+    messageId,
+    source: 'file',
+    paths,
+  });
+  return async () => {
+    try {
+      await settlePendingWrite(db, id);
+    } catch (error) {
+      logger.warn('pending_write_not_settled', {
+        chatId: context.chatId,
+        messageId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
 }
 
 /**
@@ -153,6 +213,14 @@ async function persistLockedMutations(
     // A persist that threw leaves the staged copies of the mutations after it
     // on the runtime; free them now rather than waiting for its sweep.
     await releaseStagedBefores(context, mutations.slice(captured.length));
+    // Once for the whole call: it sizes every blob of the chat. A retry can run
+    // on an old message, and two tabs can each run a turn in one chat, so every
+    // live turn keeps its rows, not only the one this call belongs to.
+    await enforceChatRetention(
+      context.db ?? getDb(),
+      context.chatId,
+      (messageId) => messageId === context.assistantMessageId || isActiveTurn(messageId)
+    );
   }
   scheduleGitFileMutationInvalidation({
     userId: context.userId,
@@ -190,7 +258,7 @@ async function persistCheckpointRow(
     mutation.op === 'move'
       ? undefined
       : await findCheckpointRow(db, context.chatId, messageId, mutation.path);
-  if (existing) {
+  if (existing && !replacesOutsideContent(existing, mutation.before.hash)) {
     // A shell capture that lands on a path a builtin call already snapshotted
     // widens the row: its after-state now includes whatever the command (or a
     // bystander) wrote, so the row is no longer a single call's own change.
@@ -227,18 +295,40 @@ async function persistCheckpointRow(
     path: mutation.path,
     op: mutation.op satisfies FileCheckpointOp,
     beforeHash,
+    beforeMode: mutation.before.mode ?? null,
+    beforeOwner: mutation.before.owner ?? null,
     afterHash: mutation.afterHash,
     movedTo: mutation.movedTo ?? null,
     blobKey,
     source,
   });
-  await enforceChatRetention(db, context.chatId);
   return {
     rowId,
     beforeHash,
     blobKey,
     fields: stored.ok ? stored.fields : { beforeOmitted: 'corrupt' },
   };
+}
+
+/**
+ * Whether a mutation replaced content that somebody else saved since `row`, the
+ * message's last change of the same path: the user in an editor, or a formatter.
+ * Such content gets a row of its own, which keeps a copy and lets the revert
+ * preview name the file ({@link listChatFileCheckpointSummaries}).
+ *
+ * Content the revert puts back anyway is not lost. A shell capture taken before
+ * a parallel edit also reports it.
+ */
+function replacesOutsideContent(
+  row: { readonly beforeHash: string | null; readonly afterHash: string | null },
+  replacedHash: string | null | undefined
+): boolean {
+  return (
+    typeof replacedHash === 'string' &&
+    row.afterHash !== null &&
+    replacedHash !== row.afterHash &&
+    replacedHash !== row.beforeHash
+  );
 }
 
 type StoredBefore =
@@ -504,25 +594,10 @@ async function withPersistenceLocks<T>(
   const releases: Array<() => void> = [];
   try {
     for (const path of [...new Set(paths)].sort()) {
-      releases.push(await acquirePersistenceLock(path));
+      releases.push(await persistenceLock.acquire(path));
     }
     return await execute();
   } finally {
     for (let index = releases.length - 1; index >= 0; index--) releases[index]?.();
   }
-}
-
-async function acquirePersistenceLock(path: string): Promise<() => void> {
-  const previous = persistenceLockTails.get(path) ?? Promise.resolve();
-  let releaseGate: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => {
-    releaseGate = resolve;
-  });
-  const tail = previous.then(() => gate);
-  persistenceLockTails.set(path, tail);
-  await previous;
-  return () => {
-    releaseGate();
-    if (persistenceLockTails.get(path) === tail) persistenceLockTails.delete(path);
-  };
 }

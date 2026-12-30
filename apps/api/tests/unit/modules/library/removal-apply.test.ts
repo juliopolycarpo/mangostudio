@@ -13,9 +13,11 @@ import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
 import { applyLibraryRemoval } from '../../../../src/modules/library/application/removal-apply';
 import { LibraryRequestError } from '../../../../src/modules/library/domain/library-request-error';
-import { hashResourceAt } from '../../../../src/modules/library/infrastructure/instance-reader';
 import { refuseLibraryRemove } from '../../../support/mocks/refusing-library-runtime';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+
+/** The hub hands the hash on to the runtime, which compares it with the disk. */
+const CONTENT_HASH = 'a'.repeat(64);
 
 let home: string;
 
@@ -49,25 +51,20 @@ const SKILL_LOCATION_ROOTS = {
 
 type SkillLocationId = keyof typeof SKILL_LOCATION_ROOTS;
 
-async function entryFor(
-  locationIds: readonly SkillLocationId[],
-  slug = 'gh'
-): Promise<RemovalPreviewEntry> {
-  const locations = await Promise.all(
-    locationIds.map(async (locationId) => {
-      const path = join(home, SKILL_LOCATION_ROOTS[locationId], slug);
-      return {
-        environmentId: 'local',
-        locationId,
-        targetIds: [],
-        operation: 'remove' as const,
-        path,
-        contentHash: await hashResourceAt(path, 'directory'),
-        modifiedAtMs: 1,
-        eliminatesContentGroup: false,
-      };
-    })
-  );
+function entryFor(locationIds: readonly SkillLocationId[], slug = 'gh'): RemovalPreviewEntry {
+  const locations = locationIds.map((locationId) => {
+    const path = join(home, SKILL_LOCATION_ROOTS[locationId], slug);
+    return {
+      environmentId: 'local',
+      locationId,
+      targetIds: [],
+      operation: 'remove' as const,
+      path,
+      contentHash: CONTENT_HASH,
+      modifiedAtMs: 1,
+      eliminatesContentGroup: false,
+    };
+  });
 
   return {
     resourceKey: `skill:${slug}`,
@@ -133,7 +130,7 @@ function apply(preview: RemovalPreview, request: RemovalApplyRequest) {
 describe('applyLibraryRemoval', () => {
   it('drops location caches for every targeted machine when the engine throws', async () => {
     seedSkill(SKILL_LOCATION_ROOTS['claude-skills'], 'one');
-    const preview = previewOf([await entryFor(['claude-skills'])]);
+    const preview = previewOf([entryFor(['claude-skills'])]);
     const reset: string[] = [];
 
     // A transport failure is not proof that nothing was deleted: machines are
@@ -160,7 +157,7 @@ describe('applyLibraryRemoval', () => {
   // pointer to the copies.
   it('withholds a backup id the runtime could not record, keeping the pointer in the failure', async () => {
     seedSkill(SKILL_LOCATION_ROOTS['claude-skills'], 'one');
-    const preview = previewOf([await entryFor(['claude-skills'])]);
+    const preview = previewOf([entryFor(['claude-skills'])]);
     const message =
       'Could not record the backup manifest, so this removal cannot be undone automatically; the copies are under backup set "2026-07-28T10-00-00.000Z-fixed": no space left on device';
 
@@ -210,7 +207,7 @@ describe('applyLibraryRemoval', () => {
 describe('applyLibraryRemoval last-copy guard', () => {
   it('refuses an apply that would zero a resource without an acknowledgement', async () => {
     const path = seedSkill(SKILL_LOCATION_ROOTS['claude-skills'], 'one');
-    const preview = previewOf([await entryFor(['claude-skills'])]);
+    const preview = previewOf([entryFor(['claude-skills'])]);
 
     const failure = await apply(preview, requestFor(preview)).catch((error: unknown) => error);
 
@@ -223,10 +220,7 @@ describe('applyLibraryRemoval last-copy guard', () => {
   it('is not satisfied by an acknowledgement naming a different resource', async () => {
     const gh = seedSkill(SKILL_LOCATION_ROOTS['claude-skills'], 'one');
     seedSkill(SKILL_LOCATION_ROOTS['mango-skills'], 'two', 'jq');
-    const preview = previewOf([
-      await entryFor(['claude-skills']),
-      await entryFor(['mango-skills'], 'jq'),
-    ]);
+    const preview = previewOf([entryFor(['claude-skills']), entryFor(['mango-skills'], 'jq')]);
 
     const failure = await apply(
       preview,
@@ -240,7 +234,7 @@ describe('applyLibraryRemoval last-copy guard', () => {
 
   it('rejects an acknowledgement for a resource this removal is not touching', async () => {
     seedSkill(SKILL_LOCATION_ROOTS['claude-skills'], 'one');
-    const preview = previewOf([await entryFor(['claude-skills'])]);
+    const preview = previewOf([entryFor(['claude-skills'])]);
 
     await expect(
       apply(preview, requestFor(preview, { acknowledgeLastCopy: ['skill:unrelated'] }))
@@ -251,7 +245,7 @@ describe('applyLibraryRemoval last-copy guard', () => {
 describe('applyLibraryRemoval preview binding', () => {
   it('rejects an apply bound to a preview the disk has moved past', async () => {
     seedSkill(SKILL_LOCATION_ROOTS['claude-skills'], 'one');
-    const preview = previewOf([await entryFor(['claude-skills'])]);
+    const preview = previewOf([entryFor(['claude-skills'])]);
     const request = requestFor(preview, { acknowledgeLastCopy: ['skill:gh'] });
 
     await expect(apply({ ...preview, stateHash: 'moved-on' }, request)).rejects.toBeInstanceOf(
@@ -261,7 +255,7 @@ describe('applyLibraryRemoval preview binding', () => {
 
   it('refuses to remove from a location the preview did not classify removable', async () => {
     seedSkill(SKILL_LOCATION_ROOTS['claude-skills'], 'one');
-    const entry = await entryFor(['claude-skills']);
+    const entry = entryFor(['claude-skills']);
     const preview = previewOf([
       {
         ...entry,
@@ -281,7 +275,7 @@ describe('applyLibraryRemoval preview binding', () => {
   it('refuses an apply that leaves an offered location undecided', async () => {
     seedSkill(SKILL_LOCATION_ROOTS['claude-skills'], 'one');
     seedSkill(SKILL_LOCATION_ROOTS['mango-skills'], 'one');
-    const preview = previewOf([await entryFor(['claude-skills', 'mango-skills'])]);
+    const preview = previewOf([entryFor(['claude-skills', 'mango-skills'])]);
     const request = requestFor(preview, { acknowledgeLastCopy: ['skill:gh'] });
 
     await expect(
@@ -322,10 +316,10 @@ describe('applyLibraryRemoval across machines', () => {
     return path;
   }
 
-  async function locationOn(
+  function locationOn(
     environmentId: string,
     locationId: SkillLocationId
-  ): Promise<RemovalPreviewEntry['locations'][number]> {
+  ): RemovalPreviewEntry['locations'][number] {
     const path = join(homeOf(environmentId), SKILL_LOCATION_ROOTS[locationId], 'gh');
     return {
       environmentId,
@@ -333,7 +327,7 @@ describe('applyLibraryRemoval across machines', () => {
       targetIds: [],
       operation: 'remove' as const,
       path,
-      contentHash: await hashResourceAt(path, 'directory'),
+      contentHash: CONTENT_HASH,
       modifiedAtMs: 1,
       eliminatesContentGroup: false,
     };
@@ -357,8 +351,8 @@ describe('applyLibraryRemoval across machines', () => {
         ref: { kind: 'skill', slug: 'gh' },
         divergence: 'divergent',
         locations: [
-          await locationOn('local', 'claude-skills'),
-          await locationOn('remote-box', 'claude-skills'),
+          locationOn('local', 'claude-skills'),
+          locationOn('remote-box', 'claude-skills'),
         ],
         instancePlacements: [
           { environmentId: 'local', locationId: 'claude-skills' },
@@ -373,5 +367,73 @@ describe('applyLibraryRemoval across machines', () => {
     await expect(crossMachineApply(preview, requestFor(preview))).rejects.toMatchObject({
       status: 422,
     });
+  });
+
+  it('keeps the first backup handle when a later machine throws mid-removal', async () => {
+    const machines = ['local', 'remote-box', 'third-box'];
+    for (const environmentId of ['local', 'remote-box']) {
+      seedOn(environmentId, 'claude-skills', environmentId);
+    }
+    const preview = previewOf([
+      {
+        resourceKey: 'skill:gh',
+        ref: { kind: 'skill', slug: 'gh' },
+        divergence: 'divergent',
+        locations: machines.map((id) => locationOn(id, 'claude-skills')),
+        instancePlacements: machines.map((environmentId) => ({
+          environmentId,
+          locationId: 'claude-skills',
+        })),
+        wouldRemoveLastCopy: true,
+      },
+    ]);
+    const called: string[] = [];
+    const recorded: string[] = [];
+    const reset = new Set<string>();
+
+    const result = await applyLibraryRemoval(
+      'user-1',
+      requestFor(preview, { acknowledgeLastCopy: ['skill:gh'] }),
+      {
+        preview: () => Promise.resolve(preview),
+        pathEnv: envFor,
+        recordBackup: (_userId, { environmentId, backupId }) => {
+          recorded.push(`${environmentId}/${backupId}`);
+          return Promise.resolve();
+        },
+        resetCaches: (rows) => {
+          for (const row of rows) reset.add(row.environmentId);
+        },
+        runtimeRemove: ({ environmentId = '<unnamed>', operations }) => {
+          called.push(environmentId);
+          if (environmentId !== 'local') return Promise.reject(new Error('transport died'));
+          return Promise.resolve({
+            partial: false,
+            removed: operations.map((operation) => ({
+              resourceKey: operation.resourceKey,
+              environmentId,
+              locationId: operation.locationId,
+              path: operation.expectedPath,
+              contentHash: operation.expectedContentHash,
+              lastCopy: operation.lastCopy,
+            })),
+            kept: [],
+            failed: [],
+            backups: [{ environmentId, backupId: 'set-local' }],
+          });
+        },
+      }
+    );
+
+    expect(called).toEqual(['local', 'remote-box']);
+    expect(result.backups).toEqual([{ environmentId: 'local', backupId: 'set-local' }]);
+    expect(recorded).toEqual(['local/set-local']);
+    expect(result.partial).toBe(true);
+    expect(result.failed).toMatchObject([
+      { resourceKey: 'skill:gh', environmentId: 'remote-box', reason: 'remove-failed' },
+    ]);
+    expect(result.kept).toMatchObject([{ environmentId: 'third-box', reason: 'not-attempted' }]);
+    // The machine that threw may have deleted its copy, so its cache goes too.
+    expect([...reset].sort()).toEqual(['local', 'remote-box']);
   });
 });

@@ -10,6 +10,8 @@ import { Button } from '@/components/ui/Button';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
+import { environmentsMessages } from '../environments-i18n';
+
 interface ProbeButtonProps {
   isPending: boolean;
   isError: boolean;
@@ -17,7 +19,7 @@ interface ProbeButtonProps {
 }
 
 export function ProbeButton({ isPending, isError, onProbe }: ProbeButtonProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const e = t.environments;
 
   return (

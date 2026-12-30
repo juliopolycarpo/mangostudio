@@ -78,7 +78,7 @@ export {
 /**
  * Vendor-supplied text, bounded.
  *
- * The exact bound is applied at the runtime boundary by `boundVendorText`,
+ * The exact bound is applied at the runtime boundary, by the Rust host,
  * which counts code points. JSON Schema's `maxLength` is evaluated by TypeBox
  * against `String.prototype.length`, i.e. UTF-16 units, so the schema bound is
  * the code-point limit doubled: a correctly bounded string can never be
@@ -332,9 +332,6 @@ export const ExternalActivityKindSchema = Type.Union([
 
 export type ExternalActivityKind = Static<typeof ExternalActivityKindSchema>;
 
-export const EXTERNAL_ACTIVITY_KINDS: readonly ExternalActivityKind[] =
-  ExternalActivityKindSchema.anyOf.map((literal) => literal.const);
-
 /**
  * What the vendor is doing, as something to render.
  *
@@ -392,7 +389,8 @@ export type ExternalActivityResult = Static<typeof ExternalActivityResultSchema>
  * The option set is passed through untouched: MangoStudio never adds, removes,
  * reorders or renames a choice. When the vendor supplied label text it lands in
  * `rawLabel` and is rendered as plain text; `labelKey` is only for options
- * MangoStudio itself recognizes by id.
+ * MangoStudio itself recognizes by id, and for the choices of a question
+ * (`EXTERNAL_QUESTION_CHOICE_LABEL_KEY`).
  */
 export const ExternalApprovalOptionSchema = Type.Object(
   {
@@ -416,7 +414,10 @@ export const ExternalApprovalRequestSchema = Type.Object(
       minItems: 1,
       maxItems: EXTERNAL_APPROVAL_MAX_OPTIONS,
     }),
-    /** Every approval expires; an unanswered one must not hold a turn open forever. */
+    /**
+     * Every approval expires; an unanswered one must not hold a turn open forever. The runtime
+     * sends it on its own clock, and the hub restates it on the hub's before using it.
+     */
     expiresAtMs: Type.Integer({ minimum: 0 }),
     truncated: Type.Optional(Type.Boolean()),
   },
@@ -859,7 +860,9 @@ export type ExternalAgentAuthState = Static<typeof ExternalAgentAuthStateSchema>
  * without the earlier messages, and the person is told so.
  *
  * - `nonresumable`: the agent refused further turns on the stored conversation (Claude after a
- *   forced stop or a resume it could not verify), so the hub started a new one.
+ *   forced stop or a resume it could not verify), so the hub started a new one. Also when another
+ *   chat has taken the conversation over, which the hub will not resume in two chats at once, and
+ *   when it belongs to another vendor account, machine or folder than the chat has now.
  * - `unavailable`: the agent could not load the stored conversation and said so on open (Codex
  *   `no rollout found`, an ACP stale session), and the hub accepted its fallback.
  */
@@ -1314,6 +1317,8 @@ export const ExternalTurnTerminalReasonSchema = Type.Union([
   Type.Literal('limit-exceeded'),
   /** The machine's owner withdrew permission to run external agents. */
   Type.Literal('consent-revoked'),
+  /** The user withdrew their own acknowledgement of this vendor's third-party notice. */
+  Type.Literal('disclosure-withdrawn'),
   /** The runtime no longer has the session this turn was addressed to. */
   Type.Literal('session-lost'),
   /**
@@ -1385,12 +1390,24 @@ export const ExternalSteerAcceptedResultSchema = Type.Object(
 );
 export type ExternalSteerAcceptedResult = Static<typeof ExternalSteerAcceptedResultSchema>;
 
-/** The steer was refused, for a reason the composer can name. The steer route's 409 body. */
+/** The steer was refused, for a reason the composer can name. What the runtime answers. */
 export const ExternalSteerRejectedResultSchema = Type.Object(
   { accepted: Type.Literal(false), reasonCode: ExternalSteerRejectionReasonSchema },
   { additionalProperties: false }
 );
 export type ExternalSteerRejectedResult = Static<typeof ExternalSteerRejectedResultSchema>;
+
+/**
+ * The steer route's 409 body: the refusal, and whether the steered text is in the
+ * transcript. The hub records a steer before it asks the agent, so a refusal can
+ * come from either side of that write and `reasonCode` does not say which. When
+ * `recorded` is false the caller holds the only copy of the text.
+ */
+export const ExternalSteerRefusedResponseSchema = Type.Object(
+  { ...ExternalSteerRejectedResultSchema.properties, recorded: Type.Boolean() },
+  { additionalProperties: false }
+);
+export type ExternalSteerRefusedResponse = Static<typeof ExternalSteerRefusedResponseSchema>;
 
 /** What the runtime answers a steer with: taken or refused, never "unknown". */
 export const ExternalAgentSteerResultSchema = Type.Union([
@@ -1422,7 +1439,7 @@ export type ExternalSteerDeliveryUnknownResult = Static<
 /**
  * The steer route's 200 body: the outcomes that are not a refusal. Accepted, or
  * the hub's "delivery unknown", which is an answer rather than a failure. A
- * refusal answers 409 with {@link ExternalSteerRejectedResultSchema}, so Eden's
+ * refusal answers 409 with {@link ExternalSteerRefusedResponseSchema}, so Eden's
  * `data` can never type as one.
  */
 export const ExternalSteerSuccessResponseSchema = Type.Union([
@@ -1434,7 +1451,7 @@ export type ExternalSteerSuccessResponse = Static<typeof ExternalSteerSuccessRes
 /** Every outcome a steer has, across the route's statuses. What the hub's controller returns. */
 export const ExternalSteerResponseSchema = Type.Union([
   ExternalSteerSuccessResponseSchema,
-  ExternalSteerRejectedResultSchema,
+  ExternalSteerRefusedResponseSchema,
 ]);
 export type ExternalSteerResponse = Static<typeof ExternalSteerResponseSchema>;
 

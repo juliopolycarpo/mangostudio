@@ -3,17 +3,13 @@
  * Deletes a regular file after confirming the chat has read its current contents.
  */
 
-import { getRuntimeClient } from '../../runtime-client';
-import { snapshotCaptureParams, withMutationPersistence } from '../file-mutation-snapshot';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
+  fileToolPolicy,
   getRequiredPathArg,
-  normalizePathValidationSettings,
+  mutateSinglePath,
   pathPolicyParameterDescriptors,
-  type PathValidationSettings,
-  resolveAndValidatePath,
-  runtimePathPolicy,
 } from './_fs-utils';
 
 const DELETE_FILE_TOOL_NAME = 'delete_file';
@@ -26,8 +22,6 @@ export interface DeleteFileToolResult {
   path: string;
   deleted: true;
 }
-
-export type DeleteFileToolSettings = PathValidationSettings;
 
 const definition = {
   name: DELETE_FILE_TOOL_NAME,
@@ -48,38 +42,12 @@ const definition = {
   },
 };
 
-export function normalizeDeleteFileToolSettings(
-  parameters: Record<string, unknown>
-): DeleteFileToolSettings {
-  return normalizePathValidationSettings(parameters);
-}
-
 export async function executeDeleteFile(
   args: DeleteFileToolArgs,
   context: ToolContext
 ): Promise<DeleteFileToolResult> {
-  const settings = normalizeDeleteFileToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
-  const resolvedPath = resolveAndValidatePath(args.path, options);
-
-  const snapshotParams = await snapshotCaptureParams(context);
-  const { result } = await withMutationPersistence(context, [resolvedPath], () =>
-    runtime.fs.deleteFile(
-      {
-        chatId: context.chatId,
-        inputPath: args.path,
-        resolvedPath,
-        ...snapshotParams,
-        ...runtimePathPolicy(options),
-      },
-      context.signal ? { signal: context.signal } : undefined
-    )
+  const { result } = await mutateSinglePath(context, args.path, (fs, params, callOptions) =>
+    fs.deleteFile(params, callOptions)
   );
   return result;
 }
@@ -102,8 +70,7 @@ export function register(): void {
       category: 'system',
       enabledByDefault: true,
       canDisable: true,
-      retrySafety: 'confirmation_required',
-      requiredCapabilities: ['fsWrite'],
+      ...fileToolPolicy('write'),
       defaultParameters: {
         allowedPaths: [],
         deniedPaths: [],

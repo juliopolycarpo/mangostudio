@@ -64,6 +64,9 @@ function ShellWithSidebar({ chats }: { chats: Chat[] }) {
   const gitSummaries = useBatchedGitSummaries(idsInView, { includeCached: true });
   return (
     <Sidebar
+      width={256}
+      onResize={() => {}}
+      onResizeEnd={() => {}}
       currentPage="home"
       onNavigate={jest.fn()}
       chats={chats}

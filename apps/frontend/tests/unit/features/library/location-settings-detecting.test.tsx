@@ -7,24 +7,24 @@
  * settings layout's subscription is not mounted here.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import {
   type AppSettingsResponse,
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { en } from '@mangostudio/shared/i18n';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
 import { SETTINGS_TOPIC } from '@mangostudio/shared/realtime';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { resetRealtimeInvalidations } from '@/lib/realtime/use-realtime-invalidation';
 import { getTabWriterId } from '@/lib/realtime/writer-id';
 
 import { act, renderHook, screen, waitFor } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { FakeRealtimeClient } from '../../../support/mocks/fake-realtime-client';
 import { setTestSession } from '../../../support/setup/auth-client-stub';
 import { location } from './fixtures';
@@ -81,18 +81,13 @@ function publishAppInvalidation(writerId?: string): Promise<void> {
 }
 
 describe('library location defaults while the hub is detecting agents', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
     setTestSession({ user: { id: 'user-test' } });
     resetRealtimeInvalidations();
-    fetchScenario.install();
     fetchScenario.respondWithJson('GET', '/api/environments', { body: [] });
     fetchScenario.respondWithJson('GET', '/api/library/locations', { body: LOCATIONS });
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
   });
 
   it('shows the detecting state instead of placeholder switches, then the detected rows', async () => {

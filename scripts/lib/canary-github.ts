@@ -8,7 +8,12 @@ import {
   STANDARD_RETRY_POLICY,
   UnstableListing,
 } from './github-retry';
-import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+} from './script-guards';
 
 /** Captured gh result; credentials stay in gh's normal environment and keychain. */
 export interface GhCommandResult {
@@ -47,18 +52,25 @@ export const ghRunner: GhCommandRunner = {
 const STDERR_LIMIT = 300;
 
 /**
- * Render gh stderr for an error message without leaking secrets: URLs (signed
- * asset links carry query tokens) and credential shapes are redacted, whitespace
- * is collapsed and the text is truncated.
- * Example: describeGhStderr('gh: Bad Gateway (HTTP 502)') === 'gh: Bad Gateway (HTTP 502)'.
+ * Drop what must not reach a log: URLs (signed asset links carry query tokens)
+ * and credential shapes. Whitespace is collapsed, so the result is one line.
+ * Example: redactCredentials('Bearer abc') === 'Bearer <redacted>'.
  */
-export function describeGhStderr(stderr: string): string {
-  const text = stderr
+export function redactCredentials(text: string): string {
+  return text
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>')
     .replace(/\b(?:gh[pousr]_|github_pat_)\w+/g, '<token>')
     .replace(/\b(Bearer|token|Basic)\s+\S+/gi, '$1 <redacted>')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Render gh stderr for an error message: redacted, on one line and truncated.
+ * Example: describeGhStderr('gh: Bad Gateway (HTTP 502)') === 'gh: Bad Gateway (HTTP 502)'.
+ */
+export function describeGhStderr(stderr: string): string {
+  const text = redactCredentials(stderr);
   if (text === '') return '<empty>';
   return text.length > STDERR_LIMIT ? `${text.slice(0, STDERR_LIMIT)}...` : text;
 }
@@ -76,7 +88,7 @@ export class CanaryGitHub {
     private readonly runner: GhCommandRunner = ghRunner,
     sleep?: (milliseconds: number) => Promise<void>
   ) {
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+    if (!isGitHubRepository(repository)) {
       throw new Error(`Invalid GitHub repository: ${repository}; expected owner/repository`);
     }
     this.base = `repos/${repository}`;
@@ -129,7 +141,7 @@ export class CanaryGitHub {
     const seen = new Set<string>();
     for (let depth = 0; depth < 8; depth += 1) {
       const target = requireJsonRecord(current, 'tag target');
-      if (typeof target.sha !== 'string' || !/^[a-f0-9]{40}$/.test(target.sha)) {
+      if (!isCommitSha(target.sha)) {
         throw new Error(
           `Invalid tag target SHA: ${String(target.sha)}; expected full lowercase SHA`
         );

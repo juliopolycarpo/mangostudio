@@ -12,58 +12,29 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 
 import { getDb } from '../../../../src/db/database';
 import { updateAgentProfile } from '../../../../src/modules/agents/application/agent-settings-service';
-import { ensureDelegationResult } from '../../../../src/modules/generation/application/delegation-retry';
-import { clearSubagentCache } from '../../../../src/modules/generation/application/subagent-response-cache';
 import {
   runSubagentTurn,
   type SubagentRuntimeInput,
 } from '../../../../src/modules/generation/application/subagent-runner';
 import { SUBAGENT_MODEL_UNAVAILABLE_CODE } from '../../../../src/modules/generation/application/subagent-turn-types';
-import {
-  getProvider,
-  invalidateProviderRoutingCache,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  AIProvider,
-} from '../../../../src/services/providers/types';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
+import {
+  FakeAgentProvider,
+  reply,
+  useProviderOverride,
+} from '../../../support/providers/fake-agent-provider';
+import { runDelegationCall } from '../../../support/run-delegation-call';
 
 const USER_ID = 'user-subagent-pinned-model-unavailable';
 const PARENT_MODEL = 'parent-chat-model';
 const PINNED_MODEL = 'pinned-subagent-model';
 const SUBAGENT_ID = 'explore';
 
-/**
- * Stands in for the provider both models route to. Records every model the agent
- * stream is asked to run, so a test can tell "failed before running" apart from
- * "ran on the wrong model and failed anyway".
- */
-class ModelRecordingProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  readonly requestedModels: string[] = [];
-
-  generateText: AIProvider['generateText'] = () => Promise.resolve({ text: '' });
-  listModels: AIProvider['listModels'] = () => Promise.resolve([]);
-  validateApiKey: AIProvider['validateApiKey'] = () => Promise.resolve();
-  resolveApiKey: AIProvider['resolveApiKey'] = () => Promise.resolve('fake-api-key');
-
-  generateAgentTurnStream = (request: AgentTurnRequest): AsyncIterable<AgentEvent> =>
-    this.streamAnswer(request);
-
-  private async *streamAnswer(request: AgentTurnRequest): AsyncGenerator<AgentEvent> {
-    await Promise.resolve();
-    this.requestedModels.push(request.modelName);
-    yield { type: 'assistant_text_delta', text: `ran on ${request.modelName}` };
-    yield { type: 'turn_completed' };
-  }
-}
+const installProvider = useProviderOverride();
 
 const SETTINGS: MultiAgentSettings = {
   enabled: true,
-  traceVisibility: 'full',
+  traceVisibility: 'on',
   maxDepth: 2,
   maxSubagentCalls: 5,
   timeoutMs: 15_000,
@@ -102,12 +73,19 @@ async function pinSubagentModel(model: string | undefined): Promise<void> {
 /** Removes a connector the way `removeConnector` does: row gone, routing cache dropped. */
 async function revokeConnector(connectorId: string): Promise<void> {
   await getDb().deleteFrom('secret_metadata').where('id', '=', connectorId).execute();
-  invalidateProviderRoutingCache(USER_ID);
 }
 
-let previousProvider: AIProvider;
-let provider: ModelRecordingProvider;
+/** Both models route to it, and it answers with the model it was asked to run. */
+let provider: FakeAgentProvider;
 let pinnedConnectorId: string;
+
+/**
+ * Every model the agent stream was asked to run, so a test can tell "failed before
+ * running" apart from "ran on the wrong model and failed anyway".
+ */
+function requestedModels(): string[] {
+  return provider.requests.map(({ modelName }) => modelName);
+}
 
 beforeAll(async () => {
   await ensureTestUsers({
@@ -118,10 +96,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  clearSubagentCache();
-  previousProvider = getProvider('openai-compatible');
-  provider = new ModelRecordingProvider();
-  registerProvider(provider);
+  provider = new FakeAgentProvider(({ modelName }) => reply(`ran on ${modelName}`));
+  installProvider(provider);
   await insertTestConnector(USER_ID, {
     id: `${USER_ID}-parent-connector`,
     enabledModels: [PARENT_MODEL],
@@ -132,9 +108,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  registerProvider(previousProvider);
   await getDb().deleteFrom('secret_metadata').where('userId', '=', USER_ID).execute();
-  invalidateProviderRoutingCache(USER_ID);
 });
 
 describe('subagent pinned to a model whose connector was revoked', () => {
@@ -145,7 +119,7 @@ describe('subagent pinned to a model whose connector was revoked', () => {
       { status: result.status, summary: result.summary },
       '(subagent with a live pinned connector): expected status completed on the pinned model'
     ).toEqual({ status: 'completed', summary: `ran on ${PINNED_MODEL}` });
-    expect(provider.requestedModels).toEqual([PINNED_MODEL]);
+    expect(requestedModels()).toEqual([PINNED_MODEL]);
   });
 
   it('fails with a typed error naming the agent and the pinned model', async () => {
@@ -172,7 +146,7 @@ describe('subagent pinned to a model whose connector was revoked', () => {
     await runSubagentTurn(delegationInput());
 
     expect(
-      provider.requestedModels,
+      requestedModels(),
       '(models the provider was asked to run): expected none after the pinned connector was revoked'
     ).toEqual([]);
   });
@@ -184,27 +158,23 @@ describe('subagent pinned to a model whose connector was revoked', () => {
 
     expect(before.status).toBe('completed');
     expect(after.error?.code).toBe(SUBAGENT_MODEL_UNAVAILABLE_CODE);
-    expect(provider.requestedModels).toEqual([PINNED_MODEL]);
+    expect(requestedModels()).toEqual([PINNED_MODEL]);
   });
 
   it('is a result the parent can recover from, delivered once without retries', async () => {
     await revokeConnector(pinnedConnectorId);
-    let attempts = 0;
 
-    const delivered = await ensureDelegationResult('call-pinned-model', delegationInput().request, {
-      timeoutMs: SETTINGS.timeoutMs,
-      executeDelegation: () => {
-        attempts += 1;
-        return runSubagentTurn(delegationInput());
-      },
+    const { execution, subagentCallCount } = await runDelegationCall(delegationInput());
+
+    expect(
+      subagentCallCount,
+      '(delegation attempts): expected 1, retries cannot restore a connector'
+    ).toBe(1);
+    expect(execution.isError).toBe(true);
+    expect(execution.result).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining(PINNED_MODEL),
     });
-
-    expect(attempts, '(delegation attempts): expected 1, retries cannot restore a connector').toBe(
-      1
-    );
-    expect(delivered.status).toBe('failed');
-    expect(delivered.error?.code).toBe(SUBAGENT_MODEL_UNAVAILABLE_CODE);
-    expect(delivered.summary).toContain(PINNED_MODEL);
   });
 
   it('leaves an unpinned subagent on the parent model', async () => {
@@ -214,6 +184,6 @@ describe('subagent pinned to a model whose connector was revoked', () => {
     const result = await runSubagentTurn(delegationInput());
 
     expect(result.status).toBe('completed');
-    expect(provider.requestedModels).toEqual([PARENT_MODEL]);
+    expect(requestedModels()).toEqual([PARENT_MODEL]);
   });
 });

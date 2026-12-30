@@ -1,5 +1,5 @@
 import type { ExternalThreadUsage } from '@mangostudio/shared/external-agents';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import type { ContextInfo, FallbackNotice } from '@/features/generation/types';
 
@@ -7,85 +7,110 @@ interface UseChatStreamOptions {
   currentChatId: string | null;
 }
 
-/** Manages SSE stream lifecycle: abort controller, generating state, context tracking. */
+/** One turn this page is sending or reading. */
+export interface PageTurn {
+  /** Null while the chat for a first message is being created. */
+  chatId: string | null;
+  /** Gives up the chat creation, or tears the stream's reader down. */
+  readonly controller: AbortController;
+  /** The server's id for the reply, once the stream has named it. */
+  messageId: string | null;
+  /** A stop has been handed to the server. */
+  stopRequested: boolean;
+}
+
+/**
+ * Manages SSE stream lifecycle: the turns in progress, one per chat, and context tracking.
+ * Turns of different chats run side by side, so nothing here is "the" turn of the page.
+ */
 export function useChatStream({ currentChatId }: UseChatStreamOptions) {
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [contextInfo, setContextInfo] = useState<ContextInfo | null>(null);
-  const [threadUsage, setThreadUsage] = useState<ExternalThreadUsage | null>(null);
-  const [fallbackNotice, setFallbackNotice] = useState<FallbackNotice | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  // The ref is for handlers that must see the value of this moment, not of their
+  // render; the version counter below re-renders when a turn comes or goes.
+  const turnsRef = useRef(new Map<string | null, PageTurn>());
+  const [_turnsVersion, setTurnsVersion] = useState(0);
+  void _turnsVersion;
+  // Names its chat: a turn keeps streaming after the user opens another one.
+  const [fallback, setFallback] = useState<{
+    readonly chatId: string;
+    readonly notice: FallbackNotice;
+  } | null>(null);
 
   // Per-chat context info cache — survives chat switches
   const contextCacheRef = useRef<Map<string, ContextInfo>>(new Map());
   // Per-chat vendor thread usage — cumulative totals survive chat switches
   const threadUsageCacheRef = useRef<Map<string, ExternalThreadUsage>>(new Map());
-  // Version counter makes contextCache reactive
+  // Version counter makes both caches reactive
   const [_cacheVersion, setCacheVersion] = useState(0);
   void _cacheVersion;
-  // Ref to current chatId to avoid stale closures in seedContextInfo
-  const currentChatIdRef = useRef(currentChatId);
-  currentChatIdRef.current = currentChatId;
 
-  // Restore cached context when the active chat changes. setState-in-effect is
-  // intentional here: the per-chat cache is external state that must be hydrated
-  // into React state when the active chat identity changes.
-  useEffect(() => {
-    if (currentChatId) {
-      const cached = contextCacheRef.current.get(currentChatId);
-      // eslint-disable-next-line @eslint-react/set-state-in-effect
-      setContextInfo(cached ?? null);
-      // eslint-disable-next-line @eslint-react/set-state-in-effect
-      setThreadUsage(threadUsageCacheRef.current.get(currentChatId) ?? null);
-    } else {
-      // eslint-disable-next-line @eslint-react/set-state-in-effect
-      setContextInfo(null);
-      // eslint-disable-next-line @eslint-react/set-state-in-effect
-      setThreadUsage(null);
-    }
-    // eslint-disable-next-line @eslint-react/set-state-in-effect
-    setFallbackNotice(null);
-  }, [currentChatId]);
+  const turnOf = useCallback((chatId: string | null) => turnsRef.current.get(chatId), []);
 
-  const handleStop = useCallback(() => {
-    abortControllerRef.current?.abort();
+  /** Null when the chat already has a turn: a chat answers one message at a time. */
+  const beginTurn = useCallback((chatId: string | null): PageTurn | null => {
+    if (turnsRef.current.has(chatId)) return null;
+    const turn: PageTurn = {
+      chatId,
+      controller: new AbortController(),
+      messageId: null,
+      stopRequested: false,
+    };
+    turnsRef.current.set(chatId, turn);
+    setTurnsVersion((v) => v + 1);
+    return turn;
   }, []);
 
-  const setAbortController = useCallback((controller: AbortController | null) => {
-    abortControllerRef.current = controller;
+  /** Files the turn of a first message under the chat that was created for it. */
+  const assignTurn = useCallback((turn: PageTurn, chatId: string) => {
+    turnsRef.current.delete(turn.chatId);
+    turn.chatId = chatId;
+    turnsRef.current.set(chatId, turn);
+    setTurnsVersion((v) => v + 1);
   }, []);
 
-  const updateContextInfo = useCallback((chatId: string, info: ContextInfo) => {
-    setContextInfo(info);
-    contextCacheRef.current.set(chatId, info);
-    setCacheVersion((v) => v + 1);
+  const endTurn = useCallback((turn: PageTurn) => {
+    turnsRef.current.delete(turn.chatId);
+    setTurnsVersion((v) => v + 1);
   }, []);
+
+  /** The chats whose replies this page is reading as they are written. */
+  const streamedChatIds = useCallback(
+    () => [...turnsRef.current.keys()].filter((chatId) => chatId !== null),
+    []
+  );
 
   const seedContextInfo = useCallback((chatId: string, info: ContextInfo) => {
     contextCacheRef.current.set(chatId, info);
     setCacheVersion((v) => v + 1);
-    if (chatId === currentChatIdRef.current) {
-      setContextInfo(info);
-    }
   }, []);
 
   const updateThreadUsage = useCallback((chatId: string, usage: ExternalThreadUsage) => {
+    // Called for every chunk once a turn has reported usage; most carry the same object.
+    if (threadUsageCacheRef.current.get(chatId) === usage) return;
     threadUsageCacheRef.current.set(chatId, usage);
-    if (chatId === currentChatIdRef.current) {
-      setThreadUsage(usage);
-    }
+    setCacheVersion((v) => v + 1);
   }, []);
 
+  const setFallbackNotice = useCallback((chatId: string, notice: FallbackNotice) => {
+    setFallback({ chatId, notice });
+  }, []);
+
+  const clearFallbackNotice = useCallback(
+    (chatId: string | null) =>
+      setFallback((current) => (current?.chatId === chatId ? null : current)),
+    []
+  );
+
   return {
-    isGenerating,
-    setIsGenerating,
-    contextInfo,
-    threadUsage,
-    fallbackNotice,
+    turnOf,
+    beginTurn,
+    assignTurn,
+    endTurn,
+    streamedChatIds,
+    contextInfo: currentChatId ? (contextCacheRef.current.get(currentChatId) ?? null) : null,
+    threadUsage: currentChatId ? (threadUsageCacheRef.current.get(currentChatId) ?? null) : null,
+    fallbackNotice: fallback !== null && fallback.chatId === currentChatId ? fallback.notice : null,
     setFallbackNotice,
-    handleStop,
-    abortControllerRef,
-    setAbortController,
-    updateContextInfo,
+    clearFallbackNotice,
     seedContextInfo,
     updateThreadUsage,
     contextCache: contextCacheRef.current,

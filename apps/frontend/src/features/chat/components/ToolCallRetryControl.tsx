@@ -15,6 +15,7 @@ import { ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 import { retryToolCallStream } from '@/services/generation-service';
 
+import { invalidateChatFileCheckpoints } from '../hooks/use-chat-file-checkpoints';
 import { messageKeys } from '../queries';
 import { useToolCallRetryScope } from './ToolCallRetryContext';
 import type { ToolCallRetryDialogProps } from './ToolCallRetryDialog';
@@ -87,7 +88,8 @@ export function ToolCallRetryControl({
     } finally {
       setIsRunning(false);
       setConfirming(false);
-      // The new call is part of the message now, finished or not.
+      // The new call is part of the message now, finished or not, and so are its writes.
+      invalidateChatFileCheckpoints(queryClient, scope.chatId);
       await queryClient.invalidateQueries({ queryKey: messageKeys.list(scope.chatId) });
     }
   };

@@ -21,9 +21,25 @@ Optional local config:
 
 ```bash
 mkdir -p ~/.mango
-cp .mango/config.toml.example ~/.mango/config.toml
-cp .mango/.env.example ~/.mango/.env
+# -n keeps a config you already have
+cp -n .mango/config.toml.example ~/.mango/config.toml
+cp -n .mango/.env.example ~/.mango/.env
 ```
+
+In PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.mango" | Out-Null
+if (-not (Test-Path "$HOME\.mango\config.toml")) {
+  Copy-Item .mango\config.toml.example "$HOME\.mango\config.toml"
+}
+if (-not (Test-Path "$HOME\.mango\.env")) {
+  Copy-Item .mango\.env.example "$HOME\.mango\.env"
+}
+```
+
+The example has no auth secret. `bun run dev` generates one the first time you run it in a terminal
+and asks where to store it.
 
 ## 2. Run The App
 
@@ -34,6 +50,10 @@ bun run dev
 It runs `cargo build -p mangostudio-runtime --locked` first, so Local has a binary to launch; set
 `MANGOSTUDIO_RUNTIME_BINARY` to use one you already built instead. API tests that reach Local
 need the same binary.
+
+It uses your own `~/.mango`, with your chats and settings. Once a branch with a new migration has run
+there, older code refuses the database; the [backup guide](../operations/backup.md#database-copies-made-before-an-update) says how to restore the
+copy made before the migration, which lacks what you wrote since.
 
 One server, one URL — the API builds and serves the frontend:
 
@@ -77,6 +97,9 @@ bun run test
 bun run verify   # local sequence: check → test --coverage → build --all
 bun run build
 ```
+
+The first `bun run check` in each checkout or worktree needs network access: it downloads the
+pinned workflow lint tools from GitHub into `.mango/artifacts/tools/`.
 
 `verify` omits the protocol TypeScript test suite from its coverage phase; add
 `bun run protocol:test --ts-only`. Rust, full protocol checks and hosted smoke have separate

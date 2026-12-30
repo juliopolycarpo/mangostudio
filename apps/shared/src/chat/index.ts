@@ -1,3 +1,11 @@
+export {
+  ATTACHMENT_IMAGE_EXTENSIONS,
+  ATTACHMENT_PDF_EXTENSIONS,
+  ATTACHMENT_TEXT_EXTENSIONS,
+  CHAT_ATTACHMENT_ACCEPT,
+  CHAT_ATTACHMENT_MAX_SIZE_BYTES,
+  CHAT_ATTACHMENT_MAX_SIZE_MB,
+} from './attachment-types';
 export { type ContextSeverity, getContextSeverity } from './context-severity';
 export {
   type GalleryPage,
@@ -10,12 +18,20 @@ export { type MessagesPage, MessagesPageSchema } from './messages-page';
 export { PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX } from './page-limit';
 export {
   type Chat,
+  type ChatActivityList,
+  ChatActivityListSchema,
+  type ChatActivityState,
   type ChatAttachment,
   type ChatAttachmentKind,
   ChatAttachmentKindSchema,
   ChatAttachmentSchema,
   type ChatListPage,
   ChatListPageSchema,
+  type ChatFolder,
+  type ChatDeletionPreview,
+  ChatDeletionPreviewSchema,
+  type ChatOverview,
+  ChatOverviewSchema,
   type ChatRunnerConfiguration,
   ChatRunnerConfigurationSchema,
   type ChatRunnerModelSelection,
@@ -69,6 +85,6 @@ export {
   clampChatTitlePromptLength,
   createPromptChatTitle,
   createTimestampChatTitle,
-  isTimestampChatTitle,
+  isUnnamedChatTitle,
   sanitizeGeneratedChatTitle,
 } from './title';

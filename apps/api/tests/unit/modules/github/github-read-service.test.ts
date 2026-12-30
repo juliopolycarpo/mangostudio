@@ -51,6 +51,7 @@ function createService(client: FakeGithubCli, now: () => number = () => 1_000) {
     cache: createGithubCache({ now }),
     now,
     homeCwd: () => Promise.resolve('/remote/home'),
+    readHead: () => Promise.resolve(undefined),
   });
 }
 
@@ -166,6 +167,76 @@ describe('GitHub read service', () => {
     });
 
     expect(client.ids().filter((id) => id === 'pr.list')).toHaveLength(5);
+    // The repository is per checkout: only the other workdir and machine ask again.
+    expect(client.ids().filter((id) => id === 'repo.view')).toHaveLength(3);
+  });
+
+  it('asks which repository a checkout is once across different reads', async () => {
+    const client = new FakeGithubCli({
+      stdout: { 'repo.view': repoOutput, 'pr.list': prListOutput, 'issue.list': '[]' },
+    });
+    const reads = createService(client);
+
+    await reads.listPullRequests({ ...repoRequest, filter: 'open', limit: 20 });
+    await expect(
+      reads.listIssues({ ...repoRequest, filter: 'open', limit: 20 })
+    ).resolves.toMatchObject({ state: 'ok', repo: { nameWithOwner: 'mango/mangostudio' } });
+
+    expect(client.ids()).toEqual(['repo.view', 'pr.list', 'issue.list']);
+  });
+
+  it('asks again on the next read after a checkout had no remote', async () => {
+    let hasRemote = false;
+    const client = new FakeGithubCli({
+      stdout: { 'issue.list': '[]' },
+      respond: {
+        'repo.view': () =>
+          hasRemote
+            ? { stdout: repoOutput, stderr: '', exitCode: 0 }
+            : Promise.reject(new GhCliError(['repo', 'view'], 1, 'no git remotes found')),
+      },
+    });
+    const reads = createService(client);
+
+    await expect(
+      reads.listPullRequests({ ...repoRequest, filter: 'open', limit: 20 })
+    ).resolves.toEqual({ state: 'no-remote' });
+    hasRemote = true;
+
+    await expect(
+      reads.listIssues({ ...repoRequest, filter: 'open', limit: 20 })
+    ).resolves.toMatchObject({ state: 'ok' });
+  });
+
+  it('still notices a sign-out while the repository is remembered', async () => {
+    const client = new FakeGithubCli({
+      stdout: { 'repo.view': repoOutput, 'pr.list': prListOutput },
+    });
+    const reads = createService(client);
+
+    await reads.listPullRequests({ ...repoRequest, filter: 'open', limit: 20 });
+    client.isAuthenticated = () => Promise.resolve(false);
+
+    await expect(reads.listIssues({ ...repoRequest, filter: 'open', limit: 20 })).resolves.toEqual({
+      state: 'not-authenticated',
+    });
+  });
+
+  it('asks again after a sign-in, on every list and without a refresh', async () => {
+    const client = new FakeGithubCli({
+      stdout: { 'repo.view': repoOutput, 'pr.list': prListOutput, 'search.prs': searchOutput },
+    });
+    const reads = createService(client);
+    const list = () => reads.listPullRequests({ ...repoRequest, filter: 'open', limit: 20 });
+    const inbox = () => reads.getInbox({ selection: SELECTION, limit: 20 });
+
+    client.isAuthenticated = () => Promise.resolve(false);
+    expect((await list()).state).toBe('not-authenticated');
+    expect((await inbox()).state).toBe('not-authenticated');
+
+    client.isAuthenticated = () => Promise.resolve(true);
+    expect((await list()).state, '(pull requests after sign-in): expected ok').toBe('ok');
+    expect((await inbox()).state, '(inbox after sign-in): expected ok').toBe('ok');
   });
 
   it('expires a cached list after the TTL', async () => {
@@ -204,6 +275,7 @@ describe('GitHub read service', () => {
       refresh: true,
     });
     expect(client.ids().filter((id) => id === 'pr.list')).toHaveLength(2);
+    expect(client.ids().filter((id) => id === 'repo.view')).toHaveLength(2);
     expect(forced).toMatchObject({ cachedAt: 1_001 });
 
     // The entry a forced read leaves behind is a normal one: the very next

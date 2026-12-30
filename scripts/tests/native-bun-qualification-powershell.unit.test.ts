@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { NATIVE_BUILDS } from '../lib/native-bun-qualification-source';
 import {
   NATIVE_WINDOWS_HELPER_PHASES,
+  NATIVE_WINDOWS_SAMPLE_GAP_MS,
   nativeWindowsWrapperDeadlineMs,
 } from '../lib/native-bun-qualification-windows';
 import { readText } from './support/read-text';
@@ -102,6 +103,53 @@ describe('native Windows Job helper census', () => {
     expect(helper).toContain('$snapshot.Assigned -eq $snapshot.Members.Count');
     expect(helper).toContain(
       '-not $_.IsMember -or -not $_.Alive -or -not $_.Identity -or -not $_.CensusIdentity'
+    );
+  });
+});
+
+describe('native Windows Job helper membership sampling', () => {
+  const lines = statements(readText(HELPER));
+
+  // Only a periodic poll may miss a sample. A query that carries authority stays a plain
+  // `$child.Query()`, which throws on an unstable list.
+  test('lets only the two periodic polls skip an unstable list', () => {
+    const sampled = lines.filter((line) => line.startsWith('$snapshot = Get-NativeJobSample '));
+    expect(
+      sampled,
+      `expected the command and observation polls | received: ${sampled.join(' ; ')}`
+    ).toEqual([
+      "$snapshot = Get-NativeJobSample $child $receipt.sampling 'command' $started",
+      "$snapshot = Get-NativeJobSample $child $receipt.sampling 'observation' $started",
+    ]);
+    const strict = lines.filter((line) => line.includes('$child.Query()'));
+    expect(
+      strict,
+      `expected the authoritative queries: suspended, settlement, pre-cleanup, natural exit, post-cleanup | received: ${strict.join(' ; ')}`
+    ).toEqual([
+      "$snapshot = $child.Query(); Write-NativeJobJson (Join-Path $out 'suspended-members.json') $snapshot",
+      '$snapshot = $child.Query()',
+      '$snapshot = $child.Query(); $receipt.preCleanup = $snapshot',
+      '$remaining = $child.Query()',
+      'do { $snapshot = $child.Query(); if (-not $snapshot.Empty) { Start-Sleep -Milliseconds 100 } } while (-not $snapshot.Empty -and $postTimer.ElapsedMilliseconds -lt 5000)',
+    ]);
+    const settlement = lines.findIndex((line) => line.startsWith('$receipt.naturalSettlement = '));
+    const afterWindow = lines.lastIndexOf('$snapshot = $child.Query()', settlement);
+    expect(
+      lines[afterWindow - 1],
+      'expected settlement to query again after the observation window closes'
+    ).toBe('} while ($observe.ElapsedMilliseconds -lt $Request.observationMs)');
+  });
+
+  test('bounds the gap between samples by the value the receipt validator holds it to', () => {
+    const source = readText(HELPER);
+    const bound = Number(/maximumGapMs = (\d+);/.exec(source)?.[1]);
+    expect(
+      bound,
+      `expected maximumGapMs: ${NATIVE_WINDOWS_SAMPLE_GAP_MS} | received: ${bound}`
+    ).toBe(NATIVE_WINDOWS_SAMPLE_GAP_MS);
+    expect(source).toContain('throw new UnstableMembershipException();');
+    expect(source).toContain(
+      'if ($failure -isnot [Mango.NativeJobProbe.UnstableMembershipException]) { throw }'
     );
   });
 });

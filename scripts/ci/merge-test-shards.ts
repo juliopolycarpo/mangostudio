@@ -21,7 +21,9 @@
 //               the lane's wall clock now that they run concurrently.
 //
 // JUnit reports are not merged here: scripts/qa-gate/junit-results.ts reads
-// them straight out of the shard directories, so nothing has to move.
+// them straight out of the shard directories, so nothing has to move. They are
+// only checked: a missing or cut-off one hides how many tests failed and how many
+// unhandled errors there were, so it fails the merge (`reportErrors`).
 //
 // Usage: bun ./scripts/ci/merge-test-shards.ts <shards-dir> [shard-count] > shard-summary.json
 
@@ -29,6 +31,7 @@ import { readdir, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
+import { parseJunitXml } from '../lib/junit-report';
 import {
   type ParsedShardReceipt,
   parseShardReceipt,
@@ -37,26 +40,18 @@ import {
 } from '../lib/shard-receipt';
 import { SHARDED_LCOV_PATHS, TEST_LANES } from '../lib/test-lanes';
 import { type LcovShardInput, mergeLcovFiles } from '../qa-gate/merge-lcov-shards';
-import {
-  mergeUnhandledErrors,
-  readUnhandledErrorsFile,
-  type UnhandledErrors,
-} from '../qa-gate/unhandled-errors';
-
 export interface ShardSummary {
   readonly shards: number;
   /** Non-zero if any shard failed. */
   readonly exitCode: number;
   /** Wall clock of the slowest shard, which is the lane's critical path. */
   readonly durationSeconds: number | null;
-  /** Sum over the shards whose count was readable; a lower bound when any was not. */
-  readonly unhandledErrors: UnhandledErrors;
   /**
-   * Shards whose `unhandled-errors.json` was missing, empty or malformed, each
+   * Lane reports (`test-shard-1/api-unit`) that were missing or cut off, each
    * with the reason naming the path. Present only when non-empty; the QA
-   * fragment marks the suite partial instead of reading the count as zero.
+   * fragment marks the suite partial instead of reading their counts as zero.
    */
-  readonly unhandledErrorsUnavailable?: Readonly<Record<string, string>>;
+  readonly reportErrors?: Readonly<Record<string, string>>;
   /**
    * Workspaces whose LCOV could not be merged, each with the reason naming the
    * shard. Present only when non-empty; the QA fragment turns each into an
@@ -121,6 +116,12 @@ export const expectedLcovShards = (
   if (unsharded.length > 0) return unsharded.map((lane) => `test-shard-${lane.id}`);
   return jobNames.filter((name) => NUMBERED_SHARD.test(name));
 };
+
+/** The lanes a job directory owes a JUnit report: every sharded lane, or the one it is named after. */
+const lanesOfJob = (jobName: string) =>
+  TEST_LANES.filter((lane) =>
+    lane.sharded ? NUMBERED_SHARD.test(jobName) : jobName === `test-shard-${lane.id}`
+  );
 
 /** Shard artifact directories, sorted so blob file names stay stable across runs. */
 export const listShardDirs = async (shardsRoot: string): Promise<readonly string[]> => {
@@ -212,33 +213,25 @@ export const mergeTestShards = async (
       });
     })
   );
-  // A shard whose count cannot be read contributes nothing to the sum and is
-  // named in `unhandledErrorsUnavailable`, so the total is a lower bound and
-  // never a measured zero.
-  const unhandledReads = await Promise.all(
-    shardDirs.map(async (dir) => {
-      const path = join(dir, 'unhandled-errors.json');
+  const reportErrors: Record<string, string> = {};
+  for (const name of jobNames) {
+    for (const lane of lanesOfJob(name)) {
+      const path = join(shardsRoot, name, lane.junitPath);
       const file = Bun.file(path);
-      return {
-        shard: basename(dir),
-        read: readUnhandledErrorsFile(path, (await file.exists()) ? await file.text() : null),
-      };
-    })
-  );
-  const unhandledErrors = mergeUnhandledErrors(
-    unhandledReads.flatMap(({ read }) => (read.kind === 'read' ? [read.value] : []))
-  );
-  const unhandledErrorsUnavailable = Object.fromEntries(
-    unhandledReads.flatMap(({ shard, read }) =>
-      read.kind === 'unavailable' ? [[shard, read.reason]] : []
-    )
-  );
+      const received = (await file.exists())
+        ? parseJunitXml(await file.text()).truncated
+        : 'no such file';
+      if (received) {
+        reportErrors[`${name}/${lane.id}`] =
+          `${path}: expected a whole JUnit report | received: ${received}`;
+      }
+    }
+  }
 
   return {
     shards: shardDirs.length,
     ...summarizeReceipts(metas),
-    unhandledErrors,
-    ...(Object.keys(unhandledErrorsUnavailable).length > 0 ? { unhandledErrorsUnavailable } : {}),
+    ...(Object.keys(reportErrors).length > 0 ? { reportErrors } : {}),
     ...(Object.keys(coverageErrors).length > 0 ? { coverageErrors } : {}),
   };
 };
@@ -248,9 +241,8 @@ const incompleteSetSummary = (reason: string): ShardSummary => ({
   shards: 0,
   exitCode: 1,
   durationSeconds: null,
-  unhandledErrors: { errors: 0, headlines: [] },
-  // No shard was read, so no count is known; "shard-set" is not a directory name.
-  unhandledErrorsUnavailable: { 'shard-set': reason },
+  // No report was read, so no count is known; "shard-set" is not a directory name.
+  reportErrors: { 'shard-set': reason },
   coverageErrors: Object.fromEntries(
     Object.keys(SHARDED_LCOV_PATHS).map((workspace) => [workspace, reason])
   ),
@@ -284,14 +276,14 @@ if (import.meta.main) {
   for (const [workspace, reason] of Object.entries(summary.coverageErrors ?? {})) {
     process.stderr.write(`::error title=Coverage merge failed (${workspace})::${reason}\n`);
   }
-  for (const [shard, reason] of Object.entries(summary.unhandledErrorsUnavailable ?? {})) {
-    process.stderr.write(`::error title=Unhandled-error count unavailable (${shard})::${reason}\n`);
+  for (const [report, reason] of Object.entries(summary.reportErrors ?? {})) {
+    process.stderr.write(`::error title=Test report unavailable (${report})::${reason}\n`);
   }
   // Keep the JSON above for QA, but fail before timings can be published from
   // failed tests, invalid receipts, findings retained across a clean retry, or
-  // a shard whose unhandled-error count is unknown. The summary still carries
-  // every shard's own exit code, so this never replaces the shard's failure.
-  if (summary.exitCode !== 0 || summary.coverageErrors || summary.unhandledErrorsUnavailable) {
+  // a lane whose report is missing or cut off. The summary still carries every
+  // shard's own exit code, so this never replaces the shard's failure.
+  if (summary.exitCode !== 0 || summary.coverageErrors || summary.reportErrors) {
     process.exit(1);
   }
 }

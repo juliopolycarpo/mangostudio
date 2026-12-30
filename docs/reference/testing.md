@@ -86,7 +86,7 @@ bun run verify              # local gate: check → test --coverage → build --
 the working tree (committed, staged, unstaged and untracked files) and hands
 `bun test --changed=<merge-base>` to each lane, which keeps only the test
 files whose import graph reaches a changed file. Bun's walk stops at a
-workspace symlink — on 1.4.2 an edit under `apps/shared` selects no api or
+workspace symlink — on 1.5.0 an edit under `apps/shared` selects no api or
 frontend test — and never sees a file that is read rather than imported, so a
 lane runs whole instead when a workspace it imports by package name changed
 (`CHANGED_LANE_DEPENDENCIES` in `scripts/lib/test.ts`, pinned against the
@@ -99,13 +99,13 @@ importing it is invisible to `--changed`, so CI keeps running everything.
 
 ### Lane Taxonomy
 
-| Lane        | Task name          | Workspaces            | Runner                                                | Turbo cached |
-| ----------- | ------------------ | --------------------- | ----------------------------------------------------- | ------------ |
-| unit        | `test:unit`        | api, frontend, shared | bun test (api: [worker processes](#api-unit-workers)) | yes          |
-| integration | `test:integration` | api, frontend         | bun test                                              | no           |
-| coverage    | `test:coverage`    | api, frontend, shared | bun test                                              | no           |
-| e2e         | —                  | root (browser-smoke)  | Playwright Chromium                                   | —            |
-| scripts     | `//#test:scripts`  | root                  | bun test                                              | yes          |
+| Lane        | Task name          | Workspaces            | Runner                                      | Turbo cached |
+| ----------- | ------------------ | --------------------- | ------------------------------------------- | ------------ |
+| unit        | `test:unit`        | api, frontend, shared | bun test ([Bun workers](#api-unit-workers)) | yes          |
+| integration | `test:integration` | api, frontend         | bun test                                    | no           |
+| coverage    | `test:coverage`    | api, frontend, shared | bun test                                    | no           |
+| e2e         | —                  | root (browser-smoke)  | Playwright Chromium                         | —            |
+| scripts     | `//#test:scripts`  | root                  | bun test                                    | yes          |
 
 Turbo skips packages that do not define a given task, so passing all workspace
 filters is safe — no per-workspace metadata is needed to gate lane participation.
@@ -134,9 +134,12 @@ test asserts; otherwise take the floor.
 > **Do not set this in `bunfig.toml`.** Bun has no `[test] timeout` key and
 > ignores one **silently** rather than erroring — a 6s test still fails under
 > `timeout = 20000`. `BUN_TEST_TIMEOUT` is ignored too. The `--timeout` CLI flag
-> is the only mechanism that works (re-verified on Bun `1.4.0-canary.1` and
-> `1.4.2`: a 6s test still times out at 5000ms under both, and passes under
+> is the only mechanism that works (re-verified on Bun `1.4.2` and
+> `1.5.0`: a 6s test still times out at 5000ms under both, and passes under
 > `--timeout 20000`).
+
+The frontend setup also raises Testing Library's limit for `findBy*` and `waitFor`
+from 1s to 5s, for the same reason.
 
 Raising the floor is not a substitute for fixing a slow test. Prefer removing the
 cost — replay migrations against `:memory:` rather than a temp-dir SQLite file,
@@ -144,14 +147,11 @@ and reach for a real filesystem only when the test is about the filesystem.
 
 ### Parallelism
 
-`test:unit` in `apps/api` passes `--parallel=1` and `test:coverage:unit` passes
-`--parallel=4`. Read the first as "one worker, isolated" rather than "no
-parallelism": Bun's `--parallel=N` runs files in N worker processes and
-**implies `--isolate`**, which gives each file a fresh global object. Isolation
-is the load-bearing half. (`test:unit` then runs that one isolated worker
-several times, as separate processes: see [API unit workers](#api-unit-workers).
-The coverage lane goes wide inside one invocation instead, which
-[Bun 1.4.3 made safe](#known-upstream-blocker-on-the-unit-lane).) Bun's default — no `--parallel` at all — runs every file in one process
+`test:unit` in `apps/api` runs at the width of the [API unit workers](#api-unit-workers)
+and `test:coverage:unit` at `--parallel=4`. Bun's `--parallel=N` runs files in N worker
+processes and **implies `--isolate`**, which gives each file a fresh global object.
+Isolation is the load-bearing half: `--parallel=1` means "one worker, isolated" and not
+"no parallelism". Bun's default (no `--parallel` at all) runs every file in one process
 off a single module graph, where the in-memory database from
 `setupTestEnvironment()` and any `mock.module` registration outlive the file
 that made them.
@@ -352,11 +352,11 @@ is the messenger.
 Redirecting the run to a file makes it likelier but is not the cause; it happens
 through a pipe too, which is what CI gives it.
 
-So before 1.4.3 the unit lane could not take Bun's _in-process_ worker
+So before 1.4.3 the unit lane could not take Bun's own worker
 parallelism (the integration lane could: 12 of 12 clean at four workers on a
 runner, 50.6s against 71–75s unflagged). Its plain run took separate processes
-instead, each of them a one-worker `bun test` that never shares an isolate with
-another, and still does: see [API unit workers](#api-unit-workers).
+until Bun 1.5.0, and now uses Bun's workers too: see
+[API unit workers](#api-unit-workers).
 
 #### The isolate runner can hang
 
@@ -406,7 +406,15 @@ reached the watchdog's bound, so it killed nothing. The watchdog stays until
 #39709 closes: the runner-never-exits form has no fix, and a quiet week was
 also what the lane looked like before it first hung.
 
-Two mitigations are in place until it closes:
+**Re-checked on the 1.5.0 pin (2026-12-23).** #39584 is fixed: its trigger was a
+matcher that ran the event loop inside a message callback, and oven-sh/bun#44833,
+#49973, #49991 and #50072 are all in the 1.5.0 tag. #39709 was closed on 2026-12-03 as
+not planned, without a fix: upstream could not reproduce it, since it was reported on macOS
+under launchd. #38008 was closed as stale. The unit and root lanes did not hang in the local
+Linux soak recorded under [API unit workers](#api-unit-workers); that says nothing about
+macOS, so the mitigations stay.
+
+Two mitigations are in place:
 
 - The api **integration** suite runs outside isolate mode (see
   [Parallelism](#parallelism)).
@@ -498,9 +506,11 @@ Built-in modules (`node:fs`) are shared between files in this mode and Bun does
 not undo a write to their exports, so substitute them with `mock.module`, or with
 `spyOn` and a restore, never by assignment.
 
-Bun's own `environment = "happy-dom"` is not used in place of the registering
-preload yet. With it the suite is much cheaper again, but tests that settle async
-work with one `flushAsyncRender()` became flaky.
+The DOM is Bun's own `environment = "happy-dom"` (`bunfig.toml`), not a preload
+that registers it. That took the coverage run from 60.0 s to 44.7 s on four
+cores (medians of four alternating pairs, 2026-12-23), with a quarter less CPU
+time. Under it `flushAsyncRender()` waits two timer turns: with one, a React
+Query result could arrive just after the wait ended.
 
 CI runs two numbered shards, the separate frontend job, and one merge job
 (`.github/workflows/test.yml`). Where the sharded run's time went when the
@@ -643,53 +653,24 @@ the `/2` there cannot interpolate the value.
 #### Root scripts workers
 
 The unit phase of `bun run test` runs `test:scripts:workers` through
-`scripts/run-test-workers.ts --lane=root`. The command after `--` remains
-`bun test --timeout 15000 scripts`. Six workers is the POSIX default, capped
-at half the CPU cores with a minimum of one. Windows defaults to one;
-`MANGO_TEST_WORKERS=<1-8>` overrides either default. Each worker runs explicit
-files chosen from tracked weights, see
-[Balancing workers by tracked weights](#balancing-workers-by-tracked-weights).
+`scripts/run-test-workers.ts --lane=root`. The command after `--` is
+`bun test --timeout 15000 --isolate=modules scripts`, and the lane goes wide exactly as
+[API unit workers](#api-unit-workers) describes: one `bun test --parallel=N`. Six
+workers is the POSIX default, capped at half the CPU cores with a minimum of one.
+Windows defaults to two; `MANGO_TEST_WORKERS=<1-8>` overrides either default.
 
-The original `test:scripts` command remains serial for coverage, CI shards,
-and changed-file selection. Its report is `.mango/artifacts/junit/root.xml`;
-the plain workers merge into `.mango/artifacts/test-workers/root.xml`, away
-from coverage evidence. The worker task is cached with its runner import
-closure and test inputs. Worker width is a Turbo `passThroughEnv`, so changing
-width reuses the same successful result.
+The original `test:scripts` command remains one process for coverage and CI shards. Its
+report is `.mango/artifacts/junit/root.xml`; the plain run writes
+`.mango/artifacts/test-workers/root.xml`, away from coverage evidence. The worker task
+is cached with its runner import closure and test inputs. Worker width is a Turbo
+`passThroughEnv`, so changing width reuses the same successful result.
 
 `bun test scripts` matches paths containing `scripts`, including two API
 files outside `scripts/`: `wsl-runtime-scripts.integration.test.ts` and
-`runtime-slot-scripts.test.ts`. The root lane inventories both. The runner
-requires every file exactly once and complete, nonempty worker reports before
-accepting its merged report. Serial comparisons qualify case and outcome parity.
+`runtime-slot-scripts.test.ts`. The root lane inventories both, and the runner requires
+every file to report at least one case.
 
-The first width comparison, made when the split was Bun's round-robin
-`--shard`, used three serial samples and three at each candidate width on source `49bb715f686620f94e04e650c229ca34a8b5ca96`, under WSL with direct
-lane commands and no Turbo hits. All reports contained 2,599 cases across 182
-files: 2,586 pass, 13 skip, zero fail. The rule selected the smallest clean
-width within 10% of the fastest median; four was within that band and reduced
-median wall time by 54.59% from serial. One cell overlapped known external host
-activity and was replaced under the original conditions, preserving its
-original parity evidence.
-
-| Width  | Median wall | User CPU | System CPU | Linux process-tree peak RSS |
-| ------ | ----------- | -------- | ---------- | --------------------------- |
-| Serial | 211.51s     | 61.89s   | 39.24s     | 562,796 KiB                 |
-| Four   | 96.05s      | 68.99s   | 42.13s     | 990,940 KiB                 |
-| Six    | 109.21s     | 69.81s   | 40.67s     | 1,330,468 KiB               |
-| Eight  | 90.12s      | 68.27s   | 39.87s     | 1,790,156 KiB               |
-
-These medians compare the same runtime feature set: the measurement runtime
-was built together with the fake Cursor example, enabling the SDK testing
-feature. They do not qualify a default-only runtime or native Windows width.
-Process-tree RSS counts shared pages per process and excludes native
-PowerShell memory. Final correctness uses a separately built default runtime,
-whose checksum must remain unchanged while building the fake example.
-
-That table is the round-robin split. The weighted split moved the default from
-four to six; its measurements are in the weights section below.
-
-The actual root workers and launchers retain `--no-orphans`. Named handshake,
+The root lane and its launcher run with `--no-orphans`. Named handshake,
 signal, watchdog and cancellation fakes use `fixtureChildEnvironment()` with
 Bun's inherited orphan marker set to zero, so their deliberately surviving
 children remain available to the existing lifetime and cleanup assertions.
@@ -698,38 +679,50 @@ selected outcome plus the full lane census.
 
 #### API unit workers
 
-`bun run test` (and `bun run --filter @mangostudio/api test:unit`) splits the API
-unit lane across worker processes. The script is
+`bun run test` (and `bun run --filter @mangostudio/api test:unit`) runs the API unit
+lane as one `bun test --parallel=N --isolate=modules`. The script is
 `scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000
---parallel=1 tests/unit`: the command after `--` is the serial lane, unchanged,
-and the runner starts it N times with `--shard=i/N`.
+--isolate=modules tests/unit`, and the runner adds the width, the report and
+`--no-orphans`. The [root scripts lane](#root-scripts-workers) works the same way.
+Lanes that do are marked `bunWorkers` in `scripts/lib/test-lanes.ts`.
 
-| Worker owns  | How                                                                                                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| its files    | Bun's `--shard=i/N`: round-robin over the sorted file list, so a file set always splits the same way                                                           |
-| its home     | each worker starts through `scripts/with-test-home.ts`, a `<tmpdir>/mangostudio-test-home-<random>` of its own, which also scopes the managed config directory |
-| its database | the preload's `:memory:` database, one per process                                                                                                             |
-| its ports    | every unit test binds port 0 (audited: no fixed-port bind under `tests/unit` or `tests/support`)                                                               |
-| its report   | `--reporter=junit` to `worker-<i>-of-<N>.xml` in a directory made for this run and removed at the end                                                          |
+What comes from Bun, and what the runner still has to supply:
 
-Each worker also runs with `--no-orphans`, so the `bun test` behind a launcher
-that gets a `SIGKILL` (the last step when a cancelled worker ignores `SIGTERM`)
-exits with it, and takes down what its tests started. (`--parallel=1` runs the
-files in that one process; there is no separate test worker.) The launcher cannot
-forward that signal and cannot clean its home, so that home stays in the OS temp
-directory, as the launcher's section below says it does.
+| Guarantee                                               | Who provides it                                                                          |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| a worker that dies, or exits 0 mid-test, fails the lane | Bun: it names the file, runs the others and does not retry                               |
+| a file's leftover processes do not reach the next file  | Bun kills them when the file ends, without reporting them                                |
+| one JUnit report                                        | Bun; the runner rejects a missing or cut-off one                                         |
+| a file that registers no case fails the lane            | the runner: Bun passes it, so the files in the report must equal the files the lane owns |
+| width, its cap and its Windows default                  | the runner (`resolveWorkerCount`)                                                        |
+| an interrupted or killed lane leaves nothing running    | the runner's group signals and guardian, with Bun's `--no-orphans`                       |
+| a home that is not the developer's                      | `scripts/with-test-home.ts`, one home for the whole lane                                 |
+
+The workers share that home and temp directory, as they do in the coverage lane. The
+`:memory:` database is one per file, the managed config directory is scoped by pid and
+`BUN_TEST_WORKER_ID`, and every unit test binds port 0. A fixed port or a fixed path under
+the shared temp directory is what would break here, only when two workers happen to run
+side by side: see
+[Never bind a well-known port in a test](#never-bind-a-well-known-port-in-a-test).
+
+A synchronous infinite loop is not stopped by the test timeout. The lane then runs until
+something outside ends it, and on an interrupt Bun names the file that was still running.
+
+A file that ends with an `import()` still in flight can fail the lane with
+`ModuleGraph has been disposed`, at any width. Bun reports it as an unhandled error under
+the file that runs next on that worker, so look at the files before the one it names.
 
 Width is six, capped at `floor(cpus/2)`. The cap is there because the lane
 shares the host with the other lanes of `bun run test` (the root scripts, frontend
 and shared lanes run beside it, the integration lane after it), and the 15s case
 timeouts are what an oversubscribed CPU breaks first. `MANGO_TEST_WORKERS=<1-8>`
-overrides it; `1` is the serial lane. The variable is a Turbo `passThroughEnv` of the
-task, not an `env` entry: the merged result is the same at any width, so it stays out of
-the cache key. The runner and everything it loads are in the task's `inputs`
-(`apps/api/turbo.json`; `api-lanes-hermetic.unit.test.ts` derives the import closure and
-fails on a file missing from it).
+overrides it. The variable is a Turbo `passThroughEnv` of the task, not an `env` entry:
+the result is the same at any width, so it stays out of the cache key. The runner and
+everything it loads are in the task's `inputs` (`apps/api/turbo.json`;
+`api-lanes-hermetic.unit.test.ts` derives the import closure and fails on a file missing
+from it).
 
-**On Windows the default is one worker**, the serial lane. With six concurrent processes
+**On Windows the default is one worker.** With six concurrent processes
 `chatgpt-loopback.test.ts` failed with `ECONNRESET` in 12 of 72 runs (0 of 40 serially),
 and a bare Bun server that sends `Connection: close`, or stops while it answers, was reset
 in about 40% of requests under six processes there (3 of 100 in one process), with no
@@ -737,102 +730,67 @@ MangoStudio code involved. That is a connection-teardown problem to understand b
 Windows goes wide. `resolveWorkerCount` carries the `win32` branch to lift, and
 `MANGO_TEST_WORKERS=6` overrides it meanwhile. The root scripts lane is the one exception:
 its `workers.windowsWidth` is two, because served serially it took 560 to 660 s of the
-native qualification's 900 s `bun run test` deadline (115 passing Windows runs between
-2026-11-06 and 2026-11-19: median 774 s, 90th percentile 842 s, worst 907 s). Windows runs
-it with the tracked weights, from the Windows table (`WINDOWS_LANE_WEIGHTS`): by `--shard`
-its two workers took 660 s and 371 s of 366 files, because the files that are slow there
-(`check-cache`, the install layout tests, the watchdog tests) are not the ones that are slow on Linux.
+native qualification's 900 s `bun run test --unit` deadline (115 passing Windows runs between
+2026-11-06 and 2026-11-19: median 774 s, 90th percentile 842 s, worst 907 s). Bun's workers
+have not been timed there: that lane used to split by a Windows weight table.
 
-The lane fails, naming `api-unit worker i/N`, when a worker:
+The report is written to `.mango/artifacts/test-workers/<lane>.xml`, and the previous one
+is removed first, so a crashed lane (or a selected run, which writes none) cannot
+leave the last green run's totals. It is deliberately not the lane's `junitPath` under
+`.mango/artifacts/junit/`: that is the coverage run's evidence, read by the QA gate and
+the shard merge. The native qualification reads the plain one.
 
-- exits non-zero, is killed by a signal (an OOM kill reaches the runner as
-  `128 + 9`), cannot be started, or is cancelled (an interrupt of the runner
-  stops every worker, then exits `128 + signal`);
-- exits 0 but wrote no report, wrote a cut-off one, or ran no case.
+Bun starts the slowest files first from `.mango/artifacts/test-workers/<lane>-timings.json`,
+which each full run refreshes. The file is untracked, and it changes only the order: with a
+module graph per file, which files share a worker does not matter. It is not the timings
+file of the coverage lane, which decides CI's shard partition. Bun refuses to start on a
+timings file that is not JSON, so the runner removes one that a killed run cut off.
 
-A failing worker does not stop its siblings, because the serial lane also
-reports every failure. After the workers end, the files their reports name must
-be exactly the files under `tests/unit`, each in one report: a file in two
-reports, in none, or outside the directory fails the lane and names the first.
-A test file that registers no case at all is invisible to JUnit and so fails
-that last check; register a skipped case instead of an empty file.
+A selected run (`bun run test --changed` appends `--changed=<sha>`) keeps the lane's width
+and has no census and no report, because Bun picks the files.
 
-The merged report is written to `.mango/artifacts/test-workers/api-unit.xml`
-only when every worker left a whole report, and the previous one is removed
-first, so a failed lane (or a selected run, which writes none) cannot leave the
-last green run's totals. It is deliberately not the lane's `junitPath` under
-`.mango/artifacts/junit/`: that is the coverage run's evidence, read by the QA
-gate and the shard merge, and a plain run must never leave a green report there
-for a coverage lane that died before writing its own.
-It holds every worker's `<testsuite>`, with the header counters summed. The case
-and outcome set equals the single-worker lane's, which
-`test-workers.unit.test.ts` asserts with named fake workers (and names the first
-missing or extra case when it does not).
+`test:coverage:unit` never goes through this runner. It is one invocation at `--parallel=4`
+because a union of per-process LCOV carried 3,501 extra zero-hit line keys across 249
+sources on two strict comparisons, and nobody has found the cause.
 
-Things this deliberately does not do:
+Measured 2026-12-23 on Bun 1.5.0 at six workers, on an 18-CPU WSL host shared with other
+builds. The old runner split the lane into processes; both forms ran in alternation or side by
+side on equal core sets, with equal case counts:
 
-- **Coverage stays one invocation.** `test:coverage:unit` never goes through
-  this runner: a union of per-process LCOV carried 3,501 extra zero-hit line
-  keys across 249 sources on two strict comparisons, with identical cases and
-  covered lines, and nobody has found the cause. It goes wide with Bun's own
-  `--parallel=4` instead, where one invocation writes one LCOV and there is
-  nothing to union. CI's Test job is coverage with shards, so this runner does
-  not change it.
-- **No timings file.** The split would then depend on an untracked file that every
-  coverage run refreshes, and rotate between runs (see
-  [Why API integration keeps a split that is a function of the commit](#why-api-integration-keeps-a-split-that-is-a-function-of-the-commit)
-  for what that costs). Round-robin is a function of the file set. The root and
-  API integration lanes balance by tracked weights instead; see
-  [Balancing workers by tracked weights](#balancing-workers-by-tracked-weights).
-- **A selected run is one process.** `bun run test --changed` appends
-  `--changed=<sha>` after the lane directory; anything there selects files, so the
-  runner starts the command through the launcher as it always was. A split run would
-  hand some workers no file, and the file-set check would have nothing to compare.
-  The root lane's selected run on POSIX adds Bun's own `--parallel=<width>` to that
-  one process (`selectedRunCommand` in `scripts/run-test-workers.ts`; the width is
-  the lane's, so `MANGO_TEST_WORKERS=1` restores the serial command). Bun still
-  picks the files, so only their schedule changes. Measured on an 18-core host with
-  an edit to `scripts/lib/log.ts`, which selects 81 of 376 files: 177.8 s serial,
-  46.4 s with `--parallel=6`, both 1,948 pass, 7 skip, 0 fail. The run is the local
-  `--changed` loop, never the gate; CI runs the whole lane.
+| Lane and conditions                      | Pairs | Old, median | Bun's workers, median | Failed runs, old and new |
+| ---------------------------------------- | ----: | ----------: | --------------------: | ------------------------ |
+| unit, alone, load 10 to 45               |    12 |      55.1 s |                43.0 s | 0 and 0                  |
+| unit, alone, two workers per core        |    12 |      96.0 s |                83.4 s | 1 and 0                  |
+| unit, alone, about four tasks per core   |     8 |     184.0 s |               167.0 s | 0 and 0                  |
+| unit, beside the root lane on nine cores |    10 |      98.0 s |               104.9 s | 2 and 1                  |
+| root, beside the unit lane on nine cores |    10 |     169.1 s |               153.5 s | 3 and 5                  |
 
-A fixed port or a fixed path under the shared temp directory is what would break
-here. The rule in
-[Never bind a well-known port in a test](#never-bind-a-well-known-port-in-a-test)
-therefore covers the unit lane too: a test that breaks that rule fails only when
-two workers happen to run it side by side.
+The unit lane is slower beside the root lane, but the root lane ends the phase and is faster.
+The root failures were time limits on both sides, nearly all the 15 s one in the `import cycle checks`
+and `lint cache` cases; without that pressure the lane had none.
 
-The lane trades memory for wall time. Measured on a 34-CPU WSL host (Bun 1.4.2,
-the same 5,231 cases in 428 files at every width, merged JUnit equal to the serial
-one, median of three interleaved runs, lane run directly):
-
-| Workers | Wall    | CPU (user+sys) | Peak resident memory, process tree, sampled |
-| ------- | ------- | -------------- | ------------------------------------------- |
-| 1       | 253.2 s | 328 s          | 1.1 GB                                      |
-| 4       | 76.0 s  | 342 s          | 1.8 GB                                      |
-| 6       | 48.6 s  | 306 s          | 2.4 GB                                      |
-| 8       | 38.1 s  | 295 s          | 3.1 GB                                      |
-
-The default is six: the rule fixed before the 6 and 8 runs was to move
-off four only for a width whose median wall time was at least 10% lower with every
-report equal and no failure, and to take the smaller if both qualified. Both did
-(0.64 and 0.50 of the four-worker time), so eight is available through
-`MANGO_TEST_WORKERS=8` for a run of this lane alone, but it is not the default:
-inside `bun run test` the unit phase is bound by the root scripts lane (about
-160 s), which a wider API lane does not shorten. At every width one worker holds
-the wall, 17% to 25% above the mean, and it is the same one run after run, because
-the split is a function of the file set.
-
-`scripts/tests/test-workers-shard-contract.unit.test.ts` pins what the check relies
-on from Bun (every file in exactly one shard, the same split twice, the same files
-`bun test` discovers, and that `--no-orphans` takes a killed launcher's `bun test`
-and the child one of its tests started down with it) by running real Bun over a
-throwaway tree.
+`scripts/tests/test-workers-shard-contract.unit.test.ts` pins what this relies on by
+running real Bun over a throwaway tree: a killed worker and an early `process.exit(0)` fail
+the run and name the file, a file with no case passes, and `--no-orphans` takes a killed
+launcher's `bun test`, its workers and their children down with it.
 
 #### API integration workers
 
 `bun run test` and `bun run --filter @mangostudio/api test:integration` also use
-`scripts/run-test-workers.ts`. Integration defaults to four workers, capped at
+`scripts/run-test-workers.ts`, but as several processes and not with Bun's workers. The
+files share a module graph, so a file's companions must be a function of the commit (see
+[below](#why-api-integration-keeps-a-split-that-is-a-function-of-the-commit)):
+
+- `--parallel=4 --no-isolate` hands files to whichever worker is free, so companions
+  change from run to run. It was the fastest form, 69.5 s against 76.4 s.
+- `--parallel=4 --isolate=modules` removes the sharing, but costs 58% more CPU (243 s
+  against 154 s) and 5 to 18 s more wall time, and the lane would stop meeting the leaks
+  that CI's unisolated shards meet. Bun also kills a file's leftover processes silently,
+  which would hide what the check below reports.
+
+Measured 2026-12-23 on Bun 1.5.0 with 170 files and 1,778 cases, on an 18-CPU WSL host.
+
+Integration defaults to four workers, capped at
 half the available cores. `MANGO_TEST_WORKERS=<1-8>` overrides the width. Each
 worker runs the unisolated command, `bun test --timeout 15000`, over the
 explicit files its tracked-weights split gives it (see
@@ -841,8 +799,7 @@ It does not use Bun's in-process `--parallel` or a timings file. Coverage keeps
 its existing single-process, unisolated command and CI `--shard=i/N` matrix.
 
 The integration workers own their temporary homes and managed config paths,
-in-memory databases, OS-assigned ports and separate reports, as the unit workers
-do. Helpers that start a real server or runtime create a fresh scratch directory
+in-memory databases, OS-assigned ports and separate reports. Helpers that start a real server or runtime create a fresh scratch directory
 and request port 0. An ambient `MANGO_HOME` is removed before starting a worker,
 so it cannot redirect every runtime to the developer's shared home. Selected
 runs use the same filter before taking the serial fallback. A fixture
@@ -874,8 +831,8 @@ route of the real application, and `GET /api/environments/containers` ran
 process. The sweep now skips that route and keeps recording fakes for both CLIs
 first on `PATH`, failing if any test in the file still runs one.
 
-On POSIX every worker of every lane, settling or not, leads a process group of
-its own. A test that signals its own group (`process.kill(0, ...)`) ends that one
+On POSIX every process the runner starts, settling or not, leads a process group of
+its own, and so does each of Bun's workers. A test that signals its own group (`process.kill(0, ...)`) ends that one
 worker, which the lane reports by name, instead of the lane runner and `bun run`.
 Cancellation signals the worker's group, and the group is SIGKILLed once the
 worker has exited, so a stray child cannot outlive it, but only when the process
@@ -1029,12 +986,8 @@ split).
 #### Balancing workers by tracked weights
 
 Bun's `--shard=i/N` gives file `k` of the sorted list to shard `k % N + 1`, so the
-heaviest files can land together by accident of their names. In the root lane
-they did: `run-tests-watchdog`, `check-cache`, `supervision-fixtures`,
-`import-cycles`, `exec-process-tree`, `test-workers-process`, `capture-process`
-and `native-build-command` all sorted into shard 1, which held 217.0 s in the
-median run while the other three held 39.4 s, 46.4 s and 59.5 s. The root and API
-integration lanes now balance by weights that are source:
+heaviest files can land together by accident of their names. The API integration lane
+balances by weights that are source:
 
 - `scripts/lib/test-lane-weights.ts` lists each file that took 3 s or more with
   its time in seconds, read from the per-file `<testsuite time>` of a lane
@@ -1051,20 +1004,15 @@ integration lanes now balance by weights that are source:
   a substring filter, so `a.test.ts` would also run `a.test.tsx`.
   `test-workers-shard-contract.unit.test.ts` runs real Bun to pin that, a path
   prefix selecting nothing, and Bun running the given files in the order given.
-- The census is unchanged: the files in the reports must equal the files the lane
-  owns, each in one report. The list is the one the runner already built with
-  `discoverTestFiles` plus `alsoRuns`. A file that `bun test scripts` would select
-  and the list lacks is run by no worker, and `root-lane-workers.unit.test.ts`
-  fails on it before the lane does.
-- These keep their commands: one worker (the serial command), a selected run
-  (`--changed` or a name filter, one process), Windows at one worker (the serial
-  command, the default except for the root lane) and the API unit lane (`--shard`).
-  Windows at two or more workers splits by `WINDOWS_LANE_WEIGHTS`, and a lane without
-  an entry there uses its `LANE_WEIGHTS` table. CI's shards of the api-integration lane
-  split by the same weights: `test:coverage:integration` runs through
-  `scripts/run-weighted-shard.ts`, which swaps `--shard=i/N` and the lane directory for
-  that shard's `./path` files (and fails on a malformed `--shard` instead of running the
-  lane whole). The other coverage scripts stay on `--shard`, with Bun's timings.
+- The files in the reports must equal the files the lane owns, each in one report. A
+  file that `bun test tests/integration` would select and the census lacks is run by no
+  worker, and `root-lane-workers.unit.test.ts` fails on it before the lane does.
+- One worker (the Windows default) and a selected run (`--changed` or a name filter) keep
+  the serial command. CI's shards of the lane split by the same weights:
+  `test:coverage:integration` runs through `scripts/run-weighted-shard.ts`, which swaps
+  `--shard=i/N` and the lane directory for that shard's `./path` files (and fails on a
+  malformed `--shard` instead of running the lane whole). The other coverage scripts stay
+  on `--shard`, with Bun's timings.
 - No test asserts a timing. `test-lane-weights.unit.test.ts` checks that every
   listed path is a file the lane owns, each weight is an integer above 1, the keys
   are in path order, the split is the same whatever order the files arrive in, and
@@ -1078,40 +1026,10 @@ stale table: `test-lane-weights.unit.test.ts` pins only that listed paths exist,
 and `weighted-shard.unit.test.ts` pins the balance the table gives the current file
 set. A file added since the last refresh weighs 1 until someone lists it.
 
-One weight is conditional and a refresh from CI JUnit must not erase it:
-`POWERSHELL_HOST_WEIGHTS` in `test-lane-weights.ts` weighs
-`install-ps1-layout.unit.test.ts` (75) in the root lane, and only on a POSIX host
-with `powershell.exe` on PATH, the condition the file itself skips on. That file
-drives a real Windows PowerShell through WSL interop (70 to 98 s locally) and skips in
-milliseconds on CI, so a CI report cannot say what it costs and the CI tables do not
-list it. `laneSpec` detects the host once (`detectHostFacts`) and hands it to
-`laneWeights`; without PowerShell the root spec's weights are the CI table itself, so
-CI's plan is unchanged (`test-workers.unit.test.ts` pins it). Refresh that entry from
-a run on a WSL host, in the same units as the table.
-
-Measured on a 28-CPU host shared with other work (load average 4 to 25 at the
-start of a run), median of three runs, each lane run directly:
-`bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000
-scripts` and `bun ../../scripts/run-test-workers.ts --lane=api-integration -- bun
-test --timeout 15000 tests/integration` from `apps/api`.
-
-| Lane            | Split           | Workers | Wall (median) | Slowest and fastest worker (median run) | Cases |
-| --------------- | --------------- | ------- | ------------- | --------------------------------------- | ----- |
-| root            | `--shard` (old) | 4       | 217.2 s       | 217.0 s and 39.4 s                      | 6,218 |
-| root            | weights         | 4       | 104.9 s       | 104.7 s and 88.8 s                      | 6,263 |
-| root            | weights         | 6       | 76.5 s        | 76.4 s and 61.4 s                       | 6,263 |
-| api-integration | `--shard` (old) | 4       | 79.4 s        | 79.3 s and 25.7 s                       | 1,309 |
-| api-integration | weights         | 4       | 63.7 s        | 63.6 s and 53.7 s                       | 1,309 |
-
-The root lane runs 45 more cases after the change, from the tests of the
-partition and the manifest; the other 316 files report the same cases and
-outcomes. The api-integration reports are identical case for case, 0 failed. Six
-root workers beat four by 27%. The rule used for the API unit lane is to move off
-four only for a width at least 10% faster with equal reports, so the root lane
-takes the runner's default of six, still capped at half the cores. A split cannot
-go below its heaviest file: `check-cache` and `run-tests-watchdog` weigh 35 each
-in the root lane, `terminal-socket` and `rust-runtime-qualification` 25 each in
-api-integration.
+Measured on a 28-CPU host shared with other work, median of three runs at four workers:
+79.4 s by `--shard` (slowest worker 79.3 s, fastest 25.7 s) and 63.7 s by weight (63.6 s
+and 53.7 s), with identical reports. A split cannot go below its heaviest file:
+`terminal-socket` and `rust-runtime-qualification` weigh 25 each.
 
 #### Merging is not concatenation
 
@@ -1131,15 +1049,10 @@ record (a lazily parsed region another shard exercised). Zero-hit padding from
 those other records stays out so the denominator does not inflate. Same corpus:
 **97.86% lines against 97.86%**.
 
-What the merge cannot make exact is **function** coverage. When the reports
-carry `FN:`/`FNDA:` records the merge unions them by function identity (a
-function hit in two shards counts once), but Bun emits only the `FNF:`/`FNH:`
-totals (checked on 1.4.2 against every shard artifact of a CI run), so for its
-LCOV the union of hit functions is not recoverable; the merge reports the best
-shard's count, clamped to the total, which is a lower bound. **Function coverage
-for the sharded workspaces (api, shared) is therefore a lower bound until Bun
-emits `FN:` records.** It never sums the shards' totals, so a function is not
-double-counted. Measured on
+What the merge cannot make exact is **function** coverage. Bun writes only the
+`FNF:`/`FNH:` totals (checked on 1.5.0), not which functions ran, so the merge
+reports the best shard's count, clamped to the total. **Function coverage for
+the sharded workspaces (api, shared) is therefore a lower bound.** Measured on
 `apps/runtime` against its own unsharded run:
 
 | Shards | Lines   | Functions |
@@ -1186,7 +1099,7 @@ from another commit.
 > Once `main` has a sharded baseline, both sides are sharded and the delta is
 > real signal again. A drop after that is a drop.
 
-#### JUnit, and the one thing it cannot carry
+#### JUnit is the one source of test counts
 
 Every lane writes JUnit to `.mango/artifacts/junit/<lane>.xml`, and
 `scripts/qa-gate/junit-results.ts` counts `<testcase>` elements out of the
@@ -1195,39 +1108,31 @@ test-job directories. Counts come from the elements rather than the
 emits `tests`/`assertions`/`failures`/`skipped` and nests a `<testsuite>` once
 per `describe`, so summing headers double-counts. A `<testcase>` is a leaf.
 
-Unhandled errors are the exception. An error raised between tests prints a
-`# Unhandled error between tests` block and a `N error` summary line and exits
-1, while the JUnit report reads `failures="0"` with no failing `<testcase>`
-(measured on 1.4.0-canary.1, re-verified on 1.4.2). So the failure class in
-[Unhandled Errors With Green Test Counts](#unhandled-errors-with-green-test-counts)
-exists only in the log, and each test job — the shards and the frontend job
-alike — extracts it with `scripts/qa-gate/unhandled-errors.ts` before the log
-leaves the job. If you ever replace that with a structured source, check the
-reporter first rather than assuming the XML grew an `errors` count.
+An error raised between tests, and a file that throws while loading, is a failed
+`<testcase name="(unhandled error)">` with no `line` attribute (Bun 1.5.0 on;
+1.4.2 left it out of the report). `scripts/lib/junit-report.ts` counts those as
+errors, never as failed tests. The case's `file` is the file that was running,
+which need not be the one that leaked; the stack inside `<failure>` names the
+source. `scripts/tests/junit-unhandled-errors.unit.test.ts` runs the installed
+Bun and compares its report with the `N errors` line of the log, so a Bun that
+drops them again fails a test. See
+[Unhandled Errors With Green Test Counts](#unhandled-errors-with-green-test-counts).
 
-A missing log is not a clean run. The extractor exits 1 naming the path instead
-of printing `{"errors":0}`, and it writes to a temp name first, so a failed
-extraction leaves no `unhandled-errors.json` to upload (the step is skipped only
-when the test step itself never started, where the job is already red). The
-merge job reads an absent, empty or malformed file as unknown: that shard is
-listed in the summary's `unhandledErrorsUnavailable` with the path and expected
-shape, the merge exits 1 after still emitting the summary and every shard's own
-exit code, and the QA fragment marks the suite `partial` (a lower bound) instead
-of reporting zero unhandled errors.
+A missing or cut-off report is not a clean run. `merge-test-shards.ts` lists it in
+the summary's `reportErrors` with its path and exits 1 after still emitting the
+summary and every shard's own exit code, and the QA fragment marks the suite
+`partial` (a lower bound) instead of reporting zero failures and zero errors.
 
-> Bun does not create the parent directory for `--reporter-outfile`, and it does
-> **not** fail the run when it is missing: it prints `JUnitReportFailed` and
-> still exits 0 (measured on 1.4.0-canary.1, re-verified on 1.4.2), so the
-> lane's counts go silently to
-> zero. That is why `scripts/test.ts` creates `.mango/artifacts/junit/` before
-> any lane starts — and clears it, so a lane that did not run this time cannot
-> contribute last run's counts. The QA collector also treats a configured lane
+> `scripts/test.ts` clears `.mango/artifacts/junit/` before any lane starts, so a
+> lane that did not run this time cannot contribute last run's counts, and leaves
+> an empty directory for the readers that treat a missing one as lost evidence.
+> Bun 1.5.0 creates the missing parent directories of `--reporter-outfile` and
+> `--timings` itself (checked on Linux and Windows; 1.4.2 did not, and exited 0
+> with `JUnitReportFailed`). The QA collector treats a configured lane
 > with no JUnit file across the shard set as `parseMiss`, so a missing report
 > cannot become a green suite of zero tests. Bun's `file` attribute is
 > workspace-relative; failed-file counts are per lane so `apps/api` and
-> `apps/shared` files with the same relative path stay distinct. Invoking a
-> workspace `test:coverage` script directly on a fresh checkout skips the
-> directory step; create it first if you care about the report.
+> `apps/shared` files with the same relative path stay distinct.
 
 #### Per-lane results and what makes a lane `partial`
 
@@ -1276,7 +1181,7 @@ base. `scripts/qa-gate/policy/verdict.unit.test.ts` is its truth table.
 
 ### Randomized order
 
-`randomized-order-nightly.yml` runs three lanes under
+`randomized-order-nightly.yml` runs four lanes under
 `--randomize --seed=<run number>` every night. It exists for the one class the
 merge gate cannot see: a test that passes only because of what the file before it
 left behind, which is a live hazard here while `bun test` shares one module graph
@@ -1295,6 +1200,7 @@ which is why the matrix carries it per entry:
 | `api`             | `--parallel=1 --isolate=modules` over the whole workspace | order dependence _within_ a file, unrestored `globalThis` patches |
 | `api-integration` | no `--parallel`, over `tests/integration`                 | _cross-file_ leakage                                              |
 | `shared`          | `--parallel=1`                                            | order dependence within a file                                    |
+| `frontend`        | as `api`, plus `--tsconfig-override=./tsconfig.test.json` | order dependence within a file, leaked DOM and `globalThis` state |
 
 `--parallel=1` means "one worker, _isolated_" (see [Parallelism](#parallelism)),
 so a fresh module graph per file is exactly what hides cross-file leakage. The
@@ -1305,7 +1211,8 @@ unisolated lane came to rely on a rotating partition for safety.
 
 It is deliberately not merge-gating. A suite that fails weekly on a different
 seed is a bug report; making it block merges teaches everyone to re-run CI, and
-that habit outlasts the fix. `fail-fast: false` keeps one red lane from
+that habit outlasts the fix. A failed scheduled night opens or updates
+[one tracking issue](./ci.md#scheduled-run-tracking-issues) instead. `fail-fast: false` keeps one red lane from
 cancelling the others' evidence. A failure logs its seed and uploads the run log
 under `randomized-order-<lane>-seed-<n>`, because the order **is** the finding.
 Each job's log opens with the exact command to reproduce its own lane; read what
@@ -1318,8 +1225,8 @@ crash gets one same-seed retry so the rest of the lane's file list still runs.
 Both are annotated `::warning` so an infra failure does not read as an ordering
 finding — but neither is allowed to hide one. The watchdog scans the hung or
 crashed attempt's log for Bun's inline `(fail)` lines, its `N fail` summary, and the
-unhandled-error signal (`# Unhandled error between tests` / `N error(s)`)
-that JUnit cannot carry, and reports non-zero when any is present even if the
+unhandled-error signal (`# Unhandled error between tests` / `N error(s)`),
+because such an attempt never wrote its JUnit report, and reports non-zero when any is present even if the
 retry came back clean: the retry proves the runner recovered, not that the
 failures did not happen. A retried night keeps attempt 1 at
 `run.log.attempt-1` and uploads it even when the step itself is green, since a
@@ -1358,12 +1265,17 @@ evaluation and `beforeAll` hooks, which both run before any `beforeEach`. That
 window is where an override reaches module-level state — it once dropped
 `server.allowedOrigins` for a whole shard. Suite-local `afterEach` hooks run
 before the preload-registered one, so a local teardown still sees its own
-override — `describe` scopes unwind inner→outer, and hooks sharing a scope run
-in reverse registration order, which is what covers a test file's own top-level
-`afterEach` (root scope, same as the preload's, registered later). Both verified
-on Bun 1.4.0 and 1.4.2. `afterAll` is the other side of that: it runs _after_ the
+override: `describe` scopes unwind inner→outer, then the file's top-level hooks
+run, then the preload's. `afterAll` is the other side of that: it runs _after_ the
 preload's `afterEach`, so per-file teardown cannot read the last test's
 override.
+
+`afterEach` and `afterAll` hooks that share a scope run in registration order. A
+hook that removes a directory must therefore be registered after the hook that
+stops the children using it, and a helper that registers a removal
+(`useSocketTestHome`, `useScratchDirs`, `useFixtureDirs`) is called below that hook.
+`apps/api/tests/unit/support/hook-order.test.ts` runs real Bun and fails when a
+Bun release changes any of these orders.
 
 ### Code Health
 
@@ -1426,11 +1338,13 @@ image supplies Chromium and its system dependencies. When the Playwright version
 
 `playwright.config.ts` at the repo root starts the hub via `webServer` before running tests. In CI it enforces `workers: 1`, retries a failing test once, and uploads traces/screenshots on failure. `failOnFlakyTests` is on in CI, so a test that fails and then passes on its retry fails the run: the retry exists to capture a trace (`on-first-retry`), and the failure-gated uploads are what carry that trace out. `playwright.production.config.ts` inherits the setting.
 
-The suite is hermetic. `playwright.config.ts` creates a fresh `<tmpdir>/mangostudio-smoke-<random>` directory per run and starts the hub with `HOME` (and `USERPROFILE`) pointing at it, so the database, uploads, checkpoints, `run/`, `logs/`, and the `config.toml` and `.env` the hub reads all live under `<tmpdir>/mangostudio-smoke-<random>/.mango` — nothing is read from or written to your real `~/.mango`. `MANGO_HOME` alone would not do this, because it moves only the runtime home. The hub's storage variables (`DATABASE_PATH`, `UPLOADS_DIR`, `MANGO_HOME`, and the rest) are pinned to the temporary home as well, so one exported in your shell cannot redirect the suite back to real data, and connector tokens go to a file secret store inside it instead of the OS keychain. The hub explicitly binds `127.0.0.1` (`API_HOST`) so the open-signup suite always uses IPv4 loopback, independently of config files and the normal `localhost` default. `CARGO_HOME` and `RUSTUP_HOME` keep their real values so the dev server's `cargo build` still finds your toolchain. The directory is removed when the run ends.
+The suite is hermetic. `playwright.config.ts` creates a fresh `<tmpdir>/mangostudio-smoke-<random>` directory per run and starts the hub with `HOME` (and `USERPROFILE`) pointing at it, so the database, uploads, checkpoints, `run/`, `logs/`, and the `config.toml` and `.env` the hub reads all live under `<tmpdir>/mangostudio-smoke-<random>/.mango` — nothing is read from or written to your real `~/.mango`. `MANGO_HOME` alone would not do this, because it moves only the runtime home. The hub's storage variables (`DATABASE_PATH`, `UPLOADS_DIR`, `MANGO_HOME`, and the rest) are pinned to the temporary home as well, so one exported in your shell cannot redirect the suite back to real data, and connector tokens go to a file secret store inside it instead of the OS keychain. The hub explicitly binds `127.0.0.1` (`API_HOST`) so the suite always uses IPv4 loopback, independently of config files and the normal `localhost` default, and sets `ALLOW_SIGN_UP=true`, because several specs create an account of their own. `CARGO_HOME` and `RUSTUP_HOME` keep their real values so the dev server's `cargo build` still finds your toolchain. The directory is removed when the run ends.
 
 The suite never attaches to a hub that is already running, because that hub's home is whatever it was started with. A dev hub on `:3001` makes the run fail with "already used"; stop it first. The web server is also asked to shut down with `SIGTERM`, so the `bun run dev` → `bun ./scripts/dev.ts` → `bun run dev` → `bun run --watch` chain does not leave a hub listening on `:3001` afterwards. The dev runner stops that whole chain on `SIGTERM` or `SIGINT`. `scripts/tests/browser-smoke-hermetic.unit.test.ts` fails, naming the resolved path and the expected `<tmpdir>/mangostudio-smoke-<random>` shape, if the config ever resolves the hub's home to anywhere else. To inspect a run's data, export `MANGO_SMOKE_HOME=<tmpdir>/mangostudio-smoke-<name>` before the run: that directory is used as given and is not deleted.
 
 The `terminal` project runs `terminal.spec.ts` before every other spec. A Local terminal needs the single-user-host attestation, and the hub withdraws it for the rest of its process once a second account connects (`auth-flow.spec.ts`, `two-tab-rename.spec.ts` and every `newSignedInContext` caller sign one up). The order is `teardown: 'chromium'` on the `terminal` project, not `dependencies: ['terminal']` on `chromium`: Playwright skips a project whose dependency failed, so a flaky terminal run used to report every other spec as skipped, while a teardown project runs after its setup project whether that passed or failed. A failed terminal spec now fails alone. Selecting `terminal.spec.ts` (or `--project=terminal`) also queues `chromium`, because a teardown project follows its setup project; add `--no-deps` to run the terminal spec alone. `scripts/tests/browser-smoke-hermetic.unit.test.ts` pins this shape and checks that every spec that signs up an account lands in the project that runs after `terminal`.
+
+Shared helpers live in `tests/browser-smoke/support/`. A spec that depends on account settings, or must not share its chats, opens pages from `newSignedInContext(browser, label, run)` (`own-account.ts`), and `createBoundChat(page, title, { workdir, text })` (`chats.ts`) creates a chat with a working directory, so the folder picker stays closed.
 
 The web server is `bun run dev --api`, which runs `cargo build -p mangostudio-runtime --locked` before the hub starts, because the hub launches Local as that binary. CI downloads the binary built once for the run instead, and `MANGOSTUDIO_RUNTIME_BINARY` makes `bun run dev` skip its own build (see [CI runtime binary](#ci-runtime-binary)).
 
@@ -1516,6 +1430,14 @@ bun run --filter @mangostudio/api test:integration
 > the TypeScript runtime wrote. No API test imports the TypeScript runtime or
 > spawns it by path; `runtime-module-allow-list.test.ts` fails the lane if one does.
 
+> **Fake runtime host or the real binary.** Use `tests/support/fake-runtime-host.ts` when
+> the test is about the hub: what it sends, how it reacts to a manifest, a refusal or a lost
+> connection. The fake serves the test's own handlers through the real contract, frame codec
+> and consent gate, and nothing else: there is no filesystem, shell, MCP or terminal behind
+> it. Use the compiled binary (`tests/support/rust-runtime-binary.ts`, or Local) when the
+> assertion is about what a runtime does. When a case that needs the binary also proves hub
+> logic, add a fake-host twin, which runs without a build.
+
 > **The cached unit lane keys on the binary's content.** `test:unit` is a cached Turbo
 > task. Turbo hashes the _path_ `MANGOSTUDIO_RUNTIME_BINARY` names (the task allows
 > `MANGOSTUDIO_*`), never the file behind it, and a default `target/debug` build is not in
@@ -1553,8 +1475,8 @@ so a preload or a test cannot redirect it. The `test:unit`, `test:integration` a
 `scripts/with-test-home.ts`, which creates a fresh `<tmpdir>/mangostudio-test-home-<random>`,
 starts the tests with `HOME` (and `USERPROFILE`) pointing at it, and removes it when the run
 ends. `test:unit` and `test:integration` reach it through the
-[worker runner](#api-unit-workers), which starts every worker through the
-launcher, so each worker has a home of its own. That covers `bun run test`, the CI shards behind the watchdog, the coverage
+[worker runner](#api-unit-workers), which starts every process through the
+launcher: the unit lane has one home and each integration worker its own. That covers `bun run test`, the CI shards behind the watchdog, the coverage
 orchestrator and a direct `bun run test:unit` from `apps/api`; the nightly randomized-order
 workflow wraps its `bun test` the same way. So do the other CI entry points that start API
 tests: the real-binary qualification (`scripts/ci/rust-lanes.ts qualify`) and the container
@@ -1598,10 +1520,14 @@ What the launcher sets, besides the home:
   does not receive that variable, and the parity tests need test-spawned and runtime-spawned Git
   to read the same configuration. A fixture that builds its own `env` for `git` must forward it
   (`tests/support/git-fixture-env.ts`), or Git falls back to the real `~/.gitconfig`.
+  `initFixtureRepository` and `runFixtureGit` (`tests/support/git-repository.ts`) do that and also
+  pin identity, signing, hooks and line endings in the repository, for the Git the routes run.
 - API tests remove recursive temp directories with `removeFixtureDir` / `removeFixtureDirSync`
   (`tests/support/remove-fixture-dir.ts`), which retry Windows `EBUSY`/`EPERM`/`ENOTEMPTY` with a
-  bound and name the role, path and errno. `fixture-teardown-policy.test.ts` fails on any other
-  recursive `rm`/`rmSync` in `apps/api/tests`.
+  bound and name the role, path and errno. `useFixtureDirs(role)` in the same file makes the
+  directories and removes them that way after each test, or after the file with `'all'`.
+  Lint (`no-restricted-syntax` in `bunfig.toml`) rejects any other recursive `rm`/`rmSync` in
+  `apps/api/tests`; a removal that is a step of the scenario carries a disable comment that says so.
 - `MANGOSTUDIO_REAL_HOME` carries the launcher's original home. The API preload aborts the lane
   with the received and expected values when `homedir()` still equals it, which is how a
   launcher whose `HOME` did not take effect is caught before the first test. A run without the
@@ -1639,13 +1565,13 @@ and removes it when the run ends. A run that exits 0 but left anything else in i
 exit code 1 and a message naming each entry, such as
 `with-test-home: tests left 1 entry in their temp directory … | expected: none | received: skill-diag-a1b2c3`.
 A run that already failed keeps its own exit code and still lists the leftovers. This covers
-the root-scripts lane too, because the worker runner starts every root and API worker through
-the launcher. Nothing in `/tmp` outlives a lane, and a test that forgets its cleanup fails its
+the plain root-scripts run (`test:scripts:workers`) too, because the worker runner starts every
+process through the launcher. Nothing in `/tmp` outlives a lane, and a test that forgets its cleanup fails its
 lane instead of filling the machine over days.
 
-In a test, make temporary directories through `useScratchDirs()` from
-`scripts/tests/support/scratch-dirs.ts`: it removes them after each test, or after the file
-with `useScratchDirs('all')`. Build a file-wide fixture in `beforeAll`, not while the file is
+In a scripts test, make temporary directories through `useScratchDirs()` from
+`scripts/tests/support/scratch-dirs.ts` (API tests have `useFixtureDirs`, above): it
+removes them after each test, or after the file with `useScratchDirs('all')`. Build a file-wide fixture in `beforeAll`, not while the file is
 collected. `afterAll` does not run for a file whose tests are all filtered out
 (`--test-name-pattern`), which is how the nested runner in
 `scripts/tests/supervision-fixtures.unit.test.ts` leaked a fixture per file per run. A process a
@@ -1654,7 +1580,9 @@ gets `TMPDIR` pointed at a directory the test removes.
 
 The frontend, shared, protocol and root-scripts lanes were checked with a `node:fs` spy and
 do not read or write the real home (only `lstat` ancestor walks of the home directory itself
-in the path-containment tests), so they are not behind the launcher.
+in the path-containment tests), so they do not need the launcher. The frontend, shared and
+protocol lanes run without it, and so does `test:scripts`, the root-scripts command of coverage
+and CI. Only the plain root-scripts run gets it, from the worker runner.
 
 ### Environment-gated suites
 
@@ -1671,9 +1599,9 @@ bun ../../scripts/with-test-home.ts bun test --timeout 15000 tests/integration/s
 
 A compiled Linux runtime binary matching the image's libc is the part a checkout does not
 have. Build one with `bun run build:runtime --platform linux-x64 --zig` (or `linux-x64-musl`;
-the binary lands in `.mango/runtime/<platform>/`), and use an image that satisfies the three requirements in
+the binary lands in `.mango/runtime/<platform>/`), and use an image that satisfies the two requirements in
 [hub-runtime.md](../architecture/hub-runtime.md#what-an-image-has-to-provide) — for musl that
-means `alpine:3` plus `apk add --no-cache bash libstdc++`. `MANGO_CONTAINER_E2E_ENGINE=podman`
+means `alpine:3` plus `apk add --no-cache bash`. `MANGO_CONTAINER_E2E_ENGINE=podman`
 runs the same suite against podman.
 
 CI does not compile a second copy: the `Smoke — Container` job consumes the Linux runtime
@@ -1703,9 +1631,20 @@ API support lives in `apps/api/tests/support/`:
 - `setup/test-environment.ts` — single source of truth for the test bootstrap (config,
   registration, migrations, and per-test config-file reset); used by the preload and harness
 - `setup/preload.ts` — thin bunfig preload that delegates to `setupTestEnvironment()`
+- `setup/runtime-reaper.ts` — closes the runtime connections finished test files leave open
 - `harness/create-api-test-app.ts` — wraps route plugins in a minimal Elysia app for `app.handle()` testing
-- `factories/` — DB row factories (`insertTestUser`, `insertTestChat`)
+- `harness/json-request.ts` — `jsonRequest(path, method, body?, headers?)` builds the request for `app.handle()`
+- `factories/` — DB row factories (`insertTestUser`, `insertTestChat`, `insertTestExternalChat`,
+  `insertTestMessage`)
+- `providers/fake-agent-provider.ts` — `FakeAgentProvider` plays scripted agent turns, and
+  `useProviderOverride()` registers a fake for one test and puts the real provider back
 - `mocks/` — fake collaborators (secret store, etc.)
+
+No API test reaches the OS keychain. The bootstrap puts an empty in-memory keychain where
+`Bun.secrets` is and replaces it after every test, so a test seeds it in `beforeEach` or in its
+own body, and drives failures through `testKeychain()` from `mocks/app-secret-store.ts`
+(`available`, `refusesWrites`, `refusesRemovals`). A hub spawned by a test loads no preload;
+give it `MANGO_SECRET_STORE_UNSAFE_FILE_FALLBACK_DIR` inside its temporary home.
 
 #### Test isolation
 
@@ -1714,6 +1653,12 @@ config file, never the developer's real `~/.mango`. The managed config file is w
 between every test, so a config-file connector written by one test cannot leak into
 another test's reads. Tests needing custom config call `loadConfigForTest({ ... })` in
 their own `beforeEach`; it defaults to `:memory:` and the managed path.
+
+The bootstrap also closes the runtime connections a test file opened, when the next file
+runs its first test (`setup/runtime-reaper.ts`). The manager keeps one per user for the life
+of the process, so without this the unisolated integration lane holds one runtime child per
+test user until it ends. A test therefore cannot rely on a runtime an earlier file left open.
+A manager installed with `setRuntimeConnectionManagerForTests` is the test's own to close.
 
 ### Frontend
 
@@ -1729,6 +1674,7 @@ Frontend support lives in `apps/frontend/tests/support/`:
   as `bunfig.toml` `[test] preload` entries in that order
 - `harness/render.tsx` — minimal render surface with providers
 - `mocks/create-fetch-scenario.ts` — method-and-path fetch registry **for React hook tests only** (see scope below)
+- `fixtures/` — `localEnvironment(overrides)` and `externalAgentDescriptor(overrides)`, complete valid entities a test narrows to the fields it turns on
 
 #### Bun test runner facts
 
@@ -1738,7 +1684,7 @@ Frontend support lives in `apps/frontend/tests/support/`:
   through it. `scripts/qa-gate/enforce-coverage-thresholds.ts` reads the
   emitted LCOV back and compares floors from `scripts/lib/test-lanes.ts`
   against the suite's totals instead, chained after `test:coverage`.
-- **happy-dom is registered at `http://localhost:3001`** — where the API
+- **happy-dom runs at `http://localhost:3001`** — where the API
   really listens in dev — so a relative request a scenario never registered
   opens a real socket instead of failing fast. `bun.setup.ts` installs a
   `fetch` that rejects immediately and names the unanswered request,
@@ -1755,8 +1701,7 @@ Frontend support lives in `apps/frontend/tests/support/`:
   does not cover the full module.
 - **`mock.restore()` does not revert `mock.module()`.** It restores `mock()` /
   `spyOn` doubles and leaves module registrations installed for the rest of the
-  process — in an unisolated lane, for every file scheduled after the one that
-  registered them. `mock.module()` on an already-loaded module also _merges_
+  file (before Bun 1.5.0, of an unisolated process). `mock.module()` on an already-loaded module also _merges_
   into the live namespace rather than replacing it, so re-registering a
   hand-listed subset leaves the rest of the fake in place. The sanctioned way
   to fake a module is `const mockModule = moduleMockerFor(import.meta.dir)` from
@@ -1771,17 +1716,14 @@ Frontend support lives in `apps/frontend/tests/support/`:
   resolves against the running test file). The drain is per test because a
   preload-registered `afterAll` fires once per process in the unisolated lane, not
   once per file.
-  `unit/support/module-mock-guard.test.ts` fails, naming file and line, on any raw
-  `mock.module(` under `apps/api/tests` outside that wrapper, and on any other use
-  of `mock` in a file that imports it from `bun:test` beyond calling it or reading
-  a member other than `module` (`mock['module']`, `const { module } = mock`,
-  `const m = mock`, `export { mock }`, a namespace import's `ns.mock`, a dynamic
-  `import('bun:test')`). If a restore fails, `restoreMockedModules` still attempts
+  Lint (`no-restricted-properties` in `bunfig.toml`) rejects any raw
+  `mock.module(` under `apps/api/tests` outside that wrapper. If a restore fails, `restoreMockedModules` still attempts
   every pending id, keeps the failed ones pending, and throws an `AggregateError`
   naming each module id and its cause.
-  Reproduce a leak on the pinned Bun (`packageManager` in `package.json`): a newer
-  canary (1.4.5-canary.1) did not carry a raw `mock.module` into the next file in
-  a plain `bun test`, so a leak proof run there passes for the wrong reason.
+  Bun 1.5.0 no longer carries a raw `mock.module` into the next file, with or
+  without isolation, so a proof of a leak between files passes there without the
+  wrapper. Within one file the registration still survives `mock.restore()`, and
+  the wrapper is what resets it between tests.
 - **Never add a direct import of a mocked module to the bunfig preload.** The
   capture above has to run before any test installs a fake, which makes the
   preload look like its natural home. It is the one place it cannot go: mocking
@@ -1792,7 +1734,7 @@ Frontend support lives in `apps/frontend/tests/support/`:
   over `apps/api/tests/integration` from 36 failures to 605. Transitive
   reachability is not the trigger, and the rule is not "nothing the preload can
   reach": `test-environment.ts` already pulls `@google/genai`,
-  `src/services/gemini` and the openai modules in through
+  `src/services/providers/gemini` and the openai modules in through
   `registerApplicationServices()`, and the connector suites mock all of them
   today. Import the capture from a support module test files pull in at module
   scope instead; module evaluation still precedes every hook in that file, so
@@ -1800,9 +1742,10 @@ Frontend support lives in `apps/frontend/tests/support/`:
 - **Better Auth turns off origin, rate-limit and secret validation under
   `NODE_ENV=test`** (`bun test` sets it), so no `bun test` case can assert any
   of the three — the positive case passes while checking nothing and the
-  negative case reads as a discovered vulnerability. `scripts/test-build.ts`
-  spawns the compiled binary with `NODE_ENV=production` and is the only
-  vehicle that can make that assertion.
+  negative case reads as a discovered vulnerability. A test that
+  spawns a hub can: `scripts/test-build.ts` starts the compiled binary without
+  `NODE_ENV`, as people do, and `sign-in-limit.integration.test.ts` starts the
+  source one with `NODE_ENV=production`.
 
 ### Shared
 
@@ -1834,7 +1777,7 @@ const ResponseSchema = Type.Object({
 
 describe('settingsRoutes', () => {
   it('validates response shape with Typebox', async () => {
-    const response = await app.handle(new Request('http://localhost/settings/models/gemini'));
+    const response = await app.handle(new Request('http://localhost/settings/models'));
     expect(response.status).toBe(200);
 
     const payload = await response.json();
@@ -1849,18 +1792,15 @@ describe('settingsRoutes', () => {
 
 ```typescript
 import { describe, expect, it } from 'bun:test';
-import { createGeminiSecretService } from '../../../src/services/gemini-secret';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
+import { validateGeminiApiKey } from '../../../src/services/providers/gemini/secret';
 
-describe('createGeminiSecretService', () => {
-  it('returns environment fallback when no stored key exists', async () => {
-    const service = createGeminiSecretService({
-      secretStore: new InMemorySecretStore(),
-      getEnvironmentKey: () => 'env-key-5678',
+describe('validateGeminiApiKey', () => {
+  it('rejects the key when Gemini answers 401', async () => {
+    const fakeRejectingFetch = () => Promise.resolve(new Response('{}', { status: 401 }));
+
+    await expect(validateGeminiApiKey('bad-key', fakeRejectingFetch)).rejects.toMatchObject({
+      reason: 'key-rejected',
     });
-
-    const status = await service.getGeminiSecretStatus();
-    expect(status.source).toBe('environment');
   });
 });
 ```
@@ -1871,19 +1811,21 @@ describe('createGeminiSecretService', () => {
 
 ```tsx
 import { render, screen } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
-const fetchScenario = createFetchScenario();
+const fetchScenario = installFetchScenario();
 
-fetchScenario.install().respondWithJson('GET', '/api/settings/secrets/gemini', {
-  body: { configured: false, source: 'none' },
+it('reports a missing key', async () => {
+  fetchScenario.respondWithJson('GET', '/api/settings/connectors', {
+    body: { connectors: [] },
+  });
+
+  render(<SettingsPage {...props} />);
+  await screen.findByText('Not Configured');
 });
-
-render(<SettingsPage {...props} />);
-await screen.findByText('Not Configured');
-
-fetchScenario.restore();
 ```
+
+`installFetchScenario()` installs the scenario before each test of the scope that calls it and restores it afterwards, which also drops the test's responses. Register responses in the test or in a `beforeEach`, never at module level. Use `createFetchScenario()` directly only when a test needs `fetch` untouched until a given moment.
 
 ## Support Rules
 
@@ -2064,10 +2006,9 @@ Every `Bun.spawn`/`Bun.spawnSync` and every `node:child_process`
 with the command, the pid and elapsed time, and a second line when the child
 exits. A child that logs a spawn and no exit is one that outlived the run.
 
-`bun test` on 1.4.2 exposes no current-test API — not `expect.getState()`, not a
-hook argument — so events carry elapsed time rather than a test name. Interleaved
-with the reporter's `(pass)`/`(fail)` lines that still places a spawn between two
-named tests.
+Each line names the test that was running when it was printed
+(`expect.getState().currentTestName`), or `outside a test` for a spawn at load time
+or in a `beforeAll`. An exit can land in a later test than its spawn; match the pid.
 
 The wrappers live in `apps/api/tests/support/setup/spawn-diagnostics.ts` and are
 installed by that workspace's preload only, so this is an api-lane instrument.
@@ -2180,6 +2121,21 @@ fails when a lane command stops matching its `cargo-shim.yml` step.
 `bun run clean --rust` removes the cargo target directories, including the
 `mangostudio-runtime` binary the API tests spawn.
 
+### Frozen TypeScript-runtime fixtures
+
+The runtime used to be TypeScript, and homes and library backups it wrote are still on
+operators' machines. Two fixtures under `crates/mangostudio-runtime/tests/fixtures/` record
+what it wrote and answered, and the Rust tests replay them:
+
+- `ts-home`, a runtime home, read by `tests/it/ts_compat.rs` and `tests/it/consent_ts_compat.rs`.
+- `ts-library/corpus.json`, the library readers' answers, read by `src/library/ts_compat_tests.rs`
+  and `src/library/mutation/ts_backup_compat_tests.rs`.
+
+Their generators are gone, so they cannot be regenerated. `cargo-shim.yml`'s Ubuntu `workspace`
+job pins each directory's git tree and fails when either changes; an intended edit updates the
+pin in the same commit. `rust-home` is the opposite: the same job regenerates it and fails on a
+difference (`cargo test -p mangostudio-runtime --test generate_rust_fixture --locked -- --ignored`).
+
 ### CI tool pins
 
 Every `tool:` that a workflow or composite action hands to `taiki-e/install-action` names an
@@ -2265,8 +2221,8 @@ not a Turbo task because the native-Bun qualification inventory certifies the ex
 `bun run check` stamps seven source scans: the four import-cycle scans (`frontend:cycles`,
 `api:cycles`, `shared:cycles`, `root:cycles`), `root:node-env-branches`,
 `frontend:api-import-boundary` and `root:shared-import-boundary`. They are pure functions of
-the repository's JS, TS and JSON files, its symlinks and its installed workspace links. On an unchanged tree a full `bun run check` took 1.9 to 2.6 s with the scans
-replayed and 5.4 to 6.4 s with the stamps cleared (three interleaved pairs, one loaded
+the repository's JS, TS and JSON files, its symlinks and its installed workspace links. On an unchanged tree a full `bun run check` took 3.0 to 3.2 s with the scans
+replayed and 4.9 to 5.0 s with the stamps cleared (three interleaved pairs, one loaded
 Linux machine). Their stamps are off in CI, with `bun run check --force` (which also passes `--force` to Turbo), and for every
 run that writes a `--report-file`.
 
@@ -2444,9 +2400,8 @@ and unit lanes, while unchanged patches retain the same keys.
 family uses `exact-restore: true` to require a version-exact match for its
 checksum-pinned tools, and saves only on a push to `main`: other runs restore
 that entry with `mode: restore`. Only `mode: restore` uses `actions/cache/restore` and
-reports a trusted-`main` match. `restore-save` reports primary-key hits. A call
-site can gate an install on `cache-restored` when it sets both exact restore
-and `mode: restore`.
+reports the key it matched, as `matched-key`. `restore-save` reports primary-key
+hits in the step summary alone.
 
 ### Turbo snapshot rotation
 
@@ -2455,8 +2410,7 @@ the contents of the first run that saved it: a later run that restores it
 exactly computes whatever the snapshot lacked, skips its save because the key
 exists, and throws those outputs away. The check and build lanes therefore pass
 `rotate: "true"` to a `restore` before the work and a `save` after it
-(`rotate` is rejected for `restore-save` and `restore-exact`, whose entry cannot
-be conditional):
+(`rotate` is rejected for `restore-save`, whose entry cannot be conditional):
 
 - **Key.** The save key is the write-scope key plus `-<run id>-<attempt>`, so it
   never collides and never leaves its scope: `pr-<number>` for a pull request,
@@ -2680,31 +2634,23 @@ are unchanged. The composite keeps both stable:
 - The prefix is `v0-rust-profile-<sha256>` over the root `[profile.*]` tables and
   `[workspace.package].rust-version`, comments and blank lines dropped. A profile edit starts a new
   generation, because rust-cache's own key ignores `[profile.*]` and would restore artifacts built
-  under the old profile. A dependency bump, a member edit or a comment does not. The retired prefix
-  was `v0-rust-<sha256 of Cargo.toml>`, which every dependency bump rotated, so a pull request
-  after one found nothing to restore.
+  under the old profile. A dependency bump, a member edit or a comment does not.
 - The environment hash covers `rustc -vV` of every installed toolchain, including the runner
   image's preinstalled `stable`, which moves with image updates. Before the cache step the
   composite installs the toolchain `rust-toolchain.toml` pins, uninstalls every other one and makes
   the pinned one the default. A job that needs another (the fuzz nightly) names it in
   `keep-toolchains`; it must already be installed.
 
-The retired prefixes' entries stay recognizable to the cleanup: `v0-rust-<sha256 of Cargo.toml>` and
-the bare `v0-rust-fuzz-` keys rust-cache wrote under its default prefix before the fuzz job moved
-to the composite. The first main run that saves a profile-generation entry for a family, runner
-and archive version lets the cleanup delete that family's remaining entries of either retired
-prefix, whatever their environment hash:
-pruning the image's toolchain moved every environment hash at once, so the ordinary rule, which
-keeps one entry per environment, would never pair them. Before each deletion the
-script audits active main writers and fetches the complete listing again; a
-detected writer, changed generation or lost replacement defers cleanup until a
-later writer's completion. The audit checks pre-start statuses before running
+Before each deletion the script audits active main writers and fetches the
+complete listing again; a detected writer, changed generation or lost
+replacement defers cleanup until a later writer's completion. So does a trigger that is running again, or a writer
+listing whose entries still disagree with GitHub's count after three reads. The audit checks pre-start statuses before running
 and rejects duplicate run IDs within each paginated status listing. Separate
 status queries and cache deletion are not atomic: a newly starting or moving
 writer can still escape the audit, and external eviction can remove a keeper.
 The script verifies the retained replacement after each deletion and stops
-further cleanup if it disappears. It fails on malformed or incomplete API
-responses. Preview a captured listing without
+further cleanup if it disappears. It fails on malformed API responses and on a
+cache listing that stays incomplete. Preview a captured listing without
 network or deletion with `bun ./scripts/ci/rust-cache-cleanup.ts --fixture
 <listing.json>`. Verify the total and older-base fallback after the first
 post-merge lockfile change before adding more Rust cache consumers.

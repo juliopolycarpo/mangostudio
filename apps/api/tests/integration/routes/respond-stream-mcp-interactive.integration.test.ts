@@ -13,16 +13,6 @@ import { mcpServerRoutes } from '../../../src/modules/mcp-servers/http/mcp-serve
 import { closeAllMcpClients } from '../../../src/services/mcp/connection-manager';
 import { resetElicitationRegistryForTest } from '../../../src/services/mcp/elicitation-registry';
 import {
-  getProvider,
-  invalidateProviderRoutingCache,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  AIProvider,
-} from '../../../src/services/providers/types';
-import {
   insertTestChat,
   insertTestConnector,
   insertTestUser,
@@ -33,7 +23,14 @@ import {
   startControlledTurnMcpFixture,
 } from '../../support/fixtures/mcp/turn-mcp-fixture';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { SseRecorder } from '../../support/harness/sse-recorder';
+import {
+  FakeAgentProvider,
+  reply,
+  toolCall,
+  useProviderOverride,
+} from '../../support/providers/fake-agent-provider';
 import { buildRespondStreamRequest } from './_respond-stream-helpers';
 
 const MODEL_ID = 'interactive-mcp-e2e-model';
@@ -45,61 +42,14 @@ interface ProviderToolCall {
   args?: Record<string, unknown>;
 }
 
-class ScriptedMcpProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  readonly requests: AgentTurnRequest[] = [];
-  private iteration = 0;
-
-  constructor(private readonly calls: readonly ProviderToolCall[]) {}
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  validateApiKey(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  resolveApiKey(): Promise<string> {
-    return Promise.resolve('test-key');
-  }
-
-  async *generateAgentTurnStream(request: AgentTurnRequest): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    this.requests.push(request);
-    this.iteration += 1;
-    if (this.iteration === 1) {
-      for (const call of this.calls) {
-        yield { type: 'tool_call_started', callId: call.callId, name: call.name };
-        yield {
-          type: 'tool_call_completed',
-          callId: call.callId,
-          name: call.name,
-          arguments: JSON.stringify(call.args ?? {}),
-        };
-      }
-      yield { type: 'turn_completed' };
-      return;
-    }
-    yield { type: 'assistant_text_delta', text: 'Interactive flow complete.' };
-    yield { type: 'turn_completed' };
-  }
-}
-
 let user: UserFixture;
 let chatId = '';
 let serverId = '';
 let fixture: ControlledTurnMcpFixture;
 let restoreAuth: (() => void) | null = null;
-let previousProvider: AIProvider;
 let app: ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
 beforeEach(async () => {
-  previousProvider = getProvider('openai-compatible');
   fixture = await startControlledTurnMcpFixture();
   user = await insertTestUser();
   chatId = (await insertTestChat(user.id)).id;
@@ -129,7 +79,6 @@ beforeEach(async () => {
       updatedAt: now,
     })
     .execute();
-  invalidateProviderRoutingCache(user.id);
   const authenticated = createAuthenticatedApiTestApp(
     user,
     respondStreamRoutes,
@@ -148,13 +97,18 @@ afterEach(async () => {
   await closeAllMcpClients();
   await fixture.close();
   fixture.assertNoOpenServers();
-  registerProvider(previousProvider);
-  invalidateProviderRoutingCache(user.id);
 });
 
-function installProvider(calls: readonly ProviderToolCall[]): ScriptedMcpProvider {
-  const provider = new ScriptedMcpProvider(calls);
-  registerProvider(provider);
+const overrideProvider = useProviderOverride();
+
+/** Makes the first round call `calls`; the next one answers and ends the turn. */
+function installProvider(calls: readonly ProviderToolCall[]): FakeAgentProvider {
+  const provider = new FakeAgentProvider(function* (_request, round) {
+    if (round > 1) return yield* reply('Interactive flow complete.');
+    for (const call of calls) yield* toolCall(call.callId, call.name, call.args ?? {});
+    yield { type: 'turn_completed' };
+  });
+  overrideProvider(provider);
   return provider;
 }
 
@@ -166,20 +120,12 @@ async function startStream(): Promise<{ response: Response; recorder: SseRecorde
   return { response, recorder: new SseRecorder(response) };
 }
 
-function jsonRequest(path: string, body: Record<string, unknown>): Request {
-  return new Request(`http://localhost${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
 function respondToElicitation(
   elicitationId: string,
   action: 'accept' | 'decline' | 'cancel'
 ): Promise<Response> {
   return app.handle(
-    jsonRequest(`/mcp/elicitations/${elicitationId}/respond`, {
+    jsonRequest(`/mcp/elicitations/${elicitationId}/respond`, 'POST', {
       action,
       ...(action === 'accept' ? { content: { tier: 'production' } } : {}),
     })
@@ -191,6 +137,13 @@ async function reloadMessages(): Promise<Array<Record<string, unknown>>> {
   expect(response.status).toBe(200);
   const body = (await response.json()) as { messages: Array<Record<string, unknown>> };
   return body.messages;
+}
+
+/** What the sidebar would be told about the account's chats. */
+async function chatActivity(): Promise<unknown> {
+  const response = await app.handle(new Request('http://localhost/chats/activity'));
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { items: unknown }).items;
 }
 
 function assistantParts(messages: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
@@ -245,11 +198,14 @@ describe('POST /respond/stream — interactive MCP end to end', () => {
         })
       );
 
+      expect(await chatActivity()).toEqual([{ chatId, state: 'waiting' }]);
+
       const response = await respondToElicitation(elicitationId, action);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ ok: true, status: expectedStatus });
 
       const events = await recorder.finish();
+      expect(await chatActivity()).toEqual([]);
       assertPublicStreamSchema(events);
       expect(eventTypes(events)).toEqual([
         'user_message_id',
@@ -311,68 +267,56 @@ describe('POST /respond/stream — interactive MCP end to end', () => {
     }
   );
 
-  it('distinguishes elicitation timeout from an explicit turn abort', async () => {
+  it('does not run the tool limit while forms wait for the person', async () => {
     await getDb()
       .updateTable('mcp_servers')
       // The row timeout also bounds the relay spawn and initialize (the Rust
-      // runtime counts it at connect), so it must outlast a stdio start-up
-      // while still expiring long before anyone answers the elicitation.
+      // runtime counts it at connect), so it must outlast a stdio start-up.
       .set({ timeoutMs: 1_000 })
       .where('id', '=', serverId)
       .execute();
-    installProvider([{ callId: 'timeout-call', name: `mcp__${SERVER_SLUG}__elicit` }]);
+    const provider = installProvider([
+      { callId: 'slow-call', name: `mcp__${SERVER_SLUG}__elicit-two` },
+    ]);
     const { recorder } = await startStream();
-    await recorder.readUntil((event) => event.type === 'mcp_elicitation_request');
-    const events = await recorder.finish();
+    const ids: string[] = [];
+    for (const message of ['First form', 'Second form']) {
+      const event = await recorder.readUntil(
+        (candidate) => candidate.type === 'mcp_elicitation_request' && candidate.message === message
+      );
+      ids.push(String(event.elicitationId));
+    }
 
+    // Past the row limit and past the hub's own deadline for it, which is 5s later.
+    await Bun.sleep(6_500);
+    for (const id of ids) {
+      const response = await respondToElicitation(id, 'accept');
+      expect(response.status, `form ${id}: expected it to still be waiting`).toBe(200);
+      await recorder.readUntil(
+        (candidate) => candidate.type === 'mcp_elicitation_status' && candidate.elicitationId === id
+      );
+      expect(
+        executionStatuses(recorder.events, 'slow-call').at(-1)?.status,
+        `after answering ${ids.indexOf(id) + 1} of 2 forms`
+      ).toBe(id === ids[0] ? 'awaiting_user' : 'running');
+    }
+
+    const events = await recorder.finish();
     assertPublicStreamSchema(events);
-    expect(eventTypes(events)).toEqual([
-      'user_message_id',
-      'assistant_message_id',
-      'tool_call_started',
-      'tool_call_completed',
-      'context_info',
-      'tool_execution',
-      'tool_execution',
-      'tool_execution',
-      'mcp_elicitation_request',
-      'tool_execution',
-      'mcp_elicitation_status',
-      'tool_execution',
-      'tool_result',
-      'text',
-      'context_info',
-      'done',
+    expect(executionStatuses(events, 'slow-call').map(({ status }) => status)).toEqual([
+      'queued',
+      'running',
+      // One wait for both forms: answering the first leaves the second open.
+      'awaiting_user',
+      'running',
+      'succeeded',
     ]);
-    expect(executionStatuses(events, 'timeout-call')).toEqual([
-      { status: 'queued', reasonCode: undefined },
-      { status: 'running', reasonCode: undefined },
-      { status: 'awaiting_user', reasonCode: undefined },
-      { status: 'running', reasonCode: undefined },
-      { status: 'timed_out', reasonCode: 'timeout' },
-    ]);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        type: 'mcp_elicitation_status',
-        status: 'cancelled',
-        reason: 'tool_timeout',
-      })
-    );
-    expect(events).toContainEqual(
-      expect.objectContaining({ type: 'tool_result', callId: 'timeout-call', isError: true })
-    );
-    const persisted = assistantParts(await reloadMessages());
-    expect(persisted).toContainEqual(
-      expect.objectContaining({
-        type: 'tool_call',
-        toolCallId: 'timeout-call',
-        execution: expect.objectContaining({ status: 'timed_out', reasonCode: 'timeout' }),
-      })
-    );
-    expect(persisted).toContainEqual(
-      expect.objectContaining({ type: 'mcp_elicitation', status: 'cancelled' })
-    );
-  });
+    expect(provider.requests[1]?.toolResults?.[0]).toMatchObject({
+      callId: 'slow-call',
+      isError: false,
+      result: expect.stringContaining('accept,accept'),
+    });
+  }, 30_000);
 
   it('reports a failed tool when cancelling its pending elicitation', async () => {
     const provider = installProvider([
@@ -389,6 +333,7 @@ describe('POST /respond/stream — interactive MCP end to end', () => {
 
     fixture.controls.release('fail-after-elicit');
     const events = await recorder.finish();
+    expect(await chatActivity()).toEqual([]);
 
     assertPublicStreamSchema(events);
     expect(events).toContainEqual(
@@ -482,12 +427,15 @@ describe('POST /respond/stream — interactive MCP end to end', () => {
     const assistantMessageId = String(assistantEvent.messageId);
     const elicitationId = String(requestEvent.elicitationId);
 
+    expect(await chatActivity()).toEqual([{ chatId, state: 'waiting' }]);
+
     const cancel = await app.handle(
-      jsonRequest(`/chats/${chatId}/messages/${assistantMessageId}/recovery/cancel`, {})
+      jsonRequest(`/chats/${chatId}/messages/${assistantMessageId}/recovery/cancel`, 'POST', {})
     );
     expect(cancel.status).toBe(200);
     expect(await cancel.json()).toEqual({ messageId: assistantMessageId, status: 'interrupted' });
     const abortedEvents = await recorder.finish();
+    expect(await chatActivity()).toEqual([]);
     assertPublicStreamSchema(abortedEvents);
 
     const interruptedParts = assistantParts(await reloadMessages());

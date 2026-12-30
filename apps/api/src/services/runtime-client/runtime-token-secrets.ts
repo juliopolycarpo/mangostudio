@@ -8,26 +8,15 @@
  */
 
 import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 
-import { createDiagnosticLogger } from '../../lib/logger';
+import { removeStoredSecrets } from '../secret-store/remove-stored-secrets';
 import type { SecretDescriptor, SecretStore } from '../secret-store/store';
 import { bunSecretStore, SecretStorageUnavailableError } from '../secret-store/store';
 
-const logger = createDiagnosticLogger('runtime-token');
-
-function runtimeTokenDescriptor(userId: string, environmentId: string): SecretDescriptor {
+/** Where the Direct URL token of an environment is kept. */
+export function runtimeTokenDescriptor(userId: string, environmentId: string): SecretDescriptor {
   return { service: 'mangostudio', name: `runtime-token:${userId}:${environmentId}` };
-}
-
-let storeForTests: SecretStore | undefined;
-
-/** Test-only override so dial-out uses the same in-memory store the service wrote. */
-export function setRuntimeTokenStoreForTests(store: SecretStore | undefined): void {
-  storeForTests = store;
-}
-
-function resolveStore(store?: SecretStore): SecretStore {
-  return store ?? storeForTests ?? bunSecretStore;
 }
 
 function unavailableStore(cause: unknown): RemoteError {
@@ -58,7 +47,7 @@ export async function persistRuntimeToken(
   userId: string,
   environmentId: string,
   token: string,
-  store: SecretStore = resolveStore()
+  store: SecretStore = bunSecretStore
 ): Promise<void> {
   await requireAvailable(store);
   try {
@@ -76,7 +65,7 @@ export async function persistRuntimeToken(
 export async function readRuntimeToken(
   userId: string,
   environmentId: string,
-  store: SecretStore = resolveStore()
+  store: SecretStore = bunSecretStore
 ): Promise<string> {
   await requireAvailable(store);
   let raw: string | null;
@@ -90,28 +79,25 @@ export async function readRuntimeToken(
   return raw;
 }
 
-export async function removeRuntimeToken(
+/**
+ * Removes the token of a Direct URL environment and returns what may be left of it. The
+ * environment's row does not say whether it was ever given one.
+ */
+export function removeRuntimeToken(
   userId: string,
   environmentId: string,
-  store: SecretStore = resolveStore()
-): Promise<void> {
-  try {
-    await store.deleteSecret(runtimeTokenDescriptor(userId, environmentId));
-  } catch (error) {
-    // Already gone or store unavailable — nothing left to protect either way,
-    // but operators need a signal when cleanup did not happen.
-    logger.warn('runtime_token_remove_failed', {
-      userId,
-      environmentId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
+  store: SecretStore = bunSecretStore
+): Promise<StoredSecretsLeft | undefined> {
+  return removeStoredSecrets(
+    [{ ...runtimeTokenDescriptor(userId, environmentId), recorded: 'unknown' }],
+    store
+  );
 }
 
 export async function hasRuntimeToken(
   userId: string,
   environmentId: string,
-  store: SecretStore = resolveStore()
+  store: SecretStore = bunSecretStore
 ): Promise<boolean> {
   if (!(await store.isAvailable())) return false;
   try {

@@ -5,30 +5,91 @@ import { join } from 'node:path';
 
 import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import { renderShellCommand } from '@mangostudio/shared/environments';
-import { isShellAvailable } from '@mangostudio/shared/process/host';
 
 import {
   classifyMcpElicitationCancelReason,
   executeStandardToolCallsWithProgress,
   type ToolExecutionProgressItem,
 } from '../../../../src/modules/generation/application/standard-tool-execution';
+import { getRuntimeConnectionManager } from '../../../../src/services/runtime-client/runtime-connection-manager';
 import { buildShellTool } from '../../../../src/services/tools/builtin/_shell-tool';
 import { TODO_WRITE_TOOL_NAME } from '../../../../src/services/tools/builtin/todo';
 import { buildToolExecutionTimeoutDescriptor } from '../../../../src/services/tools/execution-timeout';
-import { clearRegistry, getAllTools, registerTool } from '../../../../src/services/tools/registry';
-import type { RegisteredTool } from '../../../../src/services/tools/types';
+import { clearRegistry, registerTool } from '../../../../src/services/tools/registry';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
+import { isShellAvailable } from '../../../support/shell-availability';
 import { waitUntil } from '../../../support/wait-until';
 
 const hasBash = isShellAvailable('bash');
 const bunExecutable =
   process.platform === 'win32' ? process.execPath.replaceAll('\\', '/') : process.execPath;
 
+/**
+ * How long a call may take to end or to start its child. It covers a Local runtime that does not
+ * start: the hub gives up on it after 30 seconds on Windows, and its error then says more than a
+ * test timeout. In runs 51759744102 and 51763096594 a call got no answer for 15 seconds on the
+ * Windows runner, for a reason not found yet. The 5 seconds of the shell never fired there, so a
+ * slow Git Bash does not explain it; a usual run needs 0.2 seconds besides those 5.
+ */
+const CALL_LIMIT_MS = 45_000;
+const TEST_LIMIT_MS = CALL_LIMIT_MS + 15_000;
+
+/** What the hub knows about the machine the call runs on, for a call that does not end. */
+function describeLocalConnection(): string {
+  const { state, handshaking, errorCode } = getRuntimeConnectionManager().getStatus(
+    'user-1',
+    'local'
+  );
+  return `Local connection: ${JSON.stringify({ state, handshaking, errorCode })}`;
+}
+
+/** `call`'s result, or an error that says whether Local was connected when the time was up. */
+async function endedCall<T>(call: Promise<T>): Promise<T> {
+  const timeUp = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    timeUp.reject(
+      new Error(
+        `expected the tool call to end | received: still running after ${CALL_LIMIT_MS}ms; ${describeLocalConnection()}`
+      )
+    );
+  }, CALL_LIMIT_MS);
+  try {
+    return await Promise.race([call, timeUp.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The id the child wrote, or null while it has not finished writing it. */
+function readChildPid(pidFile: string): number | null {
+  if (!existsSync(pidFile)) return null;
+  const written = /^([1-9]\d*)\n$/.exec(readFileSync(pidFile, 'utf8'));
+  return written && Number(written[1]);
+}
+
 function nativeChildCommand(pidFilename: string): string {
   return renderShellCommand([
     bunExecutable,
     '-e',
-    `await Bun.write(${JSON.stringify(pidFilename)}, String(process.pid) + "\\n"); await Bun.sleep(10000);`,
+    `await Bun.write(${JSON.stringify(pidFilename)}, String(process.pid) + "\\n"); await Bun.sleep(${2 * TEST_LIMIT_MS});`,
+  ]);
+}
+
+function bashSettings(timeoutSeconds: number) {
+  return new Map([
+    [
+      'bash',
+      {
+        enabled: true,
+        parameters: {
+          timeoutSeconds,
+          maxOutputBytes: 10_000,
+          allowedEnvVars: [],
+          deniedEnvVars: [],
+        },
+      },
+    ],
   ]);
 }
 
@@ -77,22 +138,6 @@ describe('classifyMcpElicitationCancelReason', () => {
   });
 });
 
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => ({
-    definition: { ...tool.definition },
-    settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-    execute: tool.execute,
-    buildDefinition: tool.buildDefinition,
-  }));
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
-
 async function collectProgress(
   run: AsyncIterable<ToolExecutionProgressItem>
 ): Promise<ToolExecutionProgressItem[]> {
@@ -102,18 +147,15 @@ async function collectProgress(
 }
 
 describe('executeStandardToolCallsWithProgress timeouts', () => {
-  let snapshot: RegisteredTool[];
   let tempDir: string;
 
+  useIsolatedToolRegistry(() => registerTool(buildShellTool('bash')));
+
   beforeEach(() => {
-    snapshot = snapshotRegistry();
     tempDir = mkdtempSync(join(tmpdir(), 'tool-timeout-test-'));
-    clearRegistry();
-    registerTool(buildShellTool('bash'));
   });
 
   afterEach(() => {
-    restoreRegistry(snapshot);
     removeFixtureDirSync({ role: 'standard-tool-execution', path: tempDir });
   });
 
@@ -121,62 +163,112 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
     'returns a typed timeout error and kills the shell child process',
     async () => {
       const pidFile = join(tempDir, 'pid.txt');
-      const settingsByToolName = new Map([
-        [
-          'bash',
-          {
-            enabled: true,
-            parameters: {
-              timeoutSeconds: 5,
-              maxOutputBytes: 10_000,
-              allowedEnvVars: [],
-              deniedEnvVars: [],
-            },
-          },
-        ],
-      ]);
-
-      const items = await collectProgress(
-        executeStandardToolCallsWithProgress(
-          [
+      const items = await endedCall(
+        collectProgress(
+          executeStandardToolCallsWithProgress(
             [
-              'call-1',
-              {
-                name: 'bash',
-                argsStr: JSON.stringify({
-                  command: nativeChildCommand('pid.txt'),
-                  cwd: tempDir,
-                }),
-              },
+              [
+                'call-1',
+                {
+                  name: 'bash',
+                  argsStr: JSON.stringify({
+                    command: nativeChildCommand('pid.txt'),
+                    cwd: tempDir,
+                  }),
+                },
+              ],
             ],
-          ],
-          {
-            userId: 'user-1',
-            chatId: 'chat-1',
-            environmentId: 'local',
-            settingsByToolName,
-            allowedToolNames: new Set(['bash']),
-          }
+            {
+              userId: 'user-1',
+              chatId: 'chat-1',
+              environmentId: 'local',
+              settingsByToolName: bashSettings(5),
+              allowedToolNames: new Set(['bash']),
+            }
+          )
         )
       );
 
       const execution = items.find((item) => item.kind === 'execution');
       expect(execution?.kind).toBe('execution');
       if (execution?.kind !== 'execution') return;
-
-      expect(execution.execution.isError).toBe(true);
       expect(execution.execution.resultStr.toLowerCase()).toContain('timed out');
+      expect(execution.execution.isError).toBe(true);
 
-      await waitUntil(
-        () => existsSync(pidFile) && /^[1-9]\d*\n$/.test(readFileSync(pidFile, 'utf8')),
-        `the native child PID file at "${pidFile}"`,
-        5_000
-      );
-      const pid = Number(readFileSync(pidFile, 'utf8').trim());
-      expect(Number.isInteger(pid) && pid > 0).toBe(true);
+      const pid = readChildPid(pidFile);
+      if (pid === null) throw new Error(`expected the child's id in ${pidFile} | received: none`);
       expect(() => process.kill(pid, 0)).toThrow();
     },
-    15_000
+    TEST_LIMIT_MS
+  );
+
+  function runBash(command: string, timeoutSeconds: number, signal?: AbortSignal) {
+    return endedCall(
+      collectProgress(
+        executeStandardToolCallsWithProgress(
+          [['call-output', { name: 'bash', argsStr: JSON.stringify({ command, cwd: tempDir }) }]],
+          {
+            userId: 'user-1',
+            chatId: 'chat-1',
+            environmentId: 'local',
+            settingsByToolName: bashSettings(timeoutSeconds),
+            allowedToolNames: new Set(['bash']),
+            signal,
+          }
+        )
+      )
+    ).then((items) => {
+      const item = items.find((candidate) => candidate.kind === 'execution');
+      return item?.kind === 'execution' ? (JSON.parse(item.execution.resultStr) as unknown) : null;
+    });
+  }
+
+  it.skipIf(!hasBash)(
+    'keeps what a command printed before its time limit',
+    async () => {
+      expect(await runBash('echo built step 1; echo warn >&2; sleep 60', 5)).toEqual({
+        error: 'Command timed out after 5 seconds.',
+        stdout: 'built step 1\n',
+        stderr: 'warn\n',
+      });
+    },
+    TEST_LIMIT_MS
+  );
+
+  it.skipIf(!hasBash)(
+    'keeps the output within its size limit and says when it is cut',
+    async () => {
+      const result = await runBash('head -c 20000 /dev/zero | tr "\\0" x; sleep 60', 5);
+      expect(result).toEqual({
+        error: 'Command timed out after 5 seconds.',
+        stdout: 'x'.repeat(10_000),
+        stderr: '',
+        truncated: true,
+      });
+    },
+    TEST_LIMIT_MS
+  );
+
+  it.skipIf(!hasBash)(
+    'keeps what a command printed before the user stopped it',
+    async () => {
+      const controller = new AbortController();
+      const started = join(tempDir, 'started.txt');
+      const run = runBash('echo built step 1; echo > started.txt; sleep 60', 60, controller.signal);
+      try {
+        await waitUntil(() => existsSync(started), `the marker at "${started}"`, CALL_LIMIT_MS);
+        controller.abort();
+        expect(await run).toEqual({
+          error: 'Command stopped before it finished.',
+          stdout: 'built step 1\n',
+          stderr: '',
+        });
+      } finally {
+        controller.abort();
+        await run;
+      }
+    },
+    2 * TEST_LIMIT_MS
   );
 
   it.skipIf(!hasBash)(
@@ -184,21 +276,6 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
     async () => {
       const controller = new AbortController();
       const pidFile = join(tempDir, 'pid-abort.txt');
-      const settingsByToolName = new Map([
-        [
-          'bash',
-          {
-            enabled: true,
-            parameters: {
-              timeoutSeconds: 30,
-              maxOutputBytes: 10_000,
-              allowedEnvVars: [],
-              deniedEnvVars: [],
-            },
-          },
-        ],
-      ]);
-
       const run = executeStandardToolCallsWithProgress(
         [
           [
@@ -216,20 +293,31 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
           userId: 'user-1',
           chatId: 'chat-1',
           environmentId: 'local',
-          settingsByToolName,
+          settingsByToolName: bashSettings((2 * TEST_LIMIT_MS) / 1000),
           allowedToolNames: new Set(['bash']),
           signal: controller.signal,
         }
       );
-      const itemsPromise = collectProgress(run);
+      let endedEarly: ToolExecutionProgressItem | undefined;
+      const itemsPromise = collectProgress(run).then((items) => {
+        endedEarly = items.at(-1);
+        return items;
+      });
       try {
         await waitUntil(
-          () => existsSync(pidFile) && /^[1-9]\d*\n$/.test(readFileSync(pidFile, 'utf8')),
+          () => {
+            if (endedEarly) {
+              throw new Error(
+                `expected the call to run until it is cancelled | received: ${JSON.stringify(endedEarly)}`
+              );
+            }
+            return readChildPid(pidFile) !== null;
+          },
           `the native child PID file at "${pidFile}"`,
-          5_000
+          CALL_LIMIT_MS,
+          describeLocalConnection
         );
-        const pid = Number(readFileSync(pidFile, 'utf8').trim());
-        expect(Number.isInteger(pid) && pid > 0).toBe(true);
+        const pid = Number(readChildPid(pidFile));
         expect(() => process.kill(pid, 0)).not.toThrow();
         controller.abort();
 
@@ -250,13 +338,12 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
         await itemsPromise;
       }
     },
-    15_000
+    TEST_LIMIT_MS
   );
 });
 
 describe('executeStandardToolCallsWithProgress time budget', () => {
   const BUDGET_TOOL_NAME = 'budgeted_fixture';
-  let snapshot: RegisteredTool[];
 
   /** A builtin that declares the shared timeout parameter and returns at once. */
   function registerBudgetTool(): void {
@@ -295,15 +382,7 @@ describe('executeStandardToolCallsWithProgress time budget', () => {
     );
   }
 
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-    registerBudgetTool();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
+  useIsolatedToolRegistry(registerBudgetTool);
 
   it('stamps the configured limit on the running and terminal snapshots, not the queued one', async () => {
     const snapshots = await runBudgetTool(45);
@@ -407,11 +486,7 @@ describe('executeStandardToolCallsWithProgress time budget', () => {
 });
 
 describe('executeStandardToolCallsWithProgress result shaping', () => {
-  let snapshot: RegisteredTool[];
-
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
+  useIsolatedToolRegistry(() => {
     registerTool({
       definition: {
         name: TODO_WRITE_TOOL_NAME,
@@ -429,10 +504,6 @@ describe('executeStandardToolCallsWithProgress result shaping', () => {
       },
       execute: () => Promise.resolve(null),
     });
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
   });
 
   it('fails the lifecycle when a successful tool result cannot be shaped', async () => {

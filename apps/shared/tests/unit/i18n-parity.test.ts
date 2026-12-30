@@ -31,7 +31,6 @@ import { en, ptBR } from '../../src/i18n';
 import {
   AdaptNoteSchema,
   BackupSetOperationSchema,
-  LibraryCoverageStateSchema,
   LibraryDivergenceSchema,
   LibraryTargetIdSchema,
   PropagationBlockedReasonSchema,
@@ -98,11 +97,6 @@ const ENUM_COVERAGE = [
     path: 'environments.install.guardBlocked',
     values: literalValues(InstallGuardReasonSchema),
     blocks: [en.environments.install.guardBlocked, ptBR.environments.install.guardBlocked],
-  },
-  {
-    path: 'library.coverage',
-    values: literalValues(LibraryCoverageStateSchema),
-    blocks: [en.library.coverage, ptBR.library.coverage],
   },
   {
     path: 'library.divergence',

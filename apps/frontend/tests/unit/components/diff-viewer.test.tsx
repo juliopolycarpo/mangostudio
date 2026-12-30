@@ -1,6 +1,8 @@
 import { describe, expect, it, jest, mock } from 'bun:test';
 
 import type { GitDiffResponse } from '@mangostudio/shared/git';
+import { en } from '@mangostudio/shared/i18n';
+import { messages as gitMessages } from '@mangostudio/shared/i18n/en-git';
 
 import { flushAsyncRender, render, screen, waitFor } from '../../support/harness/render';
 
@@ -31,12 +33,10 @@ const { DiffViewer } = await import('../../../src/features/workspace/DiffViewer'
 
 const PATH = 'apps/frontend/src/components/settings/GeneralSettings.tsx';
 
-function renderViewer(path: string = PATH) {
-  hooks.diff = {
-    path,
-    binary: false,
-    diff: '@@ -1,2 +1,2 @@\n context line\n-old line\n+new line\n',
-  };
+const CHANGED_LINES = '@@ -1,2 +1,2 @@\n context line\n-old line\n+new line\n';
+
+function renderViewer(path: string = PATH, diff: string = CHANGED_LINES) {
+  hooks.diff = { path, binary: false, diff };
   return render(
     <DiffViewer
       chatId="chat-1"
@@ -82,6 +82,53 @@ describe('DiffViewer', () => {
       ).toEqual([[grammar]]);
     });
   }
+
+  it('says how a file conflicts, above the lines that differ', async () => {
+    hooks.diff = { path: PATH, binary: false, diff: CHANGED_LINES, conflict: 'both-modified' };
+    render(<DiffViewer chatId="chat-1" selection={{ path: PATH, title: 'Conflicted' }} />);
+    await flushAsyncRender();
+
+    expect(screen.getByText(gitMessages.git.conflictDiff['both-modified'])).toBeInTheDocument();
+    expect(screen.getByText('new line')).toBeInTheDocument();
+  });
+
+  const unchangedConflicts = [
+    ['deleted-by-them', gitMessages.git.conflictDiff.sameAsOurs],
+    ['deleted-by-us', gitMessages.git.conflictDiff.sameAsTheirs],
+  ] as const;
+  for (const [conflict, sentence] of unchangedConflicts) {
+    it(`never says a ${conflict} file has no changes`, async () => {
+      hooks.diff = { path: PATH, binary: false, diff: '', conflict };
+      render(<DiffViewer chatId="chat-1" selection={{ path: PATH, title: 'Conflicted' }} />);
+      await flushAsyncRender();
+
+      expect(screen.getByText(gitMessages.git.conflictDiff[conflict])).toBeInTheDocument();
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(screen.queryByText(en.git.diff.empty)).toBeNull();
+    });
+  }
+
+  const pureRenames = [
+    ['rename', gitMessages.git.renameDiff.renamedUnchanged],
+    ['copy', gitMessages.git.renameDiff.copiedUnchanged],
+  ] as const;
+  for (const [kind, sentence] of pureRenames) {
+    it(`says a pure ${kind} changed nothing in the file`, async () => {
+      renderViewer(
+        PATH,
+        `diff --git a/old b/new\nsimilarity index 100%\n${kind} from old\n${kind} to new\n`
+      );
+      await flushAsyncRender();
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+    });
+  }
+
+  it('says a new folder is one, instead of a file without changes', async () => {
+    renderViewer('docs/', '');
+    await flushAsyncRender();
+    expect(screen.getByText(gitMessages.git.newFolder)).toBeInTheDocument();
+    expect(screen.queryByText(en.git.diff.empty)).toBeNull();
+  });
 
   it('draws exactly the lines the hunk header counts, with no row for the final newline', async () => {
     const { container } = renderViewer();

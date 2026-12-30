@@ -31,6 +31,7 @@ import {
   checkSshClient,
   collectBuildIdentityChecks,
   type FsProbe,
+  keyedCheck,
 } from '../../../src/cli/doctor-checks';
 import type { RuntimeSlotProbe } from '../../../src/cli/runtime-slot-probe';
 import type { BuildInfo } from '../../../src/lib/build-info';
@@ -52,6 +53,7 @@ function configWith(overrides: {
     configFilePath: overrides.configFilePath ?? '',
     database: { path: overrides.databasePath ?? '/data/db.sqlite' },
     auth: { secret: overrides.secret ?? 'x'.repeat(32) },
+    configWarnings: [] as string[],
   } as MangoConfig;
 }
 
@@ -157,6 +159,27 @@ const CASES: readonly EnglishCase[] = [
     name: 'config on defaults',
     row: checkConfig(configWith({})),
     expected: { label: 'Config', status: 'ok', detail: 'localhost:3001 (defaults)' },
+  },
+  {
+    name: 'config with something it ignored',
+    row: checkConfig({ ...configWith({}), configWarnings: ['first.', 'second.'] }),
+    expected: { label: 'Config', status: 'warn', detail: 'first. second.' },
+  },
+  {
+    name: 'config that cannot be loaded',
+    row: keyedCheck('fail', 'core.label.config', 'core.detail.configUnreadable', {
+      message: 'why',
+    }),
+    expected: { label: 'Config', status: 'fail', detail: 'why' },
+  },
+  {
+    name: 'database with no configuration to name it',
+    row: keyedCheck('warn', 'core.label.database', 'core.detail.databaseNotChecked'),
+    expected: {
+      label: 'Database',
+      status: 'warn',
+      detail: 'Not checked: the configuration could not be loaded.',
+    },
   },
   {
     name: 'in-memory database',

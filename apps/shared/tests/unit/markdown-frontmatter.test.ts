@@ -1,6 +1,24 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-import { parseMarkdownFrontmatter } from '../../src/markdown';
+import { type MarkdownFrontmatter, parseMarkdownFrontmatter } from '../../src/markdown';
+
+/** The case table the Rust runtime replays in `src/library/frontmatter.rs`. */
+const CASES_PATH = join(
+  import.meta.dir,
+  '../../../../crates/mangostudio-runtime/tests/fixtures/library-markdown/frontmatter-cases.json'
+);
+
+interface FrontmatterCase {
+  readonly name: string;
+  readonly document: string;
+  readonly frontmatter: MarkdownFrontmatter;
+}
+
+const { cases } = JSON.parse(readFileSync(CASES_PATH, 'utf8')) as {
+  readonly cases: ReadonlyArray<FrontmatterCase>;
+};
 
 describe('parseMarkdownFrontmatter', () => {
   it('splits frontmatter and body', () => {
@@ -39,6 +57,10 @@ describe('parseMarkdownFrontmatter', () => {
       '---\ninline: [a, "b", c]\nblock:\n  - one\n  - "two"\n---\nbody'
     );
     expect(frontmatter).toEqual({ inline: ['a', 'b', 'c'], block: ['one', 'two'] });
+  });
+
+  it.each(cases)('$name', ({ document, frontmatter }) => {
+    expect(parseMarkdownFrontmatter(document).frontmatter).toEqual(frontmatter);
   });
 
   it('skips blank lines, comments, and keyless lines', () => {

@@ -24,7 +24,13 @@ const WRITER_PATHS = new Set<string>(RUST_CACHE_WRITERS.map((writer) => writer.p
 const WRITER_EVENTS = new Set<string>(MAIN_WRITER_EVENTS);
 // Check pre-start states before running, so a pending writer that starts
 // during the audit remains visible. These separate reads are not atomic.
-const ACTIVE_STATUSES = ['requested', 'pending', 'waiting', 'queued', 'in_progress'];
+export const ACTIVE_STATUSES: readonly string[] = [
+  'requested',
+  'pending',
+  'waiting',
+  'queued',
+  'in_progress',
+];
 
 /**
  * Recognize trusted main cache writers, including reusable-workflow callers.

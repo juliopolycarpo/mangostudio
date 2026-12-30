@@ -17,6 +17,7 @@ import type {
 } from '../../../../src/services/providers/types';
 import { advanceFakeClock } from '../../../support/fake-clock';
 import { createFakeLongTextProvider } from '../../../support/providers/fake-long-text-provider';
+import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 
 const baseReq: TextGenerationRequest = {
   userId: 'test-user',
@@ -77,8 +78,8 @@ function createScriptedStreamProvider(chunks: readonly StreamingChunk[]): AIProv
       },
     }),
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   };
 }
 
@@ -237,8 +238,8 @@ describe('generateTextWithIdleDeadline', () => {
         return Promise.resolve({ text: 'whole reply' });
       },
       listModels: () => Promise.resolve([]),
-      validateApiKey: () => Promise.resolve(),
-      resolveApiKey: () => Promise.resolve('test-key'),
+      generateAgentTurnStream: refuseAgentTurn,
+      healthcheck: () => Promise.resolve(),
     };
 
     const outcome = await settleAfter(generateTextWithIdleDeadline(provider, baseReq), 5_000);

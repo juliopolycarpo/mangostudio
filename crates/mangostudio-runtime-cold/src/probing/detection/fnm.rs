@@ -1,9 +1,8 @@
-//! `detect_fnm`, mirroring `apps/shared/src/environments/detection/fnm.ts`:
-//! root discovery (a candidate ladder, most specific first), the `default`
+//! `detect_fnm`: root discovery (a candidate ladder, most specific first), the `default`
 //! alias (a symlink rather than a named alias, unlike nvm's), and the
 //! installed-version scan.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::time::SystemTime;
@@ -83,10 +82,10 @@ fn node_binary_path(root: &str, version_dir: &str, platform: &str) -> String {
     }
 }
 
-/// Every directory fnm may call its root, most specific first: `FNM_DIR`,
-/// the platform default (`%APPDATA%\fnm`, `~/Library/Application
-/// Support/fnm` on macOS, `~/.local/share/fnm` elsewhere), then the
-/// pre-XDG `~/.fnm`. One list for the detector and the well-known Node
+/// Every directory fnm may call its root, in the order fnm itself tries them:
+/// `FNM_DIR`, the default (`%APPDATA%\fnm` on Windows, `~/.local/share/fnm`
+/// elsewhere, macOS included), then the older `~/.fnm` and, on macOS,
+/// `~/Library/Application Support/fnm`. One list for the detector and the well-known Node
 /// directories in [`crate::probing::detection::runtime_definitions`], so
 /// no two of them can disagree about where fnm lives on a platform.
 ///
@@ -100,40 +99,37 @@ fn node_binary_path(root: &str, version_dir: &str, platform: &str) -> String {
 /// let env = PathEnv { platform: "darwin".to_string(), home_dir: "/Users/a".to_string(), env: HashMap::new() };
 /// assert_eq!(
 ///     fnm_root_candidates(&env),
-///     vec!["/Users/a/Library/Application Support/fnm".to_string(), "/Users/a/.fnm".to_string()]
+///     vec![
+///         "/Users/a/.local/share/fnm",
+///         "/Users/a/.fnm",
+///         "/Users/a/Library/Application Support/fnm",
+///     ]
 /// );
 /// ```
 #[must_use]
 pub fn fnm_root_candidates(path_env: &PathEnv) -> Vec<String> {
-    let configured_root = path_env.non_blank_var("FNM_DIR").map(str::to_string);
-    let platform_default = if path_env.is_windows() {
-        windows_default_fnm_dir(path_env)
-    } else if path_env.platform == "darwin" {
-        Some(join_path(
-            &path_env.platform,
-            &[&path_env.home_dir, "Library", "Application Support", "fnm"],
-        ))
-    } else {
-        Some(join_path(
-            &path_env.platform,
-            &[&path_env.home_dir, ".local", "share", "fnm"],
-        ))
-    };
-    let legacy_root = if path_env.is_windows() {
-        None
-    } else {
-        Some(join_path(&path_env.platform, &[&path_env.home_dir, ".fnm"]))
-    };
-
-    let mut candidates = Vec::new();
-    for candidate in [configured_root, platform_default, legacy_root]
+    let mut candidates: Vec<String> = path_env
+        .non_blank_var("FNM_DIR")
+        .map(str::to_string)
         .into_iter()
-        .flatten()
-    {
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
+        .collect();
+    if path_env.is_windows() {
+        candidates.extend(windows_default_fnm_dir(path_env));
+    } else {
+        let under_home = |parts: &[&str]| {
+            join_path(
+                &path_env.platform,
+                &[&[path_env.home_dir.as_str()], parts].concat(),
+            )
+        };
+        candidates.push(under_home(&[".local", "share", "fnm"]));
+        candidates.push(under_home(&[".fnm"]));
+        if path_env.platform == "darwin" {
+            candidates.push(under_home(&["Library", "Application Support", "fnm"]));
         }
     }
+    let mut seen = HashSet::new();
+    candidates.retain(|candidate| seen.insert(candidate.clone()));
     candidates
 }
 
@@ -148,10 +144,8 @@ pub fn fnm_default_alias_bin_dir(platform: &str, root: &str) -> String {
     }
 }
 
-/// `FNM_DIR` first, then the platform default, then `~/.fnm` — fnm's own
-/// pre-XDG layout — as a legacy fallback. Each candidate has to actually
-/// be on disk: an `FNM_DIR` pointing nowhere must not shadow a real
-/// install sitting at the platform default.
+/// The first of [`fnm_root_candidates`] that is on disk: an `FNM_DIR`
+/// pointing nowhere must not shadow a real install in a default folder.
 async fn resolve_fnm_root(fs: &FnmFileSystem, path_env: &PathEnv) -> Option<String> {
     for root in fnm_root_candidates(path_env) {
         if fs.path_exists(&root).await {
@@ -191,7 +185,7 @@ async fn resolve_default_version(root: &str, fs: &FnmFileSystem, platform: &str)
         .map(|version| version.as_str().to_string())
 }
 
-/// Detects fnm, mirroring `fnm.ts`'s `detectFnm` exactly: root discovery,
+/// Detects fnm: root discovery,
 /// the `default` alias resolved through its symlink target, and the
 /// installed-version scan.
 pub async fn detect_fnm(
@@ -209,11 +203,10 @@ pub async fn detect_fnm(
             default_alias: None,
             default_version: None,
             current_version: None,
-            findings: vec![super::types::RuntimeFinding {
-                code: super::types::RuntimeFindingCode::NotFound,
-                params: Some(BTreeMap::from([("manager".to_string(), "fnm".to_string())])),
-                severity: None,
-            }],
+            findings: vec![super::types::RuntimeFinding::absent_manager(
+                "fnm",
+                path_env.non_blank_var("FNM_DIR").is_some(),
+            )],
         };
     };
 
@@ -332,6 +325,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_absent_fnm_is_detail_unless_fnm_dir_names_it() {
+        let schedule = schedule();
+        for (fnm_dir, expected) in [
+            (None, super::super::types::RuntimeFindingSeverity::Info),
+            (
+                Some("/opt/fnm"),
+                super::super::types::RuntimeFindingSeverity::Warn,
+            ),
+        ] {
+            let mut path_env = posix_env();
+            if let Some(fnm_dir) = fnm_dir {
+                path_env
+                    .env
+                    .insert("FNM_DIR".to_string(), fnm_dir.to_string());
+            }
+            let fs = Arc::new(FakeFnmFs::default());
+            let status = detect_fnm(fs, &path_env, options(&schedule)).await;
+
+            assert_eq!(status.findings[0].severity, Some(expected), "{fnm_dir:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn reports_not_found_when_no_root_candidate_exists() {
         let fs = Arc::new(FakeFnmFs::default());
         let path_env = PathEnv {
@@ -414,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn fnm_root_candidates_use_the_macos_default_not_the_xdg_one() {
+    fn fnm_root_candidates_on_macos_are_in_the_order_of_fnm() {
         let path_env = PathEnv {
             platform: "darwin".to_string(),
             home_dir: "/Users/t".to_string(),
@@ -424,10 +440,11 @@ mod tests {
         assert_eq!(
             candidates,
             vec![
+                "/Users/t/.local/share/fnm".to_string(),
+                "/Users/t/.fnm".to_string(),
                 "/Users/t/Library/Application Support/fnm".to_string(),
-                "/Users/t/.fnm".to_string()
             ],
-            "expected the macOS fnm default then the legacy root | received {candidates:?}"
+            "expected the XDG default, then the two older roots | received {candidates:?}"
         );
     }
 
@@ -445,5 +462,173 @@ mod tests {
             fnm_root_candidates(&path_env),
             vec!["C:\\Users\\t\\AppData\\Roaming\\fnm".to_string()]
         );
+    }
+
+    fn posix_env() -> PathEnv {
+        PathEnv {
+            platform: "linux".to_string(),
+            home_dir: "/home/t".to_string(),
+            env: StdHashMap::new(),
+        }
+    }
+
+    /// An fnm install at `root` holding `versions`, each with its binary.
+    /// The binaries resolve to themselves.
+    fn fnm_install(root: &str, versions: &[&str]) -> FakeFnmFs {
+        let versions_root = format!("{root}/node-versions");
+        let mut fs = FakeFnmFs {
+            existing: HashSet::from([root.to_string()]),
+            directories: StdHashMap::from([(
+                versions_root.clone(),
+                versions.iter().map(ToString::to_string).collect(),
+            )]),
+            ..Default::default()
+        };
+        for version in versions {
+            let node = format!("{versions_root}/{version}/installation/bin/node");
+            fs.existing.insert(node.clone());
+            fs.realpath_map.insert(node.clone(), node);
+        }
+        fs
+    }
+
+    fn version_names(status: &VersionManagerStatus) -> Vec<&str> {
+        status
+            .versions
+            .iter()
+            .map(|version| version.version.as_str())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn lists_versions_newest_first_and_marks_the_running_one() {
+        let root = "/home/t/.local/share/fnm";
+        let fs = fnm_install(root, &["v22.23.1", "v24.18.0", "v26.5.0"]);
+        let schedule = schedule();
+        let mut options = options(&schedule);
+        options.current_node_path = Some(format!(
+            "{root}/node-versions/v24.18.0/installation/bin/node"
+        ));
+        let status = detect_fnm(Arc::new(fs), &posix_env(), options).await;
+
+        assert_eq!(version_names(&status), ["26.5.0", "24.18.0", "22.23.1"]);
+        assert_eq!(status.current_version.as_deref(), Some("24.18.0"));
+        let current: Vec<bool> = status.versions.iter().map(|v| v.is_current).collect();
+        assert_eq!(current, [false, true, false]);
+        assert_eq!(status.manager_version.as_deref(), Some("1.38.1"));
+    }
+
+    #[tokio::test]
+    async fn a_default_nothing_on_path_provides_is_marked_and_reported() {
+        let root = "/home/t/.local/share/fnm";
+        let mut fs = fnm_install(root, &["v24.18.0"]);
+        let alias = format!("{root}/aliases/default");
+        fs.existing.insert(alias.clone());
+        fs.realpath_map
+            .insert(alias, format!("{root}/node-versions/v24.18.0/installation"));
+        let schedule = schedule();
+        let status = detect_fnm(Arc::new(fs), &posix_env(), options(&schedule)).await;
+
+        assert!(status.versions[0].is_default);
+        let finding = status
+            .findings
+            .iter()
+            .find(|finding| {
+                finding.code == super::super::types::RuntimeFindingCode::ManagedButNotOnPath
+            })
+            .expect("a managed-but-not-on-path finding");
+        assert_eq!(
+            finding.params,
+            Some(BTreeMap::from([
+                ("manager".to_string(), "fnm".to_string()),
+                ("defaultAlias".to_string(), "24.18.0".to_string()),
+                ("defaultVersion".to_string(), "24.18.0".to_string()),
+            ]))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_first_root_on_disk_wins_in_ladder_order() {
+        let mut fs = fnm_install("/home/t/.local/share/fnm", &["v24.18.0"]);
+        for (root, version) in [("/opt/fnm", "v22.23.1"), ("/home/t/.fnm", "v20.11.0")] {
+            let other = fnm_install(root, &[version]);
+            fs.existing.extend(other.existing);
+            fs.directories.extend(other.directories);
+            fs.realpath_map.extend(other.realpath_map);
+        }
+        let fs = Arc::new(fs);
+        let mut path_env = posix_env();
+        path_env
+            .env
+            .insert("FNM_DIR".to_string(), "/opt/fnm".to_string());
+        let schedule = schedule();
+
+        let status = detect_fnm(
+            Arc::clone(&fs) as Arc<dyn ManagedVersionFileSystem>,
+            &path_env,
+            options(&schedule),
+        )
+        .await;
+        assert_eq!(status.root.as_deref(), Some("/opt/fnm"));
+        assert_eq!(version_names(&status), ["22.23.1"]);
+
+        // A configured root that is not on disk must not hide the default.
+        path_env
+            .env
+            .insert("FNM_DIR".to_string(), "/nowhere/fnm".to_string());
+        let status = detect_fnm(fs, &path_env, options(&schedule)).await;
+        assert_eq!(status.root.as_deref(), Some("/home/t/.local/share/fnm"));
+
+        let legacy = fnm_install("/home/t/.fnm", &["v20.11.0"]);
+        let status = detect_fnm(Arc::new(legacy), &posix_env(), options(&schedule)).await;
+        assert_eq!(status.root.as_deref(), Some("/home/t/.fnm"));
+    }
+
+    #[tokio::test]
+    async fn reads_the_windows_layout_and_matches_the_running_path_in_any_case() {
+        let root = "C:\\Users\\t\\AppData\\Roaming\\fnm";
+        let node = format!("{root}\\node-versions\\v24.18.0\\installation\\node.exe");
+        let alias = format!("{root}\\aliases\\default");
+        let fs = FakeFnmFs {
+            existing: HashSet::from([root.to_string(), node.clone(), alias.clone()]),
+            directories: StdHashMap::from([(
+                format!("{root}\\node-versions"),
+                vec!["v24.18.0".to_string()],
+            )]),
+            realpath_map: StdHashMap::from([
+                (node.clone(), node.clone()),
+                (
+                    alias,
+                    format!("{root}\\node-versions\\v24.18.0\\installation"),
+                ),
+            ]),
+        };
+        let path_env = PathEnv {
+            platform: "win32".to_string(),
+            home_dir: "C:\\Users\\t".to_string(),
+            env: StdHashMap::from([(
+                "APPDATA".to_string(),
+                "C:\\Users\\t\\AppData\\Roaming".to_string(),
+            )]),
+        };
+        let schedule = schedule();
+        let mut options = options(&schedule);
+        options.current_node_path = Some(node.replace("C:\\Users\\t", "c:\\users\\T"));
+        let status = detect_fnm(Arc::new(fs), &path_env, options).await;
+
+        assert_eq!(status.root.as_deref(), Some(root));
+        assert_eq!(version_names(&status), ["24.18.0"]);
+        assert_eq!(status.default_version.as_deref(), Some("24.18.0"));
+        assert_eq!(status.current_version.as_deref(), Some("24.18.0"));
+    }
+
+    #[test]
+    fn windows_without_fnm_dir_or_appdata_has_no_root_candidate() {
+        let path_env = PathEnv {
+            platform: "win32".to_string(),
+            home_dir: "C:\\Users\\t".to_string(),
+            env: StdHashMap::new(),
+        };
+        assert_eq!(fnm_root_candidates(&path_env), Vec::<String>::new());
     }
 }

@@ -17,32 +17,71 @@ import type {
   GithubCreatePrResponse,
   GithubPrActionBody,
   GithubPrActionResponse,
+  GithubPrCheckoutBody,
   GithubPrSummary,
+  GithubWriteFailureReason,
+  GithubWriteOperation,
 } from '@mangostudio/shared/github';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { withRepoMutationLock as withRepoMutationLockDefault } from '../../git/application/git-mutation-lock';
-import { requireRepoRoot as requireRepoRootDefault } from '../../git/application/git-write-service';
+import {
+  GitWriteError,
+  pushBranch,
+  refuseToLoseDetachedHead as refuseToLoseDetachedHeadDefault,
+  requireRepoRoot as requireRepoRootDefault,
+} from '../../git/application/git-write-service';
 import { GhPrSummaryOutputSchema, readGhOutput } from '../domain/gh-output';
 import { toPrSummary } from '../domain/github-normalizers';
 import {
   ghCli,
   type GhCommandTarget,
+  GhMutationDeniedError,
   type GhRuntimeSelection,
   type GithubCli,
 } from '../infrastructure/gh-cli';
-import { readCurrentBranch, readPullRequestTemplate } from '../infrastructure/pull-request-inputs';
+import { readPullRequestTemplate } from '../infrastructure/pull-request-inputs';
 import { type GithubCache, githubCache } from './github-cache';
-import {
-  type GithubWriteOperation,
-  publishGithubWriteInvalidation,
-} from './github-realtime-service';
+import { publishGithubWriteInvalidation } from './github-realtime-service';
 import { createGithubRepoResolver, type ResolveGithubRepo } from './github-repo-resolver';
+import { type ReadPullRequestHead, readPullRequestHead } from './pull-request-head';
 
 /** `https://github.com/owner/repo/pull/123` — the only thing `pr create` prints. */
 const PR_URL_PATTERN = /https?:\/\/\S*\/pull\/(\d+)\b/;
 
 const logger = createDiagnosticLogger('github-write');
+
+/**
+ * The change landed and only reading the pull request back failed. Its own class
+ * so the answer does not say that nothing happened.
+ */
+export class GithubWriteReadbackError extends Error {
+  constructor(options: ErrorOptions) {
+    super('The GitHub write landed, but its pull request could not be read back.', options);
+    this.name = 'GithubWriteReadbackError';
+  }
+}
+
+/** No pull request can come out of the checked-out branch, so nothing was pushed. */
+export class GithubHeadError extends Error {
+  constructor(
+    readonly reason: Extract<
+      GithubWriteFailureReason,
+      'head-is-base' | 'base-unknown' | 'no-commits'
+    >
+  ) {
+    super(`The checked-out branch cannot be the head of a pull request: ${reason}.`);
+    this.name = 'GithubHeadError';
+  }
+}
+
+/** The push before the pull request failed, so `gh` was not asked for one. */
+export class GithubPushError extends Error {
+  constructor(override readonly cause: GitWriteError) {
+    super('The branch could not be pushed.', { cause });
+    this.name = 'GithubPushError';
+  }
+}
 
 /** What every write needs to reach the right checkout on the right machine. */
 export interface GithubWriteRequest {
@@ -63,7 +102,7 @@ export interface GithubWriteService {
   ) => Promise<GithubPrActionResponse>;
   readonly checkoutPullRequest: (
     request: GithubWriteRequest,
-    body: GithubPrActionBody
+    body: GithubPrCheckoutBody
   ) => Promise<GithubPrActionResponse>;
 }
 
@@ -71,8 +110,6 @@ export interface GithubWriteServiceOptions {
   readonly client?: GithubCli;
   readonly resolveRepo?: ResolveGithubRepo;
   readonly cache?: GithubCache;
-  /** Injected so a test can open a pull request without a git checkout. */
-  readonly currentBranch?: (request: GithubWriteRequest) => Promise<string>;
   /** Injected so a test can supply a template without a filesystem. */
   readonly pullRequestTemplate?: (request: GithubWriteRequest) => Promise<string>;
   readonly publish?: typeof publishGithubWriteInvalidation;
@@ -82,6 +119,10 @@ export interface GithubWriteServiceOptions {
    */
   readonly requireRepoRoot?: typeof requireRepoRootDefault;
   readonly withRepoMutationLock?: typeof withRepoMutationLockDefault;
+  readonly refuseToLoseDetachedHead?: typeof refuseToLoseDetachedHeadDefault;
+  /** Injected, like `push`, so a test can open a pull request without a checkout. */
+  readonly readHead?: ReadPullRequestHead;
+  readonly push?: typeof pushBranch;
 }
 
 /**
@@ -97,13 +138,14 @@ export function createGithubWriteService(
   const client = options.client ?? ghCli;
   const resolveRepo = options.resolveRepo ?? createGithubRepoResolver(client);
   const cache = options.cache ?? githubCache;
-  const currentBranch = options.currentBranch ?? readCurrentBranch;
-  const pullRequestTemplate =
-    options.pullRequestTemplate ??
-    ((request: GithubWriteRequest) => readPullRequestTemplate(request, request.chatId));
+  const pullRequestTemplate = options.pullRequestTemplate ?? readPullRequestTemplate;
   const publish = options.publish ?? publishGithubWriteInvalidation;
   const requireRepoRoot = options.requireRepoRoot ?? requireRepoRootDefault;
   const withRepoMutationLock = options.withRepoMutationLock ?? withRepoMutationLockDefault;
+  const refuseToLoseDetachedHead =
+    options.refuseToLoseDetachedHead ?? refuseToLoseDetachedHeadDefault;
+  const readHead = options.readHead ?? readPullRequestHead;
+  const push = options.push ?? pushBranch;
 
   const target = (request: GithubWriteRequest): GhCommandTarget => ({
     cwd: request.workdir,
@@ -148,7 +190,7 @@ export function createGithubWriteService(
    */
   async function runPrAction(
     request: GithubWriteRequest,
-    number: number,
+    { number, abandonCommit }: GithubPrCheckoutBody,
     command: 'pr.ready' | 'pr.checkout',
     operation: GithubWriteOperation
   ): Promise<GithubPrActionResponse> {
@@ -165,8 +207,21 @@ export function createGithubWriteService(
     // chat under it, not just chats bound to this exact workdir string (#944).
     let root: string | undefined;
     if (command === 'pr.checkout') {
-      root = await requireRepoRoot(request.workdir, request.signal, request.selection);
-      await withRepoMutationLock(request.selection, root, runMutation, request.signal);
+      const checkoutRoot = await requireRepoRoot(
+        request.workdir,
+        request.signal,
+        request.selection
+      );
+      root = checkoutRoot;
+      await withRepoMutationLock(
+        request.selection,
+        checkoutRoot,
+        async () => {
+          await refuseToLoseDetachedHead(checkoutRoot, request.selection, abandonCommit);
+          return await runMutation();
+        },
+        request.signal
+      );
     } else {
       await runMutation();
     }
@@ -177,8 +232,11 @@ export function createGithubWriteService(
     // the pre-mutation state and inviting a retry of something that already
     // happened.
     settle(request, operation, root);
-    const pr = await readSummary(request, number);
-    return { state: 'ok', pr };
+    try {
+      return { state: 'ok', pr: await readSummary(request, number) };
+    } catch (error) {
+      throw new GithubWriteReadbackError({ cause: error });
+    }
   }
 
   return {
@@ -186,23 +244,34 @@ export function createGithubWriteService(
       const resolution = await resolveRepo(request.workdir, request.selection, request.signal);
       if (resolution.state !== 'ok') return resolution;
 
-      // Two independent round trips to a runtime that may be a container or
-      // another machine — a branch read and a template file read — so they go
-      // out together rather than one after the other.
-      //
+      // Everything that rules the pull request out comes before the push, which cannot be undone.
+      const { workdir, selection, chatId, signal } = request;
+      const head = await readHead({ workdir, selection, signal });
+      const conflict = head?.baseConflict(resolution.repo, body.base);
+      if (conflict === 'head-is-base' || (conflict && body.push)) {
+        throw new GithubHeadError(conflict);
+      }
+      if (await head?.addsNoCommits(resolution.repo, body.base)) {
+        throw new GithubHeadError('no-commits');
+      }
+      if (body.push) {
+        if (!(await client.canMutate(selection))) throw new GhMutationDeniedError();
+        try {
+          await push(workdir, { branchOnly: true }, { ...selection, chatId }, signal);
+        } catch (error) {
+          throw error instanceof GitWriteError ? new GithubPushError(error) : error;
+        }
+      }
+
       // Empty is a legitimate body and still passed as `--body=`: omitting the
       // flag is what sends gh to the interactive editor, which cannot open
       // under `GH_PROMPT_DISABLED=1`.
-      const [head, prBody] = await Promise.all([
-        currentBranch(request),
-        body.body ?? pullRequestTemplate(request),
-      ]);
+      const prBody = body.body ?? (await pullRequestTemplate(request));
       const created = await client.run(
         'pr.create',
         {
           title: body.title,
           body: prBody,
-          head,
           draft: body.draft ?? false,
           ...(body.base ? { base: body.base } : {}),
         },
@@ -240,11 +309,11 @@ export function createGithubWriteService(
     },
 
     async markPullRequestReady(request, body) {
-      return await runPrAction(request, body.number, 'pr.ready', 'ready');
+      return await runPrAction(request, body, 'pr.ready', 'ready');
     },
 
     async checkoutPullRequest(request, body) {
-      return await runPrAction(request, body.number, 'pr.checkout', 'checkout');
+      return await runPrAction(request, body, 'pr.checkout', 'checkout');
     },
   };
 }

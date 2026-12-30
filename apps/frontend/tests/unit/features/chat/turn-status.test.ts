@@ -282,6 +282,20 @@ describe('deriveTurnStatus: a vendor turn reopened mid-flight', () => {
     });
   });
 
+  it('still waits on the user after text was steered under the approval', () => {
+    const steered: MessagePart = {
+      type: 'external_steer',
+      targetId: 'codex',
+      clientMessageId: 'steer-1',
+      text: 'yes, go ahead',
+      status: 'accepted',
+      createdAt: 1,
+    };
+    const { phase } = deriveTurnStatus([turnPart(), approvalPart(), steered], false);
+
+    expect(phase, `expected phase: awaiting-user | received: ${phase}`).toBe('awaiting-user');
+  });
+
   it('settles once the vendor marks the turn terminal', () => {
     const parts = [turnPart({ status: 'terminal', terminalReason: 'completed' }), TEXT];
     expect(deriveTurnStatus(parts, false).phase).toBe('settled');

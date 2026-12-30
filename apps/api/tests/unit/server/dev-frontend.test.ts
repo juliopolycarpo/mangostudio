@@ -569,6 +569,7 @@ describe('distIsCurrent', () => {
       rmSync(join(parent, '.ignore'));
       writeBuildState(root, effectiveApiUrl());
       expect(distIsCurrent(root, shared, repository)).toBe(true);
+      // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
       rmSync(join(root, '.git'), { recursive: true });
       writeFileSync(join(root, '.git'), 'gitdir: elsewhere');
       writeBuildState(root, effectiveApiUrl());

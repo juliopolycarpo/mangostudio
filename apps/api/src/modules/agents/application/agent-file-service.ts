@@ -1,7 +1,12 @@
 import { type Dirent, readdirSync, rmSync } from 'node:fs';
-import { basename, extname, relative, resolve } from 'node:path';
+import { basename, extname } from 'node:path';
 
-import type { AgentProfile, UserAgentId } from '@mangostudio/shared/agents';
+import {
+  type AgentProfile,
+  serializeAgentMarkdown,
+  type StoredAgentProfile,
+  type UserAgentId,
+} from '@mangostudio/shared/agents';
 
 import { getConfig } from '../../../lib/config';
 import {
@@ -10,8 +15,15 @@ import {
   statRegularFile,
   writeFileAtomic,
 } from '../../../lib/safe-file';
-import { AgentSettingsError, slugFromAgentId, userAgentIdFromSlug } from '../domain/agent-profile';
-import { parseAgentMarkdownProfile, serializeAgentMarkdown } from './agent-markdown-parser';
+import { resolveContainedPath } from '../../../utils/paths';
+import {
+  agentContentRevision,
+  AgentSettingsError,
+  assertAgentRevision,
+  slugFromAgentId,
+  userAgentIdFromSlug,
+} from '../domain/agent-profile';
+import { parseAgentMarkdownProfile } from './agent-markdown-parser';
 
 const MAX_AGENT_MARKDOWN_BYTES = 256 * 1024;
 
@@ -26,7 +38,7 @@ function getAgentsDir(): string {
   return getConfig().agents.dir;
 }
 
-export function listMarkdownAgentProfiles(): AgentProfile[] {
+export function listMarkdownAgentProfiles(): StoredAgentProfile[] {
   return readAgentsDirEntries()
     .filter((entry) => entry.isFile() && extname(entry.name) === MARKDOWN_EXTENSION)
     .flatMap((entry) => readListedAgent(basename(entry.name, MARKDOWN_EXTENSION)))
@@ -39,9 +51,9 @@ export function listMarkdownAgentProfiles(): AgentProfile[] {
  * agent slugs (`Code_Reviewer` is a valid library slug and an invalid agent
  * one), so a single propagated file could otherwise fail every agent lookup.
  */
-function readListedAgent(slug: string): AgentProfile[] {
+function readListedAgent(slug: string): StoredAgentProfile[] {
   try {
-    return [readMarkdownAgent(userAgentIdFromSlug(slug)).profile];
+    return [readStoredMarkdownAgent(userAgentIdFromSlug(slug))];
   } catch (error) {
     if (error instanceof AgentSettingsError) return [];
     throw error;
@@ -68,14 +80,30 @@ export function readMarkdownAgent(agentId: UserAgentId): AgentFileRecord {
   };
 }
 
-export function writeMarkdownAgent(profile: AgentProfile): AgentProfile {
+/** The agent with the revision of the file it was read from, so an outside edit counts too. */
+export function readStoredMarkdownAgent(agentId: UserAgentId): StoredAgentProfile {
+  const { markdown, profile } = readMarkdownAgent(agentId);
+  return { ...profile, revision: agentContentRevision(markdown) };
+}
+
+/**
+ * Replaces an existing agent file. With `expectedRevision` it refuses when the file is no longer
+ * the one the edit was made on. Nothing here awaits, so no other save of this hub can come
+ * between the check and the write.
+ */
+export function writeMarkdownAgent(
+  profile: AgentProfile,
+  expectedRevision?: string
+): StoredAgentProfile {
   if (!profile.id.startsWith('user:')) {
     throw new AgentSettingsError('Only user agents can be written to markdown.', 422, 'VALIDATION');
   }
-  return persistMarkdownAgent(profile.id as UserAgentId, profile, false);
+  const agentId = profile.id as UserAgentId;
+  assertAgentRevision(expectedRevision, readStoredMarkdownAgent(agentId).revision);
+  return persistMarkdownAgent(agentId, profile, false);
 }
 
-export function createMarkdownAgent(profile: AgentProfile): AgentProfile {
+export function createMarkdownAgent(profile: AgentProfile): StoredAgentProfile {
   if (!profile.id.startsWith('user:')) {
     throw new AgentSettingsError('Only user agents can be created as markdown.', 422, 'VALIDATION');
   }
@@ -91,7 +119,7 @@ function persistMarkdownAgent(
   agentId: UserAgentId,
   profile: AgentProfile,
   exclusive: boolean
-): AgentProfile {
+): StoredAgentProfile {
   const filePath = resolveAgentPath(agentId);
   const markdown = serializeAgentMarkdown({
     ...profile,
@@ -108,7 +136,10 @@ function persistMarkdownAgent(
     throw error;
   }
 
-  return parseAgentMarkdownProfile(markdown, { id: agentId, path: filePath });
+  return {
+    ...parseAgentMarkdownProfile(markdown, { id: agentId, path: filePath }),
+    revision: agentContentRevision(markdown),
+  };
 }
 
 export function deleteMarkdownAgent(agentId: UserAgentId): void {
@@ -127,21 +158,16 @@ export function previewAgentMarkdown(markdown: string, agentId: UserAgentId): Ag
 }
 
 function resolveAgentPath(agentId: UserAgentId): string {
-  const agentsDir = resolve(getAgentsDir());
-  const filePath = resolve(agentsDir, `${slugFromAgentId(agentId)}${MARKDOWN_EXTENSION}`);
-  assertPathInsideAgentsDir(filePath, agentsDir);
-  return filePath;
-}
-
-function assertPathInsideAgentsDir(filePath: string, agentsDir: string): void {
-  const relativePath = relative(agentsDir, filePath);
-  if (relativePath.startsWith('..') || relativePath === '' || relativePath.includes('..')) {
-    throw new AgentSettingsError(
-      'Agent path must stay inside the agents directory.',
-      422,
-      'VALIDATION'
-    );
-  }
+  const filePath = resolveContainedPath(
+    getAgentsDir(),
+    `${slugFromAgentId(agentId)}${MARKDOWN_EXTENSION}`
+  );
+  if (filePath !== null) return filePath;
+  throw new AgentSettingsError(
+    'Agent path must stay inside the agents directory.',
+    422,
+    'VALIDATION'
+  );
 }
 
 function assertMarkdownExtension(filePath: string): void {

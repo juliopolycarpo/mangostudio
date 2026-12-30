@@ -10,9 +10,11 @@ import {
 } from '../../../../src/modules/activity/infrastructure/activity-repository';
 import { recordTurnCompletedActivity } from '../../../../src/modules/chats/application/record-turn-activity';
 import { respondStreamRoutes } from '../../../../src/modules/generation/http/respond-stream-routes';
+import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
 import { ActivityInsertCapture } from '../../../support/activity-insert-capture';
 import { createAuthenticatedApiTestApp } from '../../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
+import { registryServing } from '../../../support/providers/registry-serving';
 import { makeStreamChatRow } from '../../../support/stream-chat-row';
 
 const mockModule = moduleMockerFor(import.meta.dir);
@@ -50,16 +52,25 @@ const OWNED_CHAT_ROW = makeStreamChatRow(TEST_USER.id, { id: 'chat-2' });
 
 function makeDb(onInsert?: ActivityInsertCapture['onInsert']): Record<string, unknown> {
   const db: Record<string, unknown> = {
+    withPlugin: () => db,
     selectFrom: (table: string) =>
       makeChain(
-        table === 'activity_events' || table === 'environment_toolchains'
+        table === 'activity_events' ||
+          table === 'environment_toolchains' ||
+          table === 'user_agent_settings'
           ? undefined
           : OWNED_CHAT_ROW
       ),
     insertInto: (table: string) => ({
       values: (values: unknown) => {
         onInsert?.(table, values);
-        return { execute: () => Promise.resolve() };
+        return {
+          execute: () => Promise.resolve(),
+          // `insertMessage` reads back the time SQLite stored the row under.
+          returning: () => ({
+            executeTakeFirstOrThrow: () => Promise.resolve({ timestamp: Date.now() }),
+          }),
+        };
       },
     }),
     updateTable: () => makeChain({ numUpdatedRows: 1n }),
@@ -123,20 +134,21 @@ describe('respond-stream abort signal', () => {
     let receivedSignal: AbortSignal | undefined;
     let signalAbortedDuringStream = false;
 
-    await mockModule('../../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateTextStream: async function* (req: { signal?: AbortSignal }) {
-            await Promise.resolve();
-            receivedSignal = req.signal;
-            signalAbortedDuringStream = req.signal?.aborted ?? false;
-            yield { text: 'hello', done: false };
-            yield { text: '', done: true };
-          },
-        }),
-    }));
+    await mockModule('../../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (
+          req: AgentTurnRequest
+        ): AsyncIterable<AgentEvent> {
+          await Promise.resolve();
+          receivedSignal = req.signal;
+          signalAbortedDuringStream = req.signal?.aborted ?? false;
+          yield { type: 'assistant_text_delta', text: 'hello' };
+          yield { type: 'turn_completed' };
+        },
+      })
+    );
 
     await mockModule('../../../../src/services/providers/catalog', () => ({
       getUnifiedModelCatalog: () => Promise.resolve({ textModels: [{ modelId: 'test-model' }] }),
@@ -167,23 +179,24 @@ describe('respond-stream abort signal', () => {
   it('stream cancel callback aborts the signal', async () => {
     const aborted: boolean[] = [];
 
-    await mockModule('../../../../src/services/providers/core/provider-registry', () => ({
-      getProviderForModel: () =>
-        Promise.resolve({
-          providerType: 'openai-compatible',
-          generateText: () => Promise.resolve({ text: '' }),
-          generateTextStream: async function* (req: { signal?: AbortSignal }) {
-            await Promise.resolve();
-            // Yield slowly so there's time to cancel
-            for (let i = 0; i < 10; i++) {
-              aborted.push(req.signal?.aborted ?? false);
-              if (req.signal?.aborted) break;
-              yield { text: `chunk-${i}`, done: false };
-            }
-            yield { text: '', done: true };
-          },
-        }),
-    }));
+    await mockModule('../../../../src/services/providers/core/provider-registry', () =>
+      registryServing({
+        providerType: 'openai-compatible',
+        generateText: () => Promise.resolve({ text: '' }),
+        generateAgentTurnStream: async function* (
+          req: AgentTurnRequest
+        ): AsyncIterable<AgentEvent> {
+          await Promise.resolve();
+          // Yield slowly so there's time to cancel
+          for (let i = 0; i < 10; i++) {
+            aborted.push(req.signal?.aborted ?? false);
+            if (req.signal?.aborted) break;
+            yield { type: 'assistant_text_delta', text: `chunk-${i}` };
+          }
+          yield { type: 'turn_completed' };
+        },
+      })
+    );
 
     await mockModule('../../../../src/services/providers/catalog', () => ({
       getUnifiedModelCatalog: () => Promise.resolve({ textModels: [{ modelId: 'test-model' }] }),

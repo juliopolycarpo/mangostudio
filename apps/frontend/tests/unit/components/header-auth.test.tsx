@@ -120,6 +120,21 @@ describe('Header auth navigation', () => {
     });
   });
 
+  it('gives the button back and says so when the hub does not answer', async () => {
+    const user = userEvent.setup();
+    // Better Auth rejects here instead of calling `onError`.
+    mockSignOut.mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')));
+
+    renderHeader();
+    await user.click(screen.getByTestId('logout-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('logout-button')).toBeEnabled();
+    });
+    expect(screen.getByText('Logout failed. Please try again.')).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it('disables logout button while sign-out is in progress', async () => {
     const user = userEvent.setup();
     renderHeader();

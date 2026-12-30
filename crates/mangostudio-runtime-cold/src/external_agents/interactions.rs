@@ -11,8 +11,6 @@ pub(crate) enum PendingInteraction {
         request_id: String,
         /// Every option id the card offered, unchanged.
         option_ids: Vec<String>,
-        /// When the SDK stops accepting an answer.
-        expires_at_ms: u64,
     },
     /// A single-choice question shown as an approval card: option id -> the question's choice id.
     Question {
@@ -22,8 +20,6 @@ pub(crate) enum PendingInteraction {
         question_id: String,
         /// `(card option id, question choice id)`, in the vendor's order.
         choices: Vec<(String, String)>,
-        /// When the SDK stops accepting an answer.
-        expires_at_ms: u64,
     },
 }
 

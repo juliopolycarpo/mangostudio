@@ -6,7 +6,8 @@
 
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
-import { en } from '@mangostudio/shared/i18n';
+import { EXTERNAL_QUESTION_CHOICE_LABEL_KEY } from '@mangostudio/shared/external-agents/values';
+import { en, ptBR } from '@mangostudio/shared/i18n';
 import type {
   ExternalActivityPart,
   ExternalApprovalPart,
@@ -34,7 +35,10 @@ void mock.module('../../../src/services/external-agent-service', () => ({
 
 // After the mock, never before: a static import is evaluated first and would
 // bind MessageParts to the real external-agent service.
+const { ExternalApprovalCard } =
+  await import('../../../src/features/chat/components/ExternalApprovalCard');
 const { MessageParts } = await import('../../../src/features/chat/components/MessageParts');
+const { ApiError } = await import('../../../src/lib/utils');
 
 function turnPart(overrides: Partial<MessagePart & { type: 'external_turn' }> = {}): MessagePart {
   return {
@@ -77,7 +81,6 @@ function approvalPart(overrides: Partial<ExternalApprovalPart> = {}): ExternalAp
       { id: 'approve', rawLabel: 'Approve for this session', isDestructive: false },
       { id: 'deny', rawLabel: 'Deny', isDestructive: true },
     ],
-    // Far enough out that the local expiry timer never fires mid-test.
     expiresAtMs: Date.now() + 600_000,
     ...overrides,
   };
@@ -110,7 +113,6 @@ describe('external activity row', () => {
   // transcript reads as a different product from the chat it is sitting in.
   it('sits on the timeline with a node toned by the vendor status', () => {
     const { container } = renderParts([
-      turnPart(),
       activityPart({ callId: 'a', status: 'completed' }),
       activityPart({ callId: 'b', status: 'running' }),
       activityPart({ callId: 'c', status: 'failed', isError: true }),
@@ -121,6 +123,18 @@ describe('external activity row', () => {
     expect(container.querySelectorAll('.chat-timeline-item--active')).toHaveLength(1);
     expect(container.querySelectorAll('.chat-timeline-item--error')).toHaveLength(1);
     expect(container.querySelectorAll('.chat-timeline-item--muted')).toHaveLength(1);
+  });
+
+  it('shows no activity as running under a turn that a hub restart ended', () => {
+    const { container } = renderParts([
+      turnPart({ terminalReason: 'hub-restarted' }),
+      activityPart({ status: 'running' }),
+    ]);
+
+    expect(container.querySelectorAll('.chat-timeline-item--active')).toHaveLength(0);
+    expect(container.querySelector('.chat-timeline-item--error')).toHaveTextContent(
+      en.externalAgents.activity.statusFailed
+    );
   });
 
   it('colours the vendor tool name by the same outcome', () => {
@@ -237,6 +251,16 @@ describe('external approval card', () => {
     });
   });
 
+  it('shows the reason the hub gave when the answer could not be sent', async () => {
+    const reason = 'The machine this chat runs on is offline.';
+    answerExternalApproval.mockRejectedValue(new ApiError({ error: reason }));
+    renderParts([turnPart({ status: 'active' }), approvalPart()]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve for this session' }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+  });
+
   // The card is the record of what was authorised. Once answered it says so in
   // one line, with the vendor's own label, instead of three grey tiles.
   it('shows an answered approval as a record of the chosen option, with nothing to press', () => {
@@ -287,6 +311,96 @@ describe('external approval card', () => {
     expect(screen.getByText('Approve for this session')).toBeInTheDocument();
   });
 
+  it('stays answerable when this browser is ahead of the deadline', () => {
+    render(<ExternalApprovalCard part={approvalPart({ expiresAtMs: 1 })} chatId="chat-1" />);
+
+    for (const button of screen.getAllByRole('button')) expect(button).toBeEnabled();
+    expect(screen.queryByText(en.externalAgents.approval.expiredHint)).toBeNull();
+  });
+
+  it('renders expired once the hub refuses the answer as expired', async () => {
+    answerExternalApproval.mockResolvedValue({ status: 'rejected', reason: 'expired' });
+    render(<ExternalApprovalCard part={approvalPart()} chatId="chat-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve for this session' }));
+
+    await screen.findByText(en.externalAgents.approval.expiredHint);
+    for (const button of screen.getAllByRole('button')) expect(button).toBeDisabled();
+  });
+
+  it('keeps the accepted answer when the turn ends without echoing it', async () => {
+    const { rerender } = render(<ExternalApprovalCard part={approvalPart()} chatId="chat-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve for this session' }));
+    await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0));
+
+    rerender(
+      <ExternalApprovalCard part={approvalPart({ decisionSource: 'expired' })} chatId="chat-1" />
+    );
+
+    expect(screen.getByText('Approve for this session')).toBeInTheDocument();
+    expect(screen.queryByText(en.externalAgents.approval.expiredHint)).toBeNull();
+  });
+
+  // The hub reports `auto-review` for the agent's own reviewer and for a mode that refuses by
+  // itself, such as Careful over ACP, so the sentence must name neither.
+  it.each([
+    ['en', en],
+    ['pt-BR', ptBR],
+  ])('says a %s answer was automatic without crediting a reviewer', (locale, messages) => {
+    const sentence = messages.externalAgents.approval.autoReviewedHint;
+
+    expect(
+      /reviewer|revisor/i.test(sentence),
+      `(${locale} autoReviewedHint): expected no reviewer named | received: ${sentence}`
+    ).toBe(false);
+  });
+
+  it.each([
+    [undefined, en.externalAgents.approval.questionTitle],
+    ['expired', en.externalAgents.approval.questionExpired],
+    ['user', en.externalAgents.approval.questionAnswered],
+  ] as const)('heads a question as a question (%s)', (decisionSource, heading) => {
+    renderParts([
+      turnPart({ status: 'active' }),
+      approvalPart({
+        ...(decisionSource && { decisionSource }),
+        ...(decisionSource === 'user' && { decision: 'main' }),
+        options: [
+          {
+            id: 'main',
+            rawLabel: 'main',
+            labelKey: EXTERNAL_QUESTION_CHOICE_LABEL_KEY,
+            isDestructive: false,
+          },
+        ],
+      }),
+    ]);
+
+    expect(screen.getByText(heading)).toBeInTheDocument();
+    expect(screen.queryByText(en.externalAgents.approval.title)).toBeNull();
+  });
+
+  it('shows the command prefix of a standing rule as a command', () => {
+    renderParts([
+      turnPart({ status: 'active' }),
+      approvalPart({
+        options: [
+          {
+            id: 'acceptWithExecpolicyAmendment',
+            rawLabel: 'Allow, and always allow commands starting with ["npm","publish"]',
+            isDestructive: true,
+          },
+        ],
+      }),
+    ]);
+
+    expect(
+      screen.getByRole('button', {
+        name: 'Allow, and always allow commands starting with npm publish',
+      })
+    ).toBeInTheDocument();
+  });
+
   it('renders an abandoned approval as expired rather than as a live control', () => {
     renderParts([turnPart(), approvalPart({ decisionSource: 'expired' })]);
     expect(screen.getByText(/Permission expired/i)).toBeInTheDocument();
@@ -294,7 +408,7 @@ describe('external approval card', () => {
   });
 
   it('stays answerable when the server rejects the decision', async () => {
-    answerExternalApproval.mockResolvedValue({ status: 'rejected', reason: 'expired' });
+    answerExternalApproval.mockResolvedValue({ status: 'rejected', reason: 'session-mismatch' });
     renderParts([turnPart({ status: 'active' }), approvalPart()]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve for this session' }));
@@ -303,15 +417,6 @@ describe('external approval card', () => {
     // The vendor never received that authorization, so the card must not claim
     // it did — and the user must be able to try the other option.
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
-  });
-
-  it('goes inert once the approval outlives its own deadline', () => {
-    renderParts([
-      turnPart({ status: 'active' }),
-      approvalPart({ expiresAtMs: Date.now() - 1_000 }),
-    ]);
-    for (const button of screen.getAllByRole('button')) expect(button).toBeDisabled();
-    expect(screen.getByText(/Permission expired/i)).toBeInTheDocument();
   });
 
   it('renders a reloaded pending approval inert when it is not the live chat', () => {
@@ -858,7 +963,9 @@ describe('vendor prose', () => {
 
   it('keeps hostile vendor markup inert', async () => {
     const { container } = renderParts([turnPart(), { type: 'text', text: HOSTILE_MARKDOWN }]);
-    await screen.findByText(/<img src=x/);
+    // The Suspense fallback prints the same source text, so only a link shows the renderer has run.
+    await screen.findByRole('link', { name: 'js' });
+    expect(container).toHaveTextContent('<img src=x');
 
     // Raw html is escaped rather than parsed, no scheme outside http(s)/mailto
     // survives, and an image renders as a link instead of fetching anything.

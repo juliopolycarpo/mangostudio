@@ -155,6 +155,12 @@ const RULES: readonly Rule[] = [
     ),
     needle: /-(?:2\.5|3\.5)/,
   },
+  {
+    why: 'numbers and dates follow the language chosen in the app — pass the locale of useI18n(), not the browser default',
+    sourceOnly: true,
+    pattern: /\.toLocale(?:Date|Time)?String\(\s*(?:\)|undefined\b)/g,
+    needle: /\.toLocale(?:Date|Time)?String\(/,
+  },
 ];
 
 /** `file` (relative to src) → rules it may break, each with the reason. */
@@ -280,6 +286,7 @@ describe('design system conformance', () => {
     [12, 'a.tsx', `const c = 'hover:scale-105';`],
     [13, 'a.tsx', `const c = <EmptyState icon={<Icon size={24} />} />;`],
     [14, 'a.tsx', `const c = 'p-2.5';`],
+    [15, 'a.tsx', `const c = count.toLocaleString();`],
     // The other branches of each needle's alternation: a needle that lost one would still pass
     // on the first sample of its rule.
     [4, 'a.tsx', `const c = 'shadow';`],
@@ -293,6 +300,7 @@ describe('design system conformance', () => {
     [11, 'a.tsx', `const c = 'text-white';`],
     [12, 'a.tsx', `const c = 'transition-all';`],
     [14, 'a.tsx', `const c = 'p-3.5';`],
+    [15, 'a.tsx', `const c = date.toLocaleDateString(undefined, options);`],
     [3, 'a.css', `.a { @apply rounded-2xl; }`],
     // A comment is blanked to spaces before the scan, and a space ends the class token.
     [3, 'a.tsx', `const c = 'rounded/* retired */';`],

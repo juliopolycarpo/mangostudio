@@ -4,10 +4,11 @@
  */
 
 import { Plus, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
 import { SettingsField } from '@/components/settings/SettingsField';
 import { Button } from '@/components/ui/Button';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
@@ -38,15 +39,24 @@ export function EntryList<T>({
   onAdd,
   onRemove,
 }: EntryListProps<T>) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp;
+  const rowsRef = useRef<HTMLDivElement>(null);
+  // Set by Add, so rows that arrive with a saved server do not take the focus.
+  const focusNewRow = useRef(false);
+
+  useEffect(() => {
+    if (!focusNewRow.current) return;
+    focusNewRow.current = false;
+    rowsRef.current?.lastElementChild?.querySelector('input')?.focus();
+  }, [entries.length]);
 
   return (
     <SettingsField label={label} hint={hint}>
       {entries.length === 0 ? (
         <p className="text-xs text-fg-subtle">{emptyLabel}</p>
       ) : (
-        <div className="space-y-2">
+        <div ref={rowsRef} className="space-y-2">
           {entries.map((entry, index) => (
             // eslint-disable-next-line react/no-array-index-key -- rows have no stable identity while being typed
             <div key={index} className="flex items-center gap-2">
@@ -70,7 +80,10 @@ export function EntryList<T>({
         size="sm"
         className="self-start"
         aria-label={addLabel}
-        onClick={onAdd}
+        onClick={() => {
+          focusNewRow.current = true;
+          onAdd();
+        }}
       >
         <Plus size={ICON_SM} />
         {s.addEntry}

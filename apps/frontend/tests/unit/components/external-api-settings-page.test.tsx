@@ -3,7 +3,7 @@
  * revoke confirmation, toggle wiring, and the active-key cap.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 
 import {
   API_KEY_MAX_PER_USER,
@@ -16,7 +16,7 @@ import userEvent from '@testing-library/user-event';
 
 import { ExternalApiSettingsPage } from '../../../src/features/settings/external-api/components/ExternalApiSettingsPage';
 import { render, screen, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const SAMPLE_KEY: ApiKeySummary = {
   id: 'key-1',
@@ -38,22 +38,14 @@ const CREATED: CreateApiKeyResponse = {
 };
 
 function respondWithKeys(
-  fetchScenario: ReturnType<typeof createFetchScenario>,
+  fetchScenario: ReturnType<typeof installFetchScenario>,
   keys: ApiKeySummary[]
 ) {
   fetchScenario.respondWithJson('GET', '/api/api-keys', { body: { keys } });
 }
 
 describe('ExternalApiSettingsPage', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('shows the empty state when no keys exist', async () => {
     respondWithKeys(fetchScenario, []);
@@ -178,6 +170,7 @@ describe('ExternalApiSettingsPage', () => {
       'mango_plaintext_secret_once'
     );
     expect(screen.getByText(/only time the plaintext key is shown/i)).toBeInTheDocument();
+    expect(screen.getByText('x-api-key: mango_…')).toBeInTheDocument();
 
     // After create the list is invalidated; re-seed without the secret.
     respondWithKeys(fetchScenario, [CREATED.summary]);

@@ -3,16 +3,19 @@ import Type, { type Static } from 'typebox';
 import { ApiErrorResponseSchema } from '../errors/schemas';
 
 /**
- * Settings invalidation sections. The first three are the settings pages; the
- * fourth is the tool identity registry, which shares the topic because it is
- * one more per-user preference store — but it is read far outside settings, so
- * its subscriber lives with the identity query rather than on the settings
- * layout.
+ * Settings invalidation sections. The first five are the settings pages.
+ * `models` is what a connector change moves: the model list and the connectors.
+ * `tool-identity` is the tool identity registry, which shares the topic because
+ * it is one more per-user preference store — but it is read far outside
+ * settings, so its subscriber lives with the identity query.
  */
 export const SettingsScopeSchema = Type.Union([
   Type.Literal('app'),
   Type.Literal('provider'),
   Type.Literal('tool'),
+  Type.Literal('agent'),
+  Type.Literal('mcp'),
+  Type.Literal('models'),
   Type.Literal('tool-identity'),
 ]);
 export type SettingsScope = Static<typeof SettingsScopeSchema>;
@@ -64,7 +67,9 @@ export const EXTERNAL_AGENTS_TOPIC = 'external-agents' as const;
 export const ACTIVITY_TOPIC = 'activity' as const;
 /**
  * "A chat this account can see changed": a row was created, edited, deleted, or
- * moved in the list by a turn, a compaction, or a message written through the API.
+ * moved in the list by a turn, a compaction, or a message written through the API,
+ * or a turn started in it. The two frames of a turn are what a tab that did not
+ * start it follows it by.
  *
  * Separate from {@link ACTIVITY_TOPIC} because the two readers disagree about
  * what a frame means. The chat list refetches on every frame, and the feed
@@ -73,6 +78,13 @@ export const ACTIVITY_TOPIC = 'activity' as const;
  * already had.
  */
 export const CHATS_TOPIC = 'chats' as const;
+/**
+ * "A live turn started, ended, began to wait for the person or stopped waiting."
+ *
+ * Its own topic because a wait changes no chat: on {@link CHATS_TOPIC} every
+ * approval would refetch the loaded pages of the chat list.
+ */
+export const CHAT_ACTIVITY_TOPIC = 'chat-activity' as const;
 
 const GIT_TOPIC_PREFIX = 'git:' as const;
 const REPO_TOPIC_PREFIX = 'repo:' as const;
@@ -220,6 +232,23 @@ export type RealtimePongMessage = Static<typeof RealtimePongMessageSchema>;
 export const REALTIME_WRITER_ID_HEADER = 'x-mangostudio-writer-id' as const;
 
 /**
+ * Optional headers on a write to something several tabs can edit: the revision
+ * the edit was made on, and the writing tab's id, which the hub echoes on the
+ * realtime invalidation so that tab can recognise its own write.
+ *
+ * With `if-match`, the hub answers 409 when the stored state is no longer that
+ * one. A write that omits it is not checked against what the caller last read.
+ *
+ * The writer id is deliberately a bare string here: a malformed one must cost
+ * the tab a redundant refetch, never a rejected save. The hub drops it from the
+ * event instead (see `RealtimeWriterIdSchema`).
+ */
+export const RevisionedWriteHeadersSchema = Type.Object({
+  'if-match': Type.Optional(Type.String()),
+  [REALTIME_WRITER_ID_HEADER]: Type.Optional(Type.String()),
+});
+
+/**
  * Opaque id a browser tab picks for itself (one per page load) and sends with
  * its writes, so the tab can recognise the invalidation its own write caused
  * and tell it from another tab's. A correlation token, not an identity: the
@@ -305,12 +334,23 @@ const RealtimeChatsInvalidateMessageSchema = Type.Object(
   { additionalProperties: false }
 );
 
+const RealtimeChatActivityInvalidateMessageSchema = Type.Object(
+  {
+    type: Type.Literal('invalidate'),
+    topic: Type.Literal(CHAT_ACTIVITY_TOPIC),
+    /** Keeps the invalidate union ergonomic while rejecting scopes on this topic. */
+    scopes: Type.Optional(Type.Never()),
+  },
+  { additionalProperties: false }
+);
+
 export const RealtimeInvalidateMessageSchema = Type.Union([
   RealtimeSettingsInvalidateMessageSchema,
   RealtimeEnvironmentsInvalidateMessageSchema,
   RealtimeExternalAgentsInvalidateMessageSchema,
   RealtimeActivityInvalidateMessageSchema,
   RealtimeChatsInvalidateMessageSchema,
+  RealtimeChatActivityInvalidateMessageSchema,
   RealtimeGitInvalidateMessageSchema,
   RealtimeRepoInvalidateMessageSchema,
 ]);

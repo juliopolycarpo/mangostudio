@@ -16,29 +16,38 @@
 import type { PropagationPreview, PropagationPreviewEntry } from '@mangostudio/shared/library';
 
 import { Badge } from '@/components/ui/Badge';
-import { Textarea } from '@/components/ui/Textarea';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
-import { formatMessage } from '@/lib/i18n-format';
+import { usePlural } from '@/hooks/use-plural';
 
-import { resolutionFor, type WizardDraft } from '../propagation';
+import { type ResolutionDetail, resolutionFor, type WizardDraft } from '../propagation';
 import { ChoiceRow } from './ChoiceRow';
 import { ContentGroupList } from './ContentGroupList';
+import { EditBox } from './EditBox';
 import { InlineNote } from './InlineNote';
 
 interface ConflictStepProps {
   readonly preview: PropagationPreview;
   readonly draft: WizardDraft;
   readonly unresolved: readonly PropagationPreviewEntry[];
+  /** Set when the propagation spans several machines, so each version names its own. */
+  readonly environmentName?: (environmentId: string) => string;
   readonly onResolve: (
     resourceKey: string,
     resolution: 'adopt-group' | 'keep-per-location' | 'edit-then-adopt',
-    detail?: { winnerContentHash?: string; editedContent?: string }
+    detail?: ResolutionDetail
   ) => void;
 }
 
-export function ConflictStep({ preview, draft, unresolved, onResolve }: ConflictStepProps) {
+export function ConflictStep({
+  preview,
+  draft,
+  unresolved,
+  environmentName,
+  onResolve,
+}: ConflictStepProps) {
   const { t } = useI18n(libraryMessages);
+  const plural = usePlural();
   const l = t.library;
   const divergent = preview.entries.filter((entry) => entry.requiresWinnerSelection);
 
@@ -48,7 +57,10 @@ export function ConflictStep({ preview, draft, unresolved, onResolve }: Conflict
         <p className="text-fg-muted text-sm">{l.conflict.description}</p>
         {unresolved.length > 0 && (
           <InlineNote tone="warning" data-testid="unresolved-count">
-            {formatMessage(l.conflict.unresolved, { count: String(unresolved.length) })}
+            {plural(
+              { one: l.conflict.unresolvedOne, other: l.conflict.unresolvedOther },
+              unresolved.length
+            )}
           </InlineNote>
         )}
       </div>
@@ -58,6 +70,7 @@ export function ConflictStep({ preview, draft, unresolved, onResolve }: Conflict
           key={entry.resourceKey}
           entry={entry}
           draft={draft}
+          environmentName={environmentName}
           onResolve={onResolve}
           resolved={!unresolved.some((pending) => pending.resourceKey === entry.resourceKey)}
         />
@@ -70,11 +83,13 @@ function ConflictEntry({
   entry,
   draft,
   resolved,
+  environmentName,
   onResolve,
 }: {
   readonly entry: PropagationPreviewEntry;
   readonly draft: WizardDraft;
   readonly resolved: boolean;
+  readonly environmentName: ConflictStepProps['environmentName'];
   readonly onResolve: ConflictStepProps['onResolve'];
 }) {
   const { t } = useI18n(libraryMessages);
@@ -96,10 +111,14 @@ function ConflictEntry({
       <div className="space-y-1">
         <ContentGroupList
           groups={entry.sourceGroups}
-          selectedHash={choice.resolution === 'adopt-group' ? choice.winnerContentHash : undefined}
-          onSelect={(contentHash) =>
-            onResolve(entry.resourceKey, 'adopt-group', { winnerContentHash: contentHash })
-          }
+          environmentName={environmentName}
+          choice={{
+            name: `resolution:${entry.resourceKey}`,
+            selectedHash:
+              choice.resolution === 'adopt-group' ? choice.winnerContentHash : undefined,
+            onSelect: (contentHash) =>
+              onResolve(entry.resourceKey, 'adopt-group', { winnerContentHash: contentHash }),
+          }}
         />
 
         {/*
@@ -125,7 +144,12 @@ function ConflictEntry({
           </span>
         </ChoiceRow>
 
-        <EditOption entry={entry} draft={draft} onResolve={onResolve} />
+        <EditOption
+          entry={entry}
+          draft={draft}
+          environmentName={environmentName}
+          onResolve={onResolve}
+        />
       </div>
     </section>
   );
@@ -138,10 +162,12 @@ function ConflictEntry({
 function EditOption({
   entry,
   draft,
+  environmentName,
   onResolve,
 }: {
   readonly entry: PropagationPreviewEntry;
   readonly draft: WizardDraft;
+  readonly environmentName: ConflictStepProps['environmentName'];
   readonly onResolve: ConflictStepProps['onResolve'];
 }) {
   const { t } = useI18n(libraryMessages);
@@ -174,23 +200,13 @@ function EditOption({
         <span className="block text-fg-muted text-xs">{l.conflict.edit.description}</span>
       </ChoiceRow>
       {editing && (
-        <div className="space-y-2 px-3 pt-1 pb-2">
-          <Textarea
-            value={choice.editedContent ?? ''}
-            onChange={(event) =>
-              onResolve(entry.resourceKey, 'edit-then-adopt', {
-                editedContent: event.target.value,
-              })
-            }
-            placeholder={l.conflict.edit.placeholder}
-            aria-label={l.conflict.edit.placeholder}
-            rows={8}
-            className="app-scrollbar font-mono text-xs"
-          />
-          {(choice.editedContent ?? '').trim().length === 0 && (
-            <InlineNote tone="warning">{l.conflict.edit.empty}</InlineNote>
-          )}
-        </div>
+        <EditBox
+          entry={entry}
+          text={choice.editedContent ?? ''}
+          base={choice.editBase}
+          environmentName={environmentName}
+          onEdit={(detail) => onResolve(entry.resourceKey, 'edit-then-adopt', detail)}
+        />
       )}
     </>
   );

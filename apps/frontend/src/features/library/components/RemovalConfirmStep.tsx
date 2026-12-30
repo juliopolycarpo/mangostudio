@@ -8,7 +8,7 @@
  * the same list of checkboxes that removed the duplicates.
  */
 
-import type { RemovalPreview } from '@mangostudio/shared/library';
+import type { RemovalLocation, RemovalPreview } from '@mangostudio/shared/library';
 import { TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 
@@ -16,44 +16,65 @@ import { Callout } from '@/components/ui/Callout';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 
 import { hashPrefix, resourceKeyLabel } from '../format';
-import { eliminatedGroups, lastCopyEntries, plannedRemovals, type RemovalDraft } from '../removal';
+import {
+  eliminatedGroups,
+  lastCopyEntries,
+  plannedRemovals,
+  type RemovalDraft,
+  removalKey,
+} from '../removal';
 
 interface RemovalConfirmStepProps {
   readonly preview: RemovalPreview;
   readonly draft: RemovalDraft;
+  readonly environmentName: (environmentId: string) => string;
   readonly onToggleAcknowledgement: (resourceKey: string) => void;
 }
 
 export function RemovalConfirmStep({
   preview,
   draft,
+  environmentName,
   onToggleAcknowledgement,
 }: RemovalConfirmStepProps) {
   const { t } = useI18n(libraryMessages);
   const l = t.library;
+  const plural = usePlural();
 
   const planned = useMemo(() => plannedRemovals(preview, draft), [preview, draft]);
   const lastCopies = useMemo(() => lastCopyEntries(preview, draft), [preview, draft]);
   const eliminated = useMemo(() => eliminatedGroups(preview, draft), [preview, draft]);
 
+  // The same path exists on every machine, so a row that omits the machine
+  // cannot say which copy goes.
+  const placeOf = (location: RemovalLocation) =>
+    `${environmentName(location.environmentId)} · ${location.path ?? location.locationId}`;
+
   return (
     <div className="space-y-4" data-testid="removal-confirm-step">
       <p className="text-fg text-sm">
-        {formatMessage(l.removal.confirmDescription, { count: String(planned.length) })}
+        {plural(
+          { one: l.removal.confirmDescriptionOne, other: l.removal.confirmDescriptionOther },
+          planned.length
+        )}
       </p>
 
       <ul className="space-y-2">
         {planned.map(({ entry, location }) => (
-          <li key={`${entry.resourceKey}:${location.locationId}`} data-testid="removal-summary-row">
+          <li
+            key={removalKey(entry.resourceKey, location.environmentId, location.locationId)}
+            data-testid="removal-summary-row"
+          >
             <span className="block text-fg text-sm">
               {resourceKeyLabel(entry.resourceKey, l.kinds)}
             </span>
             <span className="block break-all font-mono text-fg-muted text-micro">
-              {location.path ?? location.locationId}
+              {placeOf(location)}
             </span>
           </li>
         ))}
@@ -61,14 +82,34 @@ export function RemovalConfirmStep({
 
       {eliminated.length > 0 && (
         <Callout tone="info" title={l.removal.eliminatesGroupHeading}>
-          <ul className="space-y-0.5 text-xs">
-            {eliminated.map(({ entry, location }) => (
-              <li key={`${entry.resourceKey}:${location.locationId}`}>
-                {formatMessage(l.removal.eliminatesGroupRow, {
-                  resource: resourceKeyLabel(entry.resourceKey, l.kinds),
-                  location: location.path ?? location.locationId,
-                  hash: `${hashPrefix(location.contentHash ?? '')}…`,
-                })}
+          <ul className="space-y-2 text-xs">
+            {eliminated.map(({ entry, contentHash, locations }) => (
+              <li key={`${entry.resourceKey}:${contentHash}`}>
+                {plural(
+                  {
+                    one: l.removal.eliminatesGroupRowOne,
+                    other: l.removal.eliminatesGroupRowOther,
+                  },
+                  locations.length,
+                  {
+                    resource: resourceKeyLabel(entry.resourceKey, l.kinds),
+                    hash: `${hashPrefix(contentHash)}…`,
+                  }
+                )}
+                <ul className="mt-0.5 space-y-0.5">
+                  {locations.map((location) => (
+                    <li
+                      key={removalKey(
+                        entry.resourceKey,
+                        location.environmentId,
+                        location.locationId
+                      )}
+                      className="break-all font-mono text-fg-muted text-micro"
+                    >
+                      {placeOf(location)}
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

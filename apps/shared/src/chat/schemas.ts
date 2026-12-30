@@ -190,13 +190,72 @@ export const ChatListPageSchema = Type.Object({
 
 export type ChatListPage = Static<typeof ChatListPageSchema>;
 
+/**
+ * What a chat with a live turn is doing: `waiting` while the turn is stopped on
+ * the person (an approval, an external agent's question, an MCP form), else
+ * `answering`.
+ */
+const ChatActivityStateSchema = Type.Union([Type.Literal('answering'), Type.Literal('waiting')]);
+
+export type ChatActivityState = Static<typeof ChatActivityStateSchema>;
+
+/**
+ * Body of `GET /api/chats/activity`: the account's chats with a live turn. A
+ * chat that is not listed has none. Read apart from the chat list, so a turn or
+ * a wait that begins or ends costs one small read and no page of the list.
+ */
+export const ChatActivityListSchema = Type.Object({
+  items: Type.Array(Type.Object({ chatId: Type.String(), state: ChatActivityStateSchema })),
+});
+
+export type ChatActivityList = Static<typeof ChatActivityListSchema>;
+
+/** Every chat that shares a working folder on one machine, as one entry. */
+const ChatFolderSchema = Type.Object({
+  environmentId: Type.String(),
+  workdir: Type.String(),
+  sessionCount: Type.Integer({ minimum: 1 }),
+  /** The most recently active chat in the folder. */
+  latestChat: Type.Object({ id: Type.String(), title: Type.String() }),
+  /** One runner per harness used in the folder, most recently active first. */
+  runners: Type.Array(ChatRunnerConfigurationSchema),
+});
+
+export type ChatFolder = Static<typeof ChatFolderSchema>;
+
+/**
+ * Totals over all of an account's chats, which a client that holds only some
+ * pages of the chat list cannot add up itself.
+ */
+export const ChatOverviewSchema = Type.Object({
+  /** Most recently active first. */
+  folders: Type.Array(ChatFolderSchema),
+  /**
+   * Chats active in the last seven days, by harness: `mangostudio` or an
+   * external agent's target id. A harness with none is absent.
+   */
+  weeklySessions: Type.Record(Type.String(), Type.Integer({ minimum: 1 })),
+});
+
+export type ChatOverview = Static<typeof ChatOverviewSchema>;
+
+/** What deleting a chat removes beyond its messages, for the question asked first. */
+export const ChatDeletionPreviewSchema = Type.Object({
+  /** Images made in the chat, which leave the gallery with it. */
+  imageCount: Type.Integer({ minimum: 0 }),
+});
+
+export type ChatDeletionPreview = Static<typeof ChatDeletionPreviewSchema>;
+
 export const ContextSettingsSchema = Type.Object({
   compactionBehavior: ContextCompactionBehaviorSchema,
   warningThreshold: Type.Number({ minimum: 0.5, maximum: 0.99 }),
   dangerThreshold: Type.Number({ minimum: 0.5, maximum: 0.99 }),
+  /** Where the warning reaches its strongest wording. It stops nothing; the name is stored data. */
   hardStopThreshold: Type.Number({ minimum: 0.5, maximum: 0.99 }),
   preferredSummaryModel: Type.String(),
-  providerCompactionEnabled: Type.Boolean(),
+  /** Retired: open tabs still send it, nothing reads it. The provider's own setting decides. */
+  providerCompactionEnabled: Type.Optional(Type.Boolean()),
 });
 
 export type ContextSettings = Static<typeof ContextSettingsSchema>;

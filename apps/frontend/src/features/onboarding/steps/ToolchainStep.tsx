@@ -5,7 +5,7 @@
  * same install button, rather than linking there: the whole application is
  * behind the setup gate while setup is unfinished, so a link out of the flow
  * would bounce straight back to it. The install itself — consent, confirmation,
- * the streamed console — is `InstallAction`'s, unchanged.
+ * the streamed console — is the environment manager's `InstallPanel`, unchanged.
  */
 
 import { useQueries } from '@tanstack/react-query';
@@ -13,6 +13,8 @@ import { CircleAlert, CircleCheck } from 'lucide-react';
 
 import { Callout } from '@/components/ui/Callout';
 import { Spinner } from '@/components/ui/Spinner';
+import { InstallPanel } from '@/features/environments/components/InstallPanel';
+import { InstallScope } from '@/features/environments/components/InstallScope';
 import { RecipeAction } from '@/features/environments/components/RecipeAction';
 import { installStep, nodeInstallFollowUp } from '@/features/environments/format';
 import { useToolIdentities } from '@/features/environments/identity/use-tool-identities';
@@ -20,6 +22,7 @@ import {
   installRecipesQueryOptions,
   runtimeStatusesQueryOptions,
 } from '@/features/environments/queries';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
@@ -35,7 +38,7 @@ function plainVersion(version: string): string {
 }
 
 export function ToolchainStep({ environmentId }: { readonly environmentId: string }) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.toolchain;
   const { resolve } = useToolIdentities();
   const [runtimes, recipes] = useQueries({
@@ -47,21 +50,22 @@ export function ToolchainStep({ environmentId }: { readonly environmentId: strin
 
   return (
     <StepFrame title={s.title} lead={s.lead} hint={s.hint}>
+      {runtimes.isError ? (
+        <Callout tone="warning" data-testid="onboarding-toolchain-failed">
+          {s.probeFailed}
+        </Callout>
+      ) : null}
       {runtimes.isPending ? (
         <div className="flex justify-center py-6">
           <Spinner size="md" label={t.common.loading} />
         </div>
-      ) : runtimes.isError ? (
-        // A refused probe answers `[]`, exactly like a machine with neither
-        // runtime on it. Drawing the list from that tells somebody who has Node
-        // installed to install Node, and offers a button that would do it.
-        <Callout tone="warning" data-testid="onboarding-toolchain-failed">
-          {s.probeFailed}
-        </Callout>
-      ) : (
+      ) : !runtimes.data ? null : (
+        // Never drawn without an answer: a machine nobody could probe would read
+        // as one with neither runtime, and offer to install what it has. An
+        // earlier answer stays, with any install that is running in its row.
         <ul className="divide-y divide-stroke border-y border-stroke">
           {PROJECT_RUNTIME_IDS.map((id) => {
-            const runtime = (runtimes.data ?? []).find((candidate) => candidate.id === id);
+            const runtime = runtimes.data.find((candidate) => candidate.id === id);
             const ready = isRuntimeReady(runtime);
             const name = resolve('runtime', id).name;
             return (
@@ -71,36 +75,39 @@ export function ToolchainStep({ environmentId }: { readonly environmentId: strin
                 data-ready={ready}
                 className="flex flex-wrap items-center justify-between gap-3 px-3 py-3"
               >
-                <span className="flex items-center gap-2">
+                {/* Above the button: a runtime that turns ready drops it mid-install. */}
+                <InstallScope environmentId={environmentId}>
+                  <span className="flex items-center gap-2">
+                    {ready ? (
+                      <CircleCheck aria-hidden size={ICON_MD} className="shrink-0 text-success" />
+                    ) : (
+                      <CircleAlert aria-hidden size={ICON_MD} className="shrink-0 text-fg-subtle" />
+                    )}
+                    <span className="text-sm font-medium text-fg">{name}</span>
+                  </span>
                   {ready ? (
-                    <CircleCheck aria-hidden size={ICON_MD} className="shrink-0 text-success" />
+                    <span className="text-xs text-fg-muted">
+                      {plainVersion(runtime?.effective?.version ?? s.ready)}
+                    </span>
                   ) : (
-                    <CircleAlert aria-hidden size={ICON_MD} className="shrink-0 text-fg-subtle" />
+                    <span className="flex items-center gap-3">
+                      <span className="text-xs text-fg-muted">{s.missing}</span>
+                      <RecipeAction
+                        step={installStep(recipes.data ?? [], id)}
+                        {...(id === 'node' && {
+                          followUpSteps: nodeInstallFollowUp(
+                            recipes.data ?? [],
+                            installStep(recipes.data ?? [], id)
+                          ),
+                        })}
+                        action="install"
+                        catalog={recipes.data ?? []}
+                        name={name}
+                      />
+                    </span>
                   )}
-                  <span className="text-sm font-medium text-fg">{name}</span>
-                </span>
-                {ready ? (
-                  <span className="text-xs text-fg-muted">
-                    {plainVersion(runtime?.effective?.version ?? s.ready)}
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-3">
-                    <span className="text-xs text-fg-muted">{s.missing}</span>
-                    <RecipeAction
-                      step={installStep(recipes.data ?? [], id)}
-                      {...(id === 'node' && {
-                        followUpSteps: nodeInstallFollowUp(
-                          recipes.data ?? [],
-                          installStep(recipes.data ?? [], id)
-                        ),
-                      })}
-                      action="install"
-                      catalog={recipes.data ?? []}
-                      name={name}
-                      environmentId={environmentId}
-                    />
-                  </span>
-                )}
+                  <InstallPanel />
+                </InstallScope>
               </li>
             );
           })}

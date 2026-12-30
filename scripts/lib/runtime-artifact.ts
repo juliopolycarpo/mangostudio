@@ -5,7 +5,7 @@ import type { RuntimeProfile } from './distribution-manifest';
 import { readExecutableHeader } from './executable-header';
 import type { BinaryTarget, ReleasePlatformId } from './release-targets';
 import { prebuiltRuntimePath, runtimeHeaderProblems, runtimeVersionProblem } from './runtime-build';
-import { sha256OfBytes } from './script-guards';
+import { isCommitSha, sha256OfBytes } from './script-guards';
 
 export interface RuntimeArtifactIdentity {
   readonly sourceSha: string;
@@ -35,7 +35,7 @@ export function writeRuntimeArtifactReceipt(
   identity: RuntimeArtifactIdentity,
   reportedVersion: string | null
 ): void {
-  if (!/^[a-f\d]{40}$/.test(identity.sourceSha)) {
+  if (!isCommitSha(identity.sourceSha)) {
     throw new Error(`expected runtime sourceSha: full Git SHA | received: ${identity.sourceSha}`);
   }
   const versionProblem =

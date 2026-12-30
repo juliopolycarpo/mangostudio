@@ -6,7 +6,8 @@
  * parameters are all resolved here.
  */
 
-import type { MessagePart, ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
+import type { PromptCachePreference } from '@mangostudio/shared/provider-settings';
+import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 import type OpenAI from 'openai';
 
 import type {
@@ -16,15 +17,12 @@ import type {
   TextGenerationRequest,
 } from '../../types';
 import {
+  type AttachmentRoute,
   attachmentToDataUrl,
-  getAttachmentSupportKind,
-  isAttachmentSupportedByProvider,
-  unsupportedAttachmentNotes,
+  selectAttachments,
 } from '../attachment-content';
 import { getModelContextLimit } from '../context-policy';
 import { buildOpenAIResponsesReplay } from '../replay-builder';
-
-const RESPONSES_ATTACHMENT_KINDS = ['image', 'pdf', 'text'] as const;
 
 type ResponsesContinuationPolicy = 'previous-response-id' | 'stateless-replay';
 export type ResponsesReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
@@ -45,6 +43,8 @@ export interface ResponsesRequestHeaderContext {
 
 export interface ResponsesRequestPolicy {
   readonly provider: ProviderType;
+  /** Files this backend takes in a request, for each model where that differs. */
+  readonly attachments: AttachmentRoute | ((modelId: string) => AttachmentRoute);
   readonly store: boolean;
   readonly continuation: ResponsesContinuationPolicy;
   readonly instructions: 'system-prompt' | { pinned: string };
@@ -66,6 +66,11 @@ export interface ResponsesRequestPolicy {
    * public API (e.g. the ChatGPT-plan backend).
    */
   readonly contextLimit?: (modelName: string) => number;
+  /** Request fields for the user's cache preference, on a backend that lets a request choose. */
+  readonly promptCacheParams?: (
+    modelName: string,
+    preference: PromptCachePreference | undefined
+  ) => Record<string, unknown>;
 }
 
 /**
@@ -97,11 +102,12 @@ export interface BuildResponsesCreateParamsOptions {
   useReasoning?: boolean;
   reasoningEffort?: ResponsesReasoningEffort;
   reasoningSummary?: ResponsesReasoningSummary;
+  toolChoice?: AgentTurnRequest['toolChoice'];
   parallelToolCalls?: boolean;
-  textFormat?: Record<string, unknown>;
   maxOutputTokens?: number;
   enableCompaction?: boolean;
   providerCompactionThreshold?: number;
+  promptCachePreference?: PromptCachePreference;
   contextLimit: number;
 }
 
@@ -159,11 +165,12 @@ export function buildResponsesCreateParams(
     useReasoning,
     reasoningEffort = 'medium',
     reasoningSummary = 'concise',
+    toolChoice,
     parallelToolCalls,
-    textFormat,
     maxOutputTokens,
     enableCompaction = true,
     providerCompactionThreshold,
+    promptCachePreference,
     contextLimit,
   } = options;
 
@@ -192,6 +199,7 @@ export function buildResponsesCreateParams(
       ? { previous_response_id: previousResponseId }
       : {}),
     ...(tools && tools.length > 0 ? { tools: toResponseTools(tools) } : {}),
+    ...(tools && tools.length > 0 && toolChoice ? { tool_choice: toolChoice } : {}),
     ...(tools && tools.length > 0 && parallelToolCalls !== undefined
       ? { parallel_tool_calls: parallelToolCalls }
       : {}),
@@ -201,27 +209,7 @@ export function buildResponsesCreateParams(
     ...(useReasoning ? { reasoning: { effort: reasoningEffort, summary: reasoningSummary } } : {}),
     ...outputLimit,
     ...contextManagement,
-    ...(textFormat ?? {}),
-  };
-}
-
-/**
- * Builds the `text.format` segment for structured output (JSON Schema) mode.
- * Returns an empty object when no structured output is requested.
- */
-export function buildStructuredTextFormat(
-  structured: { name: string; schema: Record<string, unknown>; strict?: boolean } | undefined
-): Record<string, unknown> {
-  if (!structured) return {};
-  return {
-    text: {
-      format: {
-        type: 'json_schema' as const,
-        name: structured.name,
-        schema: structured.schema,
-        strict: structured.strict ?? true,
-      },
-    },
+    ...policy.promptCacheParams?.(model, promptCachePreference),
   };
 }
 
@@ -259,38 +247,39 @@ export function buildResponsesSystemPromptItem(
 }
 
 export function buildResponsesTextInput(
-  req: TextGenerationRequest
+  req: TextGenerationRequest,
+  policy: Pick<ResponsesRequestPolicy, 'attachments'>
 ): Array<Record<string, unknown>> {
   return [
     ...req.history.map((msg) => ({
       role: msg.role === 'ai' ? 'assistant' : 'user',
       content: msg.text,
     })),
-    ...buildResponsesCurrentUserInput(req),
+    ...buildResponsesCurrentUserInput(req, policy),
   ];
-}
-
-export function buildResponsesInput(req: TextGenerationRequest): Array<Record<string, unknown>> {
-  return buildResponsesTextInput(req);
 }
 
 function buildResponsesCurrentUserInput(
   req: Pick<
     AgentTurnRequest | TextGenerationRequest,
-    'prompt' | 'attachments' | 'modelCapabilities'
-  >
+    'modelName' | 'prompt' | 'attachments' | 'modelCapabilities'
+  >,
+  { attachments }: Pick<ResponsesRequestPolicy, 'attachments'>
 ): Record<string, unknown>[] {
-  const userMessage = buildResponsesUserMessage(req);
+  const route = typeof attachments === 'function' ? attachments(req.modelName) : attachments;
+  const userMessage = buildResponsesUserMessage(req, { attachments: route });
   return userMessage ? [userMessage] : [];
 }
 
 /**
  * Builds the items this iteration adds to the conversation: tool outputs when
- * continuing a tool loop, otherwise the current user message. Shared by request
+ * continuing a tool loop, then a prompt sent along with them, otherwise the
+ * current user message. Shared by request
  * assembly and turn-local loop-state accumulation so the two never drift.
  */
 export function buildResponsesCurrentTurnInput(
-  req: AgentTurnRequest
+  req: AgentTurnRequest,
+  policy: Pick<ResponsesRequestPolicy, 'attachments'>
 ): Array<Record<string, unknown>> {
   const toolOutputs =
     req.toolResults?.map((tr) => ({
@@ -299,8 +288,13 @@ export function buildResponsesCurrentTurnInput(
       output: tr.result,
     })) ?? [];
 
-  if (toolOutputs.length > 0) return toolOutputs;
-  return buildResponsesCurrentUserInput(req);
+  if (toolOutputs.length > 0) {
+    return [
+      ...toolOutputs,
+      ...(req.prompt === undefined ? [] : [{ role: 'user', content: req.prompt }]),
+    ];
+  }
+  return buildResponsesCurrentUserInput(req, policy);
 }
 
 export function buildResponsesAgentTurnInput({
@@ -309,7 +303,7 @@ export function buildResponsesAgentTurnInput({
   previousResponseId,
   loopItems,
 }: BuildResponsesAgentTurnInputOptions): Array<Record<string, unknown>> {
-  const currentInput = buildResponsesCurrentTurnInput(req);
+  const currentInput = buildResponsesCurrentTurnInput(req, policy);
 
   if (policy.continuation === 'previous-response-id' && previousResponseId) {
     return currentInput;
@@ -317,14 +311,15 @@ export function buildResponsesAgentTurnInput({
 
   return [
     ...buildResponsesSystemPromptItem(req.systemPrompt, policy),
-    ...buildResponsesReplayForPolicy(req.history, policy),
+    ...buildOpenAIResponsesReplay(req.history),
     ...(loopItems ?? []),
     ...currentInput,
   ];
 }
 
 export function buildResponsesUserMessage(
-  req: OpenAIUserContentRequest
+  req: OpenAIUserContentRequest,
+  { attachments: route }: { readonly attachments: AttachmentRoute }
 ): Record<string, unknown> | null {
   const attachments = req.attachments ?? [];
   if (attachments.length === 0) {
@@ -334,21 +329,11 @@ export function buildResponsesUserMessage(
   const content: Record<string, unknown>[] = [];
   if (req.prompt?.trim()) content.push({ type: 'input_text', text: req.prompt });
 
-  for (const attachment of attachments) {
-    if (
-      !isAttachmentSupportedByProvider(
-        attachment,
-        req.modelCapabilities,
-        RESPONSES_ATTACHMENT_KINDS
-      )
-    ) {
-      continue;
-    }
-
-    const supportKind = getAttachmentSupportKind(attachment);
-    if (supportKind === 'image') {
+  const { sent, notes } = selectAttachments(attachments, req.modelCapabilities, route);
+  for (const { attachment, kind } of sent) {
+    if (kind === 'image') {
       content.push({ type: 'input_image', image_url: attachmentToDataUrl(attachment) });
-    } else if (supportKind === 'pdf' || supportKind === 'text') {
+    } else {
       content.push({
         type: 'input_file',
         filename: attachment.originalName,
@@ -357,11 +342,7 @@ export function buildResponsesUserMessage(
     }
   }
 
-  for (const note of unsupportedAttachmentNotes(
-    attachments,
-    req.modelCapabilities,
-    RESPONSES_ATTACHMENT_KINDS
-  )) {
+  for (const note of notes) {
     content.push({ type: 'input_text', text: note });
   }
 
@@ -380,94 +361,4 @@ export function normalizeResponsesReasoningEffort(
   return REASONING_EFFORT_ORDER.indexOf(normalized) > REASONING_EFFORT_ORDER.indexOf(ceiling)
     ? ceiling
     : normalized;
-}
-
-function buildResponsesReplayForPolicy(
-  history: AgentTurnRequest['history'],
-  policy: ResponsesRequestPolicy
-): Array<Record<string, unknown>> {
-  if (policy.continuation === 'stateless-replay') {
-    return buildStatelessResponsesReplay(history);
-  }
-  return buildOpenAIResponsesReplay(history);
-}
-
-function buildStatelessResponsesReplay(
-  history: AgentTurnRequest['history']
-): Array<Record<string, unknown>> {
-  const items: Array<Record<string, unknown>> = [];
-
-  for (const turn of history) {
-    if (!turn.parts || turn.parts.length === 0) {
-      items.push({
-        role: turn.role === 'ai' ? 'assistant' : 'user',
-        content: turn.text,
-      });
-      continue;
-    }
-
-    if (turn.role === 'user') {
-      items.push({ role: 'user', content: turn.text });
-      continue;
-    }
-
-    let textContent = '';
-    const flushText = () => {
-      if (!textContent) return;
-      items.push({ role: 'assistant', content: textContent });
-      textContent = '';
-    };
-
-    // An allowlist: only these four part kinds are replayed. Every other kind, a display-only
-    // `external_notice` or `system_event` among them, is deliberately left out of the model's input.
-    for (const part of turn.parts) {
-      if (part.type === 'text') {
-        textContent += part.text;
-        continue;
-      }
-
-      if (part.type === 'thinking') {
-        const encryptedContent = getEncryptedReasoningContent(part);
-        if (encryptedContent) {
-          flushText();
-          items.push({ type: 'reasoning', encrypted_content: encryptedContent });
-        }
-        continue;
-      }
-
-      if (part.type === 'tool_call') {
-        flushText();
-        items.push({
-          type: 'function_call',
-          call_id: part.toolCallId,
-          name: part.name,
-          arguments: JSON.stringify(part.args),
-        });
-        continue;
-      }
-
-      if (part.type === 'tool_result') {
-        flushText();
-        items.push({
-          type: 'function_call_output',
-          call_id: part.toolCallId,
-          output: part.content,
-        });
-      }
-    }
-
-    flushText();
-  }
-
-  return items;
-}
-
-function getEncryptedReasoningContent(part: Extract<MessagePart, { type: 'thinking' }>): string {
-  const extended = part as Extract<MessagePart, { type: 'thinking' }> & {
-    encrypted_content?: unknown;
-    encryptedContent?: unknown;
-  };
-  if (typeof extended.encrypted_content === 'string') return extended.encrypted_content;
-  if (typeof extended.encryptedContent === 'string') return extended.encryptedContent;
-  return '';
 }

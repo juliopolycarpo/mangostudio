@@ -1,20 +1,15 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { parseJunitXml } from '../lib/junit-report';
-import {
-  type HostFacts,
-  LANE_WEIGHTS,
-  NO_HOST_FACTS,
-  WINDOWS_LANE_WEIGHTS,
-} from '../lib/test-lane-weights';
+import { LANE_WEIGHTS } from '../lib/test-lane-weights';
 import { laneById } from '../lib/test-lanes';
 import { WORKER_TOKEN_ENV } from '../lib/test-worker-settle';
 import {
   DEFAULT_FILE_WEIGHT,
   describeCaseDifference,
+  discardUnreadableTimings,
   discoverTestFiles,
   formatLaneSummary,
   judgeWorkers,
@@ -28,9 +23,11 @@ import {
   runWorkers,
   splitLaneCommand,
   type StartWorker,
+  withBunWorkers,
   type WorkerLaneSpec,
   WORKERS_ENV,
 } from '../lib/test-workers';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   assignedTo,
   crashingWorker,
@@ -51,6 +48,8 @@ import {
   withWorker,
   writingWorker,
 } from './support/test-worker-fakes';
+
+const makeDir = useScratchDirs();
 
 const TEST_DIR = 'tests/unit';
 const noKill = (): void => undefined;
@@ -413,159 +412,69 @@ describe('planWorkers with weights', () => {
     );
   });
 
-  it.each(['root', 'api-integration'] as const)(
-    'carries the tracked weights of %s into its spec',
-    (id) => {
-      const command = ['bun', 'test', laneById(id).workers?.testDir ?? ''];
+  it('carries the tracked weights of api-integration into its spec, on every platform', () => {
+    const command = ['bun', 'test', 'tests/integration'];
 
-      expect(laneSpec(laneById(id), command, undefined, 'linux', NO_HOST_FACTS).weights).toBe(
-        LANE_WEIGHTS[id]
-      );
+    for (const platform of ['linux', 'win32'] as const) {
+      expect(
+        laneSpec(laneById('api-integration'), command, undefined, platform).weights,
+        `(api-integration on ${platform}): expected its LANE_WEIGHTS entry`
+      ).toBe(LANE_WEIGHTS['api-integration']);
     }
-  );
-
-  describe('the host-conditional PowerShell weight of the root lane', () => {
-    const INSTALL_PS1 = 'scripts/tests/install-ps1-layout.unit.test.ts';
-    const WITH_POWERSHELL: HostFacts = { powershell: true };
-    const command = ['bun', 'test', 'scripts'];
-    // Heavy listed files, the install layout suite and three unlisted ones.
-    const files = [
-      'check-cache',
-      'exec-process-tree',
-      'import-cycles',
-      'install-ps1-layout',
-      'run-tests-watchdog',
-      'supervision-fixtures',
-      'wait-for-health-shell',
-      'a-plain',
-      'b-plain',
-      'c-plain',
-    ].map((name) => `scripts/tests/${name}.unit.test.ts`);
-    const groupsOf = (host: HostFacts, count: number) =>
-      planWorkers(laneSpec(laneById('root'), command, undefined, 'linux', host), count, '/r', files)
-        .map((plan) => plan.files)
-        .map((group) => group?.map((file) => file.replace('./', '')));
-
-    it('leaves the plan a host without PowerShell gets as it was, the CI plan', () => {
-      // The groups below are what `partitionByWeight` gave this file list before the
-      // conditional weight existed: two workers (a 4-core CI runner) and three.
-      expect(groupsOf(NO_HOST_FACTS, 2)).toEqual([
-        [
-          'scripts/tests/check-cache.unit.test.ts',
-          'scripts/tests/import-cycles.unit.test.ts',
-          'scripts/tests/wait-for-health-shell.unit.test.ts',
-        ],
-        [
-          'scripts/tests/a-plain.unit.test.ts',
-          'scripts/tests/b-plain.unit.test.ts',
-          'scripts/tests/c-plain.unit.test.ts',
-          'scripts/tests/exec-process-tree.unit.test.ts',
-          INSTALL_PS1,
-          'scripts/tests/run-tests-watchdog.unit.test.ts',
-          'scripts/tests/supervision-fixtures.unit.test.ts',
-        ],
-      ]);
-      expect(groupsOf(NO_HOST_FACTS, 3)).toEqual([
-        [
-          'scripts/tests/check-cache.unit.test.ts',
-          'scripts/tests/wait-for-health-shell.unit.test.ts',
-        ],
-        [
-          'scripts/tests/a-plain.unit.test.ts',
-          'scripts/tests/c-plain.unit.test.ts',
-          'scripts/tests/run-tests-watchdog.unit.test.ts',
-          'scripts/tests/supervision-fixtures.unit.test.ts',
-        ],
-        [
-          'scripts/tests/b-plain.unit.test.ts',
-          'scripts/tests/exec-process-tree.unit.test.ts',
-          'scripts/tests/import-cycles.unit.test.ts',
-          INSTALL_PS1,
-        ],
-      ]);
-      expect(
-        laneSpec(laneById('root'), command, undefined, 'linux', NO_HOST_FACTS).weights,
-        '(root weights): expected the CI table itself without PowerShell | received: a copy'
-      ).toBe(LANE_WEIGHTS.root);
-    });
-
-    it('weighs the install layout suite only where PowerShell is on the host', () => {
-      const without = laneSpec(laneById('root'), command, undefined, 'linux', NO_HOST_FACTS);
-      const withPs = laneSpec(laneById('root'), command, undefined, 'linux', WITH_POWERSHELL);
-
-      expect(without.weights?.[INSTALL_PS1]).toBeUndefined();
-      expect(withPs.weights?.[INSTALL_PS1]).toBe(75);
-      // Every other weight is the shared table's.
-      expect({ ...withPs.weights, [INSTALL_PS1]: undefined }).toEqual({
-        ...LANE_WEIGHTS.root,
-        [INSTALL_PS1]: undefined,
-      });
-    });
-
-    it('keeps the suite off the worker of the heaviest unconditional files', () => {
-      const groups = groupsOf(WITH_POWERSHELL, 3);
-      const holder = groups.find((group) => group?.includes(INSTALL_PS1)) ?? [];
-
-      expect(
-        holder.filter((file) => /check-cache|import-cycles|exec-process-tree/.test(file)),
-        `(root split with PowerShell): expected ${INSTALL_PS1} apart from the other heavy files | received: ${JSON.stringify(holder)}`
-      ).toEqual([]);
-    });
-
-    it('never applies on Windows, whose table weighs the file itself, nor to other lanes', () => {
-      const win = laneSpec(laneById('root'), command, undefined, 'win32', WITH_POWERSHELL);
-      const integration = laneSpec(
-        laneById('api-integration'),
-        ['bun', 'test', 'tests/integration'],
-        undefined,
-        'linux',
-        WITH_POWERSHELL
-      );
-
-      expect(win.weights).toBe(WINDOWS_LANE_WEIGHTS.root);
-      expect(integration.weights).toBe(LANE_WEIGHTS['api-integration']);
-    });
   });
+});
 
-  it('gives the root lane its own table on Windows and api-integration the shared one', () => {
-    const rootCommand = ['bun', 'test', 'scripts'];
-    const integrationCommand = ['bun', 'test', 'tests/integration'];
+describe('withBunWorkers', () => {
+  const command = ['bun', 'test', '--isolate=modules', 'scripts'];
 
-    expect(laneSpec(laneById('root'), rootCommand, undefined, 'win32').weights).toBe(
-      WINDOWS_LANE_WEIGHTS.root
-    );
-    expect(
-      laneSpec(laneById('api-integration'), integrationCommand, undefined, 'win32').weights
-    ).toBe(LANE_WEIGHTS['api-integration']);
-  });
-
-  it('splits the root lane by weight at two workers on Windows and runs one worker serially', () => {
-    const command = ['bun', 'test', 'scripts'];
-    const spec = laneSpec(laneById('root'), command, undefined, 'win32');
-    const files = [
-      'scripts/tests/check-cache.unit.test.ts',
-      'scripts/tests/a.unit.test.ts',
-      'scripts/tests/b.unit.test.ts',
-    ];
-
-    const two = planWorkers(spec, 2, '/reports/run-1', files);
-    const one = planWorkers(spec, 1, '/reports/run-1', files);
-
-    expect(
-      two.map((plan) => plan.files),
-      '(root on win32): expected the heavy file alone on worker 1 | received a --shard split'
-    ).toEqual([
-      ['scripts/tests/check-cache.unit.test.ts'],
-      ['scripts/tests/a.unit.test.ts', 'scripts/tests/b.unit.test.ts'],
+  it('asks Bun for the width and keeps the rest of the command in order', () => {
+    expect(withBunWorkers(command, 6)).toEqual([
+      'bun',
+      'test',
+      '--parallel=6',
+      '--isolate=modules',
+      'scripts',
     ]);
-    expect(one[0]?.files, '(root on win32): expected the serial command at one worker').toBeNull();
-    expect(one[0]?.argv).toEqual(expect.not.arrayContaining(['--shard=1/1']));
   });
 
-  it('leaves the api unit lane on --shard', () => {
-    const command = ['bun', 'test', 'tests/unit'];
+  it('reads and refreshes the timings file when it is given one', () => {
+    expect(withBunWorkers(command, 2, '/out/root-timings.json')).toEqual([
+      'bun',
+      'test',
+      '--parallel=2',
+      '--timings=/out/root-timings.json',
+      '--update-timings',
+      '--isolate=modules',
+      'scripts',
+    ]);
+  });
+});
 
-    expect(laneSpec(laneById('api-unit'), command, undefined, 'linux').weights).toBeUndefined();
+describe('discardUnreadableTimings', () => {
+  const timingsWith = (content: string): string => {
+    const path = join(makeDir('mangostudio-timings-'), 'root-timings.json');
+    writeFileSync(path, content);
+    return path;
+  };
+
+  it.each([
+    ['removes a file cut off while it was written', '{"version":1,"files":{"a.te', false],
+    ['keeps a whole file', '{"version":1,"files":{"a.test.ts":12}}', true],
+  ])('%s', (_label, content, kept) => {
+    const path = timingsWith(content);
+    try {
+      discardUnreadableTimings(path);
+      expect(
+        existsSync(path),
+        `(timings file ${JSON.stringify(content)}): expected kept: ${kept}`
+      ).toBe(kept);
+    } finally {
+      rmSync(dirname(path), { recursive: true, force: true });
+    }
+  });
+
+  it('accepts a file that does not exist yet', () => {
+    expect(() => discardUnreadableTimings('/nowhere/root-timings.json')).not.toThrow();
   });
 });
 
@@ -581,28 +490,24 @@ describe('a weighted lane run end to end with fake workers', () => {
   };
 
   it('passes when the workers run the files they were handed, each file once', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'mangostudio-weighted-lane-'));
+    const scratch = makeDir('mangostudio-weighted-lane-');
     mkdirSync(join(scratch, 'scripts'));
     for (const file of lane) writeFileSync(join(scratch, file.path), '');
-    try {
-      const { verdict } = await runWorkerLane({
-        spec: { ...WEIGHTED, cwd: scratch },
-        count: 3,
-        mergedPath: join(scratch, 'out', 'root.xml'),
-        scratchRoot: scratch,
-        start: (plan) => {
-          writeFileSync(plan.reportPath, reportOf(assignedTo(lane, plan)));
-          return { exited: Promise.resolve({ exitCode: 0, signal: null }), kill: noKill };
-        },
-      });
+    const { verdict } = await runWorkerLane({
+      spec: { ...WEIGHTED, cwd: scratch },
+      count: 3,
+      mergedPath: join(scratch, 'out', 'root.xml'),
+      scratchRoot: scratch,
+      start: (plan) => {
+        writeFileSync(plan.reportPath, reportOf(assignedTo(lane, plan)));
+        return { exited: Promise.resolve({ exitCode: 0, signal: null }), kill: noKill };
+      },
+    });
 
-      expect(verdict.failures).toEqual([]);
-      expect(verdict.totals.files).toBe(10);
-      expect(verdict.totals.cases).toBe(20);
-      expect(verdict.workers.map((worker) => worker.files)).toEqual([2, 2, 6]);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
+    expect(verdict.failures).toEqual([]);
+    expect(verdict.totals.files).toBe(10);
+    expect(verdict.totals.cases).toBe(20);
+    expect(verdict.workers.map((worker) => worker.files)).toEqual([2, 2, 6]);
   });
 
   it('fails the lane, naming the file, when a worker reports one it was not handed', async () => {
@@ -963,7 +868,7 @@ describe('a worker that leaves a process behind fails the lane', () => {
     const runs = await runWorkers(plans, writingWorker(reportOf(lane), disk));
     const verdict = judgeWorkers({ runs, readReport: disk.read, census: null, testDir: TEST_DIR });
     expect(verdict.failures).toEqual([
-      'api-unit worker 1/1 could not be checked for leftover processes | expected: a readable process table | received: worker requested settlement but provided no guard',
+      'api-unit could not be checked for leftover processes | expected: a readable process table | received: worker requested settlement but provided no guard',
     ]);
   });
 
@@ -1132,39 +1037,63 @@ describe('formatLaneSummary', () => {
     expect(lines[2]).toContain('api-unit worker 2/2: exit 1, 0 files, 0 cases');
     expect(lines.filter((line) => line.startsWith('FAILED '))).toHaveLength(2);
   });
+
+  it('counts an unhandled error apart from the failed tests, and fails the lane on it', async () => {
+    const xml =
+      '<testsuites tests="2"><testcase name="ok" file="a.test.ts" line="1"/>' +
+      '<testcase name="(unhandled error)" file="a.test.ts"><failure message="boom"/></testcase></testsuites>';
+    const disk = new FakeReportDisk();
+    const verdict = await judgeFakeLane(fakeLane(1, 1), 1, writingWorker(xml, disk), disk);
+
+    expect(verdict.failures).toContain(
+      'api-unit exited 0 with failing cases | expected: 0 failed cases | received: 1'
+    );
+    expect(formatLaneSummary('api-unit', verdict, 1_000)[0]).toContain(
+      '2 cases (1 passed, 0 skipped, 0 failed, 1 unhandled errors)'
+    );
+  });
+
+  it('names a lane that ran as one process by its id alone', async () => {
+    const lane = fakeLane(4, 2);
+    const disk = new FakeReportDisk();
+    const verdict = await judgeFakeLane(lane, 1, crashingWorker(1), disk);
+
+    const lines = formatLaneSummary('root', verdict, 1_000);
+    expect(lines[0]).toStartWith('root: 0 files, 0 cases');
+    expect(lines.slice(1)).toEqual([
+      'FAILED api-unit failed | expected: exit code 0 | received: 1',
+      expect.stringContaining('FAILED api-unit wrote no report'),
+    ]);
+  });
 });
 
 describe('discoverTestFiles', () => {
   it('lists every file Bun would run, relative to the workspace and sorted', () => {
-    const cwd = mkdtempSync(join(tmpdir(), 'mangostudio-discover-'));
-    try {
-      const present = [
-        'tests/unit/b.test.ts',
-        'tests/unit/a.test.ts',
-        'tests/unit/deep/er/c.spec.tsx',
-        'tests/unit/deep/d_test.js',
-        'tests/unit/deep/e_spec.mts',
-      ];
-      const absent = [
-        'tests/unit/support/helper.ts',
-        'tests/unit/notes.md',
-        'tests/integration/x.test.ts',
-      ];
-      for (const file of [...present, ...absent]) {
-        mkdirSync(dirname(join(cwd, file)), { recursive: true });
-        writeFileSync(join(cwd, file), '');
-      }
-      expect(discoverTestFiles(cwd, TEST_DIR)).toEqual([...present].sort());
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
+    const cwd = makeDir('mangostudio-discover-');
+    const present = [
+      'tests/unit/b.test.ts',
+      'tests/unit/a.test.ts',
+      'tests/unit/deep/er/c.spec.tsx',
+      'tests/unit/deep/d_test.js',
+      'tests/unit/deep/e_spec.mts',
+    ];
+    const absent = [
+      'tests/unit/support/helper.ts',
+      'tests/unit/notes.md',
+      'tests/integration/x.test.ts',
+    ];
+    for (const file of [...present, ...absent]) {
+      mkdirSync(dirname(join(cwd, file)), { recursive: true });
+      writeFileSync(join(cwd, file), '');
     }
+    expect(discoverTestFiles(cwd, TEST_DIR)).toEqual([...present].sort());
   });
 });
 
 describe('runWorkerLane', () => {
   /** A workspace on disk with `lane`'s files, and a fake that writes each shard's report for real. */
   function workspaceOf(lane: readonly FakeTestFile[]) {
-    const root = mkdtempSync(join(tmpdir(), 'mangostudio-lane-'));
+    const root = makeDir('mangostudio-lane-');
     for (const file of lane) {
       mkdirSync(dirname(join(root, file.path)), { recursive: true });
       writeFileSync(join(root, file.path), '');
@@ -1184,95 +1113,75 @@ describe('runWorkerLane', () => {
     const { root, spec, writeShard, mergedPath } = workspaceOf(lane);
     const scratch = join(root, 'scratch');
     mkdirSync(scratch);
-    try {
-      const { verdict } = await runWorkerLane({
-        spec,
-        count: 3,
-        start: writeShard(lane),
-        mergedPath,
-        scratchRoot: scratch,
-      });
-      expect(verdict.failures).toEqual([]);
-      expect(parseJunitXml(readFileSync(mergedPath, 'utf8')).tests).toBe(18);
-      expect(readdirSync(scratch)).toEqual([]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const { verdict } = await runWorkerLane({
+      spec,
+      count: 3,
+      start: writeShard(lane),
+      mergedPath,
+      scratchRoot: scratch,
+    });
+    expect(verdict.failures).toEqual([]);
+    expect(parseJunitXml(readFileSync(mergedPath, 'utf8')).tests).toBe(18);
+    expect(readdirSync(scratch)).toEqual([]);
   });
 
   it('removes the previous lane report before it runs and writes none for a failed lane', async () => {
     const lane = fakeLane(4, 1);
-    const { root, spec, writeShard, mergedPath } = workspaceOf(lane);
+    const { spec, writeShard, mergedPath } = workspaceOf(lane);
     mkdirSync(dirname(mergedPath), { recursive: true });
     writeFileSync(mergedPath, 'last run’s report');
-    try {
-      const failing = withWorker(2, killedWorker('SIGKILL'), writeShard(lane));
-      const { verdict } = await runWorkerLane({ spec, count: 2, start: failing, mergedPath });
-      expect(verdict.failures).toHaveLength(2);
-      const left = Bun.file(mergedPath);
-      expect(await left.exists(), `expected no report at ${mergedPath} after a failed lane`).toBe(
-        false
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const failing = withWorker(2, killedWorker('SIGKILL'), writeShard(lane));
+    const { verdict } = await runWorkerLane({ spec, count: 2, start: failing, mergedPath });
+    expect(verdict.failures).toHaveLength(2);
+    const left = Bun.file(mergedPath);
+    expect(await left.exists(), `expected no report at ${mergedPath} after a failed lane`).toBe(
+      false
+    );
   });
 
   it('counts only the files the lane owned when it started', async () => {
     const lane = fakeLane(4, 1);
-    const { root, spec, writeShard, mergedPath } = workspaceOf(lane);
-    try {
-      // The workers report a file the workspace does not have: a stale or foreign report.
-      const foreign = [...lane, { path: 'tests/unit/ghost.test.ts', cases: ['ghost'] }];
-      const { verdict } = await runWorkerLane({
-        spec,
-        count: 2,
-        start: writeShard(foreign),
-        mergedPath,
-      });
-      expect(verdict.failures.join('\n')).toContain('tests/unit/ghost.test.ts');
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const { spec, writeShard, mergedPath } = workspaceOf(lane);
+    // The workers report a file the workspace does not have: a stale or foreign report.
+    const foreign = [...lane, { path: 'tests/unit/ghost.test.ts', cases: ['ghost'] }];
+    const { verdict } = await runWorkerLane({
+      spec,
+      count: 2,
+      start: writeShard(foreign),
+      mergedPath,
+    });
+    expect(verdict.failures.join('\n')).toContain('tests/unit/ghost.test.ts');
   });
 
   it('accepts files outside the directory when the lane also runs them', async () => {
     const outside: FakeTestFile = { path: 'other/also.test.ts', cases: ['outside'] };
     const lane = [...fakeLane(4, 1), outside];
-    const { root, spec, writeShard, mergedPath } = workspaceOf(lane);
-    try {
-      const { verdict } = await runWorkerLane({
-        spec: { ...spec, alsoRuns: [outside.path] },
-        count: 2,
-        start: writeShard(lane),
-        mergedPath,
-      });
+    const { spec, writeShard, mergedPath } = workspaceOf(lane);
+    const { verdict } = await runWorkerLane({
+      spec: { ...spec, alsoRuns: [outside.path] },
+      count: 2,
+      start: writeShard(lane),
+      mergedPath,
+    });
 
-      expect(verdict.failures).toEqual([]);
-      expect(verdict.totals.files).toBe(lane.length);
-      expect(parseJunitXml(readFileSync(mergedPath, 'utf8')).tests).toBe(lane.length);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    expect(verdict.failures).toEqual([]);
+    expect(verdict.totals.files).toBe(lane.length);
+    expect(parseJunitXml(readFileSync(mergedPath, 'utf8')).tests).toBe(lane.length);
   });
 
   it('requires every file the lane also runs, even outside the directory', async () => {
     const lane = fakeLane(4, 1);
     const outside: FakeTestFile = { path: 'other/also.test.ts', cases: ['outside'] };
-    const { root, spec, writeShard, mergedPath } = workspaceOf([...lane, outside]);
-    try {
-      const { verdict } = await runWorkerLane({
-        spec: { ...spec, alsoRuns: [outside.path] },
-        count: 2,
-        start: writeShard(lane),
-        mergedPath,
-      });
+    const { spec, writeShard, mergedPath } = workspaceOf([...lane, outside]);
+    const { verdict } = await runWorkerLane({
+      spec: { ...spec, alsoRuns: [outside.path] },
+      count: 2,
+      start: writeShard(lane),
+      mergedPath,
+    });
 
-      expect(verdict.failures).toEqual([
-        `no worker reported ${outside.path} | expected: all 5 files under ${TEST_DIR} | received: 1 unreported`,
-      ]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    expect(verdict.failures).toEqual([
+      `no worker reported ${outside.path} | expected: all 5 files under ${TEST_DIR} | received: 1 unreported`,
+    ]);
   });
 });

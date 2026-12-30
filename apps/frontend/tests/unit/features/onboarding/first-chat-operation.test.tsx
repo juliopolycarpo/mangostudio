@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type { OnboardingState } from '@mangostudio/shared/onboarding';
@@ -10,16 +10,14 @@ import { useState } from 'react';
 
 import { FirstChatStep } from '@/features/onboarding/steps/FirstChatStep';
 import { useOnboardingFacts } from '@/features/onboarding/use-onboarding-facts';
+import { EMPTY_MODEL_CATALOG } from '@/utils/model-utils';
 
 import { flushAsyncRender, render } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const respondFromScenario = scenario.fetchMock.getMockImplementation();
-afterEach(() => {
-  if (respondFromScenario) scenario.fetchMock.mockImplementation(respondFromScenario);
-  scenario.restore();
-});
+
 const base: OnboardingState = {
   ...DEFAULT_ONBOARDING_STATE,
   workdir: '/project',
@@ -59,6 +57,7 @@ function Harness({
       onOpenChat={() => Promise.resolve()}
       onWritingChange={() => undefined}
       onGoToFolder={() => undefined}
+      onGoToConnectors={() => undefined}
     />
   );
 }
@@ -86,6 +85,7 @@ function FactsHarness({
         onOpenChat={() => Promise.resolve()}
         onWritingChange={() => undefined}
         onGoToFolder={() => undefined}
+        onGoToConnectors={() => undefined}
       />
     </>
   );
@@ -110,18 +110,30 @@ function factsWithOldReply() {
       },
     });
 }
+/** The catalog as setup reads it, with these text models switched on. */
+function serveModels(...modelIds: string[]) {
+  scenario.respondWithJson('GET', '/api/settings/models', {
+    body: { ...EMPTY_MODEL_CATALOG, textModels: modelIds.map((modelId) => ({ modelId })) },
+  });
+}
+beforeEach(() => serveModels('test-model'));
+
+/** Requests that create a chat or send a turn. The folder check is a read that uses POST. */
 function posts() {
-  return scenario.fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+  return scenario.fetchMock.mock.calls.filter(
+    ([input, init]) =>
+      init?.method === 'POST' &&
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The mock records the request target using JavaScript string conversion.
+      !String(input).includes('/api/workspace/fs/validate')
+  );
 }
 
 describe('first-chat operation recovery', () => {
   it('keeps a completed first chat satisfied without exposing a reset or repeat send', async () => {
     factsWithOldReply();
-    scenario
-      .respondWithJson('GET', '/api/operations/persisted-turn', {
-        body: { ...existing('completed'), messageId: 'old-reply' },
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/operations/persisted-turn', {
+      body: { ...existing('completed'), messageId: 'old-reply' },
+    });
     const initial: OnboardingState = {
       ...base,
       requiresTurnReceipt: true,
@@ -162,9 +174,9 @@ describe('first-chat operation recovery', () => {
     expect(writes).toHaveLength(0);
   });
   it('does not reset a completed receipt while the answer fact is still unavailable', async () => {
-    scenario
-      .respondWithJson('GET', '/api/operations/persisted-turn', { body: existing('completed') })
-      .install();
+    scenario.respondWithJson('GET', '/api/operations/persisted-turn', {
+      body: existing('completed'),
+    });
     render(
       <Harness
         initial={{
@@ -185,9 +197,7 @@ describe('first-chat operation recovery', () => {
   it.each(['failed', 'unresolved'] as const)(
     'retains the %s receipt when preparing a new request is interrupted, then permits explicit retry',
     async (status) => {
-      scenario
-        .respondWithJson('GET', '/api/operations/persisted-turn', { body: existing(status) })
-        .install();
+      scenario.respondWithJson('GET', '/api/operations/persisted-turn', { body: existing(status) });
       let attempts = 0;
       let saved: OnboardingState | undefined;
       render(
@@ -230,8 +240,7 @@ describe('first-chat operation recovery', () => {
       factsWithOldReply();
       scenario
         .respondWithJson('GET', '/api/operations/persisted-turn', { body: existing(status) })
-        .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
-        .install();
+        .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } });
       if (!respondFromScenario) throw new Error('scenario responder is missing');
       const respond = respondFromScenario;
       const dispatched: string[] = [];
@@ -318,13 +327,11 @@ describe('first-chat operation recovery', () => {
   );
   it('keeps transcript completion for genuinely legacy records', async () => {
     factsWithOldReply();
-    scenario.install();
     render(<FactsHarness initial={base} save={() => undefined} />);
     await waitFor(() => expect(screen.getByTestId('chat-fact')).toHaveTextContent(/^satisfied$/));
     expect(screen.getByTestId('onboarding-send-prompt')).toBeDisabled();
   });
   it('stores operation identity and exact prompt before any chat/turn request', async () => {
-    scenario.install();
     let saved: OnboardingState | undefined;
     render(
       <Harness
@@ -344,9 +351,7 @@ describe('first-chat operation recovery', () => {
   it.each(['accepted', 'running', 'completed', 'failed', 'unresolved'] as const)(
     'recovers %s after reload without submitting work',
     async (state) => {
-      scenario
-        .respondWithJson('GET', '/api/operations/persisted-turn', { body: existing(state) })
-        .install();
+      scenario.respondWithJson('GET', '/api/operations/persisted-turn', { body: existing(state) });
       render(
         <Harness
           initial={{
@@ -368,8 +373,7 @@ describe('first-chat operation recovery', () => {
   it('makes a failed accepted turn require an explicit new operation', async () => {
     scenario
       .respondWithJson('GET', '/api/operations/persisted-turn', { body: existing('failed') })
-      .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
-      .install();
+      .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } });
     let latest: OnboardingState = base;
     render(
       <Harness
@@ -397,8 +401,7 @@ describe('first-chat operation recovery', () => {
       .respondWithJson('GET', '/api/operations/persisted-turn', {
         status: 404,
         body: { error: 'not found' },
-      })
-      .install();
+      });
     let latest: OnboardingState = base;
     render(
       <Harness
@@ -425,8 +428,7 @@ describe('first-chat operation recovery', () => {
       .respondWithJson('GET', '/api/operations/persisted-turn', {
         status: 404,
         body: { error: 'not found' },
-      })
-      .install();
+      });
     const saved: OnboardingState[] = [];
     render(
       <Harness
@@ -469,8 +471,7 @@ describe('first-chat operation recovery', () => {
       .respondWithJson('GET', '/api/operations/other-create', {
         status: 404,
         body: { error: 'not found' },
-      })
-      .install();
+      });
     const latest: OnboardingState = {
       ...base,
       chatId: undefined,
@@ -498,12 +499,10 @@ describe('first-chat operation recovery', () => {
   });
 
   it('retries a temporary receipt failure without clearing the operation ID', async () => {
-    scenario
-      .respondWithJson('GET', '/api/operations/persisted-turn', {
-        status: 503,
-        body: { error: 'Temporarily unavailable' },
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/operations/persisted-turn', {
+      status: 503,
+      body: { error: 'Temporarily unavailable' },
+    });
     const saved: OnboardingState[] = [];
     render(
       <Harness
@@ -535,12 +534,10 @@ describe('first-chat operation recovery', () => {
   });
 
   it('allows an explicit new request once the receipt expires', async () => {
-    scenario
-      .respondWithJson('GET', '/api/operations/persisted-turn', {
-        status: 410,
-        body: { error: 'Operation receipt expired', code: 'OPERATION_EXPIRED' },
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/operations/persisted-turn', {
+      status: 410,
+      body: { error: 'Operation receipt expired', code: 'OPERATION_EXPIRED' },
+    });
     const saved: OnboardingState[] = [];
     render(
       <Harness
@@ -575,8 +572,7 @@ describe('first-chat operation recovery', () => {
         .respondWithJson(chatId ? 'PUT' : 'POST', chatId ? `/api/chats/${chatId}` : '/api/chats', {
           status: 404,
           body: { error: 'Chat not found', code: 'NOT_FOUND' },
-        })
-        .install();
+        });
       const saved: OnboardingState[] = [];
       render(
         <Harness
@@ -611,8 +607,7 @@ describe('first-chat operation recovery', () => {
     scenario
       .respondWithJson('GET', '/api/operations/persisted-turn', { status: 404 })
       .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
-      .respondWithJson('POST', '/api/respond/stream', { body: existing('running') })
-      .install();
+      .respondWithJson('POST', '/api/respond/stream', { body: existing('running') });
     const latest: OnboardingState = { ...base, chatId: undefined, requiresTurnReceipt: true };
     const saved: OnboardingState[] = [];
     render(
@@ -640,8 +635,7 @@ describe('first-chat operation recovery', () => {
     scenario
       .respondWithJson('GET', '/api/operations/persisted-turn', { status: 404 })
       .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
-      .respondWithJson('POST', '/api/respond/stream', { body: existing('running') })
-      .install();
+      .respondWithJson('POST', '/api/respond/stream', { body: existing('running') });
     const latest: OnboardingState = {
       ...base,
       environmentId: 'remote',
@@ -679,8 +673,7 @@ describe('first-chat operation recovery', () => {
         .respondWithJson('GET', '/api/operations/persisted-turn', { status: 404 })
         .respondWithJson('POST', '/api/chats', { body: { id: 'first-chat' } })
         .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
-        .respondWithJson('POST', '/api/respond/stream', { body: existing('running') })
-        .install();
+        .respondWithJson('POST', '/api/respond/stream', { body: existing('running') });
       const saved: OnboardingState[] = [];
       render(
         <Harness
@@ -724,8 +717,7 @@ describe('first-chat operation recovery', () => {
     const lookupStarted = Promise.withResolvers<void>();
     scenario
       .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
-      .respondWithJson('POST', '/api/respond/stream', { body: existing('running') })
-      .install();
+      .respondWithJson('POST', '/api/respond/stream', { body: existing('running') });
     if (!respondFromScenario) throw new Error('scenario responder is missing');
     const respond = respondFromScenario;
     function delayInitialLookup(input: RequestInfo | URL, init?: RequestInit) {
@@ -758,6 +750,66 @@ describe('first-chat operation recovery', () => {
     expect(posts()).toHaveLength(1);
   });
 
+  it('shows why the hub refused the first message', async () => {
+    const reason = 'No text model available. Configure a connector in Settings.';
+    scenario
+      .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
+      .respondWithJson('GET', '/api/operations', { status: 404, body: { error: 'not found' } })
+      .respondWithJson('POST', '/api/respond/stream', { status: 400, body: { error: reason } });
+    render(<Harness initial={base} />);
+
+    await userEvent.click(screen.getByTestId('onboarding-send-prompt'));
+
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent(en.onboarding.chat.failed);
+    expect(notice).toHaveTextContent(reason);
+    expect(notice).not.toHaveTextContent(en.onboarding.chat.failedHint);
+  });
+
+  it('says to try again in the chat when the hub gave no reason', async () => {
+    scenario
+      .respondWithJson('PUT', '/api/chats/first-chat', { body: { success: true } })
+      .respondWithJson('GET', '/api/operations', { status: 404, body: { error: 'not found' } })
+      .failWithNetworkError('POST', '/api/respond/stream');
+    render(<Harness initial={base} />);
+
+    await userEvent.click(screen.getByTestId('onboarding-send-prompt'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(en.onboarding.chat.failedHint);
+  });
+
+  it('shows why an accepted first message failed, from the stored reply', async () => {
+    const reason = '401 Incorrect API key provided.';
+    scenario
+      .respondWithJson('GET', '/api/operations/persisted-turn', {
+        body: { ...existing('failed'), messageId: 'failed-reply' },
+      })
+      .respondWithJson('GET', '/api/chats/first-chat/messages?limit=50&order=desc', {
+        body: {
+          messages: [
+            {
+              id: 'failed-reply',
+              role: 'ai',
+              text: reason,
+              isGenerating: false,
+              parts: [{ type: 'error', text: reason }],
+            },
+          ],
+          nextCursor: null,
+          hasMore: false,
+        },
+      });
+    render(
+      <Harness
+        initial={{ ...base, turnOperation: { operationId: 'persisted-turn', prompt: 'Hello' } }}
+      />
+    );
+
+    const receipt = await screen.findByTestId('onboarding-operation-state');
+    expect(receipt).toHaveTextContent(en.onboarding.chat.operationStates.failed);
+    await waitFor(() => expect(receipt).toHaveTextContent(reason));
+  });
+
   it('reuses the persisted create and turn IDs after a lost creation response', async () => {
     scenario
       .respondWithJson('GET', '/api/operations/persisted-turn', {
@@ -768,8 +820,7 @@ describe('first-chat operation recovery', () => {
         status: 404,
         body: { error: 'not found' },
       })
-      .failWithNetworkError('POST', '/api/chats')
-      .install();
+      .failWithNetworkError('POST', '/api/chats');
     const initial = {
       ...base,
       chatId: undefined,
@@ -786,5 +837,41 @@ describe('first-chat operation recovery', () => {
     expect(
       posts().map(([, init]) => JSON.parse(typeof init?.body === 'string' ? init.body : ''))
     ).toEqual(Array(2).fill({ operationId: 'persisted-create', title: 'Original title' }));
+  });
+});
+
+describe('a first chat with no model switched on', () => {
+  const fresh: OnboardingState = { ...DEFAULT_ONBOARDING_STATE, workdir: '/project' };
+
+  it('does not send, and leads to Connectors', async () => {
+    serveModels();
+    let opened = 0;
+    render(
+      <FirstChatStep
+        state={fresh}
+        answered={false}
+        onChange={() => Promise.resolve()}
+        onOpenChat={() => Promise.resolve()}
+        onWritingChange={() => undefined}
+        onGoToFolder={() => undefined}
+        onGoToConnectors={() => (opened += 1)}
+      />
+    );
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: en.onboarding.chat.goToConnectors })
+    );
+
+    expect(opened).toBe(1);
+    expect(screen.getByTestId('onboarding-send-prompt')).toBeDisabled();
+  });
+
+  it('still sends to an agent CLI, which has its own model', async () => {
+    serveModels();
+    render(<Harness initial={{ ...fresh, runner: { kind: 'external', targetId: 'codex' } }} />);
+    await flushAsyncRender();
+
+    expect(screen.getByTestId('onboarding-send-prompt')).toBeEnabled();
+    expect(screen.queryByTestId('onboarding-chat-needs-model')).not.toBeInTheDocument();
   });
 });

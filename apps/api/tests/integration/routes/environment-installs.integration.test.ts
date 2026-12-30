@@ -24,6 +24,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 
 const TEST_USER = {
   id: 'environment-installs-user',
@@ -80,6 +81,7 @@ function createFakeService(
   let startCalls = 0;
   let lastContext: InstallRequestContext | null = null;
   const service: InstallService = {
+    countActiveRuns: () => 0,
     listRecipes(context) {
       lastContext = context;
       return Promise.resolve([PREVIEW]);
@@ -139,14 +141,6 @@ function createFakeService(
   };
 }
 
-function jsonRequest(url: string, body: unknown): Request {
-  return new Request(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
 describe('environment install routes', () => {
   it('exposes schema-valid lifecycle responses and an SSE event stream', async () => {
     const fake = createFakeService();
@@ -158,7 +152,7 @@ describe('environment install routes', () => {
 
     const recipes = await app.handle(new Request('http://localhost/environments/install/recipes'));
     const start = await app.handle(
-      jsonRequest('http://localhost/environments/install', {
+      jsonRequest('/environments/install', 'POST', {
         recipeId: 'bun.update',
         input: { kind: 'none' },
       })
@@ -202,7 +196,7 @@ describe('environment install routes', () => {
     ];
 
     const unknown = await app.handle(
-      jsonRequest('http://localhost/environments/install', {
+      jsonRequest('/environments/install', 'POST', {
         recipeId: 'unknown.install',
         input: { kind: 'none' },
       })
@@ -210,7 +204,7 @@ describe('environment install routes', () => {
     const statuses = await Promise.all(
       hostileSpecs.map(async (version) => {
         const response = await app.handle(
-          jsonRequest('http://localhost/environments/install', {
+          jsonRequest('/environments/install', 'POST', {
             recipeId: 'nvm.node.install',
             input: { kind: 'node-version', version },
           })
@@ -233,7 +227,7 @@ describe('environment install routes', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('http://localhost/environments/install', {
+      jsonRequest('/environments/install', 'POST', {
         recipeId: 'bun.update',
         input: { kind: 'none' },
       })
@@ -257,7 +251,7 @@ describe('environment install routes', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('http://localhost/environments/install', {
+      jsonRequest('/environments/install', 'POST', {
         recipeId: 'bun.uninstall',
         input: { kind: 'none' },
       })
@@ -342,14 +336,14 @@ describe('environment install routes', () => {
     restoreAuth = restore;
 
     const matching = await app.handle(
-      jsonRequest('http://localhost/environments/install', {
+      jsonRequest('/environments/install', 'POST', {
         recipeId: 'bun.update',
         input: { kind: 'none' },
         profileId: 'default',
       })
     );
     const mismatched = await app.handle(
-      jsonRequest('http://localhost/environments/install', {
+      jsonRequest('/environments/install', 'POST', {
         recipeId: 'bun.update',
         input: { kind: 'none' },
         profileId: 'work-laptop',
@@ -366,11 +360,11 @@ describe('environment install routes', () => {
     const app = createApiTestApp(createInstallRoutes(fake.service));
     const requests = [
       new Request('http://localhost/environments/install/recipes'),
-      jsonRequest('http://localhost/environments/install/prepare', {
+      jsonRequest('/environments/install/prepare', 'POST', {
         recipeId: 'bun.update',
         input: { kind: 'none' },
       }),
-      jsonRequest('http://localhost/environments/install', {
+      jsonRequest('/environments/install', 'POST', {
         recipeId: 'bun.update',
         input: { kind: 'none' },
       }),

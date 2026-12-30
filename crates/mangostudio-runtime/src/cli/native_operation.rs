@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{AuditArgs, EnvSource, InstallArgs, ServiceAction, ServiceArgs};
+use super::{AuditArgs, EnvSource, InstallArgs, ServiceAction, ServiceArgs, report_error};
 use crate::hex::hex;
 use crate::ports::wall_clock::{
     EARLIEST_RFC3339_SECONDS_BEFORE_EPOCH, SystemWallClock, WallClock, parse_rfc3339_instant,
@@ -16,11 +16,11 @@ use crate::ports::wall_clock::{
 use crate::runtime_home::{
     RuntimeSlot, read_runtime_slot_config, resolve_runtime_slot_for_current_exe,
     slot_audit_log_path, slot_current_binary_path, slot_dir, slot_for_path,
-    slot_version_binary_path, write_runtime_slot_config,
+    slot_version_binary_path,
 };
+use crate::slot_activation::{PublishedVersion, activate_and_record};
 use crate::slot_publish::{
-    BinaryPublication, activate_slot_current, prune_slot_versions, publish_slot_binary,
-    read_slot_current, restore_slot_current, validate_slot_version,
+    BinaryPublication, publish_slot_binary, read_slot_current, validate_slot_version,
 };
 use crate::slot_update_lock::SlotUpdateLock;
 
@@ -61,11 +61,7 @@ fn install_source(
         ));
     }
     let digest = digest_file(source)?;
-    let _claim = SlotUpdateLock::acquire(
-        &root,
-        format!("install-{}", std::process::id()),
-        Duration::from_secs(120),
-    )?;
+    let _claim = SlotUpdateLock::acquire(&root, format!("install-{}", std::process::id()))?;
     let previous = read_slot_current(&root)?;
     let stored = read_runtime_slot_config(slot, home);
     if let Some(error) = stored.error.as_ref() {
@@ -93,21 +89,12 @@ fn install_source(
                 ),
             ));
         }
-        let activated = activate_slot_current(&root, version)?;
-        let binary = slot_version_binary_path(slot, version, home);
-        let update = [
-            ("version", Some(Value::String(version.to_owned()))),
-            (
-                "binaryPath",
-                Some(Value::String(binary.to_string_lossy().into_owned())),
-            ),
-            ("digest", Some(Value::String(digest.clone()))),
-        ];
-        if let Err(error) = write_runtime_slot_config(slot, home, &update) {
-            restore_slot_current(&root, activated.as_deref())?;
-            return Err(io::Error::other(error));
-        }
-        let _ = prune_slot_versions(&root, version, previous.as_deref());
+        let published = PublishedVersion {
+            version,
+            digest: &digest,
+            source_sha: None,
+        };
+        activate_and_record(slot, home, &published).map_err(io::Error::other)?;
     }
     let binary = slot_version_binary_path(slot, version, home);
     Ok(InstallResult {
@@ -264,11 +251,10 @@ fn read_audit_error(slot: RuntimeSlot, home: &Path) -> Option<String> {
 }
 
 /// What `doctor` concludes from a `runtime.health` report plus the audit
-/// sink's last write failure. Mirrors the operator-actionable part of
-/// `health.ts`'s `diagnoseRuntimeHealth`: the config error, consent, a
+/// sink's last write failure: the config error, consent, a
 /// config that records another version than this binary, and an audit
-/// log that stopped landing. The version finding names no fix: unlike
-/// `setup.ts`, this crate's `setup` command does not rewrite `version`.
+/// log that stopped landing. The version finding names no fix, because
+/// the `setup` command does not rewrite `version`.
 /// Only the launch that records consent on a first answer does
 /// (`consent::invocation`), so no command an operator runs resyncs it.
 ///
@@ -296,8 +282,8 @@ fn health_findings(report: &Value, audit_error: Option<&str>) -> Vec<Value> {
     {
         findings.push(json!({"severity":"warn","title":"Version","detail":format!("the config records {recorded} but this binary is {running}; the install was replaced without updating the config")}));
     }
-    // Only while audit is on, as `health.ts` gates `readRuntimeAuditError`:
-    // a sidecar left from an earlier enabled period is not a current fault.
+    // Only while audit is on: a sidecar left from an earlier enabled period
+    // is not a current fault.
     if report["audit"]["enabled"] == true
         && let Some(error) = audit_error
     {
@@ -451,8 +437,30 @@ fn instant_before(
         .filter(|since| earliest.is_none_or(|earliest| *since >= earliest))
 }
 
-fn audit_records(path: &Path, since: Option<SystemTime>, denied: bool) -> io::Result<Vec<Value>> {
-    let mut records = Vec::new();
+/// What [`audit_records`] found in a log and its rotated files.
+#[derive(Debug, PartialEq)]
+struct AuditReport {
+    records: Vec<Value>,
+    /// Non-empty lines that hold no audit record, whatever the filters.
+    unreadable: usize,
+}
+
+/// One line of the log as an audit record, or `None` when it is not one.
+fn parse_audit_record(line: &[u8]) -> Option<Value> {
+    let record = serde_json::from_slice::<Value>(line).ok()?;
+    let complete = record["ts"].is_string()
+        && record["method"].is_string()
+        && record["hub"].is_string()
+        && record["durationMs"].is_number()
+        && matches!(record["outcome"].as_str(), Some("ok" | "denied" | "error"));
+    complete.then_some(record)
+}
+
+fn audit_records(path: &Path, since: Option<SystemTime>, denied: bool) -> io::Result<AuditReport> {
+    let mut report = AuditReport {
+        records: Vec::new(),
+        unreadable: 0,
+    };
     for index in (0..=20).rev() {
         let path = if index == 0 {
             path.to_path_buf()
@@ -464,21 +472,15 @@ fn audit_records(path: &Path, since: Option<SystemTime>, denied: bool) -> io::Re
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        for line in io::BufReader::new(file).lines() {
+        for line in io::BufReader::new(file).split(b'\n') {
             let line = line?;
-            let Ok(record) = serde_json::from_str::<Value>(&line) else {
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            let Some(record) = parse_audit_record(&line) else {
+                report.unreadable += 1;
                 continue;
             };
-            if !record["ts"].is_string()
-                || !record["method"].is_string()
-                || !record["hub"].is_string()
-                || !record["durationMs"].is_number()
-            {
-                continue;
-            }
-            if !matches!(record["outcome"].as_str(), Some("ok" | "denied" | "error")) {
-                continue;
-            }
             if denied && record["outcome"] != "denied" {
                 continue;
             }
@@ -488,10 +490,10 @@ fn audit_records(path: &Path, since: Option<SystemTime>, denied: bool) -> io::Re
             {
                 continue;
             }
-            records.push(record);
+            report.records.push(record);
         }
     }
-    Ok(records)
+    Ok(report)
 }
 
 pub(super) fn run_audit(args: AuditArgs, env: &impl EnvSource) -> i32 {
@@ -512,7 +514,16 @@ pub(super) fn run_audit(args: AuditArgs, env: &impl EnvSource) -> i32 {
         Err(error) => return report_error(args.json, &error),
     };
     match audit_records(&slot_audit_log_path(slot, &home), since, args.denied) {
-        Ok(records) => {
+        Ok(AuditReport {
+            records,
+            unreadable,
+        }) => {
+            // On stderr, so `--json` stays one array.
+            if unreadable > 0 {
+                eprintln!(
+                    "mangostudio-runtime: skipped {unreadable} audit line(s) that could not be read."
+                );
+            }
             if args.json {
                 println!("{}", json!(records));
             } else if records.is_empty() {
@@ -538,18 +549,10 @@ pub(super) fn run_audit(args: AuditArgs, env: &impl EnvSource) -> i32 {
     }
 }
 
-fn report_error(json_output: bool, message: &str) -> i32 {
-    if json_output {
-        println!("{}", json!({"error":message}));
-    } else {
-        eprintln!("mangostudio-runtime: {message}");
-    }
-    1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime_home::write_runtime_slot_config;
     use crate::test_support::scratch_dir;
 
     #[cfg(unix)]
@@ -578,6 +581,28 @@ mod tests {
         assert_eq!(
             fs::read(&first.current_binary_path).unwrap(),
             b"tampered bytes"
+        );
+    }
+
+    /// A bootstrap install has no source commit to name, so the one a hub push recorded for the
+    /// previous binary must not stay beside the new one.
+    #[test]
+    fn self_install_clears_the_source_commit_of_the_binary_it_replaces() {
+        let home = scratch_dir("native-install-source-sha");
+        let pushed = json!("0123456789abcdef0123456789abcdef01234567");
+        write_runtime_slot_config(RuntimeSlot::Remote, &home, &[("sourceSha", Some(pushed))])
+            .unwrap();
+        let source = home.join("downloaded-runtime");
+        fs::write(&source, b"runtime bytes").unwrap();
+
+        install_source(&source, RuntimeSlot::Remote, "1.2.3", &home).unwrap();
+
+        let stored = read_runtime_slot_config(RuntimeSlot::Remote, &home);
+        assert_eq!(stored.stored_string("version").as_deref(), Some("1.2.3"));
+        assert_eq!(
+            stored.stored_string("sourceSha"),
+            None,
+            "(runtime.json): expected no sourceSha after a bootstrap install | received the value above"
         );
     }
 
@@ -617,10 +642,13 @@ mod tests {
             "method": "git.exec", "hub": "hub", "outcome": "ok", "durationMs": 1
         });
         fs::write(&path, format!("bad\n{earlier}\n{boundary}\n")).unwrap();
-        assert_eq!(audit_records(&path, None, true).unwrap(), vec![earlier]);
+        assert_eq!(
+            audit_records(&path, None, true).unwrap().records,
+            vec![earlier]
+        );
         let since = parse_since("2026-09-21T05:30:00+05:30", SystemTime::now()).unwrap();
         assert_eq!(
-            audit_records(&path, Some(since), false).unwrap(),
+            audit_records(&path, Some(since), false).unwrap().records,
             vec![boundary],
             "audit --since should keep the boundary instant and drop the preceding second"
         );

@@ -35,12 +35,17 @@ import { resolvePathThroughExistingAncestor } from './path-containment';
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const READ_FLAGS = fsConstants.O_RDONLY | O_NOFOLLOW;
 
-/** Owner read/write only — the mode for files that hold API keys or auth secrets. */
+/** Owner read/write only — the mode for files that hold API keys, auth secrets or user content. */
 export const SECRET_FILE_MODE = 0o600;
+
+/** Owner only — the mode of a new folder for such files. An existing folder keeps its own. */
+export const PRIVATE_DIR_MODE = 0o700;
 
 export interface SafeWriteOptions {
   /** Permission bits for the created file; also applied to the temp file so it
-   *  is never briefly broader than the final file. Defaults to the umask. */
+   *  is never briefly broader than the final file. Defaults to the mode of the file
+   *  it replaces; a new one gets {@link SECRET_FILE_MODE} from {@link writeFileAtomic}
+   *  and the umask from {@link writeRegularFileAtomic}. */
   readonly mode?: number;
   /** Fail with `EEXIST` instead of overwriting when the destination exists. */
   readonly exclusive?: boolean;
@@ -71,12 +76,13 @@ export function writeFileAtomic(
   options: SafeWriteOptions = {}
 ): void {
   const target = resolveWriteTarget(filePath);
-  mkdirSync(dirname(target.path), { recursive: true });
+  mkdirSync(dirname(target.path), { recursive: true, mode: PRIVATE_DIR_MODE });
 
+  const mode = options.mode ?? target.mode ?? SECRET_FILE_MODE;
   const tempPath = atomicTempPath(target.path);
   try {
-    writeTempFile(tempPath, data, options.mode ?? target.mode);
-    commitTempFile(tempPath, target.path, options.exclusive ?? false, options.mode ?? target.mode);
+    writeTempFile(tempPath, data, mode);
+    commitTempFile(tempPath, target.path, options.exclusive ?? false, mode);
   } catch (error) {
     rmSync(tempPath, { force: true });
     throw error;

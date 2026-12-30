@@ -40,7 +40,6 @@ test('canonical diagnostics replace only workspace TypeScript compilation', asyn
   const reported = protocolCheckTasks(
     ['--ts-only'],
     { cargo: false, cargoHack: false },
-    undefined,
     { typecheck: false }
   );
   expect(reported).toEqual(

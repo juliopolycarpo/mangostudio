@@ -1,3 +1,4 @@
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { StashEntry } from '@mangostudio/shared/git';
 import { ArchiveRestore, Copy, Trash2, X } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
@@ -5,6 +6,7 @@ import { type ReactNode, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Checkbox } from '@/components/ui/Checkbox';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
@@ -12,12 +14,14 @@ import { Spinner } from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/Toast';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { DialogCodeBlock } from './components/DialogBlocks';
 import { IconButton } from './components/IconButton';
 import { RowList } from './components/RowList';
+import { unfinishedOperationOf } from './git-refusal-message';
 import {
   useGitStashes,
   useStashApply,
@@ -58,28 +62,52 @@ export function StashSheet({
       setIncludeUntracked(false);
       toast(labels.saveSuccess, 'success');
     } catch (error) {
+      if (error instanceof ApiError && error.code === ERROR_CODES.NOTHING_TO_STASH) {
+        const nothingSaved = includeUntracked
+          ? labels.nothingSaved
+          : formatMessage(labels.nothingSavedTracked, { option: labels.includeUntracked });
+        toast(nothingSaved, 'error');
+        return;
+      }
+      const unfinished = unfinishedOperationOf(error);
+      if (unfinished) {
+        // A rebase or `git am` is refused only while it applies a commit.
+        const replaying = unfinished === 'rebase' || unfinished === 'am';
+        const template = replaying ? labels.operationReplaying : labels.operationUnfinished;
+        toast(formatMessage(template, { operation: unfinished }), 'error');
+        return;
+      }
+      if (error instanceof ApiError && error.code === ERROR_CODES.GIT_CONFLICTS_UNRESOLVED) {
+        toast(labels.conflictsUnresolved, 'error');
+        return;
+      }
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
   };
 
-  const restore = async (mode: 'pop' | 'apply', index: number) => {
+  const stashErrorMessage = (error: unknown) =>
+    isStashChanged(error) ? labels.changedError : resolveApiErrorMessage(error, labels.actionError);
+
+  const restore = async (mode: 'pop' | 'apply', hash: string) => {
     try {
-      if (mode === 'pop') await popMutation.mutateAsync({ index });
-      else await applyMutation.mutateAsync({ index });
+      if (mode === 'pop') await popMutation.mutateAsync({ hash });
+      else await applyMutation.mutateAsync({ hash });
       toast(mode === 'pop' ? labels.popSuccess : labels.applySuccess, 'success');
     } catch (error) {
-      toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      toast(stashErrorMessage(error), 'error');
     }
   };
 
   const confirmDrop = async () => {
     if (!dropRequest) return;
     try {
-      await dropMutation.mutateAsync({ index: dropRequest.index });
+      await dropMutation.mutateAsync({ hash: dropRequest.hash });
       setDropRequest(null);
       toast(labels.dropSuccess, 'success');
     } catch (error) {
-      toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      // The entry this dialog describes cannot be dropped any more.
+      if (isStashChanged(error)) setDropRequest(null);
+      toast(stashErrorMessage(error), 'error');
     }
   };
 
@@ -88,13 +116,20 @@ export function StashSheet({
       <Dialog
         title={labels.title}
         onClose={onClose}
+        closeDisabled={pending}
         headerAction={
-          <IconButton label={labels.close} onClick={onClose}>
+          <IconButton label={labels.close} onClick={onClose} disabled={pending}>
             <X size={ICON_MD} />
           </IconButton>
         }
       >
-        <div className="space-y-3">
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
           <Input
             value={message}
             onChange={(event) => setMessage(event.target.value)}
@@ -109,25 +144,23 @@ export function StashSheet({
             {labels.includeUntracked}
           </label>
           <Button
-            type="button"
+            type="submit"
             variant="secondary"
             className="w-full"
             loading={saveMutation.isPending}
             disabled={pending}
-            onClick={() => void save()}
           >
             {saveMutation.isPending ? labels.saving : labels.save}
           </Button>
-        </div>
+        </form>
 
+        {stashesQuery.error ? <Callout tone="danger" title={labels.loadError} /> : null}
         {stashesQuery.isLoading ? (
           <EmptyState icon={<Spinner />} title={labels.loading} className="min-h-24" />
-        ) : stashesQuery.error ? (
-          <Callout tone="danger" title={labels.loadError} />
-        ) : stashesQuery.data?.stashes.length ? (
+        ) : !stashesQuery.data ? null : stashesQuery.data.stashes.length ? (
           <RowList>
             {stashesQuery.data.stashes.map((stash) => (
-              <li key={stash.index} className="space-y-2 p-3">
+              <li key={`${stash.hash}:${stash.index}`} className="space-y-2 p-3">
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium text-fg">{stash.message}</p>
                   {stash.branch ? (
@@ -136,21 +169,21 @@ export function StashSheet({
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <StashAction
-                    label={labels.applyLabel.replace('{message}', stash.message)}
+                    label={formatMessage(labels.applyLabel, { message: stash.message })}
                     text={labels.apply}
                     icon={<Copy size={ICON_SM} />}
                     disabled={pending}
-                    onClick={() => void restore('apply', stash.index)}
+                    onClick={() => void restore('apply', stash.hash)}
                   />
                   <StashAction
-                    label={labels.popLabel.replace('{message}', stash.message)}
+                    label={formatMessage(labels.popLabel, { message: stash.message })}
                     text={labels.pop}
                     icon={<ArchiveRestore size={ICON_SM} />}
                     disabled={pending}
-                    onClick={() => void restore('pop', stash.index)}
+                    onClick={() => void restore('pop', stash.hash)}
                   />
                   <StashAction
-                    label={labels.dropLabel.replace('{message}', stash.message)}
+                    label={formatMessage(labels.dropLabel, { message: stash.message })}
                     text={labels.drop}
                     icon={<Trash2 size={ICON_SM} />}
                     tone="danger"
@@ -167,32 +200,24 @@ export function StashSheet({
       </Dialog>
 
       {dropRequest ? (
-        <Dialog
-          size="sm"
+        <ConfirmDialog
           title={labels.dropTitle}
           description={labels.dropHint}
-          onClose={() => setDropRequest(null)}
-          footer={
-            <>
-              <Button type="button" variant="secondary" onClick={() => setDropRequest(null)}>
-                {labels.dropCancel}
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                loading={dropMutation.isPending}
-                onClick={() => void confirmDrop()}
-              >
-                {labels.dropConfirm}
-              </Button>
-            </>
-          }
+          confirmLabel={labels.dropConfirm}
+          cancelLabel={labels.dropCancel}
+          isPending={dropMutation.isPending}
+          onConfirm={() => void confirmDrop()}
+          onCancel={() => setDropRequest(null)}
         >
           <DialogCodeBlock className="break-words">{dropRequest.message}</DialogCodeBlock>
-        </Dialog>
+        </ConfirmDialog>
       ) : null}
     </>
   );
+}
+
+function isStashChanged(error: unknown): boolean {
+  return error instanceof ApiError && error.code === ERROR_CODES.STASH_CHANGED;
 }
 
 function StashAction({

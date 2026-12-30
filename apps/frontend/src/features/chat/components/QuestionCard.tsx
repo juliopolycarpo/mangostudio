@@ -7,6 +7,7 @@ import { Chip } from '@/components/ui/Chip';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { Textarea } from '@/components/ui/Textarea';
 import { useI18n } from '@/hooks/use-i18n';
+import { discardUnsentDraft, keepUnsentDraft, readUnsentDraft } from '@/lib/unsent-drafts';
 
 import { ChoiceButton } from './ChoiceButton';
 
@@ -18,6 +19,8 @@ interface QuestionAnswerDraft {
 }
 
 interface QuestionCardProps {
+  /** The message asking: tool call ids repeat across turns with some providers. */
+  messageId: string;
   part: QuestionPart;
   /** Present only while the card is answerable (last message, no generation). */
   onSubmit?: (prompt: string) => void;
@@ -28,21 +31,26 @@ interface QuestionCardProps {
  * free-text "own answer" per question, submitted as one user message. Renders
  * inert (read-only) when no submit callback is provided.
  *
- * Usage: <QuestionCard part={part} onSubmit={onQuestionSubmit} />
+ * Usage: <QuestionCard messageId={msg.id} part={part} onSubmit={onQuestionSubmit} />
  */
-export function QuestionCard({ part, onSubmit }: QuestionCardProps) {
+export function QuestionCard({ messageId, part, onSubmit }: QuestionCardProps) {
   const { t } = useI18n();
   const labels = t.chat.question;
   const idBase = useId();
-  const [drafts, setDrafts] = useState<ReadonlyArray<QuestionAnswerDraft>>(() =>
-    part.questions.map(() => ({ selectedLabels: [], freeText: '' }))
+  // The row unmounts when it scrolls away, so the answer is kept outside it too.
+  const draftKey = `question:${messageId}:${part.toolCallId}`;
+  const [drafts, setDrafts] = useState<ReadonlyArray<QuestionAnswerDraft>>(
+    () =>
+      readUnsentDraft(draftKey) ?? part.questions.map(() => ({ selectedLabels: [], freeText: '' }))
   );
   const interactive = Boolean(onSubmit);
 
   const updateDraft = (index: number, patch: Partial<QuestionAnswerDraft>) => {
-    setDrafts((current) =>
-      current.map((draft, draftIndex) => (draftIndex === index ? { ...draft, ...patch } : draft))
+    const next = drafts.map((draft, draftIndex) =>
+      draftIndex === index ? { ...draft, ...patch } : draft
     );
+    setDrafts(next);
+    keepUnsentDraft(draftKey, next);
   };
 
   const toggleOption = (questionIndex: number, label: string, allowMultiple: boolean) => {
@@ -75,6 +83,7 @@ export function QuestionCard({ part, onSubmit }: QuestionCardProps) {
         ...(freeText ? { freeText } : {}),
       };
     });
+    discardUnsentDraft(draftKey);
     onSubmit(formatQuestionAnswers(answers, { intro: labels.answersIntro }));
   };
 

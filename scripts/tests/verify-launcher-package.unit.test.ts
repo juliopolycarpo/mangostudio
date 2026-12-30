@@ -3,17 +3,17 @@ import {
   chmodSync,
   copyFileSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const SCRIPT = join(ROOT_DIR, 'scripts/release/verify-launcher-package.sh');
 
@@ -102,70 +102,66 @@ function runVerifier(
     tempInCheckout?: boolean;
   } = {}
 ) {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'launcher package verifier-')));
-  try {
-    const repository = join(directory, 'checkout');
-    const script = join(repository, 'scripts/release/verify-launcher-package.sh');
-    mkdirSync(dirname(script), { recursive: true });
-    copyFileSync(SCRIPT, script);
-    writeFileSync(
-      join(repository, 'Cargo.toml'),
-      `[workspace.package]\nrust-version = "${options.workspaceFloor ?? '1.99.0'}"\n${WORKSPACE_PROFILE}`
-    );
+  const directory = realpathSync(makeDir('launcher package verifier-'));
+  const repository = join(directory, 'checkout');
+  const script = join(repository, 'scripts/release/verify-launcher-package.sh');
+  mkdirSync(dirname(script), { recursive: true });
+  copyFileSync(SCRIPT, script);
+  writeFileSync(
+    join(repository, 'Cargo.toml'),
+    `[workspace.package]\nrust-version = "${options.workspaceFloor ?? '1.99.0'}"\n${WORKSPACE_PROFILE}`
+  );
 
-    const source = join(directory, 'package-source');
-    const packageDirectory = join(source, 'mangostudio-0.1.1');
-    mkdirSync(packageDirectory, { recursive: true });
-    const packagedFloor = options.packagedFloor === undefined ? '1.99.0' : options.packagedFloor;
-    writeFileSync(
-      join(packageDirectory, 'Cargo.toml'),
-      `[package]\nname = "mangostudio"\nversion = "0.1.1"\n${packagedFloor === null ? 'rust-version.workspace = true' : `rust-version = "${packagedFloor}"`}\n${options.packagedProfile ?? PACKAGED_PROFILE}`
-    );
+  const source = join(directory, 'package-source');
+  const packageDirectory = join(source, 'mangostudio-0.1.1');
+  mkdirSync(packageDirectory, { recursive: true });
+  const packagedFloor = options.packagedFloor === undefined ? '1.99.0' : options.packagedFloor;
+  writeFileSync(
+    join(packageDirectory, 'Cargo.toml'),
+    `[package]\nname = "mangostudio"\nversion = "0.1.1"\n${packagedFloor === null ? 'rust-version.workspace = true' : `rust-version = "${packagedFloor}"`}\n${options.packagedProfile ?? PACKAGED_PROFILE}`
+  );
 
-    const bin = join(directory, 'bin');
-    mkdirSync(bin);
-    const cargo = join(bin, 'cargo');
-    writeFileSync(cargo, FAKE_CARGO);
-    chmodSync(cargo, 0o755);
-    const log = join(directory, 'cargo.log');
-    writeFileSync(log, '');
-    const temporaryRoot = join(options.tempInCheckout ? repository : directory, 'temp');
-    mkdirSync(temporaryRoot);
+  const bin = join(directory, 'bin');
+  mkdirSync(bin);
+  const cargo = join(bin, 'cargo');
+  writeFileSync(cargo, FAKE_CARGO);
+  chmodSync(cargo, 0o755);
+  const log = join(directory, 'cargo.log');
+  writeFileSync(log, '');
+  const temporaryRoot = join(options.tempInCheckout ? repository : directory, 'temp');
+  mkdirSync(temporaryRoot);
 
-    const result = Bun.spawnSync(['bash', script], {
-      cwd: repository,
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
-        RUSTUP_TOOLCHAIN: '1.96.0',
-        RUNNER_TEMP: temporaryRoot,
-        CARGO_LOG: log,
-        PACKAGE_SOURCE: source,
-        PACKAGE_STATUS: String(options.packageStatus ?? 0),
-        INSTALL_STATUS: String(options.installStatus ?? 0),
-        SKIP_PACKAGE: options.skipPackage ? '1' : '0',
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const lines = readFileSync(log, 'utf8').trim().split('\n').filter(Boolean);
-    const invocations: CargoInvocation[] = [];
-    for (let index = 0; index < lines.length; index += 2) {
-      const [cwd, toolchain] = lines[index].split('|');
-      invocations.push({ cwd, toolchain, args: lines[index + 1].split('|') });
-    }
-    return {
-      exitCode: result.exitCode,
-      stdout: result.stdout.toString(),
-      stderr: result.stderr.toString(),
-      invocations,
-      temporaryContents: readdirSync(temporaryRoot),
-      repository,
-      temporaryRoot,
-    };
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
+  const result = Bun.spawnSync(['bash', script], {
+    cwd: repository,
+    env: {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH}`,
+      RUSTUP_TOOLCHAIN: '1.96.0',
+      RUNNER_TEMP: temporaryRoot,
+      CARGO_LOG: log,
+      PACKAGE_SOURCE: source,
+      PACKAGE_STATUS: String(options.packageStatus ?? 0),
+      INSTALL_STATUS: String(options.installStatus ?? 0),
+      SKIP_PACKAGE: options.skipPackage ? '1' : '0',
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const lines = readFileSync(log, 'utf8').trim().split('\n').filter(Boolean);
+  const invocations: CargoInvocation[] = [];
+  for (let index = 0; index < lines.length; index += 2) {
+    const [cwd, toolchain] = lines[index].split('|');
+    invocations.push({ cwd, toolchain, args: lines[index + 1].split('|') });
   }
+  return {
+    exitCode: result.exitCode,
+    stdout: result.stdout.toString(),
+    stderr: result.stderr.toString(),
+    invocations,
+    temporaryContents: readdirSync(temporaryRoot),
+    repository,
+    temporaryRoot,
+  };
 }
 
 // The caller jobs run on Ubuntu. These fixtures assert native POSIX paths.

@@ -11,6 +11,7 @@ import type {
 } from '@mangostudio/shared/environments';
 import { renderShellCommand, shellQuote } from '@mangostudio/shared/environments';
 import type { LibraryTargetId } from '@mangostudio/shared/library';
+import { INSTALL_SCRIPT_MAX_BYTES } from '@mangostudio/shared/runtime-contract';
 
 import {
   assertRecipeInput,
@@ -21,7 +22,6 @@ import {
 } from './recipe-input';
 
 const INSTALLER_MIN_BYTES = 256;
-const INSTALLER_MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 
 /**
@@ -60,7 +60,6 @@ export interface DownloadedInstaller {
 }
 
 export interface InstallRecipeBuildContext {
-  readonly installerPath?: string;
   readonly nvmDir?: string;
   readonly platform: InstallPlatform;
   /**
@@ -124,7 +123,9 @@ export interface InstallRecipe {
   /**
    * Absent when no vendor-documented unattended shape exists for this action
    * — `unrunnableReason` is then required, and `copyCommand` is the whole
-   * offer.
+   * offer. For a recipe with a `download`, the result ends where the script's
+   * path belongs: the target's runtime writes the script to its own disk and
+   * adds that path as the last argument.
    */
   readonly argv?: (input: RecipeInput, context: InstallRecipeBuildContext) => readonly string[];
   readonly copyCommand: (input: RecipeInput, platform: InstallPlatform) => string;
@@ -166,7 +167,7 @@ function vendorDownloads(descriptor: {
   readonly win32?: string;
   readonly sha256?: string;
 }): Partial<Record<InstallPlatform, DownloadedInstaller>> {
-  const bounds = { minBytes: INSTALLER_MIN_BYTES, maxBytes: INSTALLER_MAX_BYTES } as const;
+  const bounds = { minBytes: INSTALLER_MIN_BYTES, maxBytes: INSTALL_SCRIPT_MAX_BYTES } as const;
   const posix: DownloadedInstaller = {
     url: descriptor.posix,
     interpreter: descriptor.interpreter,
@@ -201,14 +202,8 @@ function downloadFor(
 function downloadedScriptArgv(downloads: Partial<Record<InstallPlatform, DownloadedInstaller>>) {
   return (input: RecipeInput, context: InstallRecipeBuildContext): readonly string[] => {
     assertRecipeInput(input, 'none');
-    if (!context.installerPath) {
-      throw new Error('Downloaded installer path is required.');
-    }
-    const download = downloadFor(downloads, context.platform);
-    if (download.interpreter === 'powershell') {
-      return [...POWERSHELL_ARGV_PREFIX, '-File', context.installerPath];
-    }
-    return [download.interpreter, context.installerPath];
+    const { interpreter } = downloadFor(downloads, context.platform);
+    return interpreter === 'powershell' ? [...POWERSHELL_ARGV_PREFIX, '-File'] : [interpreter];
   };
 }
 
@@ -421,8 +416,9 @@ const FNM_DOWNLOADS = vendorDownloads({
 
 /**
  * Runs the verified installer with an explicit install dir, picked with the
- * same ladder the detector reads (`fnm_root_candidates`): a non-blank
- * `FNM_DIR`, an existing legacy `~/.fnm`, then the platform default. The
+ * same ladder the detector and fnm itself read (`fnm_root_candidates`): a
+ * non-blank `FNM_DIR`, then the first folder that exists of fnm's default and
+ * its two older ones, then the default. The
  * script's own default also honours `XDG_DATA_HOME`, which the detector never
  * reads, so leaving the choice to the script could install an fnm that the
  * next probe cannot find. `--force-install` stops the script from delegating
@@ -434,20 +430,18 @@ const FNM_DOWNLOADS = vendorDownloads({
  */
 const FNM_INSTALL_SHELL = [
   // eslint-disable-next-line no-template-curly-in-string -- bash `${var// /}` expansion for the target shell, not a JS placeholder
-  'if [ -n "${FNM_DIR// /}" ]; then dir="$FNM_DIR"',
-  'elif [ -d "$HOME/.fnm" ]; then dir="$HOME/.fnm"',
-  'elif [ "$(uname -s)" = Darwin ]; then dir="$HOME/Library/Application Support/fnm"',
-  'else dir="$HOME/.local/share/fnm"',
+  'if [ -n "${FNM_DIR// /}" ]; then dir="$FNM_DIR"; else',
+  '  dir="$HOME/.local/share/fnm"',
+  '  for found in "$dir" "$HOME/.fnm" "$HOME/Library/Application Support/fnm"; do',
+  '    if [ -d "$found" ]; then dir="$found"; break; fi',
+  '  done',
   'fi',
   `exec bash "$1" --skip-shell --force-install --release ${FNM_RELEASE_TAG} --install-dir "$dir"`,
 ].join('\n');
 
-function fnmInstallScriptArgv(input: RecipeInput, context: InstallRecipeBuildContext) {
+function fnmInstallScriptArgv(input: RecipeInput) {
   assertRecipeInput(input, 'none');
-  if (!context.installerPath) {
-    throw new Error('Downloaded installer path is required.');
-  }
-  return ['bash', '-c', FNM_INSTALL_SHELL, 'mangostudio-install', context.installerPath];
+  return ['bash', '-c', FNM_INSTALL_SHELL, 'mangostudio-install'];
 }
 
 function fnmScriptCopyCommand(input: RecipeInput, _platform: InstallPlatform): string {
@@ -472,6 +466,15 @@ const CURSOR_DOWNLOADS = vendorDownloads({
   interpreter: 'bash',
   win32: 'https://cursor.com/install?win32=true',
 });
+
+/** Where Cursor's install scripts put the CLI; `agent update` replaces the same files. */
+const CURSOR_INSTALL_WRITES = [
+  '$HOME/.local/bin/agent',
+  '$HOME/.local/bin/cursor-agent',
+  '$HOME/.local/share/cursor-agent',
+  '%LOCALAPPDATA%\\cursor-agent',
+  'HKCU\\Environment (user PATH)',
+];
 
 // Both URLs are the ones antigravity.google/docs/getting-started documents
 // (CLI tab); the CMD installer there (`install.cmd`) is not used.
@@ -723,7 +726,12 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: POSIX_PLATFORMS,
     requires: [],
-    writes: ['$FNM_DIR', '$HOME/.local/share/fnm', '$HOME/Library/Application Support/fnm'],
+    writes: [
+      '$FNM_DIR',
+      '$HOME/.local/share/fnm',
+      '$HOME/Library/Application Support/fnm',
+      '$HOME/.fnm',
+    ],
     networkAccess: true,
     timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
     probe: [
@@ -886,6 +894,9 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     writes: ['$HOME/.local/bin/codex', '$HOME/.codex', '%LOCALAPPDATA%\\Programs\\OpenAI\\Codex'],
     networkAccess: true,
     timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
+    // The script ends by asking whether to start Codex, on the terminal the hub was started
+    // from; nobody answers there, and the install would run into its time limit.
+    env: { CODEX_NON_INTERACTIVE: '1' },
     probe: [{ kind: 'agent', targetId: 'codex' }],
     download: CODEX_DOWNLOADS,
     argv: downloadedScriptArgv(CODEX_DOWNLOADS),
@@ -920,7 +931,14 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: ALL_PLATFORMS,
     requires: [],
-    writes: ['$HOME/.local/bin/codex', '$HOME/.codex/packages/standalone'],
+    // Not the rest of `~/.codex`, which holds the user's settings and sign-in.
+    writes: [
+      '$HOME/.local/bin/codex',
+      '$HOME/.local/bin/codex-code-mode-host',
+      '$HOME/.codex/packages/standalone',
+      '%LOCALAPPDATA%\\Programs\\OpenAI\\Codex',
+      '%USERPROFILE%\\.codex\\packages\\standalone',
+    ],
     networkAccess: false,
     timeoutMs: 30_000,
     probe: [{ kind: 'agent', targetId: 'codex' }],
@@ -935,7 +953,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
           'Remove-Item "$env:USERPROFILE\\.codex\\packages\\standalone" -Recurse -Force'
         );
       }
-      return 'rm -f ~/.local/bin/codex && rm -rf ~/.codex/packages/standalone';
+      return 'rm -f ~/.local/bin/codex ~/.local/bin/codex-code-mode-host && rm -rf ~/.codex/packages/standalone';
     },
   },
   {
@@ -945,7 +963,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: ALL_PLATFORMS,
     requires: [],
-    writes: ['$HOME/.local/bin', '$HOME/.cursor', '%USERPROFILE%\\.cursor'],
+    writes: CURSOR_INSTALL_WRITES,
     networkAccess: true,
     timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
     probe: [{ kind: 'agent', targetId: 'cursor' }],
@@ -964,11 +982,11 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: ALL_PLATFORMS,
     requires: ['cursor'],
-    writes: ['$HOME/.local/bin', '%USERPROFILE%\\.cursor'],
+    writes: CURSOR_INSTALL_WRITES,
     networkAccess: true,
     timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
     probe: [{ kind: 'agent', targetId: 'cursor' }],
-    ...selfUpdateCommand('cursor', 'update'),
+    ...selfUpdateCommand('cursor', 'update', 'agent'),
   },
   {
     id: 'cursor.uninstall',
@@ -977,7 +995,18 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: ALL_PLATFORMS,
     requires: [],
-    writes: ['$HOME/.local/bin/agent', '$HOME/.cursor', '%USERPROFILE%\\.cursor'],
+    // The program only. `~/.cursor` holds the user's settings, skills and
+    // agents. The `cursor-agent` folder around `versions` is also where Cursor
+    // workers keep their logs and artifacts by default, and its Windows
+    // installer says never to delete it.
+    writes: [
+      '$HOME/.local/bin/agent',
+      '$HOME/.local/bin/cursor-agent',
+      '$HOME/.local/share/cursor-agent/versions',
+      '%LOCALAPPDATA%\\cursor-agent\\agent.*',
+      '%LOCALAPPDATA%\\cursor-agent\\cursor-agent.*',
+      '%LOCALAPPDATA%\\cursor-agent\\versions',
+    ],
     networkAccess: false,
     timeoutMs: 30_000,
     probe: [{ kind: 'agent', targetId: 'cursor' }],
@@ -986,8 +1015,18 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     unrunnableReason: 'vendor-undocumented',
     copyCommand: (input, platform) => {
       assertRecipeInput(input, 'none');
-      if (platform === 'win32') return 'Remove-Item "$env:USERPROFILE\\.cursor" -Recurse -Force';
-      return 'rm -rf ~/.local/bin/agent ~/.cursor';
+      if (platform === 'win32') {
+        return (
+          'Get-ChildItem "$env:LOCALAPPDATA\\cursor-agent\\*" -File -Include agent.*, cursor-agent.* | Remove-Item -Force; ' +
+          'Remove-Item "$env:LOCALAPPDATA\\cursor-agent\\versions" -Recurse -Force'
+        );
+      }
+      // Other CLIs install an `agent` too, so only links into Cursor's own
+      // folder are deleted.
+      return (
+        "find ~/.local/bin -maxdepth 1 \\( -name agent -o -name cursor-agent \\) -lname '*/cursor-agent/versions/*' -delete; " +
+        'rm -rf ~/.local/share/cursor-agent/versions'
+      );
     },
   },
   {
@@ -1045,7 +1084,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     requires: [],
     // The binary only. `~/.gemini` (settings, credentials) is shared with the
     // Gemini CLI and stays untouched.
-    writes: ['$HOME/.local/bin/agy', '%LOCALAPPDATA%\\agy'],
+    writes: ['$HOME/.local/bin/agy', '%LOCALAPPDATA%\\agy\\bin'],
     networkAccess: false,
     timeoutMs: 30_000,
     probe: [{ kind: 'agent', targetId: 'antigravity' }],
@@ -1053,7 +1092,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     unrunnableReason: 'vendor-undocumented',
     copyCommand: (input, platform) => {
       assertRecipeInput(input, 'none');
-      if (platform === 'win32') return 'Remove-Item "$env:LOCALAPPDATA\\agy" -Recurse -Force';
+      if (platform === 'win32') return 'Remove-Item "$env:LOCALAPPDATA\\agy\\bin" -Recurse -Force';
       return 'rm -f ~/.local/bin/agy';
     },
   },

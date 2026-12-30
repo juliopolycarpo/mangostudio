@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
+import type { ExternalAgentEvent } from '@mangostudio/shared/external-agents';
 import type {
   ExternalApprovalPart,
   ExternalTurnPart,
@@ -8,10 +9,12 @@ import type {
 
 import { getDb } from '../../../../src/db/database';
 import type { ExternalTurnAttemptState } from '../../../../src/db/types';
+import { ExternalTranscriptWriter } from '../../../../src/modules/external-agents/application/external-transcript-writer';
 import {
   reconcileExternalTurns,
   sealOrphanedExternalTurnAttempts,
 } from '../../../../src/modules/external-agents/application/external-turn-recovery';
+import { ExternalTurnTranscript } from '../../../../src/modules/external-agents/domain/external-turn-transcript';
 import {
   readContinuation,
   writeContinuation,
@@ -21,7 +24,12 @@ import {
   listAttemptsForMessage,
   transitionAttempt,
 } from '../../../../src/modules/external-agents/infrastructure/external-turn-attempt-repository';
-import { insertTestUser } from '../../../support/factories';
+import { reconcileStaleTurns } from '../../../../src/modules/generation/application/turn-recovery';
+import {
+  insertTestExternalChat,
+  insertTestMessage,
+  insertTestUser,
+} from '../../../support/factories';
 
 let userId = '';
 let chatId = '';
@@ -52,19 +60,14 @@ const PENDING_APPROVAL_PART: ExternalApprovalPart = {
 
 async function insertGeneratingMessage(parts: MessagePart[]): Promise<string> {
   const id = `message-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id,
-      chatId,
-      role: 'ai',
-      text: 'partial answer',
-      timestamp: Date.now(),
-      isGenerating: 1,
-      interactionMode: 'agent',
-      parts: JSON.stringify(parts),
-    })
-    .execute();
+  await insertTestMessage(chatId, {
+    id,
+    role: 'ai',
+    text: 'partial answer',
+    isGenerating: true,
+    interactionMode: 'agent',
+    parts: JSON.stringify(parts),
+  });
   return id;
 }
 
@@ -84,24 +87,98 @@ beforeEach(async () => {
   const user = await insertTestUser();
   userId = user.id;
   chatId = `chat-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-      runnerKind: 'external',
-      runnerTargetId: 'codex',
-      workdir: '/work/repo',
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(userId, { id: chatId });
 });
 
+/** A turn that checkpointed three activities and died with a fourth running. */
+async function crashMidTurn() {
+  const transcript = new ExternalTurnTranscript({
+    targetId: 'codex',
+    sessionId: 'session-1',
+    startedAt: 1_000,
+  });
+  const messageId = await insertGeneratingMessage(transcript.parts);
+  const writer = new ExternalTranscriptWriter(getDb(), messageId, transcript, () => 1_000);
+  let sequence = 0;
+  const apply = async (event: ExternalAgentEvent) => {
+    sequence += 1;
+    transcript.apply(event, { sequence, at: 1_000 + sequence });
+    await writer.write({ force: true });
+  };
+  for (let index = 0; index < 4; index += 1) {
+    await apply({ type: 'text_delta', text: `Step ${index} of the answer. ` });
+    await apply({
+      type: 'activity_started',
+      callId: `call-${index}`,
+      activity: { name: 'Bash', kind: 'command', title: `step ${index}`, detail: 'input' },
+    });
+    if (index === 3) continue;
+    await apply({
+      type: 'activity_completed',
+      callId: `call-${index}`,
+      result: { status: 'completed', detail: `result ${index}` },
+    });
+  }
+  writer.close();
+  return { messageId, transcript };
+}
+
+const storedMessage = (id: string) =>
+  getDb()
+    .selectFrom('messages')
+    .select(['text', 'parts', 'isGenerating'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+
+const storedDeltas = (messageId: string) =>
+  getDb()
+    .selectFrom('message_checkpoint_deltas')
+    .select('seq')
+    .where('messageId', '=', messageId)
+    .execute();
+
 describe('external turn recovery', () => {
+  it.each(['hub-restarted', 'cancelled-by-user'] as const)(
+    'stores a turn that crashed mid-way as if it had ended while the hub ran (%s)',
+    async (reason) => {
+      const { messageId, transcript } = await crashMidTurn();
+      // The crash left the row at its first checkpoint; the rest is only in the deltas.
+      expect((await storedMessage(messageId)).text).toBe('Step 0 of the answer. ');
+      expect(await storedDeltas(messageId)).toHaveLength(10);
+
+      expect(await reconcileExternalTurns({ reason, chatId, now: () => 9_000 }, getDb())).toBe(1);
+      // The generic sweep runs next at boot and must find nothing left to settle.
+      expect(await reconcileStaleTurns({ chatId, reasonCode: 'server_restart' }, getDb())).toBe(0);
+
+      const stored = await storedMessage(messageId);
+      transcript.finalize(reason, 9_000);
+      expect(stored.isGenerating).toBe(0);
+      expect(stored.text).toBe(transcript.text);
+      const parts = JSON.parse(stored.parts ?? '[]') as MessagePart[];
+      expect(parts).toEqual(transcript.parts);
+      expect(
+        parts.flatMap((part) => (part.type === 'external_activity' ? [part.status] : []))
+      ).toEqual([
+        'completed',
+        'completed',
+        'completed',
+        reason === 'cancelled-by-user' ? 'cancelled' : 'failed',
+      ]);
+      expect(await storedDeltas(messageId)).toEqual([]);
+    }
+  );
+
+  it('reconciles the other turns when one row holds a damaged element', async () => {
+    const damagedId = await insertGeneratingMessage([null] as unknown as MessagePart[]);
+    const healthyId = await insertGeneratingMessage([{ ...ACTIVE_TURN_PART }]);
+
+    expect(await reconcileExternalTurns({ reason: 'hub-restarted', chatId }, getDb())).toBe(1);
+
+    expect((await readParts(healthyId)).generating).toBe(false);
+    // Not recognisable as an external turn, so the generic sweep settles it.
+    expect((await readParts(damagedId)).generating).toBe(true);
+  });
+
   it('terminates an orphaned external turn and records why', async () => {
     const messageId = await insertGeneratingMessage([
       { ...ACTIVE_TURN_PART },
@@ -120,7 +197,33 @@ describe('external turn recovery', () => {
       terminalReason: 'hub-restarted',
     });
     // The partial transcript survives: it is what the vendor actually said.
-    expect(stored.parts[1]).toEqual({ type: 'text', text: 'partial answer' });
+    expect(stored.parts[1]).toEqual({ type: 'text', text: 'partial answer', incomplete: true });
+  });
+
+  it('leaves no wait and no blank reasoning on a turn that died in them', async () => {
+    const messageId = await insertGeneratingMessage([
+      { ...ACTIVE_TURN_PART, waiting: 'runtime-unreachable' },
+      { type: 'text', text: 'a finished paragraph' },
+      { type: 'thinking', text: '' },
+    ]);
+
+    await reconcileExternalTurns({ reason: 'hub-restarted', chatId }, getDb());
+
+    const [turnPart, ...content] = (await readParts(messageId)).parts;
+    expect(turnPart).not.toHaveProperty('waiting');
+    // It stopped in the reasoning, so the paragraph before it is not cut off.
+    expect(content).toEqual([{ type: 'text', text: 'a finished paragraph' }]);
+  });
+
+  it('records an approval as cancelled when the user stopped the turn', async () => {
+    const messageId = await insertGeneratingMessage([
+      { ...ACTIVE_TURN_PART },
+      { ...PENDING_APPROVAL_PART },
+    ]);
+
+    await reconcileExternalTurns({ reason: 'cancelled-by-user', chatId }, getDb());
+
+    expect((await readParts(messageId)).parts[1]).toMatchObject({ decisionSource: 'cancelled' });
   });
 
   it('seals an approval nobody will ever answer', async () => {

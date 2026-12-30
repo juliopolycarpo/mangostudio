@@ -33,6 +33,7 @@ import {
   type ResourceKind,
 } from '@mangostudio/shared/library';
 import { getLibraryLocation, type LocationDefinition } from '@mangostudio/shared/library/host';
+import { type BackupStoreDeps, readResourceFile } from '@mangostudio/shared/library/machine';
 import {
   LIBRARY_BACKUP_MISSING_KIND,
   type RuntimeLibraryApplyParams,
@@ -40,15 +41,14 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
+import { compareText } from '../../../lib/compare-text';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { constantTimeEquals } from '../../../utils/hash';
 import { recordActivities } from '../../activity/application/record-activity';
 import { summarizeAppliedResources } from '../domain/applied-resource-summary';
 import { LibraryRequestError } from '../domain/library-request-error';
 import { backupPolicyFor } from '../infrastructure/backup-roots';
-import { type BackupStoreDeps, defaultBackupStoreDeps } from '../infrastructure/backup-store';
-import { readResourceFile } from '../infrastructure/instance-reader';
+import { defaultBackupStoreDeps } from '../infrastructure/backup-store';
 import { createLibraryPathEnv, libraryWritePathEnv } from '../infrastructure/location-probe';
 import { defaultAdapterRegistry } from './adapters/registry';
 import type { AdaptInput, AdaptResult, AdaptSuccess } from './adapters/types';
@@ -56,12 +56,27 @@ import { serializeLibraryWrite } from './apply-queue';
 import { recordWrittenBackup } from './backup-inventory';
 import { assertBoundedHashes, recordDivergenceAck } from './conflict-resolution';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
+import {
+  type LibraryWriteBookkeeping,
+  type MachineBatches,
+  runMachineBatches,
+  settleLibraryWrite,
+} from './machine-batches';
+import { requireActiveProfileId } from './preview-request';
+import { placementKey } from './preview-state';
 import { previewLibraryPropagation } from './propagation-preview';
+import { unconfirmedBatchFailures } from './unconfirmed-batch';
 
 /** Matches library reads: hub deadline sits above runtime write work. */
 const LIBRARY_WRITE_TIMEOUT_MS = 60_000;
 
-export interface PropagationApplyDeps {
+/** One machine's `library.apply`, before the backup policy of its connection is added. */
+export type LibraryApplyBatch = Omit<
+  RuntimeLibraryApplyParams,
+  'backupRoot' | 'retentionCount' | 'retentionBytes'
+>;
+
+export interface PropagationApplyDeps extends LibraryWriteBookkeeping {
   preview(userId: string, request: PropagationPreviewRequest): Promise<PropagationPreview>;
   /**
    * Path layout of one machine, as the hub sees it.
@@ -96,33 +111,8 @@ export interface PropagationApplyDeps {
    * one machine's disk.
    */
   acknowledge(userId: string, request: LibraryDivergenceAckRequest): Promise<unknown>;
-  backup: BackupStoreDeps;
   /** Stands in for the RuntimeClient; tests inject transport failures and runtime faults. */
-  runtimeApply?: (params: RuntimeLibraryApplyParams) => Promise<PropagationApply>;
-  /**
-   * Which machine the writes land on. Every destination is Local until the
-   * wizards offer a second one; the field exists from the first commit so the
-   * backup set an apply produces can be filed under the machine that holds it
-   * rather than under an assumption.
-   */
-  environmentId: string;
-  /** Files the produced backup set in the hub-side listing index. */
-  recordBackup: (
-    userId: string,
-    input: {
-      readonly environmentId: string;
-      readonly backupId: string;
-      readonly operation: 'propagation' | 'removal';
-      readonly pinned: boolean;
-      readonly createdAtMs: number;
-    }
-  ) => Promise<void>;
-  /**
-   * Drops cached location health for machines this write touched. Location
-   * listing shares the probing TTL, so a create would otherwise keep reporting
-   * the pre-write exists/entryCount until that window closes.
-   */
-  resetCaches(rows: Iterable<{ readonly environmentId: string }>): void;
+  runtimeApply?: (batch: LibraryApplyBatch) => Promise<PropagationApply>;
 }
 
 function resolveDeps(overrides: Partial<PropagationApplyDeps>): PropagationApplyDeps {
@@ -133,8 +123,6 @@ function resolveDeps(overrides: Partial<PropagationApplyDeps>): PropagationApply
     readRemoteSource: overrides.readRemoteSource ?? readRemoteLibrarySource,
     adapt: overrides.adapt ?? ((input, strategy) => defaultAdapterRegistry.adapt(input, strategy)),
     acknowledge: overrides.acknowledge ?? recordDivergenceAck,
-    backup: overrides.backup ?? defaultBackupStoreDeps,
-    environmentId: overrides.environmentId ?? LOCAL_ENVIRONMENT_ID,
     recordBackup: overrides.recordBackup ?? recordWrittenBackup,
     resetCaches: overrides.resetCaches ?? resetLibraryCachesForEnvironments,
     ...(overrides.runtimeApply && { runtimeApply: overrides.runtimeApply }),
@@ -163,6 +151,7 @@ async function readRemoteLibrarySource(
   return result.files.map((file) => ({
     relativePath: file.relativePath,
     contents: Buffer.from(file.contentBase64, 'base64'),
+    ...(file.executable !== undefined && { executable: file.executable }),
   }));
 }
 
@@ -179,14 +168,7 @@ async function runApply(
   request: PropagationApplyRequest,
   deps: PropagationApplyDeps
 ): Promise<PropagationApply> {
-  try {
-    assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
+  requireActiveProfileId(userId, request.profileId);
   const preview = await deps.preview(userId, request.request);
   // Both must match: the token pins which preview this answers, the state hash
   // pins the bytes it described. A file edited in another window between the
@@ -221,41 +203,33 @@ async function runApply(
   }
 
   if (failed.length > 0) {
-    return { partial: false, applied: [], skipped: plan.skipped, failed, backups: [] };
+    return withCopiesNotMade(plan.operations, {
+      partial: false,
+      applied: [],
+      skipped: plan.skipped,
+      failed,
+      backups: [],
+    });
   }
 
-  let writeResult: PropagationApply;
-  try {
-    writeResult = await runPreparedWrites(userId, batches, plan.skipped, deps);
-  } catch (error) {
-    // A throw from the engine is not proof that nothing landed: machines are
-    // written one after another, so an earlier one may already hold new files.
-    // Over-invalidating costs one rescan; under-invalidating reports the
-    // pre-write matrix as current.
-    deps.resetCaches([...batches.keys()].map((environmentId) => ({ environmentId })));
-    throw error;
-  }
-  // Ahead of the bookkeeping below, which can throw on its own: once bytes
-  // have landed, the cached location health for those machines is wrong no
-  // matter what the backup index or the acknowledgements do next.
-  deps.resetCaches([...writeResult.applied, ...writeResult.backups]);
-
-  // Indexed even when the apply was partial: a partial apply is precisely the
-  // one whose backup handles the user needs to find again later, and a failure
-  // to file a row must not turn a completed write into a reported failure.
-  for (const handle of writeResult.backups) {
-    await deps
-      .recordBackup(userId, {
-        environmentId: handle.environmentId,
-        backupId: handle.backupId,
-        operation: 'propagation',
-        pinned: false,
-        createdAtMs: Date.now(),
-      })
-      .catch((error: unknown) => {
-        console.error('[library] Could not index the backup set for this apply:', error);
-      });
-  }
+  const writeResult = await settleLibraryWrite(
+    {
+      userId,
+      operation: 'propagation',
+      pinned: false,
+      environmentIds: batches.keys(),
+      write: async () =>
+        withCopiesAlsoChanged(
+          preview,
+          withCopiesNotMade(
+            plan.operations,
+            await runPreparedWrites(userId, batches, plan.skipped, deps)
+          )
+        ),
+      changedRows: (result) => result.applied,
+    },
+    deps
+  );
 
   if (writeResult.failed.length === 0) {
     for (const acknowledgement of plan.acknowledgements) {
@@ -306,7 +280,7 @@ function recordAppliedActivity(
  */
 async function runPreparedWrites(
   userId: string,
-  batches: ReadonlyMap<string, PreparedPropagationOperation[]>,
+  batches: MachineBatches<PreparedPropagationOperation>,
   skipped: readonly PropagationSkipped[],
   deps: PropagationApplyDeps
 ): Promise<PropagationApply> {
@@ -318,106 +292,122 @@ async function runPreparedWrites(
   return { ...written, skipped: [...skipped, ...written.skipped] };
 }
 
+/** Identifies one copy: the resource, and where it goes. */
+function copyKey(
+  copy: Pick<PlannedOperation, 'resourceKey' | 'environmentId' | 'locationId'>
+): string {
+  return `${copy.resourceKey}\u001f${placementKey(copy.environmentId, copy.locationId)}`;
+}
+
 /**
- * Runs one write batch per destination machine, in a fixed order.
- *
- * Each machine backs its own files up under its own root, so a cross-machine
- * apply produces one backup set per machine rather than one for the whole thing.
- * Machines are written one after another rather than in parallel: an apply that
- * fails partway should leave as few machines touched as possible, and the
- * per-machine engine already compensates its own writes.
+ * Accounts for the copies an apply that stopped early did not make, as removal
+ * does: on machines it never reached, after the failure on the same machine, or
+ * rolled back there. Without this a reviewed copy is reported nowhere.
  */
+function withCopiesNotMade(
+  planned: readonly PlannedOperation[],
+  result: PropagationApply
+): PropagationApply {
+  if (result.failed.length === 0) return result;
+  const reported = new Set([...result.applied, ...result.failed].map(copyKey));
+  const notMade = planned.filter((operation) => !reported.has(copyKey(operation)));
+  return {
+    ...result,
+    skipped: [
+      ...result.skipped,
+      ...notMade.map(({ resourceKey, environmentId, locationId }) => ({
+        resourceKey,
+        environmentId,
+        locationId,
+        reason: 'not-attempted' as const,
+      })),
+    ],
+  };
+}
+
+/**
+ * Names the copies a write reached through a link. One the user skipped did
+ * change, so it is no longer reported as skipped.
+ */
+function withCopiesAlsoChanged(
+  preview: PropagationPreview,
+  result: PropagationApply
+): PropagationApply {
+  const written = new Set(result.applied.map(copyKey));
+  const changed = new Set<string>();
+  const applied = result.applied.map((row): PropagationApplied => {
+    const alsoChanges = preview.entries
+      .find((entry) => entry.resourceKey === row.resourceKey)
+      ?.destinations.find(
+        ({ environmentId, locationId }) =>
+          environmentId === row.environmentId && locationId === row.locationId
+      )
+      ?.alsoChanges?.filter((copy) => {
+        const key = copyKey({ ...copy, environmentId: row.environmentId });
+        if (!written.has(key)) changed.add(key);
+        return !written.has(key);
+      });
+    return alsoChanges?.length ? { ...row, alsoChanges } : row;
+  });
+  const skipped = result.skipped.filter(
+    ({ locationId, ...row }) => !locationId || !changed.has(copyKey({ ...row, locationId }))
+  );
+  return { ...result, applied, skipped };
+}
+
+/** Runs one write batch per destination machine, by the rules of {@link runMachineBatches}. */
 async function runWriteEngineAcrossEnvironments(
   userId: string,
-  batches: ReadonlyMap<string, PreparedPropagationOperation[]>,
+  batches: MachineBatches<PreparedPropagationOperation>,
   deps: PropagationApplyDeps
 ): Promise<PropagationApply> {
-  const applied: PropagationApply['applied'] = [];
-  const skipped: PropagationApply['skipped'] = [];
-  const failed: PropagationApply['failed'] = [];
-  const backups: PropagationApply['backups'] = [];
-  let partial = false;
+  // Every batch is measured before the first write, so an oversized one is
+  // refused while no machine has changed.
+  for (const operations of batches.values()) collectBatchContents(operations);
 
-  for (const [environmentId, operations] of batches) {
-    const batch = await runWriteEngine(userId, operations, deps.pathEnv(environmentId), {
-      ...deps,
-      environmentId,
-    });
-    applied.push(...batch.applied);
-    skipped.push(...batch.skipped);
-    failed.push(...batch.failed);
-    backups.push(...batch.backups);
-    partial ||= batch.partial;
-    // A machine that failed stops the rest. Carrying on would spread a
-    // half-applied change across more hosts and give the user more to undo,
-    // not less — and every machine already compensated its own writes. But a
-    // clean compensation only covers *that* machine's own disk: once an
-    // earlier machine already landed a backup, this failure still leaves the
-    // apply partially done overall.
-    if (batch.failed.length > 0) {
-      if (backups.length > batch.backups.length) partial = true;
-      break;
-    }
-  }
+  const { results, partial, backups, backupId } = await runMachineBatches<
+    PreparedPropagationOperation,
+    PropagationApply
+  >(batches, {
+    write: (environmentId, operations) => runWriteEngine(userId, environmentId, operations, deps),
+    changedRows: (batch) => batch.applied,
+    unconfirmed: (environmentId, operations, error) => ({
+      partial: true,
+      applied: [],
+      skipped: [],
+      failed: unconfirmedBatchFailures(environmentId, operations, 'write-failed', error),
+      backups: [],
+    }),
+  });
 
   return {
     partial,
-    applied,
-    skipped,
-    failed,
+    applied: results.flatMap((batch) => batch.applied),
+    skipped: results.flatMap((batch) => batch.skipped),
+    failed: results.flatMap((batch) => batch.failed),
     backups,
-    // Only when one machine was written to. A cross-machine apply has no single
-    // undo handle, and offering one would name whichever set happened to be
-    // first.
-    ...(backups.length === 1 && { backupId: backups[0].backupId }),
+    ...(backupId !== undefined && { backupId }),
   };
 }
 
-function runWriteEngine(
+async function runWriteEngine(
   userId: string,
+  environmentId: string,
   prepared: readonly PreparedPropagationOperation[],
-  env: PathEnv,
   deps: PropagationApplyDeps
 ): Promise<PropagationApply> {
-  if (deps.runtimeApply) {
-    return deps.runtimeApply(toRuntimeApplyParams(prepared, env, deps, backupEnvelopeFrom(deps)));
-  }
-  return runtimeApply(userId, prepared, env, deps);
-}
+  const batch = toApplyBatch(environmentId, prepared, deps.pathEnv(environmentId));
+  if (deps.runtimeApply) return await deps.runtimeApply(batch);
 
-async function runtimeApply(
-  userId: string,
-  prepared: readonly PreparedPropagationOperation[],
-  env: PathEnv,
-  deps: PropagationApplyDeps
-): Promise<PropagationApply> {
-  const client = await getRuntimeClient(userId, deps.environmentId);
+  const client = await getRuntimeClient(userId, environmentId);
   // Resolved from the connection rather than from hub config: a remote store
   // roots at the *target's* home, and 017 made this a parameter precisely so the
   // decision could be made here.
-  const policy = backupPolicyFor(client, deps.environmentId);
-  const params = toRuntimeApplyParams(prepared, env, deps, {
-    backupRoot: policy.backupRoot,
-    retentionCount: policy.retentionCount,
-    retentionBytes: policy.retentionBytes,
-  });
-  return await client.library.apply(params, { timeoutMs: LIBRARY_WRITE_TIMEOUT_MS });
-}
-
-/**
- * Bounds for an injected engine. Tests redirect `backup` to a temp root, and
- * that override has to keep deciding where a write lands.
- */
-function backupEnvelopeFrom(deps: PropagationApplyDeps): {
-  backupRoot: string;
-  retentionCount: number;
-  retentionBytes: number;
-} {
-  return {
-    backupRoot: deps.backup.backupDir(),
-    retentionCount: deps.backup.retentionCount(),
-    retentionBytes: deps.backup.retentionBytes(),
-  };
+  const { backupRoot, retentionCount, retentionBytes } = backupPolicyFor(client, environmentId);
+  return await client.library.apply(
+    { ...batch, backupRoot, retentionCount, retentionBytes },
+    { timeoutMs: LIBRARY_WRITE_TIMEOUT_MS }
+  );
 }
 
 /**
@@ -432,29 +422,29 @@ function backupEnvelopeFrom(deps: PropagationApplyDeps): {
  */
 const LIBRARY_APPLY_MAX_CONTENT_BYTES = 8 * 1024 * 1024;
 
-function toRuntimeApplyParams(
-  prepared: readonly PreparedPropagationOperation[],
-  env: PathEnv,
-  deps: PropagationApplyDeps,
-  envelope: { backupRoot: string; retentionCount: number; retentionBytes: number }
-): RuntimeLibraryApplyParams {
+/**
+ * The distinct payloads of one batch, refused when they exceed what one frame
+ * may carry.
+ */
+function collectBatchContents(
+  prepared: readonly PreparedPropagationOperation[]
+): ReadonlyMap<string, Uint8Array> {
   // Keyed by content hash so a resource fanned out to many destinations travels
   // once. `expectedContentHash` is the hash of exactly these bytes by
   // construction — `prepareOperation` recomputes it whenever adaptation or an
   // edit changes them — so equal keys mean equal payloads.
-  const contents: Record<string, string> = {};
+  const contents = new Map<string, Uint8Array>();
   let contentBytes = 0;
   const carry = (key: string, bytes: Uint8Array): void => {
-    if (contents[key] !== undefined) return;
-    const buffer = Buffer.from(bytes);
-    contentBytes += buffer.byteLength;
+    if (contents.has(key)) return;
+    contentBytes += bytes.byteLength;
     if (contentBytes > LIBRARY_APPLY_MAX_CONTENT_BYTES) {
       throw new LibraryRequestError(
         422,
         'This apply carries more content than one write can send. Apply fewer resources at a time.'
       );
     }
-    contents[key] = buffer.toString('base64');
+    contents.set(key, bytes);
   };
 
   for (const operation of prepared) {
@@ -470,11 +460,17 @@ function toRuntimeApplyParams(
       carry(treeFileKey(operation.expectedContentHash, file.relativePath), file.contents);
     }
   }
+  return contents;
+}
 
+function toApplyBatch(
+  environmentId: string,
+  prepared: readonly PreparedPropagationOperation[],
+  env: PathEnv
+): LibraryApplyBatch {
   return {
-    ...envelope,
-    environmentId: deps.environmentId,
-    pathEnv: libraryWritePathEnv(env.workspaceRoot, deps.environmentId),
+    environmentId,
+    pathEnv: libraryWritePathEnv(env.workspaceRoot, environmentId),
     operations: prepared.map(({ contents: _bytes, files, ...operation }) => ({
       ...operation,
       ...(operation.kind === 'file' && { contentRef: operation.expectedContentHash }),
@@ -482,10 +478,16 @@ function toRuntimeApplyParams(
         files: files.map((file) => ({
           relativePath: file.relativePath,
           contentRef: treeFileKey(operation.expectedContentHash, file.relativePath),
+          ...(file.executable !== undefined && { executable: file.executable }),
         })),
       }),
     })),
-    contents,
+    contents: Object.fromEntries(
+      [...collectBatchContents(prepared)].map(([key, bytes]) => [
+        key,
+        Buffer.from(bytes).toString('base64'),
+      ])
+    ),
   };
 }
 
@@ -570,6 +572,8 @@ function planApply(
   const operations: PlannedOperation[] = [];
   const skipped: PropagationSkipped[] = [];
   const acknowledgements: LibraryDivergenceAckRequest[] = [];
+  /** The version chosen for each copy, written or already there. */
+  const versions = new Map<string, string>();
 
   for (const entry of [...preview.entries].sort((left, right) =>
     compareText(left.resourceKey, right.resourceKey)
@@ -615,6 +619,10 @@ function planApply(
         continue;
       }
       const planned = planDestination(entry, decision, winner, destination, target.strategy);
+      versions.set(
+        copyKey({ resourceKey: entry.resourceKey, environmentId, locationId: target.locationId }),
+        winner.editedContent ?? winner.contentHash
+      );
       if (planned === null) {
         skipped.push({
           resourceKey: entry.resourceKey,
@@ -628,6 +636,7 @@ function planApply(
     }
   }
 
+  assertOneVersionPerFile(preview, operations, versions);
   operations.sort(
     (left, right) =>
       compareText(left.resourceKey, right.resourceKey) ||
@@ -635,6 +644,34 @@ function planApply(
       compareText(left.locationId, right.locationId)
   );
   return { operations, skipped, acknowledgements };
+}
+
+/**
+ * Refuses a write that reaches another chosen copy with a different version:
+ * they are one file, or one is inside the other. Only the last one written
+ * would stay whole, and the response would list both.
+ */
+function assertOneVersionPerFile(
+  preview: PropagationPreview,
+  operations: readonly PlannedOperation[],
+  versions: ReadonlyMap<string, string>
+): void {
+  for (const operation of operations) {
+    const { resourceKey, environmentId, locationId } = operation;
+    const version = versions.get(copyKey(operation));
+    const other = preview.entries
+      .find((entry) => entry.resourceKey === resourceKey)
+      ?.destinations.find(
+        (row) => row.environmentId === environmentId && row.locationId === locationId
+      )
+      ?.alsoChanges?.find(
+        (copy) => (versions.get(copyKey({ ...copy, environmentId })) ?? version) !== version
+      );
+    if (!other) continue;
+    throw validationError(
+      `"${resourceKey}" at "${locationId}" and "${other.resourceKey}" at "${other.locationId}" on "${environmentId}" share files, so they cannot get different versions in one apply. Choose one version for both, or propagate only one of them.`
+    );
+  }
 }
 
 /**
@@ -650,7 +687,7 @@ function assertEveryDestinationDecided(
 ): void {
   const decided = new Set<string>();
   for (const target of decision.destinations) {
-    const key = destinationKey(target.environmentId ?? LOCAL_ENVIRONMENT_ID, target.locationId);
+    const key = placementKey(target.environmentId ?? LOCAL_ENVIRONMENT_ID, target.locationId);
     if (decided.has(key)) {
       throw validationError(
         `Duplicate decision for destination "${target.locationId}" on "${target.environmentId ?? LOCAL_ENVIRONMENT_ID}" of "${entry.resourceKey}".`
@@ -661,8 +698,7 @@ function assertEveryDestinationDecided(
 
   const missing = entry.destinations
     .filter(
-      (destination) =>
-        !decided.has(destinationKey(destination.environmentId, destination.locationId))
+      (destination) => !decided.has(placementKey(destination.environmentId, destination.locationId))
     )
     .map((destination) => `"${destination.locationId}" on "${destination.environmentId}"`);
   if (missing.length > 0) {
@@ -679,11 +715,6 @@ function assertEveryDestinationDecided(
  * reader there can parse — the very case `adopt-group` reports as
  * `blocked / no-adapter-strategy`.
  */
-/** A destination is the machine and the location; neither identifies one alone. */
-function destinationKey(environmentId: string, locationId: string): string {
-  return `${environmentId}\u001f${locationId}`;
-}
-
 function assertOneEditedFormat(
   entry: PropagationPreviewEntry,
   decision: PropagationDecision
@@ -747,7 +778,9 @@ function planAcknowledgement(
       `"${entry.resourceKey}" cannot both keep its divergence and write to a destination.`
     );
   }
-  const contentHashes = entry.sourceGroups.map((group) => group.contentHash);
+  const contentHashes = entry.sourceGroups.map(
+    (group) => group.comparableHash ?? group.contentHash
+  );
   // These came from each machine's runtime. Checked here so an unstorable
   // acknowledgement is refused before the writes, not after them.
   assertBoundedHashes(entry.resourceKey, contentHashes);
@@ -1047,7 +1080,7 @@ export interface PropagationUndoDeps {
   environmentId: string;
   /**
    * Drops cached location health for the machine this restore touched. See
-   * `PropagationApplyDeps.resetCaches`.
+   * `LibraryWriteBookkeeping.resetCaches`.
    */
   resetCaches(rows: Iterable<{ readonly environmentId: string }>): void;
 }
@@ -1221,12 +1254,7 @@ function clientFacingAdaptationMessage(error: {
 }
 
 function describePrepareFailure(operation: PlannedOperation, error: unknown): PropagationFailure {
-  const reason =
-    error instanceof AdaptationError
-      ? 'adaptation-failed'
-      : error instanceof Error && error.name === 'LibraryWriteError'
-        ? 'guard-rejected'
-        : 'write-failed';
+  const reason = error instanceof AdaptationError ? 'adaptation-failed' : 'write-failed';
   return {
     resourceKey: operation.resourceKey,
     environmentId: operation.environmentId,
@@ -1238,10 +1266,4 @@ function describePrepareFailure(operation: PlannedOperation, error: unknown): Pr
 
 function validationError(message: string): LibraryRequestError {
   return new LibraryRequestError(422, message);
-}
-
-function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }

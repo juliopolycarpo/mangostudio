@@ -7,11 +7,13 @@
  * a lock at all.
  */
 
+import { createKeyedLock } from '../../../lib/keyed-lock';
 import { getRuntimeClient } from '../../../services/runtime-client';
+import type { TargetPaths } from '../../../services/runtime-client/target-paths';
 import { resolveGitCommonDir } from '../domain/git-common-dir';
 import { type GitRuntimeSelection, runGit as runGitDefault } from '../infrastructure/git-cli';
 
-const mutationQueues = new Map<string, Promise<void>>();
+const mutationLock = createKeyedLock();
 
 /**
  * The two path operations a lock key needs, performed the way the machine that
@@ -38,33 +40,26 @@ export interface RepoMutationLockOptions {
 /**
  * Serializes mutations that contend on one scope while letting others proceed.
  *
+ * `signal` stops a mutation that is still queued when its turn comes, and only
+ * then. Once `mutation` runs it must not be cancelled: Git killed halfway leaves
+ * `index.lock` and a half-written tree behind for every later write.
+ *
  * `scope` is an opaque key. Callers mutating a repository must not invent one —
  * {@link createRepoMutationLock} derives the only key they may use.
  *
  * @example
  * await withMutationLock('local', '/repo/.git', () => runGit(['commit'], options));
  */
-export async function withMutationLock<T>(
+export function withMutationLock<T>(
   environmentId: string,
   scope: string,
-  mutation: () => Promise<T>
+  mutation: () => Promise<T>,
+  signal?: AbortSignal
 ): Promise<T> {
-  const key = `${environmentId}:${scope}`;
-  const previous = mutationQueues.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const queue = previous.then(() => current);
-  mutationQueues.set(key, queue);
-
-  await previous;
-  try {
+  return mutationLock.runExclusive(`${environmentId}:${scope}`, async () => {
+    signal?.throwIfAborted();
     return await mutation();
-  } finally {
-    release();
-    if (mutationQueues.get(key) === queue) mutationQueues.delete(key);
-  }
+  });
 }
 
 /**
@@ -137,14 +132,14 @@ export function createRepoMutationLock(options: RepoMutationLockOptions = {}) {
     signal?: AbortSignal
   ): Promise<T> {
     const scope = await resolveRepoLockScope(root, selection, signal);
-    return await withMutationLock(selection.environmentId, scope, mutation);
+    return await withMutationLock(selection.environmentId, scope, mutation, signal);
   }
 
   return { resolveRepoLockScope, withRepoMutationLock };
 }
 
 /** How the machine that owns the repository writes and compares its own paths. */
-async function readRuntimePaths(selection: GitRuntimeSelection): Promise<RepoLockPathSemantics> {
+export async function readRuntimePaths(selection: GitRuntimeSelection): Promise<TargetPaths> {
   const runtime = await getRuntimeClient(selection.userId, selection.environmentId);
   return runtime.paths;
 }

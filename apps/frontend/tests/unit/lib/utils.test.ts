@@ -165,6 +165,24 @@ describe('resolveApiErrorMessage', () => {
     expect(resolveApiErrorMessage(new ApiError(null), localized)).toBe(localized);
   });
 
+  it('puts what Git printed under the localized label when a Git command failed', () => {
+    const failure = {
+      error: 'Commit failed.',
+      code: 'GIT_COMMAND_FAILED',
+      details: { stderr: 'lint: 2 errors\nhusky - pre-commit failed' },
+    };
+    expect(resolveApiErrorMessage(new ApiError(failure), localized)).toBe(
+      'Falha ao salvar\nlint: 2 errors\nhusky - pre-commit failed'
+    );
+    expect(resolveApiErrorMessage(new ApiError({ ...failure, details: {} }), localized)).toBe(
+      'Commit failed.'
+    );
+    // Other codes have a text of their own that says what to do.
+    expect(resolveApiErrorMessage(new ApiError({ ...failure, code: 'CONFLICT' }), localized)).toBe(
+      'Commit failed.'
+    );
+  });
+
   it('returns the localized fallback for plain Error values', () => {
     expect(resolveApiErrorMessage(new Error('fetch failed'), localized)).toBe(localized);
     expect(resolveApiErrorMessage(new Error(DEFAULT_API_ERROR_FALLBACK), localized)).toBe(
@@ -182,13 +200,24 @@ describe('resolveApiErrorMessage', () => {
 
 describe('buildGeneratedImageFilename', () => {
   it('uses the provider-neutral app prefix', () => {
-    expect(buildGeneratedImageFilename('mangostudio', 'image-1')).toBe(
+    expect(buildGeneratedImageFilename('mangostudio', 'image-1', '/images/generated-1.png')).toBe(
       'mangostudio-art-image-1.png'
     );
   });
 
+  it.each([
+    ['/images/generated-1.jpg', 'jpg'],
+    ['/images/generated-1.webp', 'webp'],
+    ['https://cdn.test/a.JPEG?size=2', 'jpeg'],
+    ['https://cdn.test/image?id=3', 'png'],
+  ])('names the image %s with the extension %s', (imageUrl, extension) => {
+    expect(buildGeneratedImageFilename('mangostudio', 'image-1', imageUrl)).toBe(
+      `mangostudio-art-image-1.${extension}`
+    );
+  });
+
   it('sanitizes unsafe filename segments', () => {
-    expect(buildGeneratedImageFilename('mango studio', 'image/1')).toBe(
+    expect(buildGeneratedImageFilename('mango studio', 'image/1', '/images/generated-1.png')).toBe(
       'mango-studio-art-image-1.png'
     );
   });

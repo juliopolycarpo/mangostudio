@@ -1,7 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -15,20 +14,15 @@ import {
   validateDistributionManifest,
 } from '../lib/distribution-manifest';
 import { ALL_BINARY_TARGETS, releaseArchiveFileName } from '../lib/release-targets';
+import { useScratchDirs } from './support/scratch-dirs';
 
-let tempDirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of tempDirs) rmSync(dir, { force: true, recursive: true });
-  tempDirs = [];
-});
+const makeScratchDir = useScratchDirs();
 
 function fixture(runtimeProfile: RuntimeProfile = 'shipping'): {
   rootDir: string;
   manifest: ReturnType<typeof createDistributionManifest>;
 } {
-  const rootDir = mkdtempSync(join(tmpdir(), 'mango-distribution-'));
-  tempDirs.push(rootDir);
+  const rootDir = makeScratchDir('mango-distribution-');
   mkdirSync(join(rootDir, '.mango', 'out'), { recursive: true });
   writeFileSync(join(rootDir, '.mango', 'out', 'README.md'), 'readme');
   mkdirSync(join(rootDir, 'release-assets'), { recursive: true });

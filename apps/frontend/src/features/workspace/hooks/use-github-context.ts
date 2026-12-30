@@ -3,7 +3,7 @@ import type { GithubContext } from '@mangostudio/shared/github';
 import { useQuery } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 export const githubContextKeys = {
   all: ['github-context'] as const,
@@ -17,11 +17,8 @@ export function useGithubContext(chatId: string, gitState: GitRepoState | undefi
 
   return useQuery({
     queryKey: githubContextKeys.detail(chatId, branch ?? ''),
-    queryFn: async (): Promise<GithubContext> => {
-      const { data, error } = await client.api.github.context.get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    queryFn: (): Promise<GithubContext> =>
+      unwrapApi(client.api.github.context.get({ query: { chatId } })),
     enabled: branch !== undefined,
     refetchOnWindowFocus: true,
   });

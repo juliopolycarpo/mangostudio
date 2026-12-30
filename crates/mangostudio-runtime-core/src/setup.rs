@@ -1,24 +1,20 @@
 //! Answering the consent question without a person at a terminal.
 //!
-//! Mirrors the non-interactive half of `apps/runtime/src/setup.ts`:
-//! precedence (a flag, then `MANGOSTUDIO_RUNTIME_SETUP`), `--allow k=v`
+//! Owns precedence (a flag, then `MANGOSTUDIO_RUNTIME_SETUP`), `--allow k=v`
 //! overrides on top of the chosen preset, and the `setup.state` record this
-//! writes to `runtime.json`. Interactive prompting
-//! (`promptForProfile`/`promptForUpdates`/`promptForAudit`) is out of
-//! scope — this module is exactly the part of `setup.ts` that never awaits
-//! a person. `cli`'s `setup` subcommand is its caller.
+//! writes to `runtime.json`. Nothing here prompts. `cli`'s `setup`
+//! subcommand is its caller.
 //!
 //! # The setup-pending signature
 //!
-//! `RUNTIME_SETUP_PENDING_SIGNATURE` (a hub greps stderr for it) is not
-//! written by `setup.ts` at all — it belongs to `cli.ts`, on the call path
-//! that refuses to serve a `pending` slot. Here that is
+//! `RUNTIME_SETUP_PENDING_SIGNATURE` (a hub greps stderr for it) belongs to
+//! the call path that refuses to serve a `pending` slot,
 //! [`crate::consent::invocation::setup_pending_message`]; this module does
 //! not print it a second time.
 //!
 //! # Exit codes
 //!
-//! `setup.ts` itself answers only two: `0` on success, `1` on any failure
+//! `setup` answers only two: `0` on success, `1` on any failure
 //! path (an unusable profile source, an unknown `--allow` key, a
 //! malformed `--allow` value, or a write that failed).
 //! `RUNTIME_UPDATE_EXIT_CODE` (75) is a different call path entirely
@@ -62,8 +58,8 @@ impl SetupAuthority {
     }
 }
 
-/// Parses `raw` the way `setup.ts`'s local `parseBoolean` does:
-/// case-insensitive, trimmed, `true`/`yes`/`on` or `false`/`no`/`off`.
+/// Parses `raw`, trimmed and case-insensitive, as `true`/`yes`/`on` or
+/// `false`/`no`/`off`.
 /// `None` for anything else.
 ///
 /// # Example
@@ -85,13 +81,12 @@ pub fn parse_boolean(raw: &str) -> Option<bool> {
 }
 
 /// Parses `--allow fsWrite=false,shell=true` into an ordered override list.
-/// Mirrors `parseAllowOverrides`: comma-separated `key=value` pairs,
-/// whitespace around each entry ignored, a blank entry (from a trailing or
-/// doubled comma) silently skipped.
+/// Entries are comma-separated `key=value` pairs, whitespace around each
+/// ignored, a blank entry (from a trailing or doubled comma) silently skipped.
 ///
 /// # Errors
-/// The exact message `setup.ts` produces, for: a malformed entry (no `=`),
-/// an unknown capability key, or a value [`parse_boolean`] cannot read.
+/// The message to show the operator, for: a malformed entry (no `=`), an
+/// unknown capability key, or a value [`parse_boolean`] cannot read.
 ///
 /// # Example
 ///
@@ -136,10 +131,7 @@ pub fn parse_allow_overrides(value: &str) -> Result<Vec<(String, bool)>, String>
 }
 
 /// Applies `overrides` (as [`parse_allow_overrides`] returns them) onto
-/// `base`, later entries winning over earlier ones — mirrors the final
-/// `{ ...base, ...args.allow }` merge in `setup.ts`'s non-interactive path
-/// (the interactive-only `promptForUpdates` step in between is never run
-/// here, so there is nothing between the preset and the flag overrides).
+/// `base`, later entries winning over earlier ones.
 fn apply_allow_overrides(
     base: ResolvedCapabilityAllow,
     overrides: &[(String, bool)],
@@ -235,17 +227,17 @@ pub fn parse_setup_profile(raw: &str) -> Option<ManifestProfile> {
 /// [`crate::config::RuntimeConfig`] (which parses every environment variable
 /// exactly once, unvalidated) and this module (which judges whether the
 /// value it received means anything) are deliberately kept on either side
-/// of, matching `setup.ts`'s own two-step read.
+/// of.
 ///
 /// An environment value that does not parse is only fatal when `flag` is
-/// absent — mirrors `setup.ts`'s own reasoning: "the command that repairs a
-/// machine whose `MANGOSTUDIO_RUNTIME_SETUP` went stale is precisely an
-/// explicit `setup --profile … --yes`", so a flag must be able to override a
-/// broken environment rather than being refused because of it.
+/// absent: an explicit `setup --profile …` is the command that repairs a
+/// machine whose `MANGOSTUDIO_RUNTIME_SETUP` went stale, so a flag must be
+/// able to override a broken environment rather than being refused because
+/// of it.
 ///
 /// # Errors
-/// The exact message `setup.ts` raises for an unparseable
-/// `MANGOSTUDIO_RUNTIME_SETUP`, naming the bad value, when `flag` is absent.
+/// A message naming the unparseable `MANGOSTUDIO_RUNTIME_SETUP` value, when
+/// `flag` is absent.
 ///
 /// # Example
 ///
@@ -295,52 +287,21 @@ pub struct SetupOutcome {
 }
 
 impl SetupOutcome {
-    /// `setup.ts`'s own convention: success is always exit code `0`.
+    /// Success is always exit code `0`.
     #[must_use]
     pub fn exit_code(self) -> u8 {
         0
     }
 }
 
-/// Why a non-interactive setup call did not write anything.
-#[derive(Debug)]
-pub enum SetupError {
-    /// Neither a flag nor an environment variable named a profile, and
-    /// there is no interactive fallback in this build.
-    NoProfileSource,
-    /// The write to `runtime.json` itself failed.
-    Write(WriteError),
-}
-
-impl std::fmt::Display for SetupError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SetupError::NoProfileSource => write!(
-                formatter,
-                "no profile was named by a flag or by MANGOSTUDIO_RUNTIME_SETUP, and this build \
-                 cannot prompt for one."
-            ),
-            SetupError::Write(error) => write!(formatter, "{error}"),
-        }
-    }
-}
-
-impl std::error::Error for SetupError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            SetupError::NoProfileSource => None,
-            SetupError::Write(error) => Some(error),
-        }
-    }
-}
-
 /// Runs one non-interactive setup call: merges `request`'s preset with its
 /// `--allow` overrides and writes the result (plus a `setup.state` record
 /// stamped `configured`, `wall_clock.now()`, and `request`'s authority) to
-/// `slot`'s `runtime.json` under `mango_home`.
+/// `slot`'s `runtime.json` under `mango_home`. `audit` turns the audit log on
+/// or off in the same write; `None` leaves it as it is.
 ///
 /// # Errors
-/// See [`SetupError`].
+/// The [`WriteError`] that kept the answer from reaching `runtime.json`.
 ///
 /// # Example
 ///
@@ -361,6 +322,7 @@ impl std::error::Error for SetupError {
 ///     },
 ///     &home,
 ///     &SystemWallClock,
+///     None,
 /// )
 /// .unwrap();
 /// assert_eq!(outcome.profile, ManifestProfile::Readonly);
@@ -375,21 +337,8 @@ pub fn run_non_interactive_setup(
     request: &NonInteractiveSetupRequest<'_>,
     mango_home: &Path,
     wall_clock: &dyn WallClock,
-) -> Result<SetupOutcome, SetupError> {
-    run_non_interactive_setup_with_audit(request, mango_home, wall_clock, None)
-}
-
-/// Writes the consent answer and an optional audit switch under the same slot lock.
-///
-/// ```ignore
-/// run_non_interactive_setup_with_audit(&request, home, &clock, Some(true))?;
-/// ```
-pub fn run_non_interactive_setup_with_audit(
-    request: &NonInteractiveSetupRequest<'_>,
-    mango_home: &Path,
-    wall_clock: &dyn WallClock,
     audit: Option<bool>,
-) -> Result<SetupOutcome, SetupError> {
+) -> Result<SetupOutcome, WriteError> {
     let (chosen_profile, by) = request.profile;
     let base = consent_preset(chosen_profile);
     let allow = apply_allow_overrides(base, request.allow_overrides);
@@ -410,8 +359,7 @@ pub fn run_non_interactive_setup_with_audit(
     if let Some(enabled) = audit {
         updates.push(("audit", Some(serde_json::json!({"enabled":enabled}))));
     }
-    let write =
-        write_runtime_slot_config(request.slot, mango_home, &updates).map_err(SetupError::Write)?;
+    let write = write_runtime_slot_config(request.slot, mango_home, &updates)?;
 
     Ok(SetupOutcome {
         profile,
@@ -548,6 +496,7 @@ mod tests {
             },
             &home,
             &FixedWallClock::new(std::time::UNIX_EPOCH),
+            None,
         )
         .unwrap();
         assert_eq!(outcome.profile, ManifestProfile::Readonly);
@@ -566,7 +515,7 @@ mod tests {
     #[test]
     fn setup_can_write_audit_with_consent_in_one_update() {
         let home = scratch_home("audit-with-consent");
-        run_non_interactive_setup_with_audit(
+        run_non_interactive_setup(
             &NonInteractiveSetupRequest {
                 slot: RuntimeSlot::Host,
                 profile: (ManifestProfile::Readonly, SetupAuthority::Cli),
@@ -596,6 +545,7 @@ mod tests {
             },
             &home,
             &FixedWallClock::new(std::time::UNIX_EPOCH),
+            None,
         )
         .unwrap();
         assert!(outcome.allow.shell, "the override must win over the preset");
@@ -621,6 +571,7 @@ mod tests {
             },
             &home,
             &clock,
+            None,
         )
         .unwrap();
         let stored = read_runtime_slot_config(RuntimeSlot::Host, &home)

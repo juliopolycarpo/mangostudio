@@ -2,8 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { CHAT_SEARCH_MAX_LENGTH } from '@mangostudio/shared/chat';
 
-import { getDb } from '../../../src/db/database';
-import { chatSearchKey } from '../../../src/modules/chats/domain/chat-search-key';
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { insertTestChat, insertTestUser, type UserFixture } from '../../support/factories';
@@ -63,25 +61,15 @@ function liveApp() {
 async function seed(owner: UserFixture, chats: SeededChat[]) {
   for (const [index, chat] of chats.entries()) {
     const title = chat.title ?? chat.name;
-    await insertTestChat(owner.id, { id: uid(chat.name), title });
-    // A raw write, to pin `updatedAt`, so it stores the search text itself.
-    await getDb()
-      .updateTable('chats')
-      .set({
-        updatedAt: BASE_TIME + index,
-        ...(chat.workdir ? { workdir: chat.workdir } : {}),
-        ...(chat.runner
-          ? { runnerKind: 'external', runnerAgentId: null, runnerTargetId: chat.runner.targetId }
-          : {}),
-        searchText: chatSearchKey({
-          title,
-          workdir: chat.workdir ?? null,
-          runnerKind: chat.runner ? 'external' : 'mangostudio',
-          runnerTargetId: chat.runner?.targetId ?? null,
-        }),
-      })
-      .where('id', '=', uid(chat.name))
-      .execute();
+    await insertTestChat(owner.id, {
+      id: uid(chat.name),
+      title,
+      updatedAt: BASE_TIME + index,
+      ...(chat.workdir ? { workdir: chat.workdir } : {}),
+      ...(chat.runner
+        ? { runnerKind: 'external', runnerAgentId: null, runnerTargetId: chat.runner.targetId }
+        : {}),
+    });
   }
 }
 

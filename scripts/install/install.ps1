@@ -4,7 +4,7 @@
 # https://github.com/juliopolycarpo/mangostudio/releases/latest/download/install.ps1.
 # The hub binary also embeds this file verbatim (see
 # apps/api/src/modules/updates/infrastructure/embedded-installers.ts) and runs
-# it locally for -Use, -Prune, and -Uninstall.
+# it locally for an upgrade, -Use, -Prune, and -Uninstall.
 #
 # This script is the only thing that writes the install layout under
 # MANGOSTUDIO_INSTALL_DIR. Forward-compatibility rule: an older binary's
@@ -22,9 +22,6 @@ param(
   [switch]$Uninstall,
   [switch]$Help
 )
-
-$ErrorActionPreference = 'Stop'
-Set-StrictMode -Version Latest
 
 # Windows PowerShell 5.1 does not auto-load System.Net.Http, which is used for
 # resolving the latest GitHub Release redirect below. PowerShell 7 already has
@@ -56,8 +53,10 @@ function Show-Usage {
   Write-Host '  -Local <archive>  Install from a local archive (.zip release archive or .tgz npm tarball)'
   Write-Host '  -Use <version>    Point at an already installed version without downloading'
   Write-Host '  -Rollback         Point at the version that was current before the last switch'
-  Write-Host '  -Prune            Remove installed versions other than current and previous'
-  Write-Host '  -Uninstall        Remove the install root, the .cmd shim, and the user PATH entry'
+  Write-Host '  -Prune            Remove installed versions other than current, previous and running ones'
+  Write-Host '  -Uninstall        Remove the installed versions, the installer''s own files, the .cmd shim and'
+  Write-Host '                    the user PATH entry; an install root or bin directory with other files'
+  Write-Host '                    in it stays, and so does the PATH entry of that bin directory'
   Write-Host '  -Help             Show this help message'
   Write-Host ''
   Write-Host 'Environment:'
@@ -279,7 +278,9 @@ function Get-ManifestField([string]$ManifestPath, [string]$Key) {
 function Read-OriginRecord([string]$Path) {
   if (-not (Test-Path $Path)) { return $null }
   try {
-    return Get-Content -Raw $Path | ConvertFrom-Json
+    # The file is UTF-8 without a BOM, which Windows PowerShell 5.1 reads in the
+    # ANSI code page unless it is told.
+    return Get-Content -Raw -Encoding UTF8 $Path | ConvertFrom-Json
   } catch {
     return $null
   }
@@ -340,6 +341,16 @@ function Write-OriginRecord([string]$Path, $Record) {
   Move-Item -Path $tmp -Destination $Path -Force
 }
 
+# The version to roll back to from $Current. The record is written after the
+# shim moves, so a run that stopped in between left it naming the version that
+# was current before: that one is the rollback target, not the previousVersion
+# beside it, which is one step older or missing.
+function Get-RollbackVersion($Record, [string]$Current) {
+  $recorded = Get-Prop $Record 'version'
+  if ($recorded -and $recorded -ne $Current) { return $recorded }
+  return Get-Prop $Record 'previousVersion'
+}
+
 # Record a pointer swap (fresh install, -Use, -Rollback). SourceKind empty
 # carries over the previous record's source (a pointer-only republish did not
 # download anything new); SourceSha empty drops the field.
@@ -360,14 +371,14 @@ function Save-OriginRecord {
   $prunePending = Get-Prop $existing 'prunePending'
 
   # A repair install, a retried upgrade, or -Use <current> reports
-  # NewVersion -eq OldVersion: the pointer never actually moved. Keep the
-  # rollback anchor pointing at whatever it already recorded instead of
-  # collapsing previousVersion onto the version that is not changing.
-  $previousVersion = if ($NewVersion -eq $OldVersion) { Get-Prop $existing 'previousVersion' } else { $OldVersion }
+  # NewVersion -eq OldVersion: the pointer does not move in this run. Keep the
+  # rollback target instead of collapsing previousVersion onto the version
+  # that is not changing.
+  $previousVersion = if ($NewVersion -eq $OldVersion) { Get-RollbackVersion $existing $NewVersion } else { $OldVersion }
 
   $sourceVal = if ($SourceKind) { $SourceKind } else { $oldSource }
   $channel = Get-VersionChannel $NewVersion
-  $installedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+  $installedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
 
   $record = New-OriginRecord -Origin $OriginKind -Channel $channel -RecordVersion $NewVersion `
     -PreviousVersion $previousVersion -SourceSha $SourceSha -InstalledAt $installedAt `
@@ -377,17 +388,17 @@ function Save-OriginRecord {
 }
 
 # Record a prune: only prunePending changes, everything else carries over
-# unchanged — a prune neither installs nor moves the pointer.
+# unchanged — a prune neither installs nor moves the pointer. The record is
+# edited in place, not rebuilt from strings: ConvertFrom-Json in PowerShell 7
+# makes a date of installedAt, which ConvertTo-Json writes back as ISO 8601 and
+# a [string] parameter does not.
 function Save-PruneRecord([string]$InstallRoot, [string[]]$Remaining) {
   $originFile = Join-Path $InstallRoot 'install-origin.json'
-  $existing = Read-OriginRecord $originFile
-  if ($null -eq $existing) { return }
+  $record = Read-OriginRecord $originFile
+  if ($null -eq $record) { return }
 
-  $record = New-OriginRecord -Origin (Get-Prop $existing 'origin') -Channel (Get-Prop $existing 'channel') `
-    -RecordVersion (Get-Prop $existing 'version') -PreviousVersion (Get-Prop $existing 'previousVersion') `
-    -SourceSha (Get-Prop $existing 'sourceSha') -InstalledAt (Get-Prop $existing 'installedAt') `
-    -Source (Get-Prop $existing 'source') -BinDir (Get-Prop $existing 'binDir') `
-    -PrunePending $Remaining -Carry $existing
+  $record.PSObject.Properties.Remove('prunePending')
+  if ($Remaining) { $record | Add-Member -NotePropertyName 'prunePending' -NotePropertyValue $Remaining }
 
   Write-OriginRecord $originFile $record
 }
@@ -440,6 +451,35 @@ function Test-PathListContains([string[]]$Entries, [string]$Candidate) {
   return $false
 }
 
+# The entries of a PATH value. An older installer glued $BinDir onto the only entry of a PATH,
+# as in C:\ToolsC:\Users\ada\mangostudio\bin; such an entry comes back as the two it was.
+# Wrap a call in @(): PowerShell hands a single entry over as a plain string.
+function Get-PathEntries([AllowNull()][string]$Value, [string]$BinDir) {
+  foreach ($entry in @(Split-PathList $Value)) {
+    $before = $entry.Length - $BinDir.Length
+    if ($before -gt 0 -and $BinDir -match '^[A-Za-z]:\\' -and
+      $entry.EndsWith($BinDir, [StringComparison]::OrdinalIgnoreCase)) {
+      $entry.Substring(0, $before)
+      $entry.Substring($before)
+    } else {
+      $entry
+    }
+  }
+}
+
+# $Value with $BinDir as an entry of its own, once.
+function Join-PathWith([AllowNull()][string]$Value, [string]$BinDir) {
+  $entries = @(Get-PathEntries $Value $BinDir)
+  if (-not (Test-PathListContains $entries $BinDir)) { $entries += $BinDir }
+  return $entries -join ';'
+}
+
+# $Value without $BinDir.
+function Join-PathWithout([AllowNull()][string]$Value, [string]$BinDir) {
+  $entries = @(Get-PathEntries $Value $BinDir | Where-Object { -not (Test-PathListContains @($_) $BinDir) })
+  return $entries -join ';'
+}
+
 function Add-UserPath([string]$BinDir) {
   # Trade-off, left as-is: [Environment]::SetEnvironmentVariable('Path', ...,
   # User) rewrites the registry value as REG_SZ, expanding any %VAR%
@@ -451,33 +491,21 @@ function Add-UserPath([string]$BinDir) {
   # the PATH update at all.
   $target = [System.EnvironmentVariableTarget]::User
   $userPath = [Environment]::GetEnvironmentVariable('Path', $target)
-  $userParts = Split-PathList $userPath
-  $changed = $false
+  $newPath = Join-PathWith $userPath $BinDir
+  $env:Path = Join-PathWith $env:Path $BinDir
 
-  if (-not (Test-PathListContains $userParts $BinDir)) {
-    [Environment]::SetEnvironmentVariable('Path', (($userParts + $BinDir) -join ';'), $target)
-    $changed = $true
-  }
-
-  $processParts = Split-PathList $env:Path
-  if (-not (Test-PathListContains $processParts $BinDir)) {
-    $env:Path = (($processParts + $BinDir) -join ';')
-  }
-
-  return $changed
+  if ($newPath -ceq (@(Split-PathList $userPath) -join ';')) { return $false }
+  [Environment]::SetEnvironmentVariable('Path', $newPath, $target)
+  return $true
 }
 
 function Remove-UserPath([string]$BinDir) {
   $target = [System.EnvironmentVariableTarget]::User
   $userPath = [Environment]::GetEnvironmentVariable('Path', $target)
-  $userParts = Split-PathList $userPath
-  $normalizedTarget = Normalize-PathEntry $BinDir
-  $filtered = @($userParts | Where-Object {
-      -not [StringComparer]::OrdinalIgnoreCase.Equals((Normalize-PathEntry $_), $normalizedTarget)
-    })
+  $newPath = Join-PathWithout $userPath $BinDir
 
-  if ($filtered.Count -eq $userParts.Count) { return $false }
-  [Environment]::SetEnvironmentVariable('Path', ($filtered -join ';'), $target)
+  if ($newPath -ceq (@(Split-PathList $userPath) -join ';')) { return $false }
+  [Environment]::SetEnvironmentVariable('Path', $newPath, $target)
   return $true
 }
 
@@ -501,12 +529,78 @@ function Get-ShimVersionDir([string]$CmdPath) {
   return Normalize-PathEntry $target
 }
 
-# Whether a version directory sits directly inside this install root — what
-# makes a shim on PATH ours to read a version out of, or to remove.
-function Test-ShimOwnedBy([string]$InstallRoot, [AllowNull()][string]$VersionDir) {
-  if ([string]::IsNullOrEmpty($VersionDir)) { return $false }
-  $parent = Normalize-PathEntry (Split-Path $VersionDir -Parent)
+# Whether a directory sits directly inside this install root — for the version
+# directory of a shim on PATH, what makes the shim ours to read a version out
+# of, or to remove.
+function Test-DirectlyInRoot([string]$InstallRoot, [AllowNull()][string]$Dir) {
+  if ([string]::IsNullOrEmpty($Dir)) { return $false }
+  $parent = Normalize-PathEntry (Split-Path $Dir -Parent)
   return [StringComparer]::OrdinalIgnoreCase.Equals($parent, (Normalize-PathEntry $InstallRoot))
+}
+
+# Whether a directory is a version this installer (or the Cargo launcher) put
+# there. The name alone proves nothing in a shared root such as C:\Tools, where
+# another program can keep a 1.2.3 of its own: the hub has to be in it. A
+# junction is never ours, and Windows PowerShell 5.1 would follow it.
+function Test-InstalledVersion([string]$Dir) {
+  if ((Split-Path $Dir -Leaf) -notmatch '^\d+\.\d+\.\d+') { return $false }
+  if (-not (Test-Path -LiteralPath (Join-Path $Dir 'mangostudio.exe') -PathType Leaf)) { return $false }
+  return -not (Test-ReparsePoint (Get-Item -LiteralPath $Dir -Force))
+}
+
+# Whether the record names this directory as one an earlier prune could not
+# remove. That prune may have deleted the hub before it stopped at another
+# file, which leaves nothing in the directory for Test-InstalledVersion to know
+# it by.
+function Test-PrunePending([string]$Dir) {
+  $name = Split-Path $Dir -Leaf
+  if ($name -notmatch '^\d+\.\d+\.\d+') { return $false }
+  $record = Read-OriginRecord (Join-Path (Split-Path $Dir -Parent) 'install-origin.json')
+  if (@(Get-Prop $record 'prunePending') -notcontains $name) { return $false }
+  return -not (Test-ReparsePoint (Get-Item -LiteralPath $Dir -Force))
+}
+
+# Whether a program runs from this version directory. Windows refuses to open a
+# running executable for writing, however it was started; Get-Process would name
+# the `current` junction for a hub started through it. A hub whose version was
+# installed again runs from the copy Install-VersionTree set aside, and still
+# starts its runtime from $Dir. An executable that cannot be opened for another
+# reason counts as running: keeping a version is the side to err on.
+function Test-VersionRunning([string]$Dir) {
+  $replaced = Join-Path (Split-Path $Dir -Parent) ".rollback-$(Split-Path $Dir -Leaf)-*"
+  $copies = @($Dir) + @(Get-ChildItem -Path $replaced -Directory -Force | ForEach-Object { $_.FullName })
+  $executables = foreach ($copy in $copies) {
+    foreach ($name in @('mangostudio.exe', 'mangostudio-runtime.exe')) { Join-Path $copy $name }
+  }
+  foreach ($exePath in $executables) {
+    if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) { continue }
+    try {
+      [System.IO.File]::Open($exePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None).Dispose()
+    } catch {
+      return $true
+    }
+  }
+  return $false
+}
+
+# Whether $Version is what the install points at now or rolls back to.
+function Test-CurrentOrPrevious([string]$InstallRoot, [string]$BinDir, [string]$Version) {
+  $current = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
+  if ($Version -eq $current) { return $true }
+  $record = Read-OriginRecord (Join-Path $InstallRoot 'install-origin.json')
+  return $Version -eq (Get-RollbackVersion $record $current)
+}
+
+# Whether the process that made a scratch directory still runs. Its id is the
+# last part of the name: .install-<version>-<pid>, .staging-<version>-<pid>. A
+# copy Install-VersionTree set aside ends in a guid and has no owner to wait for.
+function Test-ScratchInUse([string]$Name) {
+  if ($Name -notmatch '[-.]([1-9]\d{0,8})$') { return $false }
+  return $null -ne (Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue)
+}
+
+function Test-ReparsePoint($Item) {
+  return ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
 }
 
 # The .cmd shim's own quoted path is the single source of truth for "what
@@ -514,7 +608,7 @@ function Test-ShimOwnedBy([string]$InstallRoot, [AllowNull()][string]$VersionDir
 # or a pre-`current` install did, so it doubles as legacy detection.
 function Get-CurrentVersionFromCmd([string]$InstallRoot, [string]$CmdPath) {
   $versionDir = Get-ShimVersionDir $CmdPath
-  if (-not (Test-ShimOwnedBy $InstallRoot $versionDir)) { return $null }
+  if (-not (Test-DirectlyInRoot $InstallRoot $versionDir)) { return $null }
   return Split-Path $versionDir -Leaf
 }
 
@@ -611,8 +705,8 @@ function Test-LockViolation($Failure) {
 # stream that holds it ($null when this host cannot lock: warned about and let
 # through, which is how installs ran before this lock existed). Throws only when
 # the holder outlasts MANGOSTUDIO_INSTALL_LOCK_TIMEOUT. Release it with
-# Exit-VersionLock.
-function Enter-VersionLock([string]$InstallRoot, [string]$Version) {
+# Exit-VersionLock. $TimeoutSeconds replaces that variable's value when given.
+function Enter-VersionLock([string]$InstallRoot, [string]$Version, [Nullable[double]]$TimeoutSeconds) {
   $lockPath = Join-Path $InstallRoot ".launcher-$Version.lock"
   New-Item -ItemType Directory -Force $InstallRoot | Out-Null
 
@@ -624,7 +718,7 @@ function Enter-VersionLock([string]$InstallRoot, [string]$Version) {
     return $null
   }
 
-  $timeout = Get-InstallLockTimeoutSeconds
+  $timeout = if ($null -ne $TimeoutSeconds) { $TimeoutSeconds } else { Get-InstallLockTimeoutSeconds }
   $waited = [System.Diagnostics.Stopwatch]::StartNew()
   $nextNotice = 0
   while ($true) {
@@ -696,6 +790,13 @@ function Get-ShimTarget([string]$BinDir, [string]$ExePath) {
   return '%~dp0' + $relative
 }
 
+# cmd.exe reads a .cmd line by line, reopening it after each command and going
+# on at the old byte offset, and an upgrade replaces this shim while the hub it
+# started still runs. So the line that starts the hub ends the batch itself
+# (`call exit /b %errorlevel%`; a plain `exit /b` there reports 0 to `cmd /c`),
+# and a cmd.exe still running the earlier one-line shim resumes inside the
+# padding and leaves through `@exit /b` with the hub's exit code. That offset is
+# the old shim's length, under 320 bytes for any path cmd.exe can run.
 function Write-Shim([string]$InstallRoot, [string]$Version, [string]$BinDir) {
   $exePath = Join-Path (Join-Path $InstallRoot $Version) 'mangostudio.exe'
   $shimPath = Get-BinCmdPath $BinDir
@@ -706,7 +807,10 @@ function Write-Shim([string]$InstallRoot, [string]$Version, [string]$BinDir) {
   # C:\Users\José\... survives OEM. Get-ShimVersionDir decodes the same way.
   Set-Content -Path $tmp -Encoding Oem -Value @(
     '@echo off',
-    ('"{0}" %*' -f (Get-ShimTarget $BinDir $exePath))
+    '@goto run',
+    ((' ' * 320) + '@exit /b %errorlevel%'),
+    ':run',
+    ('"{0}" %* & call exit /b %%errorlevel%%' -f (Get-ShimTarget $BinDir $exePath))
   )
   Move-Item -Path $tmp -Destination $shimPath -Force
   return $shimPath
@@ -773,7 +877,9 @@ function Expand-InstallArchive([string]$ArchivePath, [string]$Version, [string]$
     if ($ArchivePath -like '*.tgz') {
       Expand-NpmTarball $ArchivePath $tempInstall
     } elseif ($ArchivePath -like '*.zip') {
-      Expand-Archive -Path $ArchivePath -DestinationPath $tempInstall -Force
+      # Expand-Archive is a module function, which does not see the caller's
+      # $ErrorActionPreference.
+      Expand-Archive -Path $ArchivePath -DestinationPath $tempInstall -Force -ErrorAction Stop
     } else {
       Fail "unsupported archive type: $ArchivePath"
     }
@@ -896,45 +1002,82 @@ function Test-SmokeOrFail([string]$Dir, [string]$Expected, [bool]$RemoveOnFailur
 
 # --- Actions -------------------------------------------------------------
 
+# Move the checked scratch copy to "<install root>\<version>", as the Cargo
+# launcher's replace_install does: the tree in the way is renamed aside and
+# deleted only once the new one is in. Deleting it first took
+# mangostudio-runtime.exe from a running hub and then stopped at the locked
+# mangostudio.exe. NTFS renames a directory with a running exe in it (checked
+# on Windows 11), but refuses while a process has it as its working directory
+# or holds another file in it open; that fails here with nothing changed.
+#
+# The smoke check ran on the scratch copy, so the version lock is held only from
+# this swap until the caller has recorded the version: the prune of another
+# upgrade would remove one that nothing points at yet. Returns the lock for the
+# caller to release. The finally block also covers Ctrl-C, which skips a catch: during
+# the lock wait (up to an hour) or between the two renames.
+function Install-VersionTree([string]$InstallRoot, [string]$Version, [string]$TempInstall) {
+  $installDir = Join-Path $InstallRoot $Version
+  # A .rollback- name, so that -Prune sweeps a copy that could not be deleted.
+  # Not $PID: with irm | iex that is the user's shell, the same for every install in the window,
+  # and a copy that is still locked keeps its name.
+  $replacedName = ".rollback-$Version-$([guid]::NewGuid().ToString('N'))"
+  $replacedDir = Join-Path $InstallRoot $replacedName
+  $versionLock = $null
+  $installed = $false
+  try {
+    $versionLock = Enter-VersionLock $InstallRoot $Version
+    try {
+      if (Test-Path -LiteralPath $installDir) {
+        Rename-Item -LiteralPath $installDir -NewName $replacedName -ErrorAction Stop
+      }
+      Rename-Item -LiteralPath $TempInstall -NewName $Version -ErrorAction Stop
+    } catch {
+      Fail "cannot replace ${installDir}: $($_.Exception.Message) Stop MangoStudio, close whatever uses that directory and run the installer again."
+    }
+    $installed = $true
+  } finally {
+    if (-not $installed) {
+      if ((Test-Path -LiteralPath $replacedDir) -and -not (Test-Path -LiteralPath $installDir)) {
+        Rename-Item -LiteralPath $replacedDir -NewName $Version -ErrorAction Continue
+      }
+      Remove-Item -LiteralPath $TempInstall -Recurse -Force -ErrorAction SilentlyContinue
+      Exit-VersionLock $versionLock
+    }
+  }
+
+  if (Test-Path -LiteralPath $replacedDir) {
+    Remove-Item -LiteralPath $replacedDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $replacedDir) {
+      Write-Host "The replaced copy is still in use and stays in $replacedDir; -Prune removes it after MangoStudio restarts."
+    }
+  }
+  return $versionLock
+}
+
 function Complete-Install([string]$InstallRoot, [string]$BinDir, [string]$OriginKind, [string]$ArchivePath, [string]$InstallVersion, [string]$SourceKind, [string]$SourceSha) {
   $installDir = Join-Path $InstallRoot $InstallVersion
   $tempInstall = Expand-InstallArchive $ArchivePath $InstallVersion $InstallRoot
   Test-SmokeOrFail $tempInstall $InstallVersion $true
-
-  # The smoke check ran on the scratch copy, so the lock is held only for the
-  # swap itself: no launcher or second installer can move a tree in between
-  # the Remove-Item and the Move-Item. The scratch copy is removed by the
-  # finally block when the swap never started: a holder that outlasts the
-  # timeout, or Ctrl-C during the wait (which can last an hour), leaves the
-  # installed tree alone and takes the scratch copy with it.
-  $versionLock = $null
-  $swapStarted = $false
+  $versionLock = Install-VersionTree $InstallRoot $InstallVersion $tempInstall
   try {
-    $versionLock = Enter-VersionLock $InstallRoot $InstallVersion
-    $swapStarted = $true
-    if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
-    Move-Item $tempInstall $installDir
+    $oldVersion = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
+
+    # Junction first: it is the pointer a restart resolves through, so a failure
+    # there has to stop the install while the shim and the origin record still
+    # name the previous version.
+    Set-CurrentJunction $InstallRoot $InstallVersion
+    $shimPath = Write-Shim $InstallRoot $InstallVersion $BinDir
+    Save-OriginRecord -InstallRoot $InstallRoot -OriginKind $OriginKind -NewVersion $InstallVersion `
+      -OldVersion $oldVersion -SourceKind $SourceKind -SourceSha $SourceSha -BinDir $BinDir
   } finally {
     Exit-VersionLock $versionLock
-    if (-not $swapStarted) {
-      Remove-Item $tempInstall -Recurse -Force -ErrorAction SilentlyContinue
-    }
   }
-
-  $oldVersion = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
-
-  # Junction first: it is the pointer a restart resolves through, so a failure
-  # there has to stop the install while the shim and the origin record still
-  # name the previous version.
-  Set-CurrentJunction $InstallRoot $InstallVersion
-  $shimPath = Write-Shim $InstallRoot $InstallVersion $BinDir
-  Save-OriginRecord -InstallRoot $InstallRoot -OriginKind $OriginKind -NewVersion $InstallVersion `
-    -OldVersion $oldVersion -SourceKind $SourceKind -SourceSha $SourceSha -BinDir $BinDir
 
   $pathChanged = Add-UserPath $BinDir
 
   Write-Host "Installed MangoStudio $InstallVersion to $installDir"
   Write-Host "Created $shimPath"
+  if ($OriginKind -eq 'upgrade') { Invoke-PruneAfterUpgrade $InstallRoot $BinDir }
   if ($pathChanged) {
     Write-Host "Added $BinDir to your user PATH. Restart open shells before running mangostudio there."
   } else {
@@ -1054,19 +1197,26 @@ function Invoke-Use([string]$InstallRoot, [string]$BinDir, [string]$OriginKind, 
 function Invoke-Rollback([string]$InstallRoot, [string]$BinDir, [string]$OriginKind) {
   $originFile = Join-Path $InstallRoot 'install-origin.json'
   if (-not (Test-Path $originFile)) { Fail 'no install-origin.json found; nothing to roll back to' }
-  $record = Read-OriginRecord $originFile
-  $previous = Get-Prop $record 'previousVersion'
+  $current = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
+  $previous = Get-RollbackVersion (Read-OriginRecord $originFile) $current
   if ([string]::IsNullOrWhiteSpace($previous)) { Fail 'no previous version recorded to roll back to' }
   Invoke-Use $InstallRoot $BinDir $OriginKind $previous
 }
 
-function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
+# The last step of an upgrade the hub runs. The new version is in place by now, so
+# nothing that goes wrong here may fail the upgrade, and no other installer's lock
+# is worth more than a few seconds of it: what stays is removed next time.
+function Invoke-PruneAfterUpgrade([string]$InstallRoot, [string]$BinDir) {
+  try {
+    Invoke-Prune $InstallRoot $BinDir 5
+  } catch {
+    Write-Host "Old versions were not all removed; the next upgrade tries again. $($_.Exception.Message)"
+  }
+}
+
+function Invoke-Prune([string]$InstallRoot, [string]$BinDir, [Nullable[double]]$LockTimeoutSeconds) {
   $current = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
   if ([string]::IsNullOrWhiteSpace($current)) { Fail 'no current version recorded; nothing to prune against' }
-
-  $originFile = Join-Path $InstallRoot 'install-origin.json'
-  $existing = Read-OriginRecord $originFile
-  $previous = Get-Prop $existing 'previousVersion'
 
   # ForEach-Object runs its script block in a child scope, so a name this loop
   # could not remove is emitted to the pipeline rather than accumulated into an
@@ -1074,20 +1224,28 @@ function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
   # and never reach $remaining below.
   $remaining = @(Get-ChildItem -Path $InstallRoot -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
       $name = $_.Name
-      if ($name -notmatch '^\d+\.\d+\.\d+') { return }
-      if ($name -eq $current) { return }
-      if ($previous -and $name -eq $previous) { return }
+      if (-not ((Test-InstalledVersion $_.FullName) -or (Test-PrunePending $_.FullName))) { return }
+      if (Test-CurrentOrPrevious $InstallRoot $BinDir $name) { return }
+
+      # Remove-Item would delete the runtime next to a running hub, which starts
+      # it on demand, before it stopped at the locked mangostudio.exe.
+      if (Test-VersionRunning $_.FullName) {
+        Write-Host "Kept $name, which is in use"
+        return $name
+      }
 
       # A launcher installing this version holds its lock while it moves a
       # tree in; a prune that outwaits it leaves the version for the next run.
       $versionLock = $null
       try {
-        $versionLock = Enter-VersionLock $InstallRoot $name
+        $versionLock = Enter-VersionLock $InstallRoot $name $LockTimeoutSeconds
       } catch {
         Write-Host "Could not remove $name (another installer holds its lock; run again once it finishes)"
         return $name
       }
       try {
+        # The installer that held the lock may have made this version the current one.
+        if (Test-CurrentOrPrevious $InstallRoot $BinDir $name) { return }
         Remove-Item -Path $_.FullName -Recurse -Force -ErrorAction Stop
         Write-Host "Removed $name"
       } catch {
@@ -1101,15 +1259,18 @@ function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
   # Leftover scratch directories from an install/upgrade that failed before
   # the swap (Expand-InstallArchive) or was interrupted mid-flight. They
   # never match the version-directory pattern above, so a plain prune leaves
-  # them to accumulate forever; sweep them explicitly.
+  # them to accumulate forever; sweep them explicitly. The one of a live process
+  # is not left over: an upgrade runs this script from its own.
   Get-ChildItem -Path $InstallRoot -Directory -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '^\.(install|staging|rollback)-' } |
+    Where-Object { $_.Name -match '^\.(install|staging|rollback)-\d+\.\d+\.\d+' -and -not (Test-ScratchInUse $_.Name) } |
     ForEach-Object {
+      # In the catch, $_ is the error.
+      $name = $_.Name
       try {
         Remove-Item -Path $_.FullName -Recurse -Force -ErrorAction Stop
-        Write-Host "Removed $($_.Name)"
+        Write-Host "Removed $name"
       } catch {
-        Write-Host "Could not remove $($_.Name) (close editors or stop the process, then run again)"
+        Write-Host "Could not remove $name (close editors or stop the process, then run again)"
       }
     }
 
@@ -1131,36 +1292,77 @@ function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
   Save-PruneRecord $InstallRoot $remaining
 }
 
+function Test-DirectoryEmpty([string]$Dir) {
+  return $null -eq (Get-ChildItem -LiteralPath $Dir -Force | Select-Object -First 1)
+}
+
+# Remove what this installer and the Cargo launcher create in the root, by
+# name, and the root itself only once it is empty: MANGOSTUDIO_INSTALL_DIR may
+# name a directory other programs use.
 function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
-  $removed = @()
+  $entries = @(Get-ChildItem -LiteralPath $InstallRoot -Force -ErrorAction SilentlyContinue)
+  $versions = @($entries | Where-Object { (Test-InstalledVersion $_.FullName) -or (Test-PrunePending $_.FullName) })
+  # Before anything goes: Windows cannot delete a running program, and an uninstall that stopped
+  # there would have removed the `mangostudio stop` that is needed next.
+  $running = @($versions | Where-Object { Test-VersionRunning $_.FullName })
+  if ($running.Count -gt 0) {
+    Fail "MangoStudio $($running[0].Name) is in use, so nothing was removed. Run 'mangostudio stop', then uninstall again."
+  }
 
   $cmdPath = Get-BinCmdPath $BinDir
-  if (Test-Path $cmdPath) {
-    if (Test-ShimOwnedBy $InstallRoot (Get-ShimVersionDir $cmdPath)) {
-      Remove-Item -Force $cmdPath
-      $removed += $cmdPath
+  if (Test-DirectlyInRoot $InstallRoot (Get-ShimVersionDir $cmdPath)) {
+    Remove-Item -LiteralPath $cmdPath -Force
+    Write-Host "Removed $cmdPath"
+    # Only a bin directory inside the root is the installer's to remove.
+    if ((Test-DirectlyInRoot $InstallRoot $BinDir) -and (Test-DirectoryEmpty $BinDir)) {
+      Remove-Item -LiteralPath $BinDir -Force
     }
   }
-
-  if (Test-Path $InstallRoot) {
-    Remove-Junction (Join-Path $InstallRoot 'current')
-    Remove-Item -Path $InstallRoot -Recurse -Force
-    $removed += $InstallRoot
+  # Other programs in the bin directory still need it on the PATH.
+  if (-not (Test-Path -LiteralPath $BinDir) -or (Test-DirectoryEmpty $BinDir)) {
+    if (Remove-UserPath $BinDir) { Write-Host "Removed $BinDir from your user PATH." }
   }
 
-  $pathChanged = Remove-UserPath $BinDir
+  $originFile = Join-Path $InstallRoot 'install-origin.json'
+  $recorded = Get-Prop (Read-OriginRecord $originFile) 'version'
+  if ($versions.Count -eq 0 -and -not $recorded) {
+    Write-Host "No MangoStudio install found in $InstallRoot; nothing in it was removed."
+    return
+  }
 
-  if ($removed.Count -eq 0) {
-    Write-Host 'Nothing to uninstall.'
+  # Junctions before versions, and never through Remove-Item -Recurse.
+  foreach ($link in @($entries | Where-Object { $_.Name -match '^(current|\.current\.\d+)$' -and (Test-ReparsePoint $_) })) {
+    $target = [string]($link.Target | Select-Object -First 1)
+    if (-not (Test-DirectlyInRoot $InstallRoot $target)) { continue }
+    if ((Split-Path $target -Leaf) -eq $recorded -or (Test-InstalledVersion $target)) {
+      Remove-Junction $link.FullName
+    }
+  }
+  $versions | Remove-Item -Recurse -Force
+  $entries |
+    Where-Object { $_.Name -match '^\.((install|staging|rollback|launcher-staging|launcher-trash)-\d+\.\d+\.\d+.*|launcher-\d+\.\d+\.\d+.*\.lock)$|^install-origin\.json\.tmp\.\d+$' } |
+    Remove-Item -Recurse -Force
+  # Last, so that an uninstall that stopped halfway still finds an install.
+  if (Test-Path -LiteralPath $originFile) { Remove-Item -LiteralPath $originFile -Force }
+
+  if (Test-DirectoryEmpty $InstallRoot) {
+    Remove-Item -LiteralPath $InstallRoot -Force
+    Write-Host "Removed $InstallRoot"
   } else {
-    foreach ($item in $removed) { Write-Host "Removed $item" }
-  }
-  if ($pathChanged) {
-    Write-Host "Removed $BinDir from your user PATH."
+    Write-Host "Removed MangoStudio from $InstallRoot and kept the directory, which has other files in it"
   }
 }
 
 function Invoke-Main {
+  # Set here, not at the top of the file: `irm ... | iex` runs the file in the
+  # user's own scope, where they would stay on after the install. Every function
+  # above inherits them from this one.
+  $ErrorActionPreference = 'Stop'
+  Set-StrictMode -Version Latest
+  # Windows PowerShell 5.1 redraws its progress bar for every block it reads,
+  # which takes most of the time of a download.
+  $ProgressPreference = 'SilentlyContinue'
+
   if ($Help) {
     Show-Usage
     return

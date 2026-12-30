@@ -1,30 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
-
 import { collectMcpDoctorChecks } from '../../../src/cli/mcp-doctor-checks';
-import type { McpServerSelect } from '../../../src/db/types';
 import type { McpDiagnosticsDeps } from '../../../src/modules/mcp-servers/application/mcp-diagnostics';
-
-function makeRow(overrides: Partial<McpServerSelect> = {}): McpServerSelect {
-  return {
-    id: 'server-1',
-    userId: 'user-1',
-    name: 'GitHub',
-    slug: 'github',
-    transport: 'stdio',
-    environmentId: LOCAL_ENVIRONMENT_ID,
-    command: 'uvx',
-    argsJson: '[]',
-    envJson: '{}',
-    url: null,
-    enabled: 1,
-    timeoutMs: null,
-    createdAt: 1,
-    updatedAt: 1,
-    ...overrides,
-  };
-}
+import { makeMcpServerRow } from '../../support/mcp-server-row';
 
 function makeDeps(overrides: Partial<McpDiagnosticsDeps> = {}): McpDiagnosticsDeps {
   return {
@@ -43,7 +21,7 @@ function find(results: Awaited<ReturnType<typeof collectMcpDoctorChecks>>, label
 describe('collectMcpDoctorChecks', () => {
   it('renders a base row and a passing PATH check', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow()],
+      [makeMcpServerRow()],
       { probe: false, serverRunning: false },
       makeDeps()
     );
@@ -54,7 +32,7 @@ describe('collectMcpDoctorChecks', () => {
 
   it('fails the PATH check when the command is missing on PATH', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow()],
+      [makeMcpServerRow()],
       { probe: false, serverRunning: false },
       makeDeps({ resolveCommandOnPath: () => false })
     );
@@ -66,7 +44,7 @@ describe('collectMcpDoctorChecks', () => {
 
   it('renders a failing probe with the typed reason detail', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow()],
+      [makeMcpServerRow()],
       { probe: true, serverRunning: false },
       makeDeps({
         probeServer: () =>
@@ -83,28 +61,9 @@ describe('collectMcpDoctorChecks', () => {
     expect(probe.detail).toBe('connection refused');
   });
 
-  it('warns about overlong tool names', async () => {
-    const longName = 'y'.repeat(60);
-    const results = await collectMcpDoctorChecks(
-      [makeRow()],
-      { probe: true, serverRunning: false },
-      makeDeps({
-        probeServer: () =>
-          Promise.resolve({
-            ok: true,
-            tools: [{ name: longName, description: '', inputSchema: {} }],
-          }),
-      })
-    );
-
-    const tools = find(results, 'MCP github tools');
-    expect(tools.status).toBe('warn');
-    expect(tools.detail).toContain('exceeds 64 chars');
-  });
-
   it('adds a note when a server is running during a probe', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow()],
+      [makeMcpServerRow()],
       { probe: true, serverRunning: true },
       makeDeps()
     );
@@ -114,7 +73,7 @@ describe('collectMcpDoctorChecks', () => {
 
   it('fails when an enabled stdio server has no command configured', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow({ command: null })],
+      [makeMcpServerRow({ command: null })],
       { probe: false, serverRunning: false },
       makeDeps()
     );
@@ -126,7 +85,7 @@ describe('collectMcpDoctorChecks', () => {
 
   it('warns when a disabled stdio server has no command configured', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow({ command: '', enabled: 0 })],
+      [makeMcpServerRow({ command: '', enabled: 0 })],
       { probe: false, serverRunning: false },
       makeDeps()
     );
@@ -138,7 +97,7 @@ describe('collectMcpDoctorChecks', () => {
 
   it('omits a command row for http servers', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
+      [makeMcpServerRow({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
       { probe: false, serverRunning: false },
       makeDeps()
     );
@@ -148,7 +107,7 @@ describe('collectMcpDoctorChecks', () => {
 
   it('does not probe stdio servers with a missing command', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow({ command: '   ' })],
+      [makeMcpServerRow({ command: '   ' })],
       { probe: true, serverRunning: false },
       makeDeps({
         probeServer: () => Promise.resolve({ ok: true, tools: [] }),
@@ -161,7 +120,7 @@ describe('collectMcpDoctorChecks', () => {
 
   it('marks a disabled server without a probe row', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow({ enabled: 0 })],
+      [makeMcpServerRow({ enabled: 0 })],
       { probe: true, serverRunning: false },
       makeDeps()
     );
@@ -172,7 +131,7 @@ describe('collectMcpDoctorChecks', () => {
 
   it('warns (not fails) when a disabled server command is missing', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow({ enabled: 0 })],
+      [makeMcpServerRow({ enabled: 0 })],
       { probe: false, serverRunning: false },
       makeDeps({ resolveCommandOnPath: () => false })
     );
@@ -184,7 +143,7 @@ describe('collectMcpDoctorChecks', () => {
 
   it('omits the running-server note when no enabled server would be probed', async () => {
     const results = await collectMcpDoctorChecks(
-      [makeRow({ enabled: 0 })],
+      [makeMcpServerRow({ enabled: 0 })],
       { probe: true, serverRunning: true },
       makeDeps()
     );

@@ -26,10 +26,7 @@
  * renders a dead card rather than a live control that will never resolve.
  */
 
-import type {
-  ExternalApprovalDecision,
-  ExternalApprovalRequest,
-} from '@mangostudio/shared/external-agents';
+import type { ExternalApprovalRequest } from '@mangostudio/shared/external-agents';
 
 /** The five components an answer has to match, in full. */
 export interface ExternalApprovalBinding {
@@ -85,44 +82,20 @@ interface RegisterExternalApprovalInput {
   readonly forward: (optionId: string) => Promise<void>;
 }
 
-/**
- * How an approval left the pending set, for the transcript the UI renders.
- *
- * `optionId` is absent for `expired` and `cancelled` because nobody chose one —
- * the vendor's option ids all have a minimum length, so an empty string would be
- * a fabricated choice rather than the absence of one.
- */
-interface ExternalApprovalResolution {
-  readonly requestId: string;
-  readonly optionId?: string;
-  readonly source: ExternalApprovalDecision['source'];
-  readonly resolvedAt: number;
-}
-
 interface PendingApproval {
   readonly binding: ExternalApprovalBinding;
   readonly optionIds: ReadonlySet<string>;
   readonly expiresAtMs: number;
   readonly forward: (optionId: string) => Promise<void>;
-  resolved?: ExternalApprovalResolution;
+  /** The option the user chose, once answered. */
+  answeredOptionId?: string;
 }
 
 export interface ExternalApprovalRegistry {
   register(input: RegisterExternalApprovalInput): void;
   answer(input: AnswerExternalApprovalInput): Promise<AnswerExternalApprovalResult>;
-  /**
-   * Resolves everything still pending for one turn. `expired` is what a turn
-   * ending leaves behind; `cancelled` is what a cancelled or torn-down session
-   * does. Returns the resolutions so the caller can persist them.
-   */
-  resolvePending(
-    chatId: string,
-    nativeTurnId: string,
-    source: 'expired' | 'cancelled',
-    at: number
-  ): readonly ExternalApprovalResolution[];
-  /** Drops everything for a chat without recording an outcome. */
-  clearChat(chatId: string): void;
+  /** Forgets every approval of one turn, answered or not, when the turn ends. */
+  resolvePending(chatId: string, nativeTurnId: string): void;
   pendingCount(chatId: string): number;
 }
 
@@ -171,10 +144,10 @@ export function createExternalApprovalRegistry(
         return { status: 'rejected', reason: 'turn-mismatch' };
       }
 
-      if (pending.resolved) {
+      if (pending.answeredOptionId !== undefined) {
         // Idempotent only for the same option. A different one is a second,
         // conflicting authorization and is refused rather than silently ignored.
-        return pending.resolved.optionId === input.optionId && pending.resolved.source === 'user'
+        return pending.answeredOptionId === input.optionId
           ? { status: 'accepted', optionId: input.optionId, idempotent: true }
           : { status: 'rejected', reason: 'already-resolved' };
       }
@@ -190,12 +163,7 @@ export function createExternalApprovalRegistry(
 
       // Recorded before the forward, so a slow or failing vendor call cannot let
       // a second answer through while the first is still in flight.
-      pending.resolved = {
-        requestId: input.requestId,
-        optionId: input.optionId,
-        source: 'user',
-        resolvedAt: now(),
-      };
+      pending.answeredOptionId = input.optionId;
 
       // The record stays after a successful answer, so a client that retried a
       // dropped response gets the outcome it already caused rather than a
@@ -207,32 +175,23 @@ export function createExternalApprovalRegistry(
       return { status: 'accepted', optionId: input.optionId, idempotent: false };
     },
 
-    resolvePending(chatId, nativeTurnId, source, at) {
+    resolvePending(chatId, nativeTurnId) {
       const entries = byChat.get(chatId);
-      if (!entries) return [];
+      if (!entries) return;
 
-      const resolutions: ExternalApprovalResolution[] = [];
+      // Every entry for the turn goes, answered or not: this is what keeps
+      // the answered ones from accumulating for the life of the chat.
       for (const [requestId, pending] of entries) {
-        if (pending.binding.nativeTurnId !== nativeTurnId) continue;
-        // Every entry for the turn goes, answered or not: this is what keeps
-        // the answered ones from accumulating for the life of the chat.
-        entries.delete(requestId);
-        if (pending.resolved) continue;
-        resolutions.push({ requestId, source, resolvedAt: at });
+        if (pending.binding.nativeTurnId === nativeTurnId) entries.delete(requestId);
       }
       if (entries.size === 0) byChat.delete(chatId);
-      return resolutions;
-    },
-
-    clearChat(chatId) {
-      byChat.delete(chatId);
     },
 
     pendingCount(chatId) {
       const entries = byChat.get(chatId);
       if (!entries) return 0;
       let pending = 0;
-      for (const entry of entries.values()) if (!entry.resolved) pending += 1;
+      for (const entry of entries.values()) if (entry.answeredOptionId === undefined) pending += 1;
       return pending;
     },
   };

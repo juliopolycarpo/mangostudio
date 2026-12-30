@@ -19,19 +19,25 @@ export const messages: FeatureMessages<'environments'> = {
     install: {
       confirmTitle: 'Run this install?',
       confirmDescription: 'This runs a command on this machine. Review it before continuing.',
+      confirmUpdateTitle: 'Run this update?',
+      confirmVersionTitle: 'Change the version?',
       confirmUninstallTitle: 'Remove {target}?',
       confirmUninstallDescription:
         'This removes {paths} from this machine. Review it before continuing.',
       runUninstall: 'Remove',
+      runUpdate: 'Run update',
+      runVersion: 'Change version',
       // Shown in place of the removal description when the detected tool lives
       // outside a directory MangoStudio may delete (a package-manager Bun).
       uninstallRefused:
         'MangoStudio will not remove {path}: it is not inside a .bun directory, so its folder may hold other tools. Remove it with the package manager that installed it.',
-      // Shown instead of a run button when a recipe has no vendor-documented
-      // unattended shape — the copyable command is the whole offer.
+      // Shown instead of a run button when MangoStudio cannot run a recipe on
+      // this machine — the copyable command is the whole offer.
       unrunnable: {
         'vendor-undocumented':
           'The vendor does not document this step, so MangoStudio only shows the command.',
+        'runtime-outdated':
+          "This environment's runtime is from an older release and cannot receive installer scripts. Update the runtime, or run the command yourself.",
       },
       commandLabel: 'Command',
       willWrite: 'Writes to',
@@ -44,17 +50,23 @@ export const messages: FeatureMessages<'environments'> = {
       run: 'Run install',
       cancel: 'Cancel',
       close: 'Close',
-      cancelRun: 'Cancel install',
-      consoleTitle: 'Install console',
+      cancelRun: {
+        install: 'Cancel install',
+        update: 'Cancel update',
+        uninstall: 'Cancel removal',
+        version: 'Cancel version change',
+        download: 'Cancel download',
+      },
+      consoleTitle: 'Command output',
       autoscroll: 'Autoscroll',
       waitingForOutput: 'Waiting for output…',
       exitSummary: 'Exited with code {code} after {duration}',
       exitSummaryNoCode: 'Exited after {duration}',
       truncated: 'The output was truncated by the server.',
-      linesDropped: '{count} earlier lines were dropped.',
-      startError: 'The install could not be started.',
-      streamError: 'The install console connection dropped.',
-      streamFrameTooLong: 'The install output has a line too long to show, so it was stopped.',
+      linesDroppedOne: '{count} earlier line was dropped.',
+      linesDroppedOther: '{count} earlier lines were dropped.',
+      streamError: 'The connection to the command output dropped.',
+      streamFrameTooLong: 'The output has a line too long to show, so it was stopped.',
       reconnecting: 'Reconnecting to the console…',
       unsupported: 'This install is not supported on this platform.',
       missingRequirements: 'Install first: {requirements}',
@@ -66,13 +78,51 @@ export const messages: FeatureMessages<'environments'> = {
       requirementUnavailable:
         '{target} needs {requirements}, and MangoStudio cannot install {requirements} on this machine. Install it yourself, then re-check.',
       runStatus: {
-        running: 'Installing…',
-        succeeded: 'Install finished',
-        failed: 'The install failed',
-        cancelled: 'Install cancelled',
-        'timed-out': 'The install timed out',
-        'spawn-failed': 'The install could not be started',
-        interrupted: 'The server stopped mid-install, so the outcome is unknown',
+        install: {
+          running: 'Installing…',
+          succeeded: 'Install finished',
+          failed: 'The install failed',
+          cancelled: 'Install cancelled',
+          'timed-out': 'The install timed out',
+          'spawn-failed': 'The install could not be started',
+          interrupted: 'The server stopped mid-install, so the outcome is unknown',
+        },
+        update: {
+          running: 'Updating…',
+          succeeded: 'Update finished',
+          failed: 'The update failed',
+          cancelled: 'Update cancelled',
+          'timed-out': 'The update timed out',
+          'spawn-failed': 'The update could not be started',
+          interrupted: 'The server stopped mid-update, so the outcome is unknown',
+        },
+        uninstall: {
+          running: 'Removing…',
+          succeeded: 'Removal finished',
+          failed: 'The removal failed',
+          cancelled: 'Removal cancelled',
+          'timed-out': 'The removal timed out',
+          'spawn-failed': 'The removal could not be started',
+          interrupted: 'The server stopped mid-removal, so the outcome is unknown',
+        },
+        version: {
+          running: 'Setting the version…',
+          succeeded: 'Version set',
+          failed: 'The version could not be set',
+          cancelled: 'Version change cancelled',
+          'timed-out': 'The version change timed out',
+          'spawn-failed': 'The version change could not be started',
+          interrupted: 'The server stopped during the version change, so the outcome is unknown',
+        },
+        download: {
+          running: 'Downloading…',
+          succeeded: 'Download finished',
+          failed: 'The download failed',
+          cancelled: 'Download cancelled',
+          'timed-out': 'The download timed out',
+          'spawn-failed': 'The download could not be started',
+          interrupted: 'The server stopped mid-download, so the outcome is unknown',
+        },
       },
       guardBlockedTitle: 'Automatic install unavailable',
       copyCommandHint: 'Run this command in a terminal on this machine:',
@@ -128,6 +178,7 @@ export const messages: FeatureMessages<'environments'> = {
       cellPresent: 'Present',
       cellAbsent: 'Not installed',
       cellNotPermitted: 'Not reported',
+      cellFailed: 'Check failed',
       cellUnknown: 'Not checked yet',
       rowGroupRuntime: 'Toolchains',
       rowGroupAgent: 'Agents',
@@ -185,7 +236,6 @@ export const messages: FeatureMessages<'environments'> = {
       resetFailed: 'The identity could not be reset.',
     },
     loadError: 'The environment state could not be loaded.',
-    checkedAt: 'Checked at {time}',
     overview: {
       description: 'What this machine can run agents with, and what needs attention.',
       // Each section is a summary of a tab, so its link says which one it opens.
@@ -217,6 +267,8 @@ export const messages: FeatureMessages<'environments'> = {
           done: 'Done',
           todo: 'To do',
           optional: 'Optional',
+          /** The check behind the row is still running, or it failed. */
+          unknown: 'Not checked',
         },
         git: {
           label: 'Git',
@@ -232,9 +284,9 @@ export const messages: FeatureMessages<'environments'> = {
             'MangoStudio itself runs on Bun. Optional here unless one of your agents needs it too.',
         },
         agent: {
-          label: 'An agent CLI, signed in',
+          label: 'A model or an agent CLI',
           explanation:
-            'At least one agent CLI must be installed and signed in before you can chat.',
+            'Either one is enough to chat: a model key, added in Settings → Connectors, or an agent CLI that is installed and signed in.',
         },
         hubService: {
           label: 'MangoStudio running as a service',
@@ -275,7 +327,7 @@ export const messages: FeatureMessages<'environments'> = {
         'Set up once over SSH, then the runtime connects on its own and stays connected — through a router, a firewall, or MangoStudio moving to another network. It needs a service on that machine to survive reboots.',
       endStatePairingUnavailable:
         'MangoStudio could not check whether it has a public address to hand the machine. Nothing has been done on that machine yet — try again.',
-      endStatePairingRetry: 'Check again',
+      changeConnection: 'Change SSH details',
       permissionsSshIntro:
         'The runtime is on the machine. Say what MangoStudio may do with it — this is recorded on that machine, not here.',
       permissionsPairedIntro:
@@ -329,6 +381,7 @@ export const messages: FeatureMessages<'environments'> = {
       description: 'Everything that is wrong or worth knowing, with what needs action first.',
       empty: 'Nothing needs attention.',
       emptyHint: 'Every runtime, version manager, and agent CLI is healthy.',
+      incomplete: 'Some checks failed, so this list may be missing findings.',
       scope: {
         runtime: 'Runtime',
         'version-manager': 'Version manager',
@@ -371,14 +424,40 @@ export const messages: FeatureMessages<'environments'> = {
       save: 'Save',
       cancel: 'Cancel',
       nameLabel: 'Environment name',
-      removeConfirm: 'Remove {name}? Chats using it must be moved first.',
+      removeConfirm: 'Remove {name}? MangoStudio forgets how to reach it.',
+      usage: {
+        title: 'It is still in use and cannot be removed yet.',
+        chats: 'Chats ({count})',
+        servers: 'MCP servers ({count})',
+        more: 'and {count} more',
+        chatWithoutMessages: 'no messages yet',
+        startedChats:
+          'A chat with messages stays on its environment, because its files, its undo history and its agent session are there. Delete the chat to free the environment.',
+        emptyChats: 'A chat without messages can also be opened and given another environment.',
+        serversHint: 'Edit a server to give it another environment, or delete it.',
+        openServers: 'Open MCP servers',
+      },
       removeDialogTitle: 'Remove environment',
       removeRuntimeBytes:
-        'Also delete the runtime binary on that machine ({bytes}). Consent in runtime.json is left alone.',
+        'Also delete the runtime binary on that machine ({bytes}). The answers in runtime.json and the audit log stay.',
+      runtimeKeptCustomPath:
+        'The runtime stays on that machine. This environment starts {path}, which MangoStudio did not put there, so delete it there yourself if you no longer need it.',
+      runtimeKeptShared:
+        'The runtime stays on that machine, because it is also used by: {environments}. You can delete it when you remove the last one.',
+      runtimeKeptOtherAccounts: 'environments of other accounts',
+      runtimeNoLongerRemovable:
+        'Nothing was removed, because another environment now uses the runtime on that machine. You can still remove this one; the runtime stays.',
       actionFailed: 'The environment action failed.',
       updateFailed: 'The environment could not be updated.',
       removeFailed: 'The environment could not be removed.',
-      noManifest: 'Connect to inspect runtime capabilities.',
+      tokenLeft: {
+        keychain:
+          'Environment removed, but the keychain on the hub\'s machine did not remove its connection token, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
+        file: 'Environment removed, but the hub could not remove its connection token from its secrets.json file. To finish, delete these entries in that file: {entries}',
+        unconfirmed:
+          "Environment removed. The hub could not check whether it had a saved token. If it did, delete these entries from the hub's keychain or secrets.json: {entries}",
+      },
+      noManifest: 'Capabilities appear here while the runtime is connected.',
       git: 'Git {version}',
       gitUnavailable: 'Git unavailable',
       shells: 'Shells: {shells}',
@@ -397,7 +476,7 @@ export const messages: FeatureMessages<'environments'> = {
         deniedIntro: 'Denied on this machine:',
         setupCommand: 'Change consent on that machine',
         allowShellHonesty:
-          'allow.shell grants everything a shell can reach — the capability list below it describes intent, not a sandbox.',
+          'Shell is allowed, so MangoStudio can run any command there that the account of the runtime can run. Denying other permissions does not limit those commands.',
         capabilities: {
           fsRead: 'Read files',
           fsWrite: 'Write files',
@@ -442,12 +521,23 @@ export const messages: FeatureMessages<'environments'> = {
         },
         manual: {
           platform: 'Commands for the {platform} build.',
-          platformAssumed:
-            'This machine has not connected yet, so these commands assume the {platform} build. Check it matches before running them.',
-          install: 'Install on that machine',
+          platformUnknown:
+            'Choose what that machine runs, then run these there in order, from one folder.',
+          platformLabel: 'Platform of that machine',
+          platforms: {
+            'linux-x64': 'Linux, x64',
+            'linux-arm64': 'Linux, ARM64',
+            'linux-x64-musl': 'Linux with musl (Alpine), x64',
+            'linux-arm64-musl': 'Linux with musl (Alpine), ARM64',
+            'darwin-arm64': 'macOS, Apple silicon',
+            'darwin-x64': 'macOS, Intel',
+            'windows-x64': 'Windows, x64 (PowerShell)',
+            'windows-arm64': 'Windows, ARM64 (PowerShell)',
+          },
+          download: 'Download on that machine',
           verify: 'Verify the download',
+          install: 'Install it',
           setup: 'Record consent',
-          serviceInstall: 'Keep it running',
         },
         consent: {
           title: 'Runtime permissions',
@@ -463,7 +553,8 @@ export const messages: FeatureMessages<'environments'> = {
         description: 'The runtime on that machine dials MangoStudio with this credential.',
         endpointUnset:
           'MangoStudio does not know its own public address. Set `publicUrl` under `[server]` in config.toml (or PUBLIC_URL) so the command below points somewhere reachable.',
-        endpointPlaceholder: '<your MangoStudio URL>/api/runtime',
+        // Stands between `ws://` and `/api/runtime` in the printed command.
+        endpointPlaceholder: '<MangoStudio host:port>',
         noToken: 'No pairing token yet.',
         neverSeen: 'Issued. No runtime has used it yet.',
         lastSeen: 'Last used {when}.',
@@ -474,14 +565,14 @@ export const messages: FeatureMessages<'environments'> = {
           'Revoke this pairing token? The runtime using it disconnects immediately and cannot reconnect until you issue a new one.',
         issueFailed: 'The pairing token could not be issued.',
         revokeFailed: 'The pairing token could not be revoked.',
-        tokenIssued: 'Run this on that machine.',
+        tokenIssued: 'Run this on that machine, in the folder you downloaded the runtime to.',
         tokenOnce:
           'The token is shown once. Issue a new one if you lose it — that also retires this one.',
         stepConnect: 'Connect it to MangoStudio',
         stepConnectPowerShell: 'On Windows, in PowerShell',
         stepService: 'Keep it running after you log out',
         serviceHint:
-          'Upgrade this runtime from its card first, then install the service so connect survives reboot without a terminal session.',
+          'That command keeps running. When this card says Connected, stop it with Ctrl+C and install the service, which connects again now and after a restart.',
       },
       directUrl: {
         title: 'Direct URL',
@@ -490,15 +581,22 @@ export const messages: FeatureMessages<'environments'> = {
         baseUrlLabel: 'Base URL',
         baseUrlHint: 'http://host:port or https://… — the runtime serves WebSocket on /.',
         stepServe: 'Listen for MangoStudio on that machine',
+        serveBehindProxy:
+          'The runtime does not serve HTTPS: have a reverse proxy on that machine forward this address to the port below.',
+        stepServePowerShell: 'On Windows, in PowerShell',
         stepService: 'Keep it running after you log out',
         serviceHint:
-          'Once serve has stored a listen address and token, upgrade this runtime from its card, then install the user service so it survives reboot.',
+          'That command prints the token to paste above and keeps running. Then stop it with Ctrl+C and install the service, which listens again now and after a restart.',
         tokenLabel: 'Serve token',
-        tokenHint: 'Write-only. Paste the token printed by serve, or rotate it here.',
+        tokenHint:
+          'Write-only. Paste the token printed by serve. Saving it here does not change the token on that machine.',
         tokenSet: 'A token is stored in the secret store.',
         tokenMissing: 'No token stored yet. Paste one to connect.',
         tokenSave: 'Save token',
-        tokenRotate: 'Rotate token',
+        tokenReplace: 'Replace saved token',
+        tokenRefused:
+          'The runtime refused the saved token. Paste the token that machine uses, save it, then connect again.',
+        schemeMissing: 'Start the address with http:// or https://.',
         plaintextWarning:
           'This URL is plaintext HTTP to a public host. Prefer https:// or a private/LAN address.',
         saveFailed: 'The Direct URL settings could not be saved.',
@@ -507,15 +605,8 @@ export const messages: FeatureMessages<'environments'> = {
         title: 'SSH',
         description:
           'MangoStudio starts the runtime on that machine with your own ssh client, over a connection it opens for each session.',
-        hostLabel: 'Host',
         hostInvalid: 'Give a host name or address that does not start with a dash.',
-        userLabel: 'User',
-        portLabel: 'Port',
-        portInvalid: 'Use a port between 1 and 65535.',
-        identityFileLabel: 'Identity file',
-        runtimePathLabel: 'Runtime path',
         runtimePathHint: 'Where mangostudio-runtime lives on that machine. Empty means {path}.',
-        dashInvalid: 'A value starting with a dash would be read as an ssh option.',
         save: 'Save',
         saveFailed: 'The SSH settings could not be saved.',
         preflightTitle: 'Check it from a terminal',
@@ -570,9 +661,15 @@ export const messages: FeatureMessages<'environments'> = {
         memoryInvalid: 'Use a whole number of at least 64.',
         limitsHint:
           'Limits bound what a runaway process consumes. They are not part of the isolation boundary.',
+        runAsLabel: 'Run as (user:group)',
+        runAsInvalid: 'Use two numbers separated by a colon, such as 1000:1000.',
+        runAsHint:
+          'Leave empty to use the image\u2019s own user, usually root. On Linux, id -u and id -g print your numbers. A container that does not run as root cannot install system packages.',
         mountsLabel: 'Mounts',
         mountsHint:
           'Absolute paths, shared between this machine and the container. Paths that would give the container control of this machine are refused.',
+        mountsRunAsHint:
+          'With Docker on Linux, a container that runs as root makes Git refuse your mounted projects, and the files it writes belong to root. Fill in \u201cRun as\u201d to avoid both. Leave it empty with rootless Docker or Podman, where root in the container is already your user.',
         mountAdd: 'Add mount',
         mountHostLabel: 'Path on this machine',
         mountContainerLabel: 'Path in the container',
@@ -683,6 +780,11 @@ export const messages: FeatureMessages<'environments'> = {
         newMachineHint:
           'Walks a machine you can reach over SSH from nothing to a working environment: the runtime, its permissions, what is installed on it, and your library.',
       },
+      // The toolchain summary line: what this machine's shell resolves for
+      // Node and Bun, at a glance.
+      toolchainSummaryNode: 'Node {version} ({source})',
+      toolchainSummaryBun: 'Bun {version}',
+      toolchainSummaryMissing: '{runtime} not installed',
     },
     machine: {
       description:
@@ -744,7 +846,7 @@ export const messages: FeatureMessages<'environments'> = {
       },
       doctor: {
         title: 'Doctor',
-        summary: '{warnings} warnings, {failures} failures',
+        summary: 'Warnings: {warnings}, failures: {failures}',
         clear: 'Every check passed.',
         /**
          * One template per doctor label or detail, keyed by the key the check
@@ -776,6 +878,9 @@ export const messages: FeatureMessages<'environments'> = {
           'core.detail.directoryParentNotWritable': '{path} (parent not writable)',
           'core.detail.configFile': '{host}:{port} ({path})',
           'core.detail.configDefaults': '{host}:{port} (defaults)',
+          'core.detail.configWarnings': '{message}',
+          'core.detail.configUnreadable': '{message}',
+          'core.detail.databaseNotChecked': 'Not checked: the configuration could not be loaded.',
           'core.detail.databaseInMemory': 'in-memory',
           'core.detail.databasePath': '{path}',
           'core.detail.frontendPresent': '{path} (present)',
@@ -894,7 +999,6 @@ export const messages: FeatureMessages<'environments'> = {
           'mcp.label.server': 'MCP {slug}',
           'mcp.label.command': 'MCP {slug} command',
           'mcp.label.probe': 'MCP {slug} probe',
-          'mcp.label.tools': 'MCP {slug} tools',
           'mcp.detail.probeNote':
             'a MangoStudio server is running; the probe spawns a second stdio child per server (safe for per-client servers)',
           'mcp.detail.serverEnabled': '{transport}, enabled',
@@ -907,9 +1011,6 @@ export const messages: FeatureMessages<'environments'> = {
           'mcp.detail.commandNotFound': '{command} not found on PATH (spawn would ENOENT)',
           'mcp.detail.commandNotFoundDisabled': '{command} not found on PATH (server disabled)',
           'mcp.detail.probeResult': '{result}',
-          'mcp.detail.longToolNamesOne': '1 tool name exceeds {max} chars and is skipped: {names}',
-          'mcp.detail.longToolNamesMany':
-            '{count} tool names exceed {max} chars and are skipped: {names}',
           'library.label.locations': 'locations',
           'library.label.location': '{id}',
           'library.label.divergence': 'divergence',
@@ -947,6 +1048,301 @@ export const messages: FeatureMessages<'environments'> = {
         empty: 'The log file is empty.',
         truncated: 'Last {count} lines of {file}',
       },
+      service: {
+        title: 'Service',
+        description:
+          'A per-user service starts MangoStudio at login and brings it back after a reboot, so it is there before you open the browser.',
+        installed: 'Installed',
+        notInstalled: 'Not installed',
+        // The supervisor could not be asked, so neither of the two above is known.
+        unknown: 'Could not check',
+        supervisor: {
+          linux: 'systemd user unit',
+          darwin: 'launchd agent',
+          win32: 'Scheduled task',
+          unsupported: 'No supervisor on this platform',
+        },
+        enabledLabel: 'At login',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+        runningLabel: 'State',
+        running: 'Running',
+        stopped: 'Stopped',
+        // The card's state in one word opposite its title, so it never lacks a badge.
+        stateOn: 'On',
+        stateOff: 'Off',
+        stateUnknown: 'Unknown',
+        lingerLabel: 'After logout',
+        lingerOn: 'Keeps running',
+        lingerOff: 'Stops at logout',
+        runs: 'Runs',
+        errors: {
+          'no-systemd': 'This machine has no systemd, so there is no per-user service to manage.',
+          'no-session-bus':
+            'The user session bus is not reachable from here, so systemd could not be asked. Open a desktop session on this machine, or enable linger for this user.',
+        },
+      },
+      actions: {
+        restart: 'Restart',
+        installService: 'Install service',
+        uninstallService: 'Remove service',
+        confirm: 'Continue',
+        cancel: 'Cancel',
+        confirmRestartTitle: 'Restart MangoStudio?',
+        confirmRestartDescription:
+          'Every chat and connection drops for a few seconds while the server comes back. This is the same as running:',
+        confirmInstallTitle: 'Install the service?',
+        confirmInstallDescription:
+          'MangoStudio will start at login from now on. The running server hands over to the service, which drops connections for a few seconds. This is the same as running:',
+        confirmUninstallTitle: 'Remove the service?',
+        confirmUninstallDescription:
+          'MangoStudio will no longer start at login. If the service is what is running now, it stops with it. This is the same as running:',
+        runInstead: 'Run this in a terminal instead',
+        refused: 'The server refused this action.',
+        failed: 'The action could not be sent.',
+        accepted: {
+          'restarting-service':
+            'Restart requested through {unit}. The page reconnects when the server is back.',
+          'restarting-detached':
+            'Restarting in the background. The page reconnects when the server is back.',
+          'service-installed-handover':
+            'Installed {unit}. Handing over to it now; the page reconnects when it is up.',
+          'service-installed': 'Installed {unit}.',
+          'service-removing':
+            'Removing {unit}. This server stops with it; start it again with "mangostudio serve -d".',
+          'service-removed': 'The service was removed. This server keeps running.',
+          /** Stands in for `{unit}` when the response names no unit. */
+          unnamedUnit: 'the service',
+        },
+        guard: {
+          container:
+            'This hub runs inside a container; restart it and manage its service from the container host.',
+          'server-not-loopback':
+            'MangoStudio is reachable from other machines, so it will not restart itself or change its service from a browser.',
+          'client-not-loopback': 'This page was not opened from the machine the hub runs on.',
+        },
+        reasons: {
+          guard: 'This action is only available from a browser on the machine the hub runs on.',
+          foreground:
+            'The server was started in a terminal, which owns it. Press Ctrl-C there and start it again.',
+          'windows-service':
+            'A scheduled task cannot stop or restart itself from inside its own process. Use the command below.',
+          'already-installed': 'The service is already installed.',
+          'not-installed': 'There is no service to remove.',
+          'unsupported-platform': 'No per-user service manager is supported on this platform.',
+          'service-unreadable': 'The service manager could not be asked; see the error above.',
+          'secret-not-persisted':
+            'The auth secret lives only in this process\u2019s environment, so a service could not start with it. Run the command below once in a terminal; it stores the secret first.',
+          'install-failed':
+            'The service manager could not install the unit here. Run the command below in a terminal instead.',
+          'uninstall-failed':
+            'The service manager could not remove the unit here. Run the command below in a terminal instead.',
+          'config-unreadable':
+            'config.toml cannot be loaded, so MangoStudio would not start again. Correct the file first; the command below says what is wrong.',
+        },
+      },
+      update: {
+        title: 'Update',
+        available: 'MangoStudio {latest} is available (you run {current})',
+        upgrade: 'Upgrade',
+        dismiss: 'Dismiss',
+        dismissAria: 'Dismiss the update notice',
+        details: 'Details',
+        installedVia: 'Installed via',
+        channel: 'Channel',
+        channelName: {
+          stable: 'Stable',
+          canary: 'Canary',
+        },
+        latest: 'Latest',
+        upToDate: 'Up to date ({version})',
+        checksDisabled: 'Checks disabled',
+        notCheckedYet: 'Not checked yet',
+        checkFailed: 'Check failed',
+        updateAvailable: '{version} available',
+        manager: {
+          'self-managed': 'Install script',
+          npm: 'npm',
+          bun: 'npm (bun global)',
+          pnpm: 'npm (pnpm global)',
+          homebrew: 'Homebrew',
+          scoop: 'Scoop',
+          cargo: 'Cargo',
+          docker: 'Docker image',
+          source: 'Source checkout',
+          unknown: 'Unknown',
+        },
+        refusalReasons: {
+          'source-checkout':
+            'This build runs from a source checkout. Rebuild it instead of upgrading it here.',
+          container: 'This hub runs inside a container. Pull the new image tag instead.',
+          'package-manager':
+            'A package manager owns this install. Run the command below to update it.',
+          'channel-unsupported':
+            'The package manager that owns this install has no build on this channel.',
+          'unknown-origin':
+            'MangoStudio could not tell how this build was installed, so it will not try to replace it.',
+          'unsupported-target':
+            'There is no published build for this platform on this channel yet.',
+          'windows-service':
+            'A scheduled task cannot replace its own binary from inside its own process. Use the command below.',
+          'in-progress': 'Another upgrade is already running from this hub.',
+        },
+        dialog: {
+          title: 'Upgrade to {latest}?',
+          description:
+            'The server restarts when the new version is in place; open terminals end with it.',
+          latestUnknown: 'the latest version',
+        },
+        stage: {
+          resolve: 'Resolving the release…',
+          download: 'Downloading…',
+          verify: 'Verifying…',
+          install: 'Installing…',
+          restart: 'Restarting…',
+        },
+        outcome: {
+          upgraded: 'Upgraded to {version}.',
+          alreadyCurrent: 'Already running the latest version.',
+          failedGeneric: 'The upgrade failed for an unknown reason.',
+          /**
+           * What the report's `restart` says happened after the pointer moved.
+           * Installing is not activating: without this line an upgrade that
+           * needs a hand-run restart reads as finished while the old process
+           * keeps serving.
+           */
+          restart: {
+            scheduled: 'The server is restarting with the new version.',
+            'not-running': 'It starts the next time you run the server.',
+            skipped: 'The server is still running the old version; restart it to use the new one.',
+            manual:
+              'The server is still running the old version and cannot restart itself — restart it to finish.',
+          },
+        },
+        streamEnded: 'The connection ended before the upgrade finished.',
+        streamFrameTooLong: 'The upgrade output has a line too long to show, so it was stopped.',
+      },
+    },
+    // A binary that answered but whose version output did not parse. Applies to
+    // runtimes and agent CLIs alike, which is why it lives here rather than
+    // inside either section.
+    versionUnknown: 'unknown version',
+    lts: {
+      'current-lts': 'current LTS',
+      'lts-outdated-patch': 'outdated LTS patch',
+      'lts-superseded': 'superseded LTS',
+      'end-of-life': 'end of life',
+      'current-release': 'current release',
+      unknown: 'LTS status unavailable',
+    },
+    agents: {
+      description: 'Each agent CLI, the configuration it reads, and where the Library can write.',
+      versionLabel: 'Version',
+      configHomeLabel: 'Configuration',
+      authSignedIn: 'Signed in',
+      authSignedOut: 'Not signed in',
+      authUnknown: 'Sign-in state unknown',
+      authUnknownHint: 'A file-presence probe cannot see a system keychain.',
+      locations: 'Library locations',
+      locationWritable: 'writable',
+      locationReadOnly: 'read-only',
+      locationMissing: 'does not exist yet',
+      locationUnsupported: 'unavailable on this platform',
+      locationEntriesOne: '{count} entry',
+      locationEntriesOther: '{count} entries',
+      notInstalled: 'Not installed',
+      empty: 'No agent CLIs were detected.',
+      emptyHint: 'MangoStudio can install an agent CLI for you on this machine.',
+    },
+    // One key per finding code: the translation is where the consequence
+    // sentence lives, so it cannot be skipped.
+    findings: {
+      'not-found': '{runtime} was not found on PATH or in any well-known location.',
+      'installed-but-not-on-path':
+        '{runtime} is installed at {path}, but its folder is not on the PATH that MangoStudio started with.',
+      'shadowed-by-earlier-path':
+        'Typing the command runs {shadowedPath} (PATH #{shadowedPathIndex}), not {effectivePath} (PATH #{effectivePathIndex}).',
+      'multiple-versions':
+        'More than one {runtime} is installed ({versions}); only the first one on PATH runs.',
+      'version-below-minimum':
+        '{path} reports {version}, so features that need {minimumVersion} or newer will fail.',
+      'version-below-minimum-for': '{version} is below the {minimumVersion} that {consumer} needs.',
+      'not-executable': '{path} exists but did not answer a version query.',
+      'outdated-lts': 'Version {version} is {ltsStatus} and will stop receiving fixes.',
+      'managed-but-not-on-path':
+        'The {manager} alias {defaultAlias} is not on the PATH that MangoStudio started with.',
+      'probe-timeout': 'Probing {path} timed out, so its result is unknown.',
+      'cli-not-installed': 'No command for {targetId} was found, so MangoStudio cannot invoke it.',
+      'config-home-missing':
+        '{configHome} does not exist, so there is no configuration to read or write yet.',
+      'not-authenticated': '{targetId} is not signed in, so its calls will be rejected.',
+      'version-probe-failed':
+        '{path} reported a version that was not recognized, so compatibility checks are skipped.',
+      'location-unwritable':
+        '{path} is not writable, so MangoStudio cannot publish resources to {locationId}.',
+      'prerequisite-missing':
+        '{recipe} needs {requirement}, which is not installed on this machine. {remedy}',
+    },
+    // Where an installation's binary was found to come from, appended to the
+    // effective-installation line. Every `PathSource` literal has an entry.
+    pathSources: {
+      system: 'system install',
+      nvm: 'from nvm',
+      fnm: 'from fnm',
+      volta: 'from Volta',
+      winget: 'from winget',
+      bun: "from Bun's installer",
+      'mangostudio-managed': 'managed by MangoStudio',
+      scoop: 'from Scoop',
+      mise: 'from mise',
+    },
+    runtimes: {
+      description: 'Once two binaries share a name, only one runs. Here is which one.',
+      effectiveLabel: 'Effective',
+      pathIndexLabel: 'PATH #{position}',
+      managedByLabel: 'managed by {manager}',
+      versionCount: '{count} versions',
+      singleVersion: '1 version',
+      aliasReachable: 'reachable via {count} paths',
+      otherInstallations: 'Other installations',
+      noEffective: 'No usable binary was found.',
+      notInstalled: '{runtime} is not installed yet.',
+      install: 'Install {runtime}',
+      update: 'Update {runtime}',
+      uninstall: 'Uninstall {runtime}',
+      empty: 'No runtimes were detected on this machine.',
+      emptyHint: 'MangoStudio can set up whatever is missing for you.',
+      // For a manager MangoStudio can name: Volta, Bun, itself.
+      managedElsewhere: 'Managed by {manager}, not by MangoStudio.',
+      // For a plain system install, which has no name to plug into the
+      // template above ("Managed by the system" reads fine in English, but
+      // the equivalent does not hold in every locale — this is its own
+      // sentence rather than a {manager} value).
+      managedBySystem: 'A system install, not managed by MangoStudio.',
+      nodeVersionManager: 'Node version manager',
+      prerequisiteHint:
+        'A Windows package manager MangoStudio uses to run other install recipes, not something it installs itself.',
+      useThisVersion: 'Use this version',
+      selected: 'Selected',
+      backToAutomatic: 'Back to automatic',
+      toolchainAuto: 'Processes run the automatic choice: {version} from {source}.',
+      // For a plain system install, which has no name to plug into the
+      // template above — same reasoning as `managedBySystem`.
+      toolchainAutoSystem: 'Processes run the automatic choice: {version}, a system install.',
+      toolchainPinned: 'Processes run {version} from {path}.',
+      // The pin names a path the latest probe no longer found, so it cannot be
+      // in force: spawned processes fall back to whatever PATH resolves.
+      toolchainPinMissing:
+        'The pinned installation at {path} is no longer installed. Processes fall back to PATH until you pick another version or return to automatic.',
+      toolchainUpdateFailed: 'The toolchain selection could not be updated.',
+    },
+    actions: {
+      refresh: 'Re-check',
+      refreshFailed: 'Re-check failed. The details below may be out of date.',
+      retry: 'Try again',
+      copy: 'Copy command',
+      copied: 'Command copied',
+      copyFailed: 'The command could not be copied.',
     },
   },
 };

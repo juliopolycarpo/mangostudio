@@ -1,9 +1,9 @@
-//! `detect_nvm`, mirroring
-//! `apps/shared/src/environments/detection/nvm.ts`: root discovery, reading
-//! `nvm.sh` for the manager's own version, the `lts/*` alias cache
-//! (including its pointer chain), and the installed-version scan.
+//! `detect_nvm`: root discovery, reading
+//! `nvm.sh` for the manager's own version, the default alias, and the
+//! installed-version scan. [`NvmDefaultWalk`] resolves the default alias here
+//! and for the commands [`crate::commands::toolchain`] prepares.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::time::SystemTime;
@@ -11,11 +11,11 @@ use std::time::SystemTime;
 use regex::Regex;
 
 use super::BoxFuture;
-use super::lts_policy::{NodeReleaseSchedule, normalize_node_version};
+use super::lts_policy::{NodeReleaseSchedule, normalize_node_version, parse_exact_node_version};
 use super::path_env::{PathEnv, join_path};
 use super::types::{ManagedVersion, VersionManagerId, VersionManagerStatus};
 use super::version_manager_support::{
-    InstalledVersion, ManagedVersionFileSystem, ManagedVersionListOptions, compare_version_strings,
+    InstalledVersion, ManagedVersionFileSystem, ManagedVersionListOptions,
     create_managed_version_findings, find_current_version, list_optional_directory,
     prefer_newer_version, read_managed_versions, to_managed_versions,
 };
@@ -45,45 +45,115 @@ pub struct NvmDetectionOptions<'a> {
     pub live_data_available: bool,
 }
 
-struct NvmAliasCache {
-    aliases: BTreeMap<String, String>,
-    /// `lts/*` holds `lts/<codename>` rather than a version, so pointers
-    /// resolve separately.
-    pointers: BTreeMap<String, String>,
-    latest_by_major: BTreeMap<u32, String>,
-}
-
-/// The characters an nvm alias name or value may use. Two callers rely on
-/// this in the TypeScript original: the alias cache skips anything else,
-/// and the runtime's spawn-env refuses to join a rejected value onto
-/// `$NVM_DIR/alias` — so the rule that decides which aliases exist and the
-/// rule that decides which are safe to read are one. This port only needs
-/// the alias-cache half here; `crate::commands::toolchain` owns the
-/// spawn-env half and layers its own `..` rejection on top.
-///
-/// Equivalent to TypeScript's `/^[a-zA-Z0-9_.*/-]+$/`: non-empty, and
-/// every byte an ASCII letter or digit or one of `_ . * / -`.
-///
-/// # Example
-///
-/// ```ignore
-/// assert!(is_safe_nvm_alias("lts/iron"));
-/// assert!(!is_safe_nvm_alias("lts iron"));
-/// ```
-pub(crate) fn is_safe_nvm_alias(value: &str) -> bool {
+/// The characters an nvm alias name or value may use: non-empty, and every
+/// byte an ASCII letter or digit or one of `_ . * / -`. A `..` component is
+/// refused too, because the value is joined onto `$NVM_DIR/alias`.
+fn is_safe_nvm_alias(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.*/-".contains(&byte))
+        && !value.split('/').any(|part| part == "..")
+}
+
+/// How many alias files [`NvmDefaultWalk`] reads before it gives up.
+const MAX_ALIAS_STEPS: usize = 8;
+
+/// What the content of one alias file means.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NvmAliasStep {
+    /// The alias names this bare `major.minor.patch` version.
+    Version(String),
+    /// The alias names another alias, a path below `$NVM_DIR/alias`.
+    Follow(String),
+    /// The alias names nothing: malformed, a cycle, or too long a chain.
+    Unresolved,
+}
+
+/// Resolves nvm's default alias, one alias file at a time. The caller reads
+/// the files: the version-manager probe is async, and the commands' toolchain
+/// resolution is sync with a cache of its own. Both must name the same
+/// version, or the Toolchains tab marks one Node and commands run another.
+///
+/// # Example
+///
+/// ```ignore
+/// let mut walk = NvmDefaultWalk::default();
+/// let installed = || vec!["22.9.1".to_string()];
+/// assert_eq!(walk.step("work\n", installed), NvmAliasStep::Follow("work".into()));
+/// assert_eq!(walk.step("22.9\n", installed), NvmAliasStep::Version("22.9.1".into()));
+/// ```
+#[derive(Default)]
+pub(crate) struct NvmDefaultWalk {
+    followed: HashSet<String>,
+}
+
+impl NvmDefaultWalk {
+    /// Reads `content`, the text of the current alias file. `installed` lists
+    /// the bare versions that have a Node binary; it is called only when the
+    /// alias names a partial version or the newest one.
+    pub(crate) fn step(
+        &mut self,
+        content: &str,
+        installed: impl FnOnce() -> Vec<String>,
+    ) -> NvmAliasStep {
+        let alias = content.trim();
+        if let Some(version) =
+            normalize_node_version(alias).or_else(|| newest_matching(alias, installed))
+        {
+            return NvmAliasStep::Version(version);
+        }
+        if !is_safe_nvm_alias(alias)
+            || self.followed.len() + 1 >= MAX_ALIAS_STEPS
+            || !self.followed.insert(alias.to_string())
+        {
+            return NvmAliasStep::Unresolved;
+        }
+        NvmAliasStep::Follow(alias.to_string())
+    }
+}
+
+/// The newest installed version `selector` names: `22`, `v22.9`, or one of
+/// nvm's names for the newest of all.
+fn newest_matching(selector: &str, installed: impl FnOnce() -> Vec<String>) -> Option<String> {
+    let wanted: Vec<u32> = if matches!(selector, "node" | "stable" | "unstable") {
+        Vec::new()
+    } else {
+        let parts: Vec<_> = selector
+            .strip_prefix('v')
+            .unwrap_or(selector)
+            .split('.')
+            .collect();
+        if parts.len() > 2
+            || parts
+                .iter()
+                .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return None;
+        }
+        parts
+            .into_iter()
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .ok()?
+    };
+    installed()
+        .iter()
+        .filter_map(|version| parse_exact_node_version(version))
+        .filter(|version| {
+            wanted
+                .iter()
+                .zip([version.major, version.minor])
+                .all(|(wanted, actual)| *wanted == actual)
+        })
+        .max()
+        .map(|version| version.to_string())
 }
 
 static NVM_VERSION_BLOCK_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"["']--version["']\s*\|\s*["']-v["'][\s\S]{0,160}?nvm_echo\s+["']([^"']+)["']"#)
         .expect("a fixed, hand-checked pattern")
 });
-
-static ALIAS_MAJOR_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^v?(\d+)$").expect("a fixed, hand-checked pattern"));
 
 async fn read_optional_file(fs: &dyn NvmFileSystem, path: &str) -> Option<String> {
     fs.read_file(path).await.ok()
@@ -94,69 +164,67 @@ fn parse_nvm_version(nvm_script: &str) -> Option<String> {
     normalize_node_version(captures.get(1)?.as_str())
 }
 
-/// nvm has no `win32` build; the root is always `NVM_DIR`, or `~/.nvm`,
-/// whichever actually holds `nvm.sh`.
-async fn resolve_nvm_root(fs: &dyn NvmFileSystem, path_env: &PathEnv) -> Option<String> {
+/// Every directory nvm may be in, as `(root, script)`: `NVM_DIR`, then `~/.nvm`.
+/// The first one whose script exists is the one in use. None on Windows, which
+/// nvm has no build for. The detector and the toolchain of a command share it.
+///
+/// # Example
+///
+/// ```
+/// use mangostudio_runtime_cold::probing::detection::nvm::nvm_root_candidates;
+/// use mangostudio_runtime_cold::probing::detection::path_env::PathEnv;
+///
+/// let env = PathEnv { platform: "linux".into(), home_dir: "/home/a".into(), ..PathEnv::default() };
+/// assert_eq!(
+///     nvm_root_candidates(&env),
+///     vec![("/home/a/.nvm".to_string(), "/home/a/.nvm/nvm.sh".to_string())]
+/// );
+/// ```
+#[must_use]
+pub fn nvm_root_candidates(path_env: &PathEnv) -> Vec<(String, String)> {
     if path_env.is_windows() {
-        return None;
+        return Vec::new();
     }
-
-    let configured_root = path_env.non_blank_var("NVM_DIR");
+    let configured_root = path_env.non_blank_var("NVM_DIR").map(str::to_string);
     let default_root = join_path(&path_env.platform, &[&path_env.home_dir, ".nvm"]);
-    let mut candidates = Vec::new();
-    if let Some(configured_root) = configured_root {
-        candidates.push(configured_root.to_string());
-    }
-    if !candidates.contains(&default_root) {
-        candidates.push(default_root);
-    }
+    configured_root
+        .into_iter()
+        .chain([default_root])
+        .map(|root| {
+            let script = join_path(&path_env.platform, &[&root, "nvm.sh"]);
+            (root, script)
+        })
+        .collect()
+}
 
-    for root in candidates {
-        let nvm_sh = join_path(&path_env.platform, &[&root, "nvm.sh"]);
-        if fs.path_exists(&nvm_sh).await {
+async fn resolve_nvm_root(fs: &dyn NvmFileSystem, path_env: &PathEnv) -> Option<String> {
+    for (root, script) in nvm_root_candidates(path_env) {
+        if fs.path_exists(&script).await {
             return Some(root);
         }
     }
     None
 }
 
-async fn read_nvm_alias_cache(root: &str, fs: &dyn NvmFileSystem, platform: &str) -> NvmAliasCache {
+/// The newest version per major that nvm's `alias/lts/*` files name.
+async fn read_latest_lts_by_major(
+    root: &str,
+    fs: &dyn NvmFileSystem,
+    platform: &str,
+) -> BTreeMap<u32, String> {
     let alias_root = join_path(platform, &[root, "alias", "lts"]);
-    let mut aliases = BTreeMap::new();
-    let mut pointers = BTreeMap::new();
     let mut latest_by_major = BTreeMap::new();
-
     for alias_name in list_optional_directory(fs, &alias_root).await {
         if !is_safe_nvm_alias(&alias_name) {
             continue;
         }
-        let Some(value) =
-            read_optional_file(fs, &join_path(platform, &[&alias_root, &alias_name])).await
-        else {
-            continue;
-        };
-        let value = value.trim();
-        if value.is_empty() {
-            continue;
-        }
-        match normalize_node_version(value) {
-            Some(version) => {
-                aliases.insert(alias_name.to_lowercase(), version.clone());
-                prefer_newer_version(&mut latest_by_major, &version);
-            }
-            None => {
-                if is_safe_nvm_alias(value) {
-                    pointers.insert(alias_name.to_lowercase(), value.to_lowercase());
-                }
-            }
+        let value = read_optional_file(fs, &join_path(platform, &[&alias_root, &alias_name])).await;
+        // `lts/*` names another alias rather than a version.
+        if let Some(version) = value.as_deref().and_then(normalize_node_version) {
+            prefer_newer_version(&mut latest_by_major, &version);
         }
     }
-
-    NvmAliasCache {
-        aliases,
-        pointers,
-        latest_by_major,
-    }
+    latest_by_major
 }
 
 async fn read_installed_versions(
@@ -173,76 +241,37 @@ async fn read_installed_versions(
     read_managed_versions(fs, &versions_root, node_binary_path_for).await
 }
 
-fn highest_version(versions: &[InstalledVersion]) -> Option<String> {
-    versions.first().map(|version| version.version.clone())
-}
-
-fn resolve_default_alias(
-    alias: Option<&str>,
-    alias_cache: &NvmAliasCache,
+/// Follows `default_alias`, the content of `alias/default`, to a version.
+async fn resolve_default_version(
+    root: &str,
+    fs: &dyn NvmFileSystem,
+    platform: &str,
+    default_alias: &str,
     installed_versions: &[InstalledVersion],
 ) -> Option<String> {
-    let trimmed = alias.map(str::trim).filter(|value| !value.is_empty())?;
-
-    if let Some(direct) = normalize_node_version(trimmed) {
-        return Some(direct);
+    let mut walk = NvmDefaultWalk::default();
+    let mut content = default_alias.to_string();
+    loop {
+        let installed = || {
+            installed_versions
+                .iter()
+                .map(|installed| installed.version.clone())
+                .collect()
+        };
+        match walk.step(&content, installed) {
+            NvmAliasStep::Version(version) => return Some(version),
+            NvmAliasStep::Follow(alias) => {
+                content =
+                    read_optional_file(fs, &join_path(platform, &[root, "alias", &alias])).await?;
+            }
+            NvmAliasStep::Unresolved => return None,
+        }
     }
-
-    let normalized_alias = trimmed.to_lowercase();
-    if normalized_alias == "node" || normalized_alias == "stable" {
-        return highest_version(installed_versions);
-    }
-    if normalized_alias == "lts/*" {
-        // Real nvm writes `lts/<codename>` into `alias/lts/*`, so follow
-        // that pointer before falling back to the newest version the alias
-        // cache knows about.
-        let pointed = alias_cache
-            .pointers
-            .get("*")
-            .and_then(|pointer| pointer.strip_prefix("lts/"))
-            .and_then(|codename| alias_cache.aliases.get(codename));
-        return alias_cache
-            .aliases
-            .get("*")
-            .or(pointed)
-            .cloned()
-            .or_else(|| {
-                alias_cache
-                    .latest_by_major
-                    .values()
-                    .max_by(|left, right| compare_version_strings(left, right))
-                    .cloned()
-            });
-    }
-    if let Some(codename) = normalized_alias.strip_prefix("lts/") {
-        return alias_cache.aliases.get(codename).cloned();
-    }
-
-    let major = ALIAS_MAJOR_PATTERN
-        .captures(&normalized_alias)?
-        .get(1)?
-        .as_str()
-        .to_string();
-    installed_versions
-        .iter()
-        .find(|version| version.version.starts_with(&format!("{major}.")))
-        .map(|version| version.version.clone())
 }
 
-fn merge_latest_versions(
-    alias_cache: &NvmAliasCache,
-    live_latest_by_major: &BTreeMap<u32, String>,
-) -> BTreeMap<u32, String> {
-    let mut latest_by_major = alias_cache.latest_by_major.clone();
-    for version in live_latest_by_major.values() {
-        prefer_newer_version(&mut latest_by_major, version);
-    }
-    latest_by_major
-}
-
-/// Detects nvm, mirroring `nvm.ts`'s `detectNvm` exactly: root discovery,
-/// the manager's own version from `nvm.sh`, the `lts/*` alias chain, and
-/// the installed-version scan.
+/// Detects nvm: root discovery,
+/// the manager's own version from `nvm.sh`, the default alias, and the
+/// installed-version scan.
 pub async fn detect_nvm(
     fs: Arc<dyn NvmFileSystem>,
     path_env: &PathEnv,
@@ -258,20 +287,19 @@ pub async fn detect_nvm(
             default_alias: None,
             default_version: None,
             current_version: None,
-            findings: vec![super::types::RuntimeFinding {
-                code: super::types::RuntimeFindingCode::NotFound,
-                params: Some(BTreeMap::from([("manager".to_string(), "nvm".to_string())])),
-                severity: None,
-            }],
+            findings: vec![super::types::RuntimeFinding::absent_manager(
+                "nvm",
+                !path_env.is_windows() && path_env.non_blank_var("NVM_DIR").is_some(),
+            )],
         };
     };
 
     let nvm_sh_path = join_path(&path_env.platform, &[&root, "nvm.sh"]);
     let default_alias_path = join_path(&path_env.platform, &[&root, "alias", "default"]);
-    let (nvm_script, default_alias_file, alias_cache, installed_versions) = tokio::join!(
+    let (nvm_script, default_alias_file, mut latest_by_major, installed_versions) = tokio::join!(
         read_optional_file(fs.as_ref(), &nvm_sh_path),
         read_optional_file(fs.as_ref(), &default_alias_path),
-        read_nvm_alias_cache(&root, fs.as_ref(), &path_env.platform),
+        read_latest_lts_by_major(&root, fs.as_ref(), &path_env.platform),
         read_installed_versions(
             &root,
             Arc::clone(&fs) as Arc<dyn ManagedVersionFileSystem>,
@@ -284,10 +312,23 @@ pub async fn detect_nvm(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
-    let default_version =
-        resolve_default_alias(default_alias.as_deref(), &alias_cache, &installed_versions);
+    let default_version = match default_alias.as_deref() {
+        Some(alias) => {
+            resolve_default_version(
+                &root,
+                fs.as_ref(),
+                &path_env.platform,
+                alias,
+                &installed_versions,
+            )
+            .await
+        }
+        None => None,
+    };
     let manager_version = nvm_script.as_deref().and_then(parse_nvm_version);
-    let latest_by_major = merge_latest_versions(&alias_cache, &options.latest_by_major);
+    for version in options.latest_by_major.values() {
+        prefer_newer_version(&mut latest_by_major, version);
+    }
     let current_version = find_current_version(
         &installed_versions,
         options.current_node_path.as_deref(),
@@ -330,13 +371,22 @@ mod tests {
     use std::collections::HashMap as StdHashMap;
 
     use super::*;
+    use crate::commands::toolchain::{Selection, ToolchainFs, build};
 
     #[test]
     fn a_safe_nvm_alias_is_non_empty_and_uses_only_the_allowed_characters() {
         for alias in ["default", "lts/iron", "lts/*", "v22.13.0", "my_alias-2"] {
             assert!(is_safe_nvm_alias(alias), "expected {alias:?} to be safe");
         }
-        for alias in ["", "lts iron", "a;b", "é", "line\n"] {
+        for alias in [
+            "",
+            "lts iron",
+            "a;b",
+            "é",
+            "line\n",
+            "../secret",
+            "lts/../../secret",
+        ] {
             assert!(
                 !is_safe_nvm_alias(alias),
                 "expected {alias:?} to be rejected"
@@ -387,6 +437,20 @@ mod tests {
         }
     }
 
+    impl ToolchainFs for FakeNvmFs {
+        fn exists(&self, path: &str) -> bool {
+            self.existing.contains(path)
+        }
+
+        fn read_alias(&self, path: &str) -> Option<String> {
+            self.files.get(path).cloned()
+        }
+
+        fn entries(&self, path: &str) -> Vec<String> {
+            self.directories.get(path).cloned().unwrap_or_default()
+        }
+    }
+
     fn linux_env(home: &str) -> PathEnv {
         PathEnv {
             platform: "linux".to_string(),
@@ -418,6 +482,29 @@ mod tests {
             current_node_path: None,
             latest_by_major: BTreeMap::new(),
             live_data_available: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_absent_nvm_is_detail_unless_nvm_dir_names_it() {
+        let schedule = schedule();
+        for (nvm_dir, expected) in [
+            (None, super::super::types::RuntimeFindingSeverity::Info),
+            (
+                Some("/opt/nvm"),
+                super::super::types::RuntimeFindingSeverity::Warn,
+            ),
+        ] {
+            let mut path_env = linux_env("/home/t");
+            if let Some(nvm_dir) = nvm_dir {
+                path_env
+                    .env
+                    .insert("NVM_DIR".to_string(), nvm_dir.to_string());
+            }
+            let fs = Arc::new(FakeNvmFs::default());
+            let status = detect_nvm(fs, &path_env, options(&schedule)).await;
+
+            assert_eq!(status.findings[0].severity, Some(expected), "{nvm_dir:?}");
         }
     }
 
@@ -519,33 +606,124 @@ esac
     }
 
     #[test]
-    fn resolve_default_alias_follows_a_bare_major_to_its_installed_version() {
-        let alias_cache = NvmAliasCache {
-            aliases: BTreeMap::new(),
-            pointers: BTreeMap::new(),
-            latest_by_major: BTreeMap::new(),
-        };
-        let installed = vec![InstalledVersion {
-            version: "22.13.0".to_string(),
-            path: "/a".to_string(),
-        }];
-        assert_eq!(
-            resolve_default_alias(Some("v22"), &alias_cache, &installed),
-            Some("22.13.0".to_string())
-        );
+    fn a_partial_version_names_the_newest_installed_match() {
+        let installed = || ["22.1.0", "22.9.1", "24.0.0"].map(str::to_string).to_vec();
+        for (selector, expected) in [
+            ("22", Some("22.9.1")),
+            ("v22.1", Some("22.1.0")),
+            ("node", Some("24.0.0")),
+            ("stable", Some("24.0.0")),
+            ("23", None),
+            ("", None),
+            ("22.", None),
+            ("22.1.0.0", None),
+            ("lts/*", None),
+        ] {
+            assert_eq!(
+                newest_matching(selector, installed).as_deref(),
+                expected,
+                "selector {selector:?}"
+            );
+        }
     }
 
     #[test]
-    fn resolve_default_alias_reads_a_direct_version_verbatim() {
-        let alias_cache = NvmAliasCache {
-            aliases: BTreeMap::new(),
-            pointers: BTreeMap::new(),
-            latest_by_major: BTreeMap::new(),
-        };
+    fn a_default_walk_stops_at_a_cycle_an_unsafe_alias_and_a_long_chain() {
+        for content in ["../secret", "lts/../../secret", "bad value", ""] {
+            assert_eq!(
+                NvmDefaultWalk::default().step(content, Vec::new),
+                NvmAliasStep::Unresolved,
+                "alias content {content:?}"
+            );
+        }
+
+        let mut cycle = NvmDefaultWalk::default();
         assert_eq!(
-            resolve_default_alias(Some("v22.13.0"), &alias_cache, &[]),
-            Some("22.13.0".to_string())
+            cycle.step("work", Vec::new),
+            NvmAliasStep::Follow("work".into())
         );
+        assert_eq!(cycle.step("work", Vec::new), NvmAliasStep::Unresolved);
+
+        let mut chain = NvmDefaultWalk::default();
+        let followed = (0..100)
+            .take_while(|step| {
+                chain.step(&format!("alias-{step}"), Vec::new) != NvmAliasStep::Unresolved
+            })
+            .count();
+        assert_eq!(followed, MAX_ALIAS_STEPS - 1);
+    }
+
+    /// What `alias/default` may hold, and the version commands run for it.
+    #[tokio::test]
+    async fn the_default_version_is_the_one_commands_use() {
+        let schedule = schedule();
+        for (default_alias, expected) in [
+            ("22", Some("22.9.1")),
+            ("22.1", Some("22.1.0")),
+            ("v22.1.0", Some("22.1.0")),
+            ("node", Some("24.0.0")),
+            ("work", Some("22.1.0")),
+            ("lts/*", Some("22.9.1")),
+            ("lts/jod", Some("22.9.1")),
+            ("lts/krypton", None),
+            ("loop", None),
+        ] {
+            let mut fs = nvm_install("/home/t/.nvm", &["v22.1.0", "v22.9.1", "v24.0.0"]);
+            // An interrupted install: a directory with no binary.
+            fs.directories
+                .get_mut("/home/t/.nvm/versions/node")
+                .expect("the versions directory")
+                .extend(["v22.11.0".to_string(), "v25.0.0".to_string()]);
+            for (alias, content) in [
+                ("default", default_alias),
+                ("work", "project"),
+                ("project", "22.1"),
+                ("lts/*", "lts/jod"),
+                ("lts/jod", "v22.9.1"),
+                ("loop", "default"),
+            ] {
+                fs.files.insert(
+                    format!("/home/t/.nvm/alias/{alias}"),
+                    format!("{content}\n"),
+                );
+            }
+
+            let mut host = linux_env("/home/t");
+            host.env.insert("PATH".to_string(), "/base".to_string());
+            let auto = Selection {
+                node: "auto".to_string(),
+                bun: "auto".to_string(),
+            };
+            let fs = Arc::new(fs);
+            // Left in the environment after its folder was moved or removed.
+            for stale_dir in [None, Some("/gone/nvm")] {
+                if let Some(dir) = stale_dir {
+                    host.env.insert("NVM_DIR".to_string(), dir.to_string());
+                }
+                let env = build(&host, Some(&auto), fs.as_ref());
+                let status = detect_nvm(fs.clone(), &host, options(&schedule)).await;
+
+                assert_eq!(
+                    status.default_version.as_deref(),
+                    expected,
+                    "default alias {default_alias:?} in the Toolchains tab, NVM_DIR {stale_dir:?}"
+                );
+                assert_eq!(
+                    env["PATH"].split(':').next(),
+                    Some(expected.map_or("/base".to_string(), |version| {
+                        format!("/home/t/.nvm/versions/node/v{version}/bin")
+                    }))
+                    .as_deref(),
+                    "default alias {default_alias:?} in commands, NVM_DIR {stale_dir:?}"
+                );
+                if expected.is_some() {
+                    assert_eq!(
+                        env["NVM_DIR"], "/home/t/.nvm",
+                        "NVM_DIR of a command that started with {stale_dir:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -553,5 +731,110 @@ esac
         let script = r#""--version" | "-v") nvm_echo "0.40.1" ;;"#;
         assert_eq!(parse_nvm_version(script), Some("0.40.1".to_string()));
         assert_eq!(parse_nvm_version("nothing here"), None);
+    }
+
+    /// An nvm install at `root` holding `versions`, each with its binary.
+    fn nvm_install(root: &str, versions: &[&str]) -> FakeNvmFs {
+        let versions_root = format!("{root}/versions/node");
+        let mut existing = std::collections::HashSet::from([format!("{root}/nvm.sh")]);
+        existing.extend(
+            versions
+                .iter()
+                .map(|version| format!("{versions_root}/{version}/bin/node")),
+        );
+        FakeNvmFs {
+            existing,
+            directories: StdHashMap::from([(
+                versions_root,
+                versions.iter().map(ToString::to_string).collect(),
+            )]),
+            ..Default::default()
+        }
+    }
+
+    fn version_names(status: &VersionManagerStatus) -> Vec<&str> {
+        status
+            .versions
+            .iter()
+            .map(|version| version.version.as_str())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn lists_versions_newest_first_and_marks_the_running_one() {
+        let fs = nvm_install("/home/t/.nvm", &["v22.23.1", "v24.18.0", "v26.5.0"]);
+        let schedule = schedule();
+        let mut options = options(&schedule);
+        options.current_node_path =
+            Some("/home/t/.nvm/versions/node/v24.18.0/bin/node".to_string());
+        let status = detect_nvm(Arc::new(fs), &linux_env("/home/t"), options).await;
+
+        assert_eq!(version_names(&status), ["26.5.0", "24.18.0", "22.23.1"]);
+        assert_eq!(status.current_version.as_deref(), Some("24.18.0"));
+        let current: Vec<bool> = status.versions.iter().map(|v| v.is_current).collect();
+        assert_eq!(current, [false, true, false]);
+    }
+
+    #[tokio::test]
+    async fn a_default_nothing_on_path_provides_is_marked_and_reported() {
+        let mut fs = nvm_install("/home/t/.nvm", &["v24.18.0"]);
+        fs.files.insert(
+            "/home/t/.nvm/alias/default".to_string(),
+            "24.18.0\n".to_string(),
+        );
+        let schedule = schedule();
+        let status = detect_nvm(Arc::new(fs), &linux_env("/home/t"), options(&schedule)).await;
+
+        assert_eq!(status.default_version.as_deref(), Some("24.18.0"));
+        assert!(status.versions[0].is_default);
+        let finding = status
+            .findings
+            .iter()
+            .find(|finding| {
+                finding.code == super::super::types::RuntimeFindingCode::ManagedButNotOnPath
+            })
+            .expect("a managed-but-not-on-path finding");
+        assert_eq!(
+            finding.params,
+            Some(BTreeMap::from([
+                ("manager".to_string(), "nvm".to_string()),
+                ("defaultAlias".to_string(), "24.18.0".to_string()),
+                ("defaultVersion".to_string(), "24.18.0".to_string()),
+            ]))
+        );
+    }
+
+    #[tokio::test]
+    async fn nvm_dir_wins_over_the_home_directory_root() {
+        let mut fs = nvm_install("/home/t/.nvm", &["v24.18.0"]);
+        let custom = nvm_install("/opt/nvm", &["v22.23.1"]);
+        fs.existing.extend(custom.existing);
+        fs.directories.extend(custom.directories);
+        let mut path_env = linux_env("/home/t");
+        path_env
+            .env
+            .insert("NVM_DIR".to_string(), "/opt/nvm".to_string());
+        let schedule = schedule();
+        let status = detect_nvm(Arc::new(fs), &path_env, options(&schedule)).await;
+
+        assert_eq!(status.root.as_deref(), Some("/opt/nvm"));
+        assert_eq!(version_names(&status), ["22.23.1"]);
+    }
+
+    #[tokio::test]
+    async fn the_posix_layout_is_not_read_on_windows() {
+        // The same files answer `installed` on Linux, so only the platform
+        // can be what refuses them here.
+        let mut path_env = linux_env("/home/t");
+        let schedule = schedule();
+        for (platform, installed) in [("linux", true), ("win32", false)] {
+            path_env.platform = platform.to_string();
+            // `join_path` writes backslashes on win32: offer both spellings.
+            let mut fs = nvm_install("/home/t/.nvm", &["v24.18.0"]);
+            fs.existing
+                .insert(join_path("win32", &["/home/t", ".nvm", "nvm.sh"]));
+            let status = detect_nvm(Arc::new(fs), &path_env, options(&schedule)).await;
+            assert_eq!(status.installed, installed, "on {platform}");
+        }
     }
 }

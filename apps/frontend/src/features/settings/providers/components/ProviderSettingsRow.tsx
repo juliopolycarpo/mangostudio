@@ -8,6 +8,7 @@ import { Link } from '@tanstack/react-router';
 import { ChevronRight } from 'lucide-react';
 
 import { Badge } from '@/components/ui/Badge';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
@@ -25,10 +26,10 @@ interface ProviderSettingsRowProps {
  * name's line and wrap under it on a narrow screen, so a row is two lines.
  */
 export function ProviderSettingsRow({ descriptor }: ProviderSettingsRowProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.providers;
   const providerName = t.providers[descriptor.provider] ?? descriptor.displayName;
-  const efforts = descriptor.reasoning.supportedEfforts
+  const efforts = (descriptor.reasoningEffortSupported ? descriptor.reasoning.supportedEfforts : [])
     .map((e) => t.thinking[EFFORT_LABEL_KEYS[e] as keyof typeof t.thinking])
     .join(', ');
   // The efforts are a list of bare words; say what they are the efforts of.

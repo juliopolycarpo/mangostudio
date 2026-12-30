@@ -222,6 +222,15 @@ describe('command palette keyboard', () => {
     expect(runs.session).not.toHaveBeenCalled();
   });
 
+  it('tells a command whether the keyboard or a pointer ran it', () => {
+    renderPalette();
+    fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('option', { name: /New chat/ }), { detail: 1 });
+
+    expect(runs.newChat.mock.calls).toEqual([[{ byKeyboard: true }], [{ byKeyboard: false }]]);
+  });
+
   it('closes on Escape', () => {
     const { onClose } = renderPalette();
     fireEvent.keyDown(input(), { key: 'Escape' });

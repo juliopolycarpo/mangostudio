@@ -94,8 +94,8 @@ describe('sessionCommands', () => {
 
   it('runs the selection callback with the chat id', async () => {
     const onSelect = jest.fn();
-    await buildSessions(onSelect)[0].run();
-    expect(onSelect).toHaveBeenCalledWith('c-new');
+    await buildSessions(onSelect)[0].run({ byKeyboard: true });
+    expect(onSelect).toHaveBeenCalledWith('c-new', { byKeyboard: true });
   });
 
   /**
@@ -131,8 +131,8 @@ describe('navigateCommands', () => {
     expect(paths).toContain('/environments/health');
     expect(paths).toContain('/environments/machine');
     expect(paths).toContain('/settings/external-agents');
-    // 4 surfaces + 6 environments tabs + 15 settings tabs.
-    expect(items).toHaveLength(25);
+    // 4 surfaces + 6 environments tabs + 16 settings tabs.
+    expect(items).toHaveLength(26);
   });
 
   it('qualifies a tab label with the surface it belongs to', () => {
@@ -214,6 +214,7 @@ describe('actionCommands', () => {
       terminalPanelVisible: true,
       isGenerating: false,
       chatHasTurns: false,
+      chatHasWorkdir: true,
       newChatShortcut: 'Ctrl+N',
       quotaRefresh: null,
       onNewChat: jest.fn(),
@@ -288,6 +289,12 @@ describe('actionCommands', () => {
   // one surface that still offers to move it after the header stopped.
   it('hides the workdir row once the chat has turns', () => {
     expect(build({ chatHasTurns: true }).some((item) => item.id === 'action:workdir')).toBe(false);
+  });
+
+  // A chat from a version without folders has turns and no folder, and is not asked for one.
+  it('keeps the workdir row for a chat with turns and no folder', () => {
+    const rows = build({ chatHasTurns: true, chatHasWorkdir: false });
+    expect(rows.some((item) => item.id === 'action:workdir')).toBe(true);
   });
 
   it('offers a quota refresh only when the active runner reports one', () => {

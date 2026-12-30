@@ -22,8 +22,9 @@
 //
 // Usage: bun ./scripts/ci/frontend-load-graph.ts [--dist <dir>] [--metafile <file>] [--modules <n>] [--json] [--budget <file>]
 
-import { dirname, join, posix } from 'node:path';
+import { dirname, join } from 'node:path';
 
+import { parseScriptArgs } from '../lib/args';
 import { ROOT_DIR } from '../lib/config';
 import { compress } from '../lib/precompress-assets';
 import { type BundleFile, formatBytes, measureBundle } from './frontend-bundle-report';
@@ -395,8 +396,6 @@ function resolveImport(
       `scenario "${scenarioId}": module ${request.from} is not in the metafile; expected an input path such as src/...`
     );
   }
-  const callerOutput = outputsContaining(metafile, from)[0];
-  const callerDir = callerOutput === undefined ? '' : posix.dirname(callerOutput);
 
   let rounds = 0;
   for (const target of request.to) {
@@ -418,7 +417,8 @@ function resolveImport(
       }
       continue;
     }
-    const depth = fetchStatic(metafile, posix.join(callerDir, edge.path), loaded, fetched);
+    // Relative to the output directory, like the keys of `outputs`, not to the caller's chunk.
+    const depth = fetchStatic(metafile, edge.path, loaded, fetched);
     rounds = Math.max(rounds, depth);
   }
   return rounds;
@@ -625,47 +625,26 @@ export function budgetSummary(
   return `eager ${eager.brotliBytes} B Brotli within the ${budget.eagerBrotliBytes} B budget in ${context.budgetPath} (${budget.eagerBrotliBytes - eager.brotliBytes} B spare), built with Bun ${context.bunRevision}`;
 }
 
-const VALUE_FLAGS = ['--dist', '--metafile', '--modules', '--budget'] as const;
 const USAGE =
   'Usage: bun ./scripts/ci/frontend-load-graph.ts [--dist <dir>] [--metafile <file>] [--modules <n>] [--json] [--budget <file>]';
 
-function flagValue(argv: readonly string[], name: string): string | undefined {
-  const index = argv.indexOf(name);
-  if (index === -1) return undefined;
-  const value = argv[index + 1];
-  if (!value || value.startsWith('--')) throw new Error(`${name} needs a value`);
-  return value;
-}
-
-function assertKnownFlags(argv: readonly string[]): void {
-  const valueFlags: readonly string[] = VALUE_FLAGS;
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index] ?? '';
-    if (valueFlags.includes(arg)) {
-      index += 1;
-      continue;
-    }
-    if (arg === '--json') continue;
-    throw new Error(`Unknown argument: ${arg}\n${USAGE}`);
-  }
-}
-
 if (import.meta.main) {
-  const argv = process.argv.slice(2);
-  assertKnownFlags(argv);
-  const distDir = flagValue(argv, '--dist') ?? DEFAULT_DIST_DIR;
-  const metafilePath =
-    flagValue(argv, '--metafile') ?? join(dirname(distDir), 'dist-metafile.json');
+  const { flags, values } = parseScriptArgs(
+    { booleanFlags: ['--json'], valueFlags: ['--dist', '--metafile', '--modules', '--budget'] },
+    USAGE
+  );
+  const distDir = values['--dist'] ?? DEFAULT_DIST_DIR;
+  const metafilePath = values['--metafile'] ?? join(dirname(distDir), 'dist-metafile.json');
   const metafileFile = Bun.file(metafilePath);
   if (!(await metafileFile.exists())) {
     throw new Error(`no metafile at ${metafilePath}; build the frontend first`);
   }
-  const moduleRows = Number(flagValue(argv, '--modules') ?? DEFAULT_MODULE_ROWS);
+  const moduleRows = Number(values['--modules'] ?? DEFAULT_MODULE_ROWS);
   if (!Number.isInteger(moduleRows) || moduleRows < 1) {
     throw new Error(`--modules expects a positive integer, received ${moduleRows}`);
   }
 
-  const budgetPath = flagValue(argv, '--budget');
+  const budgetPath = values['--budget'];
   const budget = budgetPath
     ? parseBundleBudget(await Bun.file(budgetPath).text(), budgetPath)
     : undefined;
@@ -677,7 +656,7 @@ if (import.meta.main) {
     budget ? 'collect' : 'throw'
   );
   process.stdout.write(
-    argv.includes('--json')
+    flags['--json']
       ? `${JSON.stringify(report, null, 2)}\n`
       : renderLoadGraphReport(report, moduleRows)
   );
