@@ -14,7 +14,11 @@ import type {
   RuntimeRemoval,
   RuntimeStagedAsset,
 } from '@mangostudio/shared/environments';
-import { DOWNLOADED_RUNTIME_COMMAND } from '@mangostudio/shared/environments/values';
+import {
+  DOWNLOADED_RUNTIME_COMMAND,
+  powerShellQuote,
+  shellQuote,
+} from '@mangostudio/shared/environments/values';
 import type { RuntimeDiscoverResult } from '@mangostudio/shared/runtime-contract';
 import type {
   RuntimeHealthPlatformId,
@@ -277,17 +281,17 @@ export function stagedRuntimeAsset(input: {
     // {@link manualCommandsFor} already hands a Windows target below.
     verify: input.pinnedDigest
       ? hostIsWindows
-        ? `if ((Get-FileHash "${path}" -Algorithm SHA256).Hash -ne "${input.pinnedDigest}") { throw 'checksum mismatch' } else { 'OK' }`
-        : `echo "${input.pinnedDigest}  ${path}" | sha256sum -c -`
+        ? `if ((Get-FileHash -LiteralPath ${powerShellQuote(path)} -Algorithm SHA256).Hash -ne "${input.pinnedDigest}") { throw 'checksum mismatch' } else { 'OK' }`
+        : `echo ${shellQuote(`${input.pinnedDigest}  ${path}`)} | sha256sum -c -`
       : hostIsWindows
         ? `curl.exe -fsSL "${sumsUrl}" -o SHA256SUMS; ` +
           `$want = (Select-String -Path SHA256SUMS -Pattern ' ${assetName}$').Line.Split(' ')[0]; ` +
-          `if ((Get-FileHash "${path}" -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' } else { 'OK' }`
+          `if ((Get-FileHash -LiteralPath ${powerShellQuote(path)} -Algorithm SHA256).Hash -ne $want) { throw 'checksum mismatch' } else { 'OK' }`
         : // Checks the file where it actually is, against the release that
           // published it. `sha256sum -c` needs "<digest>  <path>", and the
           // published line names the asset, not this cache path — so the path
           // is substituted in.
-          `curl -fsSL "${sumsUrl}" | awk '$2=="${assetName}"{print $1"  ${path}"}' | sha256sum -c -`,
+          `printf '%s  %s\\n' "$(curl -fsSL "${sumsUrl}" | awk '$2=="${assetName}"{print $1}')" ${shellQuote(path)} | sha256sum -c -`,
     present: input.present,
   };
 }

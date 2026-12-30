@@ -66,6 +66,24 @@ describe('createReadinessCache', () => {
     expect(calls).toBe(2);
   });
 
+  it('lets go of expired values when another key is stored', async () => {
+    let now = 0;
+    const cache = createReadinessCache<string>({ ttlMs: 10, now: () => now });
+    await cache.get('expired', () => Promise.resolve('old'));
+    now = 5;
+    await cache.get('fresh', () => Promise.resolve('recent'));
+    now = 11;
+    await cache.get('newest', () => Promise.resolve('new'));
+
+    const heldKeys: string[] = [];
+    cache.clearWhere((key) => {
+      heldKeys.push(key);
+      return false;
+    });
+
+    expect(heldKeys).toEqual(['fresh', 'newest']);
+  });
+
   it('clears matching cached and inflight entries', async () => {
     let calls = 0;
     const cache = createReadinessCache<string>();

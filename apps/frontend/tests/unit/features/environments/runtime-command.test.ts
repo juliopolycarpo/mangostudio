@@ -18,6 +18,7 @@ describe('installedRuntimeCommand', () => {
     // PowerShell prints a quoted path instead of running it unless `&` calls it.
     ['C:\\Users\\Ana Lima\\rt.exe', "& 'C:\\Users\\Ana Lima\\rt.exe' setup"],
     ["C:\\Users\\O'Neil\\rt.exe", "& 'C:\\Users\\O''Neil\\rt.exe' setup"],
+    ['C:\\Users\\D’Angelo\\rt.exe', "& 'C:\\Users\\D’’Angelo\\rt.exe' setup"],
   ])('calls %s as %s', (path, command) => {
     expect(installedRuntimeCommand(path, 'setup')).toBe(command);
   });

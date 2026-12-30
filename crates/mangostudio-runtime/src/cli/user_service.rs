@@ -762,9 +762,10 @@ pub(super) fn run(
 #[cfg(windows)]
 mod windows {
     use super::scheduled_task::{
-        KILL_GRACE, SlotProcesses, TASK, TREE_PASS_ALLOWANCE, ps_quote, verb_script,
+        KILL_GRACE, SlotProcesses, TASK, TREE_PASS_ALLOWANCE, verb_script,
     };
     use super::*;
+    use crate::powershell::ps_quote;
     use crate::runtime_home::lock::is_windows_access_denied;
     use crate::runtime_home::slot_dir;
     use crate::slot_update_lock::SlotUpdateLock;
@@ -1173,15 +1174,15 @@ mod windows_tests {
             FIXTURE_SCRIPT_PREAMBLE.to_owned(),
             format!(
                 ". {}",
-                super::scheduled_task::ps_quote(&helpers.to_string_lossy())
+                crate::powershell::ps_quote(&helpers.to_string_lossy())
             ),
             format!(
                 ". {}",
-                super::scheduled_task::ps_quote(&reports.to_string_lossy())
+                crate::powershell::ps_quote(&reports.to_string_lossy())
             ),
             format!(
                 ". {}",
-                super::scheduled_task::ps_quote(&seams.to_string_lossy())
+                crate::powershell::ps_quote(&seams.to_string_lossy())
             ),
         ];
         (fixture, lines)
@@ -1496,8 +1497,8 @@ mod windows_tests {
         // Dot-source the owned files instead of approaching Windows' encoded argv limit.
         let script = format!(
             ". {}\n. {}\nInvoke-ServiceTestIdentityProbe | ConvertTo-Json -Compress -Depth 5",
-            super::scheduled_task::ps_quote(&helpers.to_string_lossy()),
-            super::scheduled_task::ps_quote(&probe.to_string_lossy()),
+            crate::powershell::ps_quote(&helpers.to_string_lossy()),
+            crate::powershell::ps_quote(&probe.to_string_lossy()),
         );
         let (ok, output) = ProcessExec
             .run(&script, FIXTURE_SCRIPT_TIMEOUT)
@@ -1558,10 +1559,10 @@ mod windows_tests {
             .expect("write the named child discovery fixtures");
         let script = format!(
             ". {}\n. {}\n. {}\n. {}\nInvoke-ServiceChildDiscoveryProbe | ConvertTo-Json -Compress -Depth 5",
-            super::scheduled_task::ps_quote(&helpers.to_string_lossy()),
-            super::scheduled_task::ps_quote(&reports.to_string_lossy()),
-            super::scheduled_task::ps_quote(&assertions.to_string_lossy()),
-            super::scheduled_task::ps_quote(&probe.to_string_lossy()),
+            crate::powershell::ps_quote(&helpers.to_string_lossy()),
+            crate::powershell::ps_quote(&reports.to_string_lossy()),
+            crate::powershell::ps_quote(&assertions.to_string_lossy()),
+            crate::powershell::ps_quote(&probe.to_string_lossy()),
         );
         let (ok, output) = ProcessExec
             .run(&script, FIXTURE_SCRIPT_TIMEOUT)
@@ -1780,7 +1781,7 @@ mod windows_tests {
             "$deadline = (Get-Date).AddSeconds(20)".to_owned(),
             format!(
                 "Use-ServiceTestLateChild {pid} {} '-n 59'",
-                super::scheduled_task::ps_quote(&gate.to_string_lossy())
+                crate::powershell::ps_quote(&gate.to_string_lossy())
             ),
             super::scheduled_task::terminate_runner_tree(),
             // The late child was never in the snapshot the first pass walked: it joins the
@@ -2324,7 +2325,7 @@ mod windows_tests {
             ensure_live_control(&original, pid).unwrap_or_else(|error| {
                 panic!("expected complete live fallback control | received: {error}")
             });
-            let captured = super::scheduled_task::ps_quote(&report["captured"].to_string());
+            let captured = crate::powershell::ps_quote(&report["captured"].to_string());
             let verify = format!(
                 "$ErrorActionPreference = 'Stop'\n{PROCESS_LIFETIME_HELPERS}\n$captured = {captured} | ConvertFrom-Json\nGet-ServiceTestReceipt $captured | ConvertTo-Json -Compress -Depth 5"
             );
