@@ -1,8 +1,9 @@
 /**
- * The hub's Scheduled Task, with the hub it runs. Task Scheduler ends only the
- * hidden PowerShell the task started: the hub under it lives on, keeps the port
- * and the state file, and a successor waits for it in vain. systemd and launchd
- * end the hub themselves, so this is for Windows alone.
+ * The hub's Scheduled Task, with the hub it runs. Stopping a task never lets
+ * the hub finish its work: Windows 11 kills everything the task started, and
+ * Windows Server only the hidden PowerShell, so that the hub under it lives on,
+ * keeps the port and the state file, and a successor waits for it in vain.
+ * systemd and launchd stop the hub themselves, so this is for Windows alone.
  */
 
 import {
@@ -12,11 +13,14 @@ import {
   type UserServiceManager,
 } from '@mangostudio/shared/machine/service';
 
+import { requestHubShutdown, SHUTDOWN_REQUEST_TIMEOUT_MS } from '../../../cli/hub-shutdown-request';
 import {
   createProcessController,
   HUB_SHUTDOWN_WAIT_MS,
+  STOP_POLL_INTERVAL_MS,
   type StopDeps,
   stopPidOrThrow,
+  waitForExit,
 } from '../../../cli/process-control';
 import { sleep } from '../../../cli/sleep';
 import { classifyStateProcess, readState, type ServerState } from '../../../lib/server-state';
@@ -85,32 +89,35 @@ function renderHubsUnderScript(runners: readonly number[]): string {
 /**
  * Makes `stop`, `uninstall` and both restarts end the hub the service was running.
  *
- * The task goes first, so Task Scheduler does not read the hub's end as a failure to retry. A
- * restart also starts the new hub first: under a service, `serve` waits for its predecessor for
- * longer than a stop can take. The caller is always the CLI: under this service, the page refuses
- * to restart, upgrade or remove the hub.
+ * The hub is asked to leave first, while its task still runs, and is ended only after that. Were it
+ * ended first, Task Scheduler would read that as a failure and start it again. The caller is always
+ * the CLI: under this service, the page refuses to restart, upgrade or remove the hub.
  * // Usage: endHubWithTask(manager, defaultWindowsHubServiceDeps(exec))
  */
 export function endHubWithTask(
   task: UserServiceManager,
   deps: WindowsHubServiceDeps
 ): UserServiceManager {
-  const thenEndHubs = async <T>(act: () => Promise<T>): Promise<T> => {
+  const withoutOldHubs = async <T>(act: () => Promise<T>): Promise<T> => {
     // Read before the act, which may start a successor with a runner and a state of its own.
     const [state, runners] = await Promise.all([deps.readState(), deps.taskRunners()]);
+    const recorded = state?.service ? state : null;
+    if (recorded) await letHubLeave(recorded, deps);
     const result = await act();
-    await endHubs(state?.service ? state : null, runners, deps);
+    await endHubs(recorded, runners, deps);
     return result;
   };
   return {
     ...task,
-    stop: () => thenEndHubs(() => task.stop()),
-    uninstall: () => thenEndHubs(() => task.uninstall()),
-    restart: () => thenEndHubs(() => task.restart()),
+    stop: () => withoutOldHubs(() => task.stop()),
+    uninstall: () => withoutOldHubs(() => task.uninstall()),
+    restart: () => withoutOldHubs(() => task.restart()),
     restartRetargeted: async (program) => {
       let unitMoved = false;
       try {
-        return await thenEndHubs(async () => (unitMoved = await task.restartRetargeted(program)));
+        return await withoutOldHubs(
+          async () => (unitMoved = await task.restartRetargeted(program))
+        );
       } catch (cause) {
         if (cause instanceof RestartRetargetedError) throw cause;
         // The new hub is already waiting, so the caller must not restart the task again.
@@ -120,8 +127,23 @@ export function endHubWithTask(
   };
 }
 
+/** Asks the hub to shut down and waits for it, without ending one that stays. */
+async function letHubLeave(state: ServerState, deps: WindowsHubServiceDeps): Promise<void> {
+  if ((await classifyStateProcess(state, deps.controller)) !== 'hub') return;
+  const answer = await (deps.requestShutdown ?? requestHubShutdown)(state, {
+    timeoutMs: SHUTDOWN_REQUEST_TIMEOUT_MS,
+  });
+  if (!answer.accepted) return;
+  await waitForExit(deps.controller, state.pid, {
+    timeoutMs: HUB_SHUTDOWN_WAIT_MS,
+    intervalMs: STOP_POLL_INTERVAL_MS,
+    now: deps.now,
+    sleep: deps.sleep,
+  });
+}
+
 /**
- * Ends the hubs of the old runners, looked for now that those runners can start no more.
+ * Ends the hubs of the old runners that are left, looked for now that those runners can start no more.
  *
  * Only a hub that serves has work to finish. One that is still starting, or waits for the recorded
  * hub to go, is on no record. It goes first, or it would race the new hub of a restart for the port.

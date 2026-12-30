@@ -29,6 +29,7 @@ function leftoverHub(
     /** The state that a starting hub writes while the task is being handled. */
     recordedMeanwhile?: ServerState;
     listingFails?: boolean;
+    runnersFail?: boolean;
   } = {}
 ) {
   const task = new FakeServiceManager();
@@ -36,6 +37,7 @@ function leftoverHub(
   const events: string[] = [];
   let state = options.state === undefined ? HUB : options.state;
   let now = 0;
+  const when = () => (task.calls.length > 0 ? `after ${task.calls.at(-1)}` : 'before the task');
   const service = endHubWithTask(task, {
     controller,
     now: () => now,
@@ -48,17 +50,19 @@ function leftoverHub(
       state = null;
       return Promise.resolve();
     },
-    taskRunners: () => Promise.resolve(options.unrecorded ? [RUNNER_PID] : []),
+    taskRunners: () =>
+      options.runnersFail
+        ? Promise.reject(new Error('no WMI'))
+        : Promise.resolve(options.unrecorded ? [RUNNER_PID] : []),
     hubsUnder: (runners) => {
-      events.push(`${task.calls.at(-1)}, then look under ${runners.join()}`);
+      events.push(`look under ${runners.join()} ${when()}`);
       state = options.recordedMeanwhile ?? state;
       return options.listingFails
         ? Promise.reject(new Error('no WMI'))
         : Promise.resolve(options.unrecorded ?? []);
     },
     requestShutdown: (asked) => {
-      const ended = controller.killed.length > 0 ? ` with ${controller.killed.join()} ended` : '';
-      events.push(`${task.calls.at(-1)}, then ask ${asked.pid}${ended}`);
+      events.push(`ask ${asked.pid} ${when()}`);
       if (!options.stuck) controller.die(asked.pid);
       return Promise.resolve({ accepted: true });
     },
@@ -78,10 +82,10 @@ describe('endHubWithTask', () => {
   ] as const;
 
   for (const [action, act] of ACTIONS) {
-    it(`${action} handles the task first, then ends the hub it left running`, async () => {
+    it(`${action} lets the hub leave before it handles the task`, async () => {
       const { service, controller, events } = leftoverHub();
       await act(service);
-      expect(events).toEqual([`${action}, then ask ${HUB_PID}`]);
+      expect(events).toEqual([`ask ${HUB_PID} before the task`]);
       expect(controller.isAlive(HUB_PID)).toBe(false);
     });
   }
@@ -115,18 +119,25 @@ describe('endHubWithTask', () => {
     const { service, controller, events } = leftoverHub({ state: null, unrecorded: [43] });
     await service.stop();
     // Looked for once the task can start no more.
-    expect(events).toEqual([`stop, then look under ${RUNNER_PID}`]);
+    expect(events).toEqual([`look under ${RUNNER_PID} after stop`]);
     expect(controller.killed).toEqual([43]);
   });
 
-  it('ends a waiting successor before the recorded hub, so it cannot take the port', async () => {
-    const { service, controller, events } = leftoverHub({ unrecorded: [HUB_PID, 43] });
+  it('ends a successor that waited for the recorded hub', async () => {
+    const { service, controller, events } = leftoverHub({ unrecorded: [43] });
     await service.restart();
     expect(events).toEqual([
-      `restart, then look under ${RUNNER_PID}`,
-      `restart, then ask ${HUB_PID} with 43 ended`,
+      `ask ${HUB_PID} before the task`,
+      `look under ${RUNNER_PID} after restart`,
     ]);
     expect(controller.killed).toEqual([43]);
+  });
+
+  it('ends a waiting successor before a hub that did not leave, so it cannot take the port', async () => {
+    const { service, controller } = leftoverHub({ unrecorded: [HUB_PID, 43], stuck: true });
+    await expect(service.restart()).rejects.toThrow('did not stop');
+    expect(controller.killed).toEqual([43]);
+    expect(controller.terminated).toEqual([HUB_PID]);
   });
 
   it('lets a hub that began to serve meanwhile leave by itself', async () => {
@@ -136,7 +147,7 @@ describe('endHubWithTask', () => {
       recordedMeanwhile: HUB,
     });
     await service.stop();
-    expect(events.at(-1)).toBe(`stop, then ask ${HUB_PID} with 41 ended`);
+    expect(events.at(-1)).toBe(`ask ${HUB_PID} after stop`);
     expect(controller.killed).toEqual([41]);
   });
 
@@ -163,10 +174,16 @@ describe('endHubWithTask', () => {
     expect(failure).toMatchObject({ phase: 'restart', unitMoved: true });
   });
 
-  it('keeps the hub running when the task could not be handled', async () => {
-    const { service, task, controller, events } = leftoverHub();
+  it('reports a task that could not be handled', async () => {
+    const { service, task } = leftoverHub();
     task.failWith = new Error('Access is denied');
     await expect(service.restart()).rejects.toThrow('Access is denied');
+  });
+
+  it('touches neither the task nor the hub when the processes cannot be listed', async () => {
+    const { service, task, controller, events } = leftoverHub({ runnersFail: true });
+    await expect(service.stop()).rejects.toThrow('no WMI');
+    expect(task.calls).toEqual([]);
     expect(events).toEqual([]);
     expect(controller.isAlive(HUB_PID)).toBe(true);
   });

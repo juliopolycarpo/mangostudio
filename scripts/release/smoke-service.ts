@@ -139,14 +139,22 @@ async function smokeService(hub: string): Promise<void> {
     }
     await run('service', 'stop');
     await eventually(`hub ${current} stopped`, () => !isAlive(current));
+    // A hub that was killed instead of asked leaves its record behind.
+    if (recordedPid() !== null) {
+      throw new Error(
+        `Service smoke: expected hub ${current} to shut down and remove its record | received: recorded pid ${recordedPid()}`
+      );
+    }
     // A hub that is still starting is on no record yet, and must not come up after the stop.
     await run('service', 'start');
     await Bun.sleep(300);
     await run('service', 'stop');
     await Bun.sleep(10_000);
-    if (recordedPid() !== null) {
+    // Windows 11 kills the starting hub, whose record then stays behind.
+    const left = recordedPid();
+    if (left !== null && isAlive(left)) {
       throw new Error(
-        `Service smoke: expected no hub 10 s after a stop during its start | received: recorded pid ${recordedPid()}`
+        `Service smoke: expected no hub 10 s after a stop during its start | received: live pid ${left}`
       );
     }
     console.log('  ✅ stop during the start');
