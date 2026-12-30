@@ -20,6 +20,7 @@ import type {
 
 import { getDb } from '../../../../src/db/database';
 import {
+  chatHasUserMessage,
   loadHistory,
   loadRichHistory,
 } from '../../../../src/modules/messages/infrastructure/message-repository';
@@ -288,5 +289,76 @@ describe('text history compaction boundary', () => {
       'newest',
     ]);
     expect(history.map((turn) => turn.id)).toEqual(rich.map((turn) => turn.id));
+  });
+});
+
+describe('whether the model can still see a user message', () => {
+  const COMPACTED = [{ type: 'system_event', event: 'chat_compacted' }];
+
+  interface SeededRow {
+    readonly role: 'user' | 'ai';
+    readonly timestamp: number;
+    readonly parts?: ReadonlyArray<object>;
+    readonly interactionMode?: InteractionMode;
+  }
+
+  async function hasUserMessageAfter(rows: readonly SeededRow[]): Promise<boolean> {
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+    if (rows.length > 0) {
+      await getDb()
+        .insertInto('messages')
+        .values(
+          rows.map(({ role, timestamp, parts, interactionMode }, index) => ({
+            id: `seen-${chat.id}-${index}`,
+            chatId: chat.id,
+            role,
+            text: '',
+            timestamp,
+            isGenerating: 0,
+            interactionMode: interactionMode ?? ('agent' as const),
+            parts: parts ? JSON.stringify(parts) : null,
+          }))
+        )
+        .execute();
+    }
+    return await chatHasUserMessage(chat.id, getDb());
+  }
+
+  const cases: ReadonlyArray<readonly [string, readonly SeededRow[], boolean]> = [
+    ['an empty chat', [], false],
+    ['a chat with only an answer', [{ role: 'ai', timestamp: 1 }], false],
+    ['one question', [{ role: 'user', timestamp: 1 }], true],
+    ['one image request', [{ role: 'user', timestamp: 1, interactionMode: 'image' }], true],
+    [
+      'a compaction after the last question',
+      [
+        { role: 'user', timestamp: 1 },
+        { role: 'ai', timestamp: 2, parts: COMPACTED },
+      ],
+      false,
+    ],
+    [
+      'a compaction stored at the same time as the last question',
+      [
+        { role: 'user', timestamp: 2 },
+        { role: 'ai', timestamp: 2, parts: COMPACTED },
+      ],
+      false,
+    ],
+    [
+      'a question after the compaction',
+      [
+        { role: 'user', timestamp: 1 },
+        { role: 'ai', timestamp: 2, parts: COMPACTED },
+        { role: 'user', timestamp: 3 },
+        { role: 'ai', timestamp: 4, parts: [{ type: 'text', text: 'chat_compacted' }] },
+      ],
+      true,
+    ],
+  ];
+
+  it.each(cases)('%s', async (_name, rows, expected) => {
+    expect(await hasUserMessageAfter(rows)).toBe(expected);
   });
 });

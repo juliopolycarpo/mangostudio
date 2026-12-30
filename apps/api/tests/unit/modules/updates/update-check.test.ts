@@ -711,6 +711,23 @@ describe('createUpdateChecker', () => {
       expect(fake.calls).toHaveLength(2);
     });
 
+    it('re-fetches an answer stored while the clock ran ahead', async () => {
+      const fake = new FakeFetch({
+        'https://api.github.com/repos/juliopolycarpo/mangostudio/releases/latest': () =>
+          STABLE_TAG_RESPONSE('v0.2.0'),
+      });
+      const { deps, clock, store } = harness({ fetch: fake.fetch });
+      const checker = createUpdateChecker(deps);
+
+      clock.now = 365 * 24 * 60 * 60 * 1000;
+      await checker.check();
+      clock.now = 1_000;
+      await checker.check();
+
+      expect(fake.calls).toHaveLength(2);
+      expect(store.read()?.checkedAt).toBe(1_000);
+    });
+
     it('force re-fetches even when the cache is fresh', async () => {
       const fake = new FakeFetch({
         'https://api.github.com/repos/juliopolycarpo/mangostudio/releases/latest': () =>
