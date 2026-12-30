@@ -37,17 +37,19 @@ export function stripLeadingV(version: string): string {
   return version.startsWith('v') ? version.slice(1) : version;
 }
 
+/** The short-sha length every release artifact carries. */
+const SHORT_SHA_LENGTH = 7;
+
 /**
- * Whether two source shas agree on at least their first `minLength`
- * characters — how "is the running build this commit?" is decided, at the
- * short-sha length every release artifact carries.
+ * Whether two source shas agree on at least their first {@link SHORT_SHA_LENGTH}
+ * characters — how "is the running build this commit?" is decided.
  * // Usage: sharesShaPrefix('abc1234def', 'ABC1234') // true
  */
-export function sharesShaPrefix(a: string, b: string, minLength = 7): boolean {
-  const len = Math.min(a.length, b.length, Math.max(minLength, 0));
+export function sharesShaPrefix(a: string, b: string): boolean {
+  const len = Math.min(a.length, b.length, SHORT_SHA_LENGTH);
   let common = 0;
   while (common < len && a[common]?.toLowerCase() === b[common]?.toLowerCase()) common += 1;
-  return common >= minLength;
+  return common >= SHORT_SHA_LENGTH;
 }
 
 function parseRootSegments(root: string): readonly [number, number, number] {

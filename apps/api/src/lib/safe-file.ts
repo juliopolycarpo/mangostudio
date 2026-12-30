@@ -23,7 +23,7 @@ import {
   rmSync,
   writeSync,
 } from 'node:fs';
-import { access, link, lstat, mkdir, open, readlink, rename, unlink } from 'node:fs/promises';
+import { access, lstat, mkdir, open, readlink, rename, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import { resolvePathThroughExistingAncestor } from './path-containment';
@@ -191,12 +191,11 @@ interface AtomicWriteResult {
  * The returned mtime comes from the temp descriptor before the commit, so it
  * provably belongs to the bytes written; a post-commit stat could instead
  * observe another writer's replacement.
- * // Usage: await writeRegularFileAtomic(path, content, { exclusive: isNew });
+ * // Usage: await writeRegularFileAtomic(path, content);
  */
 export async function writeRegularFileAtomic(
   filePath: string,
-  data: string | Uint8Array,
-  options: { readonly exclusive?: boolean } = {}
+  data: string | Uint8Array
 ): Promise<AtomicWriteResult> {
   await mkdir(dirname(filePath), { recursive: true });
   const destinationMode = await inspectWriteDestination(filePath);
@@ -204,7 +203,7 @@ export async function writeRegularFileAtomic(
   const tempPath = atomicTempPath(filePath);
   try {
     const mtimeMs = await writeTempFileAsync(tempPath, data, destinationMode);
-    await commitTempFileAsync(tempPath, filePath, options.exclusive ?? false);
+    await rename(tempPath, filePath);
     return { bytesWritten: byteLengthOf(data), mtimeMs };
   } catch (error) {
     // Best effort: a cleanup failure must never replace the write error.
@@ -266,19 +265,6 @@ async function writeTempFileAsync(
   } finally {
     await handle.close();
   }
-}
-
-async function commitTempFileAsync(
-  tempPath: string,
-  filePath: string,
-  exclusive: boolean
-): Promise<void> {
-  if (!exclusive) {
-    await rename(tempPath, filePath);
-    return;
-  }
-  await link(tempPath, filePath);
-  await unlink(tempPath);
 }
 
 function atomicTempPath(filePath: string): string {

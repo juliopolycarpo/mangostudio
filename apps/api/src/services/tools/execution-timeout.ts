@@ -69,20 +69,13 @@ export function migrateLegacyToolParameters(
 ): Record<string, unknown> {
   if (!SHELL_TOOL_NAMES.has(toolName)) return parameters;
 
+  const { timeoutMs: legacyMs, ...rest } = parameters;
   const hasExplicitTimeoutSeconds =
     savedParameters?.[TOOL_EXECUTION_TIMEOUT_PARAM] !== undefined ||
     parameterUpdates?.[TOOL_EXECUTION_TIMEOUT_PARAM] !== undefined;
-  if (hasExplicitTimeoutSeconds) {
-    const { timeoutMs: _legacy, ...rest } = parameters;
+  if (hasExplicitTimeoutSeconds || typeof legacyMs !== 'number' || !Number.isFinite(legacyMs)) {
     return rest;
   }
-
-  const legacyMs = parameters.timeoutMs;
-  if (typeof legacyMs !== 'number' || !Number.isFinite(legacyMs)) {
-    const { timeoutMs: _legacy, ...rest } = parameters;
-    return rest;
-  }
-  const { timeoutMs: _legacy, ...rest } = parameters;
   return {
     ...rest,
     // Clamp into the current bounds: legacy `timeoutMs` allowed values as low as

@@ -19,7 +19,7 @@ import type { McpServerStatus, McpToolDescriptor } from '@mangostudio/shared/mcp
 import { publishSettingsInvalidation } from '../realtime/settings-invalidation';
 import { classifyMcpCallFailure } from './call-failure';
 import { connectMcpClient } from './runtime-session';
-import type { McpClientHandle, McpRequestOptions, McpServerRuntimeConfig } from './types';
+import type { McpClientHandle, McpServerRuntimeConfig } from './types';
 
 export interface McpRuntimeStatus {
   status: McpServerStatus;
@@ -163,8 +163,7 @@ export async function readFromMcpServer<T>(
  */
 export async function listMcpToolsCached(
   userId: string,
-  config: McpServerRuntimeConfig,
-  options?: McpRequestOptions
+  config: McpServerRuntimeConfig
 ): Promise<McpToolDescriptor[]> {
   const key = connectionKey(userId, config.id);
   const cached = connections.get(key);
@@ -173,7 +172,7 @@ export async function listMcpToolsCached(
   return await readFromMcpServer(userId, config, async (handle) => {
     const entry = connections.get(key);
     const revisionBefore = entry?.toolsRevision;
-    const tools = await handle.listTools(options);
+    const tools = await handle.listTools();
     if (entry?.handle === handle && entry.toolsRevision === revisionBefore) entry.tools = tools;
     return tools;
   });

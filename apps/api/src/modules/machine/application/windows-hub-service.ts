@@ -19,8 +19,8 @@ import { requestHubShutdown, SHUTDOWN_REQUEST_TIMEOUT_MS } from '../../../cli/hu
 import {
   createProcessController,
   HUB_SHUTDOWN_WAIT_MS,
+  type HubTerminationDeps,
   STOP_POLL_INTERVAL_MS,
-  type StopDeps,
   stopPidOrThrow,
   waitForExit,
 } from '../../../cli/process-control';
@@ -28,7 +28,7 @@ import { sleep } from '../../../cli/sleep';
 import { classifyStateProcess, readState, type ServerState } from '../../../lib/server-state';
 import { HUB_SERVICE_IDENTITY } from '../domain/hub-service-identity';
 
-export interface WindowsHubServiceDeps extends StopDeps {
+export interface WindowsHubServiceDeps extends HubTerminationDeps {
   readonly readState: typeof readState;
   /** Pids of the PowerShell processes that run the task now. */
   readonly taskRunners: () => Promise<number[]>;

@@ -5,13 +5,10 @@
  * times out. It also removes the state file a killed hub never got to clean up.
  */
 
-import { HUB_SHUTDOWN_WAIT_MS } from '../process-control';
 import { runServerStopCommand, type ServerShutdownDeps } from '../server-shutdown';
 
 /** `platform` (host OS) is injected so the Windows path is testable on any CI host. */
 export type StopDeps = ServerShutdownDeps;
-
-const POLL_INTERVAL_MS = 200;
 
 /**
  * Stop the running server. Where `terminate` is catchable (POSIX) the hub
@@ -21,12 +18,9 @@ const POLL_INTERVAL_MS = 200;
  * // Usage: await runStop({ platform: 'win32' })
  */
 export async function runStop(deps: Partial<StopDeps> = {}): Promise<void> {
-  const { platform = process.platform, ...shutdownDeps } = deps;
   await runServerStopCommand({
-    deps: { ...shutdownDeps, platform },
+    deps,
     signal: 'terminate',
-    timeoutMs: HUB_SHUTDOWN_WAIT_MS,
-    intervalMs: POLL_INTERVAL_MS,
     noInstanceMessage: 'No running instance to stop.',
     successMessage: (pid) => `MangoStudio stopped (PID ${pid}).`,
     failureMessage: () => "MangoStudio did not stop in time; try 'mangostudio killserver'.",

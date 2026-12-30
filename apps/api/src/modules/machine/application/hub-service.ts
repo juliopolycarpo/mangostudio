@@ -162,9 +162,7 @@ export function buildHubServiceDefinition(input: HubServiceDefinitionInput): Use
 }
 
 /** The executable probe for this process. */
-export function currentHubExecutableProbe(
-  overrides: Partial<HubExecutableProbe> = {}
-): HubExecutableProbe {
+export function currentHubExecutableProbe(): HubExecutableProbe {
   return {
     platform: process.platform,
     standalone: isStandaloneExecutable(),
@@ -181,13 +179,12 @@ export function currentHubExecutableProbe(
         return false;
       }
     },
-    ...overrides,
   };
 }
 
 /** What a unit installed right now would run. */
-export function currentHubExecutable(overrides: Partial<HubExecutableProbe> = {}): HubExecutable {
-  return resolveHubExecutable(currentHubExecutableProbe(overrides));
+export function currentHubExecutable(): HubExecutable {
+  return resolveHubExecutable(currentHubExecutableProbe());
 }
 
 /** The file a path really names, or the path itself when it cannot be resolved. // Usage: realPathOrSelf('~/.mango/config.toml') */
@@ -373,10 +370,11 @@ export function isAuthSecretPersisted(config: MangoConfig = getConfig()): boolea
  * // Usage: createHubServiceManager().status()
  */
 export function createHubServiceManager(deps?: UserServiceExecDeps): UserServiceManager {
-  const manager = createUserServiceManager(HUB_SERVICE_IDENTITY, deps, {
+  const resolved = deps ?? defaultUserServiceExecDeps();
+  const manager = createUserServiceManager(HUB_SERVICE_IDENTITY, resolved, {
     retargetHelperDir: getRunDir(),
   });
-  const { exec, platform } = deps ?? defaultUserServiceExecDeps();
+  const { exec, platform } = resolved;
   return platform === 'win32'
     ? endHubWithTask(manager, defaultWindowsHubServiceDeps(exec))
     : manager;

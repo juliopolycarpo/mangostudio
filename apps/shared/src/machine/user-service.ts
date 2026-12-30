@@ -267,16 +267,7 @@ export function renderLaunchdPlistFile(label: string, definition: UserServiceDef
           `  <key>WorkingDirectory</key>\n  <string>${escapeXml(definition.workingDirectory)}</string>`,
         ]
       : []),
-    ...(definition.env && Object.keys(definition.env).length > 0
-      ? [
-          `  <key>EnvironmentVariables</key>\n  <dict>\n${Object.entries(definition.env)
-            .map(
-              ([key, value]) =>
-                `    <key>${escapeXml(key)}</key>\n    <string>${escapeXml(value)}</string>`
-            )
-            .join('\n')}\n  </dict>`,
-        ]
-      : []),
+    ...plistEnvironment(definition.env ?? {}),
     ...(definition.logFile
       ? [
           `  <key>StandardOutPath</key>\n  <string>${escapeXml(definition.logFile)}</string>`,
@@ -324,7 +315,6 @@ export function renderLaunchdRetargetHelperPlistFile(
     readonly logFile: string;
   }
 ): string {
-  const environment = Object.entries(helper.env);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -335,16 +325,9 @@ export function renderLaunchdRetargetHelperPlistFile(
   <array>
 ${plistStringArray(helper.argv)}
   </array>
-${
-  environment.length > 0
-    ? `  <key>EnvironmentVariables</key>\n  <dict>\n${environment
-        .map(
-          ([key, value]) =>
-            `    <key>${escapeXml(key)}</key>\n    <string>${escapeXml(value)}</string>`
-        )
-        .join('\n')}\n  </dict>\n`
-    : ''
-}  <key>StandardOutPath</key>
+${plistEnvironment(helper.env)
+  .map((entry) => `${entry}\n`)
+  .join('')}  <key>StandardOutPath</key>
   <string>${escapeXml(helper.logFile)}</string>
   <key>StandardErrorPath</key>
   <string>${escapeXml(helper.logFile)}</string>
@@ -669,6 +652,16 @@ function assertSingleLine(key: string, value: string): void {
 
 function plistStringArray(values: readonly string[]): string {
   return values.map((value) => `    <string>${escapeXml(value)}</string>`).join('\n');
+}
+
+/** The `EnvironmentVariables` entry of a plist dict, or none for an empty environment. */
+function plistEnvironment(env: Readonly<Record<string, string>>): string[] {
+  const pairs = Object.entries(env).map(
+    ([key, value]) => `    <key>${escapeXml(key)}</key>\n    <string>${escapeXml(value)}</string>`
+  );
+  return pairs.length > 0
+    ? [`  <key>EnvironmentVariables</key>\n  <dict>\n${pairs.join('\n')}\n  </dict>`]
+    : [];
 }
 
 function escapeXml(value: string): string {
@@ -1428,7 +1421,7 @@ export function parseScheduledTaskJson(stdout: string): ScheduledTaskJson | null
 
 async function attemptEnableLinger(
   deps: UserServiceExecDeps,
-  warn: (message: string) => void = (message) => process.stderr.write(`${message}\n`)
+  warn: (message: string) => void
 ): Promise<void> {
   const result = await deps.exec(['loginctl', 'enable-linger', deps.user], { env: deps.env });
   if (result.exitCode === 0) return;

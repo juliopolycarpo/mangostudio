@@ -18,22 +18,15 @@ import { Elysia, status, t } from 'elysia';
 
 import { requireAuth } from '../../../plugins/auth-middleware';
 import { type EnvironmentService, environmentService } from '../application/environment-service';
-import { type InstallService, installService } from '../application/install-service';
+import { installService } from '../application/install-service';
 import {
   type EnvironmentProbingService,
   environmentProbingService,
   type ProbeScope,
 } from '../application/probing-service';
-import {
-  markConfiguredDistributions,
-  type WslDetectionService,
-  wslDetectionService,
-} from '../application/wsl-detection';
+import { markConfiguredDistributions, wslDetectionService } from '../application/wsl-detection';
 import { environmentConfigFor, isEnvironmentConfigValid } from '../domain/environment-config';
-import {
-  type ContainerEngineService,
-  containerEngineService,
-} from '../infrastructure/container-engine';
+import { containerEngineService } from '../infrastructure/container-engine';
 import { createEnvironmentEntityRoutes } from './environment-entity-routes';
 import { createInstallRoutes } from './install-routes';
 
@@ -76,11 +69,7 @@ function foundOr404<T>(detected: T | null, detection: string, id: string) {
 }
 
 export function createEnvironmentRoutes(
-  probingService: EnvironmentProbingService = environmentProbingService,
-  environmentInstallService: InstallService = installService,
-  entityService: EnvironmentService = environmentService,
-  wslService: WslDetectionService = wslDetectionService,
-  containerService: ContainerEngineService = containerEngineService
+  probingService: EnvironmentProbingService = environmentProbingService
 ) {
   return new Elysia()
     .use(requireAuth)
@@ -206,13 +195,13 @@ export function createEnvironmentRoutes(
         )
     )
     .get('/environments/wsl', { response: { 200: WslDetectionSchema } }, async ({ user }) => {
-      const detection = await wslService.detect();
+      const detection = await wslDetectionService.detect();
       if (detection.distributions.length === 0) return detection;
       return {
         ...detection,
         distributions: markConfiguredDistributions(
           detection.distributions,
-          await configuredWslDistros(entityService, user?.id ?? '')
+          await configuredWslDistros(environmentService, user?.id ?? '')
         ),
       };
     })
@@ -221,10 +210,10 @@ export function createEnvironmentRoutes(
       {
         response: { 200: ContainerDetectionSchema },
       },
-      () => containerService.detect()
+      () => containerEngineService.detect()
     )
-    .use(createInstallRoutes(environmentInstallService))
-    .use(createEnvironmentEntityRoutes(entityService));
+    .use(createInstallRoutes(installService))
+    .use(createEnvironmentEntityRoutes(environmentService));
 }
 
 /** Distribution name → environment id, for the distros already configured. */

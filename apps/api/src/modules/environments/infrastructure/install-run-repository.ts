@@ -3,14 +3,9 @@ import type {
   InstallRun,
   InstallRunStatus,
 } from '@mangostudio/shared/environments';
-import type { Kysely } from 'kysely';
 
 import { getDb } from '../../../db/database';
-import type {
-  Database,
-  EnvironmentInstallRunInsert,
-  EnvironmentInstallRunSelect,
-} from '../../../db/types';
+import type { EnvironmentInstallRunInsert, EnvironmentInstallRunSelect } from '../../../db/types';
 
 const DEFAULT_RUN_LIMIT = 100;
 
@@ -64,14 +59,12 @@ function toInstallRun(row: EnvironmentInstallRunSelect): InstallRun {
 }
 
 /**
- * `injected` is resolved per call rather than defaulted at construction, for the
- * same reason as {@link createEnvironmentRepository}: `createInstallService()`
- * runs at module scope and builds this, so an eager `= getDb()` default opened
- * SQLite as a side effect of importing the app.
+ * `getDb()` is called per operation rather than at construction, for the same
+ * reason as {@link createEnvironmentRepository}: `createInstallService()` runs at
+ * module scope and builds this, so an eager `getDb()` opened SQLite as a side
+ * effect of importing the app.
  */
-export function createInstallRunRepository(injected?: Kysely<Database>): InstallRunRepository {
-  const db = (): Kysely<Database> => injected ?? getDb();
-
+export function createInstallRunRepository(): InstallRunRepository {
   return {
     async create(input) {
       const row: EnvironmentInstallRunInsert = {
@@ -86,7 +79,7 @@ export function createInstallRunRepository(injected?: Kysely<Database>): Install
         status: 'running',
         truncated: 0,
       };
-      await db().insertInto('environment_install_runs').values(row).execute();
+      await getDb().insertInto('environment_install_runs').values(row).execute();
       return {
         id: input.id,
         recipeId: input.recipeId,
@@ -100,7 +93,7 @@ export function createInstallRunRepository(injected?: Kysely<Database>): Install
     },
 
     async complete(id, userId, profileId, result) {
-      await db()
+      await getDb()
         .updateTable('environment_install_runs')
         .set({
           finishedAt: result.finishedAt,
@@ -115,7 +108,7 @@ export function createInstallRunRepository(injected?: Kysely<Database>): Install
     },
 
     async find(id, userId, profileId) {
-      const row = await db()
+      const row = await getDb()
         .selectFrom('environment_install_runs')
         .selectAll()
         .where('id', '=', id)
@@ -127,7 +120,7 @@ export function createInstallRunRepository(injected?: Kysely<Database>): Install
 
     async list(userId, profileId, limit = DEFAULT_RUN_LIMIT) {
       const safeLimit = Math.max(1, Math.min(DEFAULT_RUN_LIMIT, Math.trunc(limit)));
-      const rows = await db()
+      const rows = await getDb()
         .selectFrom('environment_install_runs')
         .selectAll()
         .where('userId', '=', userId)

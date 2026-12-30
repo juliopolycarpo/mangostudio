@@ -80,8 +80,7 @@ export async function* streamDeepSeekText(
  */
 export async function generateDeepSeekText(
   client: DeepSeekChatClient,
-  req: TextGenerationRequest,
-  options: DeepSeekTextOptions = {}
+  req: TextGenerationRequest
 ): Promise<TextGenerationResult> {
   // `generateText` calls ignore the limit, see GenerationConfig.maxOutputTokens.
   const generationConfig = req.generationConfig && {
@@ -89,7 +88,7 @@ export async function generateDeepSeekText(
     maxOutputTokens: undefined,
   };
   let text = '';
-  for await (const chunk of streamDeepSeekText(client, { ...req, generationConfig }, options)) {
+  for await (const chunk of streamDeepSeekText(client, { ...req, generationConfig })) {
     if (chunk.type === 'error') throw new Error(chunk.content);
     if (chunk.type === 'text') text += chunk.text ?? '';
   }

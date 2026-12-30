@@ -8,7 +8,7 @@ import {
   type GhRuntimeSelection,
   type GithubCli,
 } from '../infrastructure/gh-cli';
-import { createGithubRepoResolver, type ResolveGithubRepo } from './github-repo-resolver';
+import { createGithubRepoResolver } from './github-repo-resolver';
 
 const NO_PULL_REQUEST_PATTERN = /no pull requests found/i;
 
@@ -39,10 +39,8 @@ export type GetGithubContext = (
  * const getContext = createGithubContextService(ghCli);
  * await getContext(workdir, { userId, environmentId });
  */
-export function createGithubContextService(
-  client: GithubCli,
-  resolveRepo: ResolveGithubRepo = createGithubRepoResolver(client)
-): GetGithubContext {
+export function createGithubContextService(client: GithubCli): GetGithubContext {
+  const resolveRepo = createGithubRepoResolver(client);
   return async (workdir, selection, signal) => {
     const resolution = await resolveRepo(workdir, selection, signal);
     if (resolution.state !== 'ok') return resolution;
