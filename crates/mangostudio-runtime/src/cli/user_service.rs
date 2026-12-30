@@ -39,14 +39,20 @@ const STOP_GRACE: Duration = Duration::from_secs(30);
 /// runtime that uses all of it is not reported as timed out.
 #[cfg(unix)]
 const STOP_COMMAND_TIMEOUT: Duration = STOP_GRACE.saturating_add(Duration::from_secs(15));
-/// Waits between `launchctl` retries while the old job is still exiting.
+/// Waits between looks at a job that is stopping: quick at first, then
+/// [`LAUNCHD_RETRY_DELAY`]. `bootout` returns at once, so together they last
+/// [`STOP_COMMAND_TIMEOUT`].
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
-const LAUNCHD_RETRY_DELAYS: [Duration; 4] = [
-    Duration::from_millis(250),
-    Duration::from_millis(500),
-    Duration::from_millis(1000),
-    Duration::from_millis(2000),
-];
+fn launchd_retry_delays() -> impl Iterator<Item = Duration> {
+    let quick = [250, 500, 1000].map(Duration::from_millis);
+    let rest = STOP_COMMAND_TIMEOUT.saturating_sub(quick.iter().sum());
+    let steady = rest.as_millis().div_ceil(LAUNCHD_RETRY_DELAY.as_millis()) as usize;
+    quick
+        .into_iter()
+        .chain(std::iter::repeat_n(LAUNCHD_RETRY_DELAY, steady))
+}
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+const LAUNCHD_RETRY_DELAY: Duration = Duration::from_secs(2);
 /// `launchctl` exit codes for a job that is exiting: 5 is EIO, 37 is "operation already in
 /// progress".
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
@@ -470,27 +476,36 @@ fn launchd_job_loaded(exec: &impl Exec, target: &str) -> io::Result<bool> {
     Ok(exec.run("launchctl", &["print", target])?.success())
 }
 
-/// Takes the job out of its domain. A failed `bootout` only counts while the job is still there,
-/// and a job that is already on its way out is waited for, a bounded number of times.
+/// Takes the job out of its domain and waits until it is gone: `bootout` returns while the runtime
+/// is still stopping. A failed `bootout` only counts while the job is still there, and not at all
+/// for one that was already on its way out.
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 fn stop_launchd(exec: &impl Exec, target: &str) -> io::Result<()> {
     let args = ["bootout", target];
     let result = exec.run_within(STOP_COMMAND_TIMEOUT, "launchctl", &args)?;
-    if result.success() || !launchd_job_loaded(exec, target)? {
+    if !launchd_job_loaded(exec, target)? {
         return Ok(());
     }
-    if result
-        .code
-        .is_some_and(|code| LAUNCHD_TRANSIENT_EXIT_CODES.contains(&code))
-    {
-        for delay in LAUNCHD_RETRY_DELAYS {
-            exec.sleep(delay);
-            if !launchd_job_loaded(exec, target)? {
-                return Ok(());
-            }
+    let exiting = result.success()
+        || result
+            .code
+            .is_some_and(|code| LAUNCHD_TRANSIENT_EXIT_CODES.contains(&code));
+    if !exiting {
+        return Err(command_failure("launchctl", &args, &result));
+    }
+    for delay in launchd_retry_delays() {
+        exec.sleep(delay);
+        if !launchd_job_loaded(exec, target)? {
+            return Ok(());
         }
     }
-    Err(command_failure("launchctl", &args, &result))
+    Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!(
+            "launchctl still lists {target} {} s after bootout; expected it to have stopped",
+            STOP_COMMAND_TIMEOUT.as_secs()
+        ),
+    ))
 }
 
 /// Starts the job, ending a running one first, so a runtime that uses all of [`STOP_GRACE`] still
@@ -499,31 +514,6 @@ fn stop_launchd(exec: &impl Exec, target: &str) -> io::Result<()> {
 fn restart_launchd(exec: &impl Exec, target: &str) -> io::Result<()> {
     let args = ["kickstart", "-k", target];
     require_within(exec, STOP_COMMAND_TIMEOUT, "launchctl", &args)
-}
-
-/// Loads the plist into the domain. Right after a `bootout`, `bootstrap` can answer 5 or 37 while
-/// the old job is still exiting, so those are retried with a growing, bounded wait, and only while
-/// `launchctl print` still lists the job: the same codes answer a bootstrap that failed for
-/// another reason, which waiting does not help.
-#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
-fn bootstrap_launchd(exec: &impl Exec, domain: &str, target: &str, plist: &str) -> io::Result<()> {
-    let args = ["bootstrap", domain, plist];
-    let mut delays = LAUNCHD_RETRY_DELAYS.into_iter();
-    loop {
-        let result = exec.run("launchctl", &args)?;
-        if result.success() {
-            return Ok(());
-        }
-        let delay = delays.next().filter(|_| {
-            result
-                .code
-                .is_some_and(|code| LAUNCHD_TRANSIENT_EXIT_CODES.contains(&code))
-        });
-        match delay {
-            Some(delay) if launchd_job_loaded(exec, target)? => exec.sleep(delay),
-            _ => return Err(command_failure("launchctl", &args, &result)),
-        }
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -687,8 +677,10 @@ fn operate_launchd(
             let binary = check_install(mode, home)?;
             write_unit(&path, &render_launchd(&binary, home, mode))?;
             stop_launchd(exec, &target)?;
-            bootstrap_launchd(exec, &domain, &target, &path_text)?;
-            restart_launchd(exec, &target)?;
+            require(exec, "launchctl", &["bootstrap", &domain, &path_text])?;
+            // No `-k`: the load has just started the job, and launchd would hold a second start
+            // back for its throttle interval.
+            require(exec, "launchctl", &["kickstart", &target])?;
         }
         ServiceAction::Uninstall => {
             stop_launchd(exec, &target)?;
@@ -715,10 +707,11 @@ fn operate_launchd(
         }
         ServiceAction::Start | ServiceAction::Restart => {
             // A loaded job is not bootstrapped again, which only fails.
-            if !launchd_job_loaded(exec, &target)? {
-                bootstrap_launchd(exec, &domain, &target, &path_text)?;
+            let loaded = launchd_job_loaded(exec, &target)?;
+            if !loaded {
+                require(exec, "launchctl", &["bootstrap", &domain, &path_text])?;
             }
-            if action == ServiceAction::Restart {
+            if loaded && action == ServiceAction::Restart {
                 restart_launchd(exec, &target)?;
             } else {
                 require(exec, "launchctl", &["kickstart", &target])?;
@@ -2429,12 +2422,16 @@ mod tests {
             program: &str,
             args: &[&str],
         ) -> io::Result<ExecOutput> {
-            self.0
-                .lock()
-                .unwrap()
-                .push(format!("{program} {}", args.join(" ")));
+            let mut calls = self.0.lock().unwrap();
+            // launchd lists a job until a `bootout`, and again from the next `bootstrap`.
+            let booted_out = calls
+                .iter()
+                .rfind(|call| call.contains("bootout") || call.contains("bootstrap"))
+                .is_some_and(|call| call.contains("bootout"));
+            calls.push(format!("{program} {}", args.join(" ")));
             let stdout = match (program, args.first()) {
                 ("id", _) => "501\n",
+                ("launchctl", Some(&"print")) if booted_out => return answered(113, "", ""),
                 ("launchctl", Some(&"print")) => "state = running",
                 ("loginctl", Some(&"show-user")) => "Linger=yes\n",
                 _ => "",
@@ -2612,7 +2609,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn launchd_stop_reports_a_failed_bootout_when_job_is_still_loaded() {
-        let loaded = ScriptedExec::new(&[("bootout", 1, "Boot-out failed: 1: not permitted")]);
+        let loaded = ScriptedExec::new(&[
+            ("bootout", 1, "Boot-out failed: 1: not permitted"),
+            ("print", 0, ""),
+        ]);
         let error = stop_launchd(&loaded, TARGET).expect_err("the job is still loaded");
         assert!(
             error
@@ -2669,24 +2669,26 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_launchd_reinstall_retries_bootstrap_while_the_old_job_exits() {
-        let home = launchd_home("service-launchd-retry");
-        let exec = ScriptedExec::new(&[("bootstrap", 5, ""), ("bootstrap", 37, "")]);
-        launchd(ServiceAction::Install, false, &home, &exec).expect("the third bootstrap lands");
-        let plist = launchd_plist_path(&home);
-        let bootstrap = format!("launchctl bootstrap gui/501 {}", plist.display());
+    fn a_launchd_reinstall_waits_for_the_old_job_and_starts_the_new_one_once() {
+        let home = launchd_home("service-launchd-reinstall");
+        // `bootout` succeeds while the old runtime is still stopping.
+        let exec = ScriptedExec::new(&[("print", 0, ""), ("print", 0, "")]);
+        launchd(ServiceAction::Install, false, &home, &exec).expect("the new job loads");
         let print = format!("launchctl print {TARGET}");
         assert_eq!(
             exec.calls(),
             [
                 "id -u".to_owned(),
                 format!("launchctl bootout {TARGET}"),
-                bootstrap.clone(),
                 print.clone(),
-                bootstrap.clone(),
+                print.clone(),
                 print,
-                bootstrap,
-                format!("launchctl kickstart -k {TARGET}"),
+                format!(
+                    "launchctl bootstrap gui/501 {}",
+                    launchd_plist_path(&home).display()
+                ),
+                // With `-k`, launchd holds the job it has just started back for ten seconds.
+                format!("launchctl kickstart {TARGET}"),
             ]
         );
         assert_eq!(*exec.sleeps.lock().unwrap(), [250, 500]);
@@ -2694,60 +2696,54 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_launchd_bootstrap_retry_gives_up_with_the_managers_text() {
-        const BUSY: &str = "Bootstrap failed: 37: Operation already in progress";
-        for (case, answers, waits) in [
-            (
-                "a job that never exits",
-                vec![("bootstrap", 37, BUSY); 5],
-                vec![250, 500, 1000, 2000],
-            ),
-            (
-                "a job that is not loaded",
-                vec![("bootstrap", 37, BUSY), ("print", 113, "")],
-                vec![],
-            ),
-            (
-                "a refusal that is not transient",
-                vec![("bootstrap", 78, BUSY)],
-                vec![],
-            ),
-        ] {
-            let home = launchd_home("service-launchd-give-up");
-            let exec = ScriptedExec::new(&answers);
-            let error = launchd(ServiceAction::Install, false, &home, &exec)
-                .expect_err("bootstrap never succeeds");
-            assert!(
-                error.to_string().contains(BUSY),
-                "expected the manager's text for {case} | received: {error}"
-            );
-            assert_eq!(*exec.sleeps.lock().unwrap(), waits, "{case}");
-            assert!(
-                !exec.calls().iter().any(|call| call.contains("kickstart")),
-                "expected no kickstart for {case} | received: {:?}",
-                exec.calls()
-            );
-        }
+    fn a_launchd_job_that_never_stops_fails_the_reinstall_after_the_stop_limit() {
+        let home = launchd_home("service-launchd-stuck");
+        let exec = ScriptedExec::new(&[("print", 0, ""); 100]);
+        let error = launchd(ServiceAction::Install, false, &home, &exec)
+            .expect_err("the old job never goes");
+        assert!(
+            error.to_string().contains("expected it to have stopped"),
+            "expected the job named as still there | received: {error}"
+        );
+        let waited: u128 = exec.sleeps.lock().unwrap().iter().sum();
+        let limit = STOP_COMMAND_TIMEOUT.as_millis();
+        assert!(
+            (limit..limit + LAUNCHD_RETRY_DELAY.as_millis()).contains(&waited),
+            "expected a wait of about {limit} ms | received: {waited} ms"
+        );
+        assert!(!exec.calls().iter().any(|call| call.contains("bootstrap")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_launchd_bootstrap_is_reported_without_a_kickstart() {
+        const REFUSED: &str = "Bootstrap failed: 78: Function not implemented";
+        let home = launchd_home("service-launchd-refused");
+        let exec = ScriptedExec::new(&[("bootstrap", 78, REFUSED)]);
+        let error =
+            launchd(ServiceAction::Install, false, &home, &exec).expect_err("bootstrap fails");
+        assert!(
+            error.to_string().contains(REFUSED),
+            "expected the manager's text | received: {error}"
+        );
+        assert!(!exec.calls().iter().any(|call| call.contains("kickstart")));
     }
 
     #[cfg(target_os = "linux")]
     #[test]
     fn a_launchd_restart_outlasts_the_stop_grace() {
-        for action in [ServiceAction::Install, ServiceAction::Restart] {
-            let home = launchd_home("service-launchd-restart-limit");
-            let exec = ScriptedExec::new(&[]);
-            launchd(action, false, &home, &exec).unwrap();
-            assert_eq!(
-                exec.calls().last(),
-                Some(&format!("launchctl kickstart -k {TARGET}")),
-                "{action:?}"
-            );
-            let timeout = *exec.timeouts.lock().unwrap().last().unwrap();
-            assert!(
-                timeout > STOP_GRACE,
-                "expected the {action:?} kickstart to get more than {STOP_GRACE:?} | received: {timeout:?}"
-            );
-        }
+        let home = launchd_home("service-launchd-restart-limit");
+        let exec = ScriptedExec::new(&[]);
+        launchd(ServiceAction::Restart, false, &home, &exec).unwrap();
+        assert_eq!(
+            exec.calls().last(),
+            Some(&format!("launchctl kickstart -k {TARGET}"))
+        );
+        let timeout = *exec.timeouts.lock().unwrap().last().unwrap();
+        assert!(
+            timeout > STOP_GRACE,
+            "expected the kickstart to get more than {STOP_GRACE:?} | received: {timeout:?}"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -2762,6 +2758,7 @@ mod tests {
                 "id -u".to_owned(),
                 format!("launchctl kill SIGKILL {TARGET}"),
                 format!("launchctl bootout {TARGET}"),
+                format!("launchctl print {TARGET}"),
             ]
         );
 

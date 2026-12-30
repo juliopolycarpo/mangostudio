@@ -251,7 +251,7 @@ The CLI uses modern verbs only:
 
 ```bash
 launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.mangostudio.runtime.plist
-launchctl kickstart -k gui/$UID/com.mangostudio.runtime
+launchctl kickstart gui/$UID/com.mangostudio.runtime
 launchctl bootout gui/$UID/com.mangostudio.runtime   # uninstall
 ```
 
