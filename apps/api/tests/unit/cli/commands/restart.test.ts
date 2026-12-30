@@ -342,24 +342,35 @@ describe('runRestart', () => {
     await expect(runRestart(deps)).rejects.toThrow(/started in the foreground \(PID 42\)/);
   });
 
-  it('starts the installed service when nothing is running', async () => {
-    const { deps, lines, manager } = baseDeps({
-      controller: new FakeProcessController([77]),
-      readState: () => Promise.resolve({ ...SERVICE, pid: 77 }),
-    });
-    manager.setStatus({ ...installedAndRunning(), running: false });
-    let first = true;
-    deps.readState = () => {
-      if (first) {
-        first = false;
-        return Promise.resolve(null);
-      }
-      return Promise.resolve({ ...SERVICE, pid: 77 });
-    };
-    await runRestart(deps);
-    expect(manager.calls).toEqual(['status', 'start']);
-    expect(lines[0]).toContain('started through mangostudio.service (PID 77');
-  });
+  // On Windows a running task without a hub waits to start a failed one again, and ignores a start.
+  // Elsewhere it is a hub that is still starting, which a restart would only set back.
+  it.each([
+    ['linux', false, 'start'],
+    ['linux', true, 'start'],
+    ['win32', false, 'start'],
+    ['win32', true, 'restart'],
+  ] as const)(
+    'without a hub on %s, with running %p, asks for a %s',
+    async (platform, running, verb) => {
+      const { deps, lines, manager } = baseDeps({
+        controller: new FakeProcessController([77]),
+        readState: () => Promise.resolve({ ...SERVICE, pid: 77 }),
+      });
+      manager.setStatus({ ...installedAndRunning(), running });
+      deps.platform = platform;
+      let first = true;
+      deps.readState = () => {
+        if (first) {
+          first = false;
+          return Promise.resolve(null);
+        }
+        return Promise.resolve({ ...SERVICE, pid: 77 });
+      };
+      await runRestart(deps);
+      expect(manager.calls).toEqual(['status', verb]);
+      expect(lines[0]).toContain('started through mangostudio.service (PID 77');
+    }
+  );
 
   it('explains what to do when nothing runs and no service is installed', async () => {
     const { deps } = baseDeps();

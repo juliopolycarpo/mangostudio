@@ -93,7 +93,7 @@ describe('runService install', () => {
     const d = baseDeps();
     await runService({ action: 'install', json: false }, d);
 
-    expect(d.manager.calls).toEqual(['install']);
+    expect(d.manager.calls).toEqual(['status', 'install']);
     const definition = d.manager.installed[0];
     expect(definition?.argv).toEqual(['/home/test/.mango/dist/current/mangostudio', 'serve']);
     expect(definition?.logFile).toBe('/home/test/.mango/logs/service.log');
@@ -220,7 +220,7 @@ describe('runService install', () => {
     await expect(runService({ action: 'install', json: false }, d)).rejects.toThrow(
       /is installed, but the instance started outside it \(PID 42\) did not stop within 15\.5s/
     );
-    expect(d.manager.calls).toEqual(['install']);
+    expect(d.manager.calls).toEqual(['status', 'install']);
   });
 
   it('restarts a service that is already running so it reads the rewritten unit', async () => {
@@ -229,7 +229,31 @@ describe('runService install', () => {
       readState: () => Promise.resolve({ ...STATE, service: 'mangostudio.service' }),
     });
     await runService({ action: 'install', json: false }, d);
-    expect(d.manager.calls).toEqual(['install', 'restart']);
+    expect(d.manager.calls).toEqual(['status', 'install', 'restart']);
+  });
+
+  // Task Scheduler ignores the start of a task that already runs, here with the old definition.
+  it('restarts a service that runs without a hub, waiting to start a failed one again', async () => {
+    const d = baseDeps({ platform: 'win32', readState: () => Promise.resolve(null) });
+    d.manager.setStatus(installedAndRunning());
+    await runService({ action: 'install', json: false }, d);
+    expect(d.manager.calls).toEqual(['status', 'install', 'restart']);
+  });
+
+  it('restarts a service that waits for an instance started outside it, then stops that one', async () => {
+    const controller = new FakeProcessController([42]);
+    const d = baseDeps({
+      controller,
+      readState: () => Promise.resolve(STATE),
+      sleep: () => {
+        controller.die(42);
+        return Promise.resolve();
+      },
+    });
+    d.manager.setStatus(installedAndRunning());
+    await runService({ action: 'install', json: false }, d);
+    expect(d.manager.calls).toEqual(['status', 'install', 'restart']);
+    expect(controller.terminated).toEqual([42]);
   });
 
   it('does not restart the job that a launchd install has just replaced', async () => {
@@ -240,7 +264,7 @@ describe('runService install', () => {
     });
     await runService({ action: 'install', json: false }, d);
     // launchd would hold a second start back for its 30 s throttle.
-    expect(d.manager.calls).toEqual(['install']);
+    expect(d.manager.calls).toEqual(['status', 'install']);
   });
 
   it('prints the resolver note when the unit cannot point at a launcher', async () => {

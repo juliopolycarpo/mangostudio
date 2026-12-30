@@ -280,6 +280,22 @@ describe('runStop', () => {
       expect(lines.join('\n')).toContain('the hub answered HTTP 401');
     });
 
+    it.each([
+      ['refuses to leave', { accepted: false, reason: 'the hub answered HTTP 401' }, true],
+      ['leaves by itself', { accepted: true }, false],
+    ] as const)(
+      'on win32 says whether the service starts it again when its hub %s',
+      async (_case, answer, returns) => {
+        const { lines } = await stopWith({
+          platform: 'win32',
+          state: { ...TOKEN_STATE, service: 'MangoStudio Hub' },
+          hub: new FakeHubShutdown(answer),
+          exitsWhen: (_elapsed, c) => answer.accepted || c.terminated.length > 0,
+        });
+        expect(lines.join('\n').includes('"mangostudio service stop"')).toBe(returns);
+      }
+    );
+
     it('on win32 fails with exit 1 when neither the request nor the terminate ends the pid', async () => {
       const hub = new FakeHubShutdown({ accepted: true });
 

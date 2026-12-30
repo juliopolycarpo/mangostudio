@@ -142,16 +142,16 @@ async function install(args: ServiceArgs, unit: string, d: Required<ServiceDeps>
   // that have nothing to do with the running hub — no session bus, a launchctl
   // refusal, a task command over the Windows limit — and stopping it first
   // would leave the user with neither a server nor a service.
+  const wasRunning = (await d.manager.status()).running;
   await d.manager.install(definition);
 
+  // A unit that already ran goes on with its old definition, also while it has no hub to show: it
+  // waits for another instance to go, or for its next try after a failure. On launchd the install
+  // has already replaced the job.
+  if (d.platform !== 'darwin' && (wasRunning || predecessor?.service)) await d.manager.restart();
   // The unit has started, and its `serve` waits on whatever still holds the
   // state file rather than refusing, so the hand-over happens now.
-  if (predecessor?.service) {
-    // On launchd the install has already replaced the job.
-    if (d.platform !== 'darwin') await d.manager.restart();
-  } else if (predecessor) {
-    await stopPredecessor(d, predecessor, unit);
-  }
+  if (predecessor && !predecessor.service) await stopPredecessor(d, predecessor, unit);
 
   d.log(`Installed and started the MangoStudio service (${unit}).`);
   d.log(`  Runs:    ${definition.argv.join(' ')}`);

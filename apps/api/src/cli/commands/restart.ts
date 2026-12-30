@@ -130,7 +130,9 @@ async function startInstalledService(d: Required<RestartDeps>): Promise<void> {
       'No running instance to restart. Start one with "mangostudio serve -d", or install the service with "mangostudio service install".'
     );
   }
-  await bringUpUnit(d, { start: true });
+  // A Windows task that waits to start a failed hub again counts as running and ignores a start.
+  const waitsToRetry = d.platform === 'win32' && status.running;
+  await bringUpUnit(d, { start: !waitsToRetry });
   const next = await waitForComeback(null, d);
   d.log(
     `MangoStudio started through ${status.unitName} (PID ${next.pid}, ${hubUrl(next.host, next.port)}).`
