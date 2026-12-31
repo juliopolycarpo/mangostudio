@@ -757,7 +757,7 @@ pub(super) fn run(
 mod windows {
     use super::scheduled_task::{
         KILL_GRACE, RUNNER_START_ALLOWANCE, SlotProcesses, TASK, TREE_PASS_ALLOWANCE,
-        capture_waiting, verb_script,
+        absent_task_script, capture_waiting, verb_script,
     };
     use super::*;
     use crate::powershell::ps_quote;
@@ -900,10 +900,12 @@ mod windows {
         ))
     }
 
+    /// Only a task that is not there counts as absent: any other failed query fails the script, so
+    /// `uninstall` never reports a task as removed that it could not look up.
     pub(super) fn status_script() -> String {
         let waiting = capture_waiting(&ps_quote(TASK), RUNNER_START_ALLOWANCE);
         format!(
-            "$ErrorActionPreference = 'Stop'\n$task = Get-ScheduledTask -TaskPath '\\' -TaskName {} -ErrorAction SilentlyContinue\nif ($null -eq $task) {{ '{{\"installed\":false}}'; exit 0 }}\n$action = @($task.Actions)[0]\n$principal = [string]$task.Principal.UserId\n$principalSid = $null\ntry {{ if ($principal -match '^S-\\d+(?:-\\d+)+$') {{ $principalSid = $principal }} else {{ $principalSid = ([System.Security.Principal.NTAccount]::new($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} }} catch {{}}\n{waiting}\n@{{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; principal = $principal; principalSid = $principalSid; currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; waiting = $waiting }} | ConvertTo-Json -Compress",
+            "$ErrorActionPreference = 'Stop'\ntry {{ $task = Get-ScheduledTask -TaskPath '\\' -TaskName {} }} catch {{ if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') {{ throw }}; '{{\"installed\":false}}'; exit 0 }}\n$action = @($task.Actions)[0]\n$principal = [string]$task.Principal.UserId\n$principalSid = $null\ntry {{ if ($principal -match '^S-\\d+(?:-\\d+)+$') {{ $principalSid = $principal }} else {{ $principalSid = ([System.Security.Principal.NTAccount]::new($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} }} catch {{}}\n{waiting}\n@{{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; principal = $principal; principalSid = $principalSid; currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; waiting = $waiting }} | ConvertTo-Json -Compress",
             ps_quote(TASK)
         )
     }
@@ -1069,7 +1071,15 @@ mod windows {
                 return Ok(with_mode(status, task_mode, home));
             }
             ServiceAction::Uninstall | ServiceAction::Stop | ServiceAction::Restart => {
-                inspect_task_owner(home, exec)?;
+                let installed = inspect_task_owner(home, exec)?["installed"] == true;
+                if !installed && action == ServiceAction::Restart {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!(
+                            "Scheduled Task {TASK} is not installed; expected `mangostudio-runtime service install` first"
+                        ),
+                    ));
+                }
                 let _claim = if force {
                     None
                 } else {
@@ -1091,12 +1101,13 @@ mod windows {
                     slot_dir: &slot_dir,
                     shim: &shim_path,
                 };
-                require(
-                    exec,
-                    &verb_script(action, remaining - VERB_MARGIN, &slot),
-                    remaining,
-                    "Scheduled Task service action",
-                )?;
+                let wait = remaining - VERB_MARGIN;
+                let script = if installed {
+                    verb_script(action, wait, &slot)
+                } else {
+                    absent_task_script(wait, &slot)
+                };
+                require(exec, &script, remaining, "Scheduled Task service action")?;
             }
             ServiceAction::Start => {
                 let status = inspect_task_owner(home, exec)?;
@@ -1278,6 +1289,36 @@ mod windows_tests {
         let status = operate(ServiceAction::Status, None, false, &home, &exec).unwrap();
         assert_eq!(status["installed"], false);
         assert!(status.get("error").is_none());
+    }
+
+    #[test]
+    fn stop_and_uninstall_end_a_runtime_whose_task_was_deleted_and_restart_says_so() {
+        let home = scratch_dir("win-service-deleted-task");
+        for action in [
+            ServiceAction::Stop,
+            ServiceAction::Uninstall,
+            ServiceAction::Restart,
+        ] {
+            let exec = FakeTaskExec {
+                calls: Mutex::new(Vec::new()),
+                timeouts: Mutex::new(Vec::new()),
+                output: r#"{"installed":false}"#.into(),
+            };
+            let outcome = operate(action, None, true, &home, &exec);
+            let calls = exec.calls.lock().unwrap();
+            if action == ServiceAction::Restart {
+                let error = outcome.unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::NotFound);
+                assert_eq!(calls.len(), 1, "expected only the status query");
+                continue;
+            }
+            outcome.unwrap();
+            let sweep = &calls[1];
+            assert!(
+                sweep.contains("$orphans") && !sweep.contains("ScheduledTask "),
+                "expected {action:?} to look only for the slot's processes | received:\n{sweep}"
+            );
+        }
     }
 
     #[test]
@@ -2355,6 +2396,84 @@ mod windows_tests {
         })
         .unwrap_or_else(|error| {
             panic!("expected shim {pid} and all captured descendants stopped | received: {error}")
+        });
+    }
+
+    #[test]
+    fn only_a_missing_task_is_absent_and_a_failed_query_is_an_error() {
+        use super::windows::{ProcessExec, status_script};
+
+        let query = |name: &str, setup: &str| {
+            let script = status_script().replace(super::scheduled_task::TASK, name);
+            ProcessExec
+                .run(&format!("{setup}\n{script}"), FIXTURE_SCRIPT_TIMEOUT)
+                .unwrap()
+        };
+        let (found, output) = query("MangoStudio Test Task That Does Not Exist", "");
+        assert!(
+            found && output.contains(r#""installed":false"#),
+            "expected a missing task to be absent | received: {found} {output}"
+        );
+        for setup in [
+            "function Get-ScheduledTask { throw 'the scheduler does not answer' }",
+            // An unknown command is `ObjectNotFound` too, like a missing task.
+            "function Get-ScheduledTask { Get-NoSuchMangoCommand }",
+        ] {
+            let (answered, output) = query("unused", setup);
+            assert!(
+                !answered && !output.contains("installed"),
+                "expected {setup:?} to fail the query | received: {answered} {output}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_runner_whose_task_was_deleted_is_ended_with_its_shim() {
+        use super::scheduled_task::{SlotProcesses, absent_task_script};
+        use super::windows::{ProcessExec, task_arguments};
+
+        let home = scratch_dir("win-service-deleted-runner with O'Brien spaces");
+        let slot_dir = home.join("runtime").join("remote");
+        std::fs::create_dir_all(&slot_dir).unwrap();
+        let shim = slot_dir.join("mangostudio-runtime.cmd");
+        std::fs::write(&shim, "@ping -n 120 127.0.0.1 >nul\r\n").unwrap();
+        let arguments = task_arguments(&shim, &home, ServiceMode::Serve);
+        let request = ProcessRequest::new("powershell.exe", arguments.split(' '));
+        let mut runner = WindowsFixture::spawn(&request).expect("the owned runner runs");
+        let pid = runner.id();
+        let slot_dir_text = slot_dir.to_string_lossy();
+        // Paths ignore case on Windows, and `MANGO_HOME` is used as typed.
+        let shim_text = shim.to_string_lossy().to_uppercase();
+        let slot = SlotProcesses {
+            slot_dir: &slot_dir_text,
+            shim: &shim_text,
+        };
+        // One literal per line: `spawn_boundary`'s brace scanner reads line by line.
+        let script = [
+            FIXTURE_SCRIPT_PREAMBLE.to_owned(),
+            PROCESS_LIFETIME_HELPERS.to_owned(),
+            "$readyBy = (Get-Date).AddSeconds(20)".to_owned(),
+            format!("$ownedRoot = @(Get-CimInstance Win32_Process -Filter \"ProcessId = {pid}\" -ErrorAction Stop)"),
+            "$leaf = @(); $ready = $false".to_owned(),
+            "while ((-not $ready) -and ((Get-Date) -lt $readyBy)) { $leaf = @(Find-ServiceTestChildren $ownedRoot[0]); $ready = @($leaf | Where-Object { $_.Name -eq 'cmd.exe' }).Count -gt 0; Start-Sleep -Milliseconds 100 }".to_owned(),
+            "if (-not $ready) { throw 'the runner never started its shim' }".to_owned(),
+            "$serviceTestCaptured = @(Capture-ServiceTestIdentities (@($ownedRoot) + @($leaf)))".to_owned(),
+            absent_task_script(Duration::from_secs(20), &slot),
+            "Get-ServiceTestReceipt $serviceTestCaptured | ConvertTo-Json -Compress -Depth 5".to_owned(),
+        ]
+        .join("\n");
+        inspect_then_cleanup(&mut runner, |runner| {
+            runner.start()?;
+            let (ok, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT)?;
+            if !ok {
+                return Err(io::Error::other(format!(
+                    "expected the deleted task's runner to be ended | received: {output}"
+                )));
+            }
+            ensure_stopped(&output).map_err(io::Error::other)
+        })
+        .unwrap_or_else(|error| {
+            panic!("expected runner {pid} and its shim stopped | received: {error}")
         });
     }
 

@@ -210,6 +210,7 @@ pub(crate) async fn run_with_restart(
                         // never spawns a task at all.
                         match Arc::clone(&pending_handshakes).try_acquire_owned() {
                             Ok(permit) => {
+                                send_without_delay(&stream, &*context.log);
                                 let state = Arc::clone(&state);
                                 let context = Arc::clone(&context);
                                 connections.spawn(handle_connection(
@@ -245,6 +246,19 @@ pub(crate) async fn run_with_restart(
         ));
     }
     Ok(())
+}
+
+/// Turns Nagle's algorithm off, as the dialling end does. With it on, the second of two small
+/// events in a row waits for the hub to acknowledge the first, which took about 44 ms on loopback.
+/// A socket that refuses still works, only slower, so that is logged and not fatal.
+///
+/// Usage: `send_without_delay(&stream, &*context.log);`
+fn send_without_delay(stream: &TcpStream, log: &(impl Fn(&str) + ?Sized)) {
+    if let Err(error) = stream.set_nodelay(true) {
+        log(&format!(
+            "could not turn off Nagle's algorithm for a hub connection: {error}"
+        ));
+    }
 }
 
 /// Waits up to `grace` for every connection task to finish on its own, then
@@ -939,6 +953,20 @@ mod tests {
     use mango_protocol::session::{Session, SessionOptions, SessionState};
 
     use super::{ActiveGeneration, Admission, AdmittedGeneration, ServeState};
+
+    #[tokio::test]
+    async fn an_accepted_connection_does_not_hold_back_small_writes() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (accepted, _dialled) =
+            tokio::join!(listener.accept(), tokio::net::TcpStream::connect(address));
+        let (stream, _peer) = accepted.unwrap();
+        super::send_without_delay(&stream, &|line: &str| {
+            panic!("expected no log line: {line}")
+        });
+        let nodelay = stream.nodelay().unwrap();
+        assert!(nodelay, "expected TCP_NODELAY: true | received: {nodelay}");
+    }
 
     /// The case the bound exists for: a task that never ends on its own is
     /// aborted and counted, and one that finished in time is not.

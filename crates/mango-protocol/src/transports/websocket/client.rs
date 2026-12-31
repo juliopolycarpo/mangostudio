@@ -10,7 +10,9 @@ use std::sync::{Arc, OnceLock};
 
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::handshake::client::{Request, Response};
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue, header};
+use tokio_tungstenite::tungstenite::{self, protocol::WebSocketConfig};
 use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
 };
@@ -158,7 +160,7 @@ pub async fn connect_websocket(
     };
 
     let (stream, response) = connect_within(url, deadline, async move {
-        connect_async_tls_with_config(request, Some(config), false, connector)
+        open_socket(request, config, connector)
             .await
             .map_err(|error| handshake_error(url, &error))
     })
@@ -183,12 +185,19 @@ pub async fn connect_websocket(
     Ok(websocket_port(stream, options.websocket))
 }
 
+/// Dials with Nagle's algorithm off. With it on, a small frame sent while an earlier one is not
+/// yet acknowledged waits for that acknowledgement, which the peer may delay by about 40 ms.
+async fn open_socket(
+    request: Request,
+    config: WebSocketConfig,
+    connector: Option<Connector>,
+) -> Result<(WebSocketStream<MaybeTlsStream<TcpStream>>, Response), tungstenite::Error> {
+    connect_async_tls_with_config(request, Some(config), true, connector).await
+}
+
 /// The upgrade request: the URL, the subprotocol this crate speaks, and
 /// whatever credential the caller presents.
-fn build_request(
-    url: &str,
-    options: &WebSocketConnectOptions,
-) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, ConnectError> {
+fn build_request(url: &str, options: &WebSocketConnectOptions) -> Result<Request, ConnectError> {
     let mut request = url
         .into_client_request()
         .map_err(|error| ConnectError::Refused {
@@ -277,11 +286,35 @@ fn handshake_error(url: &str, error: &tokio_tungstenite::tungstenite::Error) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{WebSocketConnectOptions, build_request, tls_connector};
+    use super::{WebSocketConnectOptions, build_request, open_socket, tls_connector};
     use crate::transports::deadline::ConnectError;
-    use crate::transports::websocket::WEBSOCKET_SUBPROTOCOL;
-    use tokio_tungstenite::Connector;
+    use crate::transports::websocket::{WEBSOCKET_SUBPROTOCOL, WebSocketOptions};
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::http::header;
+    use tokio_tungstenite::{Connector, MaybeTlsStream};
+
+    #[tokio::test]
+    async fn a_dialled_socket_does_not_hold_back_small_writes() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a loopback listener");
+        let url = format!("ws://{}/", listener.local_addr().expect("a bound address"));
+        let accept = async {
+            let (stream, _peer) = listener.accept().await.expect("a dialler");
+            tokio_tungstenite::accept_async(stream)
+                .await
+                .expect("an upgrade")
+        };
+        let request = url.into_client_request().expect("a ws URL");
+        let dial = open_socket(request, WebSocketOptions::default().socket_config(), None);
+        let (_acceptor, dialled) = tokio::join!(accept, dial);
+        let (socket, _response) = dialled.expect("a dialled socket");
+        let MaybeTlsStream::Plain(stream) = socket.get_ref() else {
+            panic!("expected a plain socket for a ws:// URL");
+        };
+        let nodelay = stream.nodelay().expect("a readable socket option");
+        assert!(nodelay, "expected TCP_NODELAY: true | received: {nodelay}");
+    }
 
     #[test]
     fn the_upgrade_offers_the_subprotocol_and_carries_the_bearer() {
