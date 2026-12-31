@@ -10,8 +10,8 @@ const API_INTERNAL_PREFIX = '@mangostudio/api/internal/';
 
 /**
  * Keep frontend runtime imports out of hub internals, except the test comparing
- * the live reducer with the real hub transcript. Covers deferred imports that
- * The source guard also covers literal loaders and ignores erased type-only imports.
+ * the live reducer with the real hub transcript. Deferred imports and other
+ * literal loaders count; type-only imports are erased, so they are ignored.
  * Transparent expression wrappers preserve the same literal dependency edge;
  * generated directories are excluded only at the frontend workspace root.
  *

@@ -5,7 +5,12 @@ import { join } from 'node:path';
 
 import { fatal } from '../lib/args';
 import { childEnd } from '../lib/child-end';
-import { isolatedHubEnv, reserveEphemeralPort } from '../lib/hub-process';
+import {
+  guardIsolatedHub,
+  isolatedHubEnv,
+  killHubGroup,
+  reserveEphemeralPort,
+} from '../lib/hub-process';
 
 const HEALTH_TIMEOUT_MS = 120_000;
 const STOP_TIMEOUT_MS = 30_000;
@@ -22,6 +27,8 @@ export interface BenchHubOptions {
   readonly listenHost?: string;
   /** Wraps the hub's command, for a tracer. The hub is then the wrapper's only child. */
   readonly wrap?: (hubArgv: readonly string[], home: string) => string[];
+  /** How long `stop()` waits for the hub to exit after SIGTERM before killing it. */
+  readonly stopTimeoutMs?: number;
 }
 
 export interface BenchHub {
@@ -59,16 +66,22 @@ export async function startBenchHub(options: BenchHubOptions): Promise<BenchHub>
     stdin: 'ignore',
     stdout: output,
     stderr: output,
+    // Its own group, so that a kill reaches the hub behind a wrapper too.
+    detached: true,
   });
+  // A detached hub no longer gets the terminal's Ctrl-C; this passes it on.
+  const release = guardIsolatedHub(child, home, 'bench hub');
   const base = `http://127.0.0.1:${port}`;
   if (!(await answersHealth(base, child))) {
-    child.kill('SIGKILL');
+    // Read first: the kill below would be named as the reason.
+    const received = childEnd(child) ?? 'still starting';
+    await killHubGroup(child);
     fatal(
-      `hub did not become healthy within ${HEALTH_TIMEOUT_MS / 1000} s | received: ${childEnd(child) ?? 'still starting'}; see ${logPath}`
+      `hub did not become healthy within ${HEALTH_TIMEOUT_MS / 1000} s | received: ${received}; see ${logPath}`
     );
   }
   // Measure and stop the hub, not the wrapper it runs under.
-  const pid = options.wrap ? onlyChildPid(child) : child.pid;
+  const pid = options.wrap ? await onlyChildPid(child) : child.pid;
   return {
     pid,
     port,
@@ -83,9 +96,10 @@ export async function startBenchHub(options: BenchHubOptions): Promise<BenchHub>
       }
       const exited = await Promise.race([
         child.exited.then(() => true),
-        Bun.sleep(STOP_TIMEOUT_MS).then(() => false),
+        Bun.sleep(options.stopTimeoutMs ?? STOP_TIMEOUT_MS).then(() => false),
       ]);
-      if (!exited) child.kill('SIGKILL');
+      if (!exited) await killHubGroup(child);
+      release();
     },
     removeHome: () => rmSync(home, { recursive: true, force: true }),
   };
@@ -106,13 +120,13 @@ async function answersHealth(base: string, child: Bun.Subprocess): Promise<boole
   return false;
 }
 
-function onlyChildPid(wrapper: Bun.Subprocess): number {
+async function onlyChildPid(wrapper: Bun.Subprocess): Promise<number> {
   const out = Bun.spawnSync(['pgrep', '-P', String(wrapper.pid)])
     .stdout.toString()
     .trim();
   const pid = Number(out.split('\n')[0]);
   if (!pid) {
-    wrapper.kill('SIGKILL');
+    await killHubGroup(wrapper);
     fatal(`wrapper (pid ${wrapper.pid}) has no hub child | received pgrep output: ${out}`);
   }
   return pid;

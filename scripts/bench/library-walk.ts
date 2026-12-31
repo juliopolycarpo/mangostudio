@@ -26,7 +26,7 @@
 import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
-import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { assertNoUnexpectedArguments, fatal, integerFlag, parseArgs } from '../lib/args';
 import { summarizeLatencies } from '../lib/latency-stats';
 import { info, log } from '../lib/log';
 import { materializeFixture, planFixture } from './library-fixture';
@@ -117,10 +117,7 @@ async function generate(scenario: string, dir: string, count?: string, links?: s
 }
 
 async function scan(binary: string, dir: string, runsValue: string | undefined) {
-  const runs = Number(runsValue ?? 10);
-  if (!Number.isInteger(runs) || runs < 1) {
-    fatal(`\`--runs\` must be a positive integer | received: ${runsValue}`);
-  }
+  const runs = integerFlag('--runs', runsValue, 10);
   if (!(await Bun.file(binary).exists())) fatal(`No such binary: ${binary}`);
   const samples: ScanSample[] = [];
   for (let run = 0; run < runs; run += 1) samples.push(await scanOnce(binary, dir));

@@ -9,7 +9,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { assertNoUnexpectedArguments, fatal, integerFlag, parseArgs } from '../lib/args';
 import { benchmarkCancellation, withBenchmarkCancellation } from '../lib/benchmark-cancellation';
 import { appendBenchmarkJournal, writeBenchmarkProgress } from '../lib/benchmark-journal';
 import { childEnd } from '../lib/child-end';
@@ -228,15 +228,11 @@ async function main(): Promise<void> {
   if (!supplied) fatal('Pass the path to a compiled MangoStudio executable.');
   const binary = resolve(supplied);
   if (!(await Bun.file(binary).exists())) fatal(`No such binary: ${binary}`);
-  const runs = Number(values['--runs'] ?? 10);
+  const runs = integerFlag('--runs', values['--runs'], 10);
   const warm = flags['--warm'] ?? false;
-  const warmups = Number(values['--warmups'] ?? (warm ? 1 : 0));
-  if (!Number.isSafeInteger(runs) || runs < 1)
-    fatal(`--runs: expected a positive safe integer | received: ${values['--runs']}`);
-  if (!Number.isSafeInteger(warmups) || warmups < (warm ? 1 : 0))
-    fatal(
-      `--warmups: expected an integer at least ${warm ? 1 : 0} | received: ${values['--warmups']}`
-    );
+  // A warm start needs at least one start before it.
+  const minimumWarmups = warm ? 1 : 0;
+  const warmups = integerFlag('--warmups', values['--warmups'], minimumWarmups, minimumWarmups);
   if (flags['--resources'] && process.platform !== 'linux')
     fatal(`--resources: expected Linux procfs | received: ${process.platform}`);
   assertBenchmarkPlatform(process.platform);

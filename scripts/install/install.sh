@@ -518,9 +518,8 @@ record_prune() {
 # --- Install layout ----------------------------------------------------
 
 # The version `current` points at (POSIX: a relative symlink, so its target is
-# the bare version), falling back to install-origin.json's own record, falling
-# back to a legacy bin link/wrapper pointing straight at a version directory.
-# Empty output (and failure) means there is no predecessor at all.
+# the bare version). Fails without the link; resolve_current_version_or_legacy
+# adds the fallbacks.
 current_version() {
   local root="$1"
   if [ -L "${root}/current" ]; then
@@ -684,20 +683,11 @@ resolve_current_version_or_legacy() {
 }
 
 # Swap "<root>/current" to point at <version>. Relative symlink so the install
-# root stays relocatable. The temp-link-and-rename pattern is not enough on its
-# own here: "current" resolves to a directory, and `mv` onto an existing
-# symlink-to-a-directory moves the source *into* that directory instead of
-# replacing the link (unlike replacing a symlink-to-a-file, which every other
-# swap in this script does). Unlinking first keeps the window where "current"
-# does not exist as short as a single syscall.
-# Replace the `current` symlink in one step. `mv -f tmp current` on its own
-# stats the destination, sees a directory through the existing link, and moves
-# the new link *inside* the version directory it points at — so the old
-# rm-then-mv had to blank `current` first, leaving a window where another
-# process (a second CLI, the hub's own prune) reads no pointer at all, and
-# losing the race left a stray `.current.<pid>` inside a version directory.
-# `-T` (GNU) and `-h` (BSD/macOS) both mean "the destination is the link
-# itself"; where neither is understood, fall back to the old two-step.
+# root stays relocatable. A plain `mv -f tmp current` sees a directory through
+# the existing link and moves the new link into it, and removing `current` first
+# leaves a moment where another process (a second CLI, the hub's own prune) reads
+# no pointer. `-T` (GNU) and `-h` (BSD/macOS) replace the link itself in one
+# step; where neither is understood, fall back to remove-then-move.
 swap_current() {
   local root="$1" version="$2" tmp="${1}/.current.$$"
   rm -f "$tmp"
@@ -1242,12 +1232,16 @@ do_prune() {
     is_installed_version "$dir" || is_prune_pending "$dir" || continue
     name="$(basename "$dir")"
     if is_current_or_previous "$INSTALL_ROOT" "$name"; then continue; fi
+    # A version kept here stays prunePending: an earlier prune may have removed
+    # its hub, and then only the record names the directory.
     if [ "$can_tell_running" = 0 ]; then
       log "Kept ${name} (cannot tell whether it is running without lsof)"
+      if is_prune_pending "$dir"; then remaining+=("$name"); fi
       continue
     fi
     if is_running_version "$dir" "$running"; then
       log "Kept ${name}, which is still running"
+      if is_prune_pending "$dir"; then remaining+=("$name"); fi
       continue
     fi
 

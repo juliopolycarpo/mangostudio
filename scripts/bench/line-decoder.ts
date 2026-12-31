@@ -18,7 +18,7 @@
 
 import { resolve } from 'node:path';
 
-import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { assertNoUnexpectedArguments, fatal, integerFlag, parseArgs } from '../lib/args';
 import { summarizeLatencies } from '../lib/latency-stats';
 import { log } from '../lib/log';
 
@@ -163,10 +163,7 @@ function printHelp(): never {
 if (import.meta.main) {
   const { values, positional, flags } = parseArgs({ valueFlags: ['--runs', '--scenario'] });
   if (flags['--help']) printHelp();
-  const runs = Number(values['--runs'] ?? 7);
-  if (!Number.isInteger(runs) || runs < 1) {
-    fatal(`\`--runs\` must be a positive integer | received: ${values['--runs']}`);
-  }
+  const runs = integerFlag('--runs', values['--runs'], 7);
   const [first, second] = positional;
   if (first === 'measure' && second && values['--scenario']) {
     assertNoUnexpectedArguments(positional.slice(2));

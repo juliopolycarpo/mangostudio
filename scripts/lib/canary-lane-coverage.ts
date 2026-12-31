@@ -12,7 +12,7 @@ import {
   resolveRustCoverage,
   type RustCoverage,
 } from './codeql-rust-coverage';
-import { isCommitSha } from './script-guards';
+import { isCommitSha, isJsonRecord } from './script-guards';
 
 /** Read boundary shared with qualifyCanarySource; throws on a failed request. */
 export interface CanaryCoverageApi {
@@ -29,9 +29,7 @@ const NOMINATION_PAGE_SIZE = 20;
 const NOMINATING_EVENTS = ['push', 'workflow_dispatch'];
 
 function record(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+  return isJsonRecord(value) ? value : undefined;
 }
 
 /**

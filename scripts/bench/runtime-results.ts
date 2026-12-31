@@ -27,7 +27,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { fatal, parseArgs } from '../lib/args';
+import { fatal, integerFlag, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
 import { interquartileSpread, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
@@ -108,20 +108,12 @@ const { flags, values, positional } = parseArgs({
 });
 if (flags['--help']) printHelp();
 
-function positiveInteger(flag: string, fallback: number, minimum = 1): number {
-  const value = Number(values[flag] ?? fallback);
-  if (!Number.isInteger(value) || value < minimum) {
-    fatal(`\`${flag}\` must be an integer >= ${minimum} | received: ${values[flag]}`);
-  }
-  return value;
-}
-
 const candidates = await resolveCandidates(positional);
 
-const runs = positiveInteger('--runs', 15);
-const warmup = positiveInteger('--warmup', 0, 0);
-const entries = positiveInteger('--entries', 20_000);
-const readMib = positiveInteger('--read-mib', 8);
+const runs = integerFlag('--runs', values['--runs'], 15);
+const warmup = integerFlag('--warmup', values['--warmup'], 0, 0);
+const entries = integerFlag('--entries', values['--entries'], 20_000);
+const readMib = integerFlag('--read-mib', values['--read-mib'], 8);
 const requested = (values['--scenario'] ?? SCENARIOS.join(',')).split(',');
 const unknown = requested.filter((name) => !(SCENARIOS as readonly string[]).includes(name));
 if (unknown.length > 0) {

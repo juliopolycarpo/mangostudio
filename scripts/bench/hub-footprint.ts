@@ -17,7 +17,7 @@
 import { stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-import { fatal, parseArgs } from '../lib/args';
+import { fatal, integerFlag, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
 import { childEnd } from '../lib/child-end';
 import { fetchRaw } from '../lib/content-encoding-smoke';
@@ -298,11 +298,8 @@ async function main(): Promise<void> {
     fatal(`hub-footprint: expected Linux procfs | received: ${process.platform}`);
   }
   assertBenchmarkPlatform(process.platform);
-  const rounds = Number(values['--rounds'] ?? 5);
+  const rounds = integerFlag('--rounds', values['--rounds'], 5);
   const idleSeconds = Number(values['--idle-seconds'] ?? 0);
-  if (!Number.isSafeInteger(rounds) || rounds < 1) {
-    fatal(`--rounds: expected a positive integer | received: ${values['--rounds']}`);
-  }
   if (!Number.isFinite(idleSeconds) || idleSeconds < 0) {
     fatal(`--idle-seconds: expected a non-negative number | received: ${values['--idle-seconds']}`);
   }

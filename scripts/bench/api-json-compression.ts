@@ -30,7 +30,7 @@ import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 
-import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { assertNoUnexpectedArguments, fatal, integerFlag, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
 import { type LatencySummary, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
@@ -87,7 +87,8 @@ const TITLES = [
 /**
  * A transcript shaped like an agent turn: a short user prompt, then an answer with a reasoning
  * part, text, and several tool calls whose results are slices of real source files. Deterministic
- * for a given `corpus` and `seed`, so a re-run measures the same bytes.
+ * for a given `corpus` and `seed`, so a re-run measures the same
+ * text and lengths; only the random tool call ids differ.
  */
 export function buildTranscriptRows(
   corpus: readonly string[],
@@ -457,15 +458,9 @@ async function main(): Promise<void> {
   if (mode !== 'sizes' && mode !== 'serve')
     fatal(`expected a mode: sizes | serve | received: ${String(mode)}`);
 
-  const positiveInt = (flag: string, fallback: number): number => {
-    const value = Number(parsed.values[flag] ?? fallback);
-    if (!Number.isInteger(value) || value < 1)
-      fatal(`${flag}: expected a positive integer | received ${parsed.values[flag]}`);
-    return value;
-  };
-  const runs = positiveInt('--runs', mode === 'sizes' ? 30 : 9);
-  const requests = positiveInt('--requests', 20);
-  const chats = positiveInt('--chats', 1000);
+  const runs = integerFlag('--runs', parsed.values['--runs'], mode === 'sizes' ? 30 : 9);
+  const requests = integerFlag('--requests', parsed.values['--requests'], 20);
+  const chats = integerFlag('--chats', parsed.values['--chats'], 1000);
 
   const hub = await startBenchHub({
     // Every interface, so the host's own LAN address reaches the hub as a remote peer.
@@ -474,7 +469,7 @@ async function main(): Promise<void> {
     homeParent: resolve(parsed.values['--home-parent'] ?? join(REPO_ROOT, '.mango/bench')),
     runtimeBinary: parsed.values['--runtime-binary'] ?? process.env.MANGOSTUDIO_RUNTIME_BINARY,
   });
-  // Failures in here are thrown, not `fatal`: process.exit would leave the hub running.
+  // Failures in here are thrown, not `fatal`: process.exit would leave the hub's home behind.
   try {
     const loopback = new BenchHubClient(hub.base);
     await loopback.call('POST', '/api/auth/sign-up/email', {

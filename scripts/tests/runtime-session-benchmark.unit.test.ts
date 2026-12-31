@@ -40,3 +40,13 @@ describe.each(['grep.ts', 'fs-walk.ts', 'runtime-results.ts', 'runtime-requests.
     });
   }
 );
+
+test('fs-walk.ts refuses --runs 0 before it runs anything', () => {
+  const binary = join(makeDir('mango-runtime-binaries-'), 'runtime');
+  copyFileSync(import.meta.path, binary);
+
+  const { exitCode, output } = runBenchmark('fs-walk.ts', [`head=${binary}`, '--runs', '0']);
+
+  expect(output).toContain('`--runs` must be an integer >= 1 | received: 0');
+  expect(exitCode).toBe(1);
+});
