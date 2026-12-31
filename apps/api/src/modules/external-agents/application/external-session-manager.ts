@@ -723,6 +723,11 @@ export function createExternalSessionManager(
     signal: AbortSignal | undefined
   ): Promise<OpenedSession> {
     const deadline = Date.now() + capacityRetryMs;
+    const stopIfUnwanted = () => {
+      if (reaped()) throw new ExternalSessionReapedError(chatId);
+      // A stopped turn has no use for the slot it is waiting on.
+      if (signal?.aborted) throw new ExternalSessionOpenStoppedError(chatId);
+    };
     for (;;) {
       try {
         return await open();
@@ -730,10 +735,9 @@ export function createExternalSessionManager(
         const atCapacity =
           error instanceof RemoteError && error.details?.kind === EXTERNAL_AGENT_CAPACITY_CODE;
         if (!atCapacity || Date.now() >= deadline) throw error;
-        if (reaped()) throw new ExternalSessionReapedError(chatId);
-        // A stopped turn has no use for the slot it is waiting on.
-        if (signal?.aborted) throw new ExternalSessionOpenStoppedError(chatId);
+        stopIfUnwanted();
         await new Promise((resolve) => setTimeout(resolve, capacityRetryIntervalMs));
+        stopIfUnwanted();
       }
     }
   }
@@ -765,8 +769,8 @@ export function createExternalSessionManager(
   ): Promise<void> {
     reapGenerations.set(chatId, (reapGenerations.get(chatId) ?? 0) + 1);
     const record = teardown(chatId, reason);
-    notifyHolds(chatId, reason, explicit);
     try {
+      notifyHolds(chatId, reason, explicit);
       if (!keepContinuation) {
         withdrawalGenerations.set(chatId, (withdrawalGenerations.get(chatId) ?? 0) + 1);
         // The lease goes with the pointer it protects. Keeping it would leave the

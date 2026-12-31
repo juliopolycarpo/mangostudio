@@ -261,6 +261,19 @@ describe('opening against a runtime at its session cap', () => {
     expect(runtime.calls.open.length).toBeGreaterThan(1);
   });
 
+  it('does not ask the runtime again once the chat was reaped during the wait', async () => {
+    const runtime = createFakeExternalRuntime({ openFailure: () => capacityRefusal() });
+    const manager = retryingManager(runtime, 2_000);
+    const attempt = manager.ensureSession(baseInput()).catch((error: unknown) => error);
+    while (runtime.calls.open.length === 0) await Bun.sleep(0);
+    const opensBefore = runtime.calls.open.length;
+
+    await manager.reapAll('hub-restarted');
+
+    expect(await attempt).toBeInstanceOf(ExternalSessionReapedError);
+    expect(runtime.calls.open).toHaveLength(opensBefore);
+  });
+
   it('does not retry any other refusal', async () => {
     const runtime = createFakeExternalRuntime({
       openFailure: () => new RemoteError('INTERNAL', 'not installed', { kind: 'tool_argument' }),

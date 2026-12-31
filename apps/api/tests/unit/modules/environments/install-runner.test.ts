@@ -15,6 +15,7 @@ import {
 import { EnvironmentUnavailableError } from '../../../../src/lib/environment-unavailable';
 import {
   createInstallRunner,
+  INSTALL_ANSWER_SLACK_MS,
   type InstallLogLine,
   ORDERED_ANSWER_MINOR,
 } from '../../../../src/modules/environments/infrastructure/install-runner';
@@ -55,6 +56,7 @@ function fakeClient(options: FakeClientOptions = {}) {
   const listeners = new Set<(event: EventFrame) => void>();
   const cancelled: string[] = [];
   const runParams: unknown[] = [];
+  const runTimeouts: (number | undefined)[] = [];
 
   const publish = (frames: readonly Partial<EventFrame>[]) => {
     for (const frame of frames) {
@@ -75,8 +77,9 @@ function fakeClient(options: FakeClientOptions = {}) {
       return () => listeners.delete(listener);
     },
     install: {
-      run: (params: unknown) => {
+      run: (params: unknown, callOptions?: { timeoutMs?: number }) => {
         runParams.push(params);
+        runTimeouts.push(callOptions?.timeoutMs);
         publish(options.frames ?? []);
         const late = options.framesAfterAnswer;
         if (late) setTimeout(() => publish(late), 0);
@@ -90,7 +93,7 @@ function fakeClient(options: FakeClientOptions = {}) {
     },
   } as unknown as RuntimeClient;
 
-  return { client, cancelled, runParams, listenerCount: () => listeners.size };
+  return { client, cancelled, runParams, runTimeouts, listenerCount: () => listeners.size };
 }
 
 function runnerFor(client: RuntimeClient, unorderedOutputGraceMs = 50) {
@@ -149,6 +152,15 @@ describe('install relay', () => {
     await runnerFor(fake.client).run({ ...COMMAND, acceptedExitCodes: [-1978335189] });
 
     expect(fake.runParams).toEqual([expect.objectContaining({ acceptedExitCodes: [-1978335189] })]);
+  });
+
+  it('outlasts the 60 s a run may wait for a process slot before its own clock starts', async () => {
+    const fake = fakeClient();
+
+    await runnerFor(fake.client).run(COMMAND);
+
+    expect(fake.runTimeouts).toEqual([COMMAND.timeoutMs + INSTALL_ANSWER_SLACK_MS]);
+    expect(INSTALL_ANSWER_SLACK_MS).toBeGreaterThan(60_000);
   });
 
   it('omits acceptedExitCodes entirely when the recipe declares none', async () => {

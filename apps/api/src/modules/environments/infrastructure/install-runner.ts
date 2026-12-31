@@ -45,6 +45,14 @@ type InstallOutputStream = RuntimeInstallOutputEvent['stream'];
  */
 export const UNORDERED_OUTPUT_GRACE_MS = 250;
 
+/**
+ * How long past the recipe's own timeout the hub waits for a run to answer. The runtime kills the
+ * child on time, but its clock starts only when a process slot is free, up to 60 s after the
+ * request (`SHELL_QUEUE_WAIT`), and it cleans up afterwards. Anything later is a link that
+ * stopped answering: giving up sooner would call a live install failed and invite a second one.
+ */
+export const INSTALL_ANSWER_SLACK_MS = 90_000;
+
 export interface InstallLogLine {
   readonly stream: InstallOutputStream;
   readonly line: string;
@@ -222,9 +230,7 @@ export function createInstallRunner(overrides: Partial<InstallRunnerDeps> = {}):
             ...(command.acceptedExitCodes && { acceptedExitCodes: command.acceptedExitCodes }),
             ...(command.download && { script: command.download.script }),
           },
-          // Above the recipe's own timeout: the runtime kills the child on
-          // time, and this deadline only catches a link that stopped answering.
-          { timeoutMs: command.timeoutMs + 30_000 }
+          { timeoutMs: command.timeoutMs + INSTALL_ANSWER_SLACK_MS }
         );
         return {
           exitCode: result.exitCode,
