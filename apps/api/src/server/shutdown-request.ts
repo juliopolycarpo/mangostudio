@@ -10,8 +10,8 @@ type ShutdownHandler = () => Promise<void>;
 
 /**
  * The hub's own limit on a stop. It holds the grace and the settling of running replies (7 s in
- * `reply-shutdown.ts`) and then the 5 s an external session may take to close, with room for the
- * runtimes after them. Shorter than the successor's wait, so it never binds into a live
+ * `reply-shutdown.ts`) and then the 5 s that vendor, MCP and terminal sessions may take to close,
+ * all at once, with room for the runtimes after them. Shorter than the successor's wait, so it never binds into a live
  * predecessor. Exported because every CLI wait for a stop must outlast it: the hub's watchdog, not
  * the CLI, decides when a stop has taken too long.
  */

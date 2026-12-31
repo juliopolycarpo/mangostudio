@@ -62,6 +62,7 @@ import {
   getRuntimeConnectionManager,
   shutdownRuntimeConnections,
 } from '../services/runtime-client/runtime-connection-manager';
+import { closeSessions } from './close-sessions';
 import { getDevFrontendDir } from './dev-frontend-dir';
 import { EMBEDDED_FRONTEND_DIR, getEmbeddedFrontend } from './embedded-frontend';
 import { registerFrontend } from './frontend-static';
@@ -314,15 +315,17 @@ async function gracefulStop(): Promise<void> {
   const updateChecksStop = stopUpdateChecks;
   stopUpdateChecks = null;
   await attempt(() => updateChecksStop?.());
-  // Before the runtime connections close, so each session gets a real close
-  // rather than a dropped socket, and no vendor process outlives the hub.
-  await attempt(() => externalSessionManager.reapAll('hub-restarted'));
+  // Before the runtime connections close, so each vendor, MCP and terminal
+  // session gets a real close rather than a dropped socket, and no vendor
+  // process outlives the hub.
+  failures.push(
+    ...(await closeSessions([
+      () => externalSessionManager.reapAll('hub-restarted'),
+      closeAllMcpClients,
+      () => terminalSessionService.closeAll(),
+    ]))
+  );
   await attempt(flushObservabilitySnapshot);
-  await attempt(closeAllMcpClients);
-  // Also before the runtime connections close, for the same reason: a live
-  // terminal session gets a real `terminal.close` instead of the connection
-  // simply dropping out from under it.
-  await attempt(() => terminalSessionService.closeAll());
   try {
     await shutdownRuntimeConnections();
   } catch (error) {
