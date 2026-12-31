@@ -204,10 +204,8 @@ fn a_sigint_sent_before_any_handshake_still_exits_cleanly_not_killed() {
         .spawn()
         .expect("the binary runs");
 
-    let mut stdout =
-        std::io::BufReader::new(child.stdout.take().expect("the child's stdout is piped"));
-    let mut hello = String::new();
-    std::io::BufRead::read_line(&mut stdout, &mut hello).expect("the child's stdout is readable");
+    // Held until the end of the test, so the child never writes to a closed pipe.
+    let (hello, _stdout) = read_hello(&mut child);
     assert!(
         hello.contains("\"hello\""),
         "expected the child's hello line | received: {hello:?}"
@@ -298,6 +296,37 @@ async fn end_of_input_lets_a_running_install_step_finish_past_the_handler_grace(
     );
 }
 
+/// How long a spawned stdio child may take to write its first line.
+#[cfg(any(unix, windows))]
+const HELLO_BOUND: Duration = Duration::from_secs(10);
+
+/// Reads the child's first stdout line and hands the reader back, so the pipe stays open. A child
+/// that stalls before `hello` is killed and fails the test instead of hanging it.
+#[cfg(any(unix, windows))]
+fn read_hello(
+    child: &mut std::process::Child,
+) -> (String, std::io::BufReader<std::process::ChildStdout>) {
+    let mut stdout =
+        std::io::BufReader::new(child.stdout.take().expect("the child's stdout is piped"));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let read = std::io::BufRead::read_line(&mut stdout, &mut line);
+        let _ = sender.send((read.map(|_| line), stdout));
+    });
+    match receiver.recv_timeout(HELLO_BOUND) {
+        Ok((line, stdout)) => (line.expect("the child's stdout is readable"), stdout),
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "expected the stdio child to write its hello line within {HELLO_BOUND:?} | \
+                 received: no line ({error})"
+            );
+        }
+    }
+}
+
 /// How long a signalled stdio child may take to exit. Generous against a
 /// loaded CI runner, and still far below "hung until the job times out".
 #[cfg(any(unix, windows))]
@@ -335,7 +364,6 @@ fn wait_bounded(child: &mut std::process::Child, bound: Duration) -> std::proces
 /// stayed alive until the parent happened to close the pipe.
 #[cfg(unix)]
 fn assert_exits_after_hello_on(signal: nix::sys::signal::Signal) {
-    use std::io::BufRead as _;
     use std::os::unix::process::ExitStatusExt as _;
 
     let home = scratch_home(&format!("signal-after-hello-{}", signal.as_str()));
@@ -349,11 +377,7 @@ fn assert_exits_after_hello_on(signal: nix::sys::signal::Signal) {
         .expect("the binary runs");
     // Held until the end of the test: the hub has not gone away.
     let _stdin = child.stdin.take().expect("stdin is piped");
-    let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout is piped"));
-    let mut hello = String::new();
-    stdout
-        .read_line(&mut hello)
-        .expect("the child writes its hello frame");
+    let (hello, _stdout) = read_hello(&mut child);
     assert!(
         hello.contains("hello"),
         "expected the first stdout line to be the hello frame | received {hello:?}"
@@ -398,7 +422,7 @@ fn non_unicode_value() -> std::ffi::OsString {
 #[cfg(any(unix, windows))]
 #[test]
 fn a_non_utf8_environment_variable_does_not_stop_the_hello() {
-    use std::io::{BufRead as _, Read as _};
+    use std::io::Read as _;
 
     let home = scratch_home("non-utf8-env");
     let mut child = std::process::Command::new(binary_path())
@@ -411,11 +435,7 @@ fn a_non_utf8_environment_variable_does_not_stop_the_hello() {
         .spawn()
         .expect("the binary runs");
     let stdin = child.stdin.take().expect("stdin is piped");
-    let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout is piped"));
-    let mut hello = String::new();
-    stdout
-        .read_line(&mut hello)
-        .expect("the child's stdout is readable");
+    let (hello, _stdout) = read_hello(&mut child);
     // Ends the session: the hub went away before answering.
     drop(stdin);
     let status = wait_bounded(&mut child, SIGNALLED_EXIT_BOUND);
@@ -453,7 +473,6 @@ fn a_sigterm_after_hello_exits_while_the_hub_keeps_stdin_open() {
 #[test]
 #[allow(unsafe_code)] // One documented FFI call: no safe binding sends a console control event.
 fn a_ctrl_break_after_hello_exits_while_the_hub_keeps_stdin_open() {
-    use std::io::BufRead as _;
     use std::os::windows::process::CommandExt as _;
     use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
     use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
@@ -470,11 +489,7 @@ fn a_ctrl_break_after_hello_exits_while_the_hub_keeps_stdin_open() {
         .expect("the binary runs");
     // Held until the end of the test: the hub has not gone away.
     let _stdin = child.stdin.take().expect("stdin is piped");
-    let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout is piped"));
-    let mut hello = String::new();
-    stdout
-        .read_line(&mut hello)
-        .expect("the child writes its hello frame");
+    let (hello, _stdout) = read_hello(&mut child);
     assert!(
         hello.contains("hello"),
         "expected the first stdout line to be the hello frame | received {hello:?}"

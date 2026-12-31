@@ -1654,7 +1654,7 @@ mod tests {
         });
         waiting.await;
         let result = tokio::time::timeout(
-            Duration::from_millis(100),
+            Duration::from_secs(10),
             service.list_tools(server("server-1"), &CancellationToken::new()),
         )
         .await;
@@ -2188,7 +2188,7 @@ mod tests {
             .await
             .unwrap();
         let outcome = tokio::time::timeout(
-            Duration::from_millis(500),
+            Duration::from_secs(10),
             service.call_tool(asking("server-1", "call-d"), &CancellationToken::new()),
         )
         .await

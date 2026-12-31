@@ -2071,7 +2071,7 @@ mod tests {
         tokio::spawn(async move { health_gh(&home, &path_var).await })
     }
 
-    /// Shortens [`super::version_probe_timeout`] until dropped. The caller
+    /// Overrides [`super::version_probe_timeout`] until dropped. The caller
     /// holds `git_probe_test_lock`, which is what makes a process-wide value
     /// safe to set.
     #[cfg(unix)]
