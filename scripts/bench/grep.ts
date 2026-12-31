@@ -52,6 +52,7 @@ import {
   warmUp,
   withRuntime,
 } from './runtime-session';
+import { runtimeVersion } from './runtime-version';
 
 const REQUEST_TIMEOUT_MS = 120_000;
 const CANCEL_AFTER_MS = 200;
@@ -251,9 +252,7 @@ async function environmentNotes(candidates: readonly Candidate[]) {
       binary,
       buildProfile: buildProfileOf(binary),
       binaryBytes: (await stat(binary)).size,
-      runtimeVersion: (
-        await Bun.spawn([binary, '--version'], { stdout: 'pipe' }).stdout.text()
-      ).trim(),
+      runtimeVersion: await runtimeVersion(binary, AbortSignal.timeout(15_000)),
     }))
   );
   return {
@@ -305,6 +304,8 @@ if (!quiet) {
   );
 }
 
+// First: a binary that cannot report its version must not cost the measured runs.
+const environment = await environmentNotes(candidates);
 const scratch = await mkdtemp(join(tmpdir(), 'mango-grep-bench-'));
 const results: Record<string, unknown> = {};
 try {
@@ -388,10 +389,4 @@ try {
   await rm(scratch, { recursive: true, force: true });
 }
 
-console.log(
-  JSON.stringify(
-    { environment: await environmentNotes(candidates), runs, warmup, scenarios: results },
-    null,
-    2
-  )
-);
+console.log(JSON.stringify({ environment, runs, warmup, scenarios: results }, null, 2));

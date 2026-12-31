@@ -27,13 +27,14 @@
 
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { createConnection, createServer } from 'node:net';
+import { createConnection } from 'node:net';
 import { tmpdir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import { type LaunchedPeer, type SpawnOptions, spawnPort } from '@mangostudio/protocol/spawn';
 
 import { removeFixtureDir } from './remove-fixture-dir';
+import { reserveEphemeralPort } from './rust-serve-dial';
 
 /** Loopback only: the fixture is never reachable from another machine. */
 const LOOPBACK_HOST = '127.0.0.1';
@@ -297,7 +298,8 @@ export async function startThrowawaySshd(
 
     let started: { port: number; process: ReturnType<typeof Bun.spawn>; stderr: () => string };
     for (let attempt = 1; ; attempt += 1) {
-      const port = await pickFreePort();
+      // Another process may take the port before sshd does.
+      const port = reserveEphemeralPort();
       const configPath = join(directory, 'sshd_config');
       await writeFile(
         configPath,
@@ -376,27 +378,6 @@ async function generateKey(path: string): Promise<void> {
       `ssh-keygen for ${path}: expected exit 0 | received: ${keygen.exitCode}; stderr: ${stderr.trim()}`
     );
   }
-}
-
-/** Asks the OS for a free loopback port. Another process may take it before sshd does. */
-function pickFreePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const probe = createServer();
-    probe.once('error', reject);
-    probe.listen(0, LOOPBACK_HOST, () => {
-      const address = probe.address();
-      const port = typeof address === 'object' && address ? address.port : undefined;
-      probe.close(() => {
-        if (port === undefined) {
-          reject(
-            new Error(`expected a numeric loopback port | received: ${JSON.stringify(address)}`)
-          );
-        } else {
-          resolvePort(port);
-        }
-      });
-    });
-  });
 }
 
 /** Keeps the last few KB of a stream; the part of a failed start worth reading. */

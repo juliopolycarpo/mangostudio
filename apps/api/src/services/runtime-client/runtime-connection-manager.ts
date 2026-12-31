@@ -34,6 +34,7 @@ import {
 } from '../../lib/environment-unavailable';
 import { createDiagnosticLogger, type DiagnosticLogger } from '../../lib/logger';
 import { resolveRuntimeLaunchCommand, RuntimeBinaryNotFoundError } from '../../lib/runtime-paths';
+import { settledWithin } from '../../lib/settled-within';
 import {
   type EnvironmentStateTransitionRecorder,
   recordEnvironmentStateTransition,
@@ -1747,20 +1748,6 @@ export interface LocalRuntimeConnectorOptions {
  */
 const LOCAL_CHAIN_DEADLINE_MS = 10_000;
 
-/** Resolves when `attempt` settles, or when the chain stops waiting for it. */
-function advanceChainAfter(attempt: Promise<unknown>, deadlineMs: number): Promise<void> {
-  const settled = attempt.then(
-    () => undefined,
-    () => undefined
-  );
-  const abandoned = Promise.withResolvers<void>();
-  const timer = setTimeout(abandoned.resolve, deadlineMs);
-  void settled.then(() => {
-    clearTimeout(timer);
-  });
-  return Promise.race([settled, abandoned.promise]);
-}
-
 /**
  * One Local open's hold on the OS credential home, reserved before the open
  * starts and released only when that open settles.
@@ -1957,7 +1944,7 @@ export function createLocalRuntimeConnector(
         claims.delete(claim);
       }
     });
-    connectSerial = advanceChainAfter(attempt, chainDeadlineMs);
+    connectSerial = settledWithin(attempt, chainDeadlineMs);
     return attempt;
   };
 }
