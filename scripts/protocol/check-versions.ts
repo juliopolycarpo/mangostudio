@@ -1,4 +1,4 @@
-/** `bun ./scripts/check-versions.ts [expected]`: every manifest carries the same version. */
+/** `bun ./scripts/protocol/check-versions.ts [expected]`: every protocol manifest carries the same version. */
 
 import { parseScriptArgsOrExit } from '../lib/args';
 import { assertLockstep, readVersions } from './versions';

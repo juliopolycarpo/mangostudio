@@ -40,7 +40,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { assertNoUnexpectedArguments, fatal, integerFlag, parseArgs } from '../lib/args';
 import { isolatedHubEnv } from '../lib/hub-process';
 import { type LatencySummary, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
@@ -985,9 +985,7 @@ async function main(): Promise<void> {
     names ? all.filter(({ name }) => names.includes(name)) : all;
   const scenarios = selected(SCENARIOS);
   const externalScenarios = selected(EXTERNAL_SCENARIOS);
-  const runs = Number(parsed.values['--runs'] ?? 3);
-  if (!Number.isInteger(runs) || runs < 1)
-    fatal(`--runs: expected a positive integer | received ${parsed.values['--runs']}`);
+  const runs = integerFlag('--runs', parsed.values['--runs'], 3);
 
   // Only the hub scenarios stream from the fake provider.
   const providerHost =

@@ -20,15 +20,8 @@ import ndjson from '../../spec/fixtures/1/ndjson.json';
 import negotiation from '../../spec/fixtures/1/negotiation.json';
 import catalogSchema from '../../spec/schema/1/catalog.json';
 import protocolSchema from '../../spec/schema/1/protocol.json';
+import type { CorpusCase } from './roundtrip';
 import { isSubset } from './subset';
-
-interface FrameCase {
-  readonly name: string;
-  readonly verdict: 'accept' | 'reject' | 'implementation-defined';
-  readonly line: string;
-  readonly expected?: unknown;
-  readonly reason?: string;
-}
 
 const ajv = new Ajv2020({ strict: true, allErrors: true });
 ajv.addSchema(protocolSchema);
@@ -42,7 +35,7 @@ const fail = (message: string): void => {
   failures.push(message);
 };
 
-for (const item of frames.cases as FrameCase[]) {
+for (const item of frames.cases as CorpusCase[]) {
   let parsed: unknown;
   try {
     parsed = JSON.parse(item.line);

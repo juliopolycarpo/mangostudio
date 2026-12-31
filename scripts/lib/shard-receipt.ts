@@ -4,7 +4,7 @@
 // omitted duration/attempts/findings are unavailable (null), never measured zero
 // or an invented first attempt. A malformed field is invalid in either format.
 
-import { isJsonRecord } from './script-guards';
+import { describeReceived, isJsonRecord } from './script-guards';
 
 export type ShardIdentity = number | string;
 
@@ -38,13 +38,6 @@ export type ParsedShardReceipt =
 
 const invalid = (why: string): ParsedShardReceipt => ({ kind: 'invalid', why });
 
-// `String` for numbers so NaN and Infinity are not reported as JSON's `null`.
-const found = (value: unknown): string =>
-  typeof value === 'number' || value === undefined
-    ? String(value)
-    : // eslint-disable-next-line @typescript-eslint/no-base-to-string -- Diagnostics intentionally describe arbitrary invalid input, including non-scalar values.
-      (JSON.stringify(value) ?? String(value));
-
 /**
  * A process exit status a receipt may carry: an integer from 0 to 255.
  * // Usage: isReceiptExitCode(124) // true
@@ -76,16 +69,16 @@ export const validateShardReceipt = (
   requirements: ReceiptRequirements = {}
 ): ParsedShardReceipt => {
   if (!isJsonRecord(value))
-    return invalid(`shard-meta.json must be an object (found ${found(value)})`);
+    return invalid(`shard-meta.json must be an object (found ${describeReceived(value)})`);
   const current = value.schemaVersion === 1;
   if (value.schemaVersion !== undefined && !current) {
     return invalid(
-      `shard-meta.json has an unsupported schemaVersion (found ${found(value.schemaVersion)}; expected 1 or absent)`
+      `shard-meta.json has an unsupported schemaVersion (found ${describeReceived(value.schemaVersion)}; expected 1 or absent)`
     );
   }
   if (!isShardIdentity(value.shard)) {
     return invalid(
-      `shard-meta.json has no valid shard identity (found ${found(value.shard)}; expected a positive integer or a lowercase lane name)`
+      `shard-meta.json has no valid shard identity (found ${describeReceived(value.shard)}; expected a positive integer or a lowercase lane name)`
     );
   }
   if (requirements.expectedShard !== undefined && value.shard !== requirements.expectedShard) {
@@ -95,12 +88,12 @@ export const validateShardReceipt = (
   }
   if (!isReceiptExitCode(value.exitCode)) {
     return invalid(
-      `shard-meta.json has no valid exitCode (found ${found(value.exitCode)}; expected an integer from 0 to 255)`
+      `shard-meta.json has no valid exitCode (found ${describeReceived(value.exitCode)}; expected an integer from 0 to 255)`
     );
   }
   if (value.durationSeconds !== undefined && !isReceiptDuration(value.durationSeconds)) {
     return invalid(
-      `shard-meta.json has an invalid durationSeconds (found ${found(value.durationSeconds)}; expected a nonnegative finite number)`
+      `shard-meta.json has an invalid durationSeconds (found ${describeReceived(value.durationSeconds)}; expected a nonnegative finite number)`
     );
   }
   if (current && value.durationSeconds === undefined) {
@@ -114,7 +107,7 @@ export const validateShardReceipt = (
       (current && value.attempts > 2))
   ) {
     return invalid(
-      `shard-meta.json has an invalid attempts count (found ${found(value.attempts)}; expected ${current ? '1 or 2' : 'a positive integer'})`
+      `shard-meta.json has an invalid attempts count (found ${describeReceived(value.attempts)}; expected ${current ? '1 or 2' : 'a positive integer'})`
     );
   }
   if (current && value.attempts === undefined) {
@@ -122,7 +115,7 @@ export const validateShardReceipt = (
   }
   if (value.failuresSeen !== undefined && typeof value.failuresSeen !== 'boolean') {
     return invalid(
-      `shard-meta.json has an invalid failuresSeen flag (found ${found(value.failuresSeen)}; expected a boolean)`
+      `shard-meta.json has an invalid failuresSeen flag (found ${describeReceived(value.failuresSeen)}; expected a boolean)`
     );
   }
   if (current && value.failuresSeen === undefined) {

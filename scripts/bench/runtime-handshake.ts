@@ -39,7 +39,7 @@ import {
   RUNTIME_CONTRACT_VERSION,
 } from '@mangostudio/shared/runtime-contract';
 
-import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { assertNoUnexpectedArguments, fatal, integerFlag, parseArgs } from '../lib/args';
 import { benchmarkCancellation, withBenchmarkCancellation } from '../lib/benchmark-cancellation';
 import { appendBenchmarkJournal, writeBenchmarkProgress } from '../lib/benchmark-journal';
 import { type LatencySummary, summarizeLatencies } from '../lib/latency-stats';
@@ -295,12 +295,8 @@ async function main(): Promise<void> {
   if (!binary)
     fatal('No runtime binary. Build one with `cargo build -p mangostudio-runtime --locked`.');
   if (!(await Bun.file(binary).exists())) fatal(`No such binary: ${binary}`);
-  const runs = Number(values['--runs'] ?? 20);
-  const warmups = Number(values['--warmups'] ?? 2);
-  if (!Number.isSafeInteger(runs) || runs < 1)
-    fatal(`--runs: expected a positive safe integer | received: ${values['--runs']}`);
-  if (!Number.isSafeInteger(warmups) || warmups < 0)
-    fatal(`--warmups: expected a nonnegative safe integer | received: ${values['--warmups']}`);
+  const runs = integerFlag('--runs', values['--runs'], 20);
+  const warmups = integerFlag('--warmups', values['--warmups'], 2, 0);
   if (flags['--resources'] && process.platform !== 'linux')
     fatal(`--resources: expected Linux procfs | received: ${process.platform}`);
   const units = flags['--resources'] ? linuxProcessResourceUnits() : undefined;

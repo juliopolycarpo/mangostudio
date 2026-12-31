@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path';
 
 import type { Session } from '@mangostudio/protocol';
 
-import { fatal, parseArgs } from '../lib/args';
+import { fatal, integerFlag, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
 import { pairedComparison, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
@@ -275,15 +275,11 @@ async function main() {
   });
   if (flags['--help']) printHelp();
   const candidates = await resolveCandidates(positional);
-  const runs = Number(values['--runs'] ?? 15);
-  const warmup = Number(values['--warmup'] ?? 0);
-  const payloadMiB = Number(values['--payload-mib'] ?? 8);
-  if (!Number.isInteger(runs) || runs < 1)
-    fatal(`\`--runs\` must be a positive integer | received: ${values['--runs']}`);
-  if (!Number.isInteger(warmup) || warmup < 0)
-    fatal(`\`--warmup\` must be a non-negative integer | received: ${values['--warmup']}`);
+  const runs = integerFlag('--runs', values['--runs'], 15);
+  const warmup = integerFlag('--warmup', values['--warmup'], 0, 0);
+  const payloadMiB = integerFlag('--payload-mib', values['--payload-mib'], 8);
   // The runtime refuses text above 10 MiB, so a larger payload would measure an error.
-  if (!Number.isInteger(payloadMiB) || payloadMiB < 1 || payloadMiB > 9) {
+  if (payloadMiB > 9) {
     fatal(
       `\`--payload-mib\` must be an integer from 1 to 9 | received: ${values['--payload-mib']}`
     );

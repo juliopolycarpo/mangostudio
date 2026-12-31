@@ -1,6 +1,6 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 
-import { parseArgs, parseScriptArgs } from '../lib/args';
+import { integerFlag, parseArgs, parseScriptArgs } from '../lib/args';
 
 describe('parseArgs value flags', () => {
   test.each([
@@ -59,5 +59,29 @@ describe('parseScriptArgs positionals', () => {
     expect(() => parseScriptArgs({ maxPositionals: 1 }, 'Usage: x', args)).toThrow(
       `Unknown or incomplete argument(s): ${refused}\nUsage: x`
     );
+  });
+});
+
+describe('integerFlag', () => {
+  test('takes the value, or the fallback without one', () => {
+    expect(integerFlag('--runs', '3', 15)).toBe(3);
+    expect(integerFlag('--runs', undefined, 15)).toBe(15);
+    expect(integerFlag('--warmup', '0', 2, 0)).toBe(0);
+  });
+
+  test.each(['0', '1.5', 'many'])('exits naming the flag for %s', (raw) => {
+    const exit = spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('exited');
+    });
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(() => integerFlag('--runs', raw, 15)).toThrow('exited');
+      expect(logged.mock.calls.flat().join(' ')).toContain(
+        `\`--runs\` must be an integer >= 1 | received: ${raw}`
+      );
+    } finally {
+      exit.mockRestore();
+      logged.mockRestore();
+    }
   });
 });

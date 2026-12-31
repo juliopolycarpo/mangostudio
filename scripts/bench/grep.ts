@@ -39,7 +39,7 @@ import { join } from 'node:path';
 import type { Session } from '@mangostudio/protocol';
 import { RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 
-import { fatal, parseArgs } from '../lib/args';
+import { fatal, integerFlag, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
 import { interquartileSpread, type LatencySummary, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
@@ -276,18 +276,9 @@ const ignoreCase = flags['--ignore-case'] ?? false;
 
 const candidates = await resolveCandidates(positional);
 
-const runs = Number(values['--runs'] ?? 15);
-if (!Number.isInteger(runs) || runs < 1) {
-  fatal(`\`--runs\` must be a positive integer | received: ${values['--runs']}`);
-}
-const warmup = Number(values['--warmup'] ?? 0);
-if (!Number.isInteger(warmup) || warmup < 0) {
-  fatal(`\`--warmup\` must be a non-negative integer | received: ${values['--warmup']}`);
-}
-const largeMib = Number(values['--large-mib'] ?? 32);
-if (!Number.isInteger(largeMib) || largeMib < 1) {
-  fatal(`\`--large-mib\` must be a positive integer | received: ${values['--large-mib']}`);
-}
+const runs = integerFlag('--runs', values['--runs'], 15);
+const warmup = integerFlag('--warmup', values['--warmup'], 0, 0);
+const largeMib = integerFlag('--large-mib', values['--large-mib'], 32);
 const requested = (values['--scenario'] ?? SCENARIOS.join(',')).split(',');
 const unknown = requested.filter((name) => !(SCENARIOS as readonly string[]).includes(name));
 if (unknown.length > 0) {

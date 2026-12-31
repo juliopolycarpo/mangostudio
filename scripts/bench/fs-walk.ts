@@ -25,7 +25,7 @@ import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { fatal, parseArgs } from '../lib/args';
+import { fatal, integerFlag, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
 import { summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
@@ -134,19 +134,6 @@ async function timedRequest(
   });
 }
 
-function integerAtLeast(
-  name: string,
-  raw: string | undefined,
-  fallback: number,
-  minimum = 0
-): number {
-  const value = Number(raw ?? fallback);
-  if (!Number.isInteger(value) || value < minimum) {
-    fatal(`\`${name}\` must be an integer >= ${minimum} | received: ${raw}`);
-  }
-  return value;
-}
-
 const { flags, values, positional } = parseArgs({
   booleanFlags: ['--json'],
   valueFlags: ['--runs', '--warmup', '--tree', '--dirs', '--files-per-dir', '--case'],
@@ -155,10 +142,10 @@ if (flags['--help']) printHelp();
 
 const candidates = await resolveCandidates(positional);
 
-const runs = integerAtLeast('--runs', values['--runs'], 15, 1);
-const warmup = integerAtLeast('--warmup', values['--warmup'], 2);
-const dirs = integerAtLeast('--dirs', values['--dirs'], 200);
-const filesPerDir = integerAtLeast('--files-per-dir', values['--files-per-dir'], 100);
+const runs = integerFlag('--runs', values['--runs'], 15);
+const warmup = integerFlag('--warmup', values['--warmup'], 2, 0);
+const dirs = integerFlag('--dirs', values['--dirs'], 200, 0);
+const filesPerDir = integerFlag('--files-per-dir', values['--files-per-dir'], 100, 0);
 const quiet = flags['--json'] ?? false;
 const onlyCase = values['--case'];
 if (onlyCase && !CALLS.some((call) => MODES.some((mode) => onlyCase === `${call}-${mode}`))) {

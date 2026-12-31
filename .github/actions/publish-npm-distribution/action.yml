@@ -35,15 +35,6 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Restore executable bit on platform binaries
-      # actions/upload-artifact zips files and drops Unix mode bits, so the
-      # downloaded binaries arrive non-executable. npm only force-sets +x on
-      # bin entries (the wrapper's mangostudio.js), not on these plain files,
-      # so without this the published binary fails to spawn (EACCES) on
-      # macOS/Linux. The .exe platforms need no +x.
-      shell: bash
-      run: find dist-npm -type f -name mangostudio -exec chmod +x {} +
-
     - name: Validate npm distribution
       shell: bash
       run: bun ./scripts/release/pack-npm.ts --validate dist-npm

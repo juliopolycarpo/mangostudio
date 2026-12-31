@@ -111,6 +111,24 @@ export function fatal(msg: string): never {
   process.exit(1);
 }
 
+/**
+ * The integer a flag was given, or `fallback` without one. Exits naming the flag when the value is
+ * not an integer of at least `minimum`.
+ * // Usage: const runs = integerFlag('--runs', values['--runs'], 15);
+ */
+export function integerFlag(
+  flag: string,
+  raw: string | undefined,
+  fallback: number,
+  minimum = 1
+): number {
+  const value = Number(raw ?? fallback);
+  if (!Number.isSafeInteger(value) || value < minimum) {
+    fatal(`\`${flag}\` must be an integer >= ${minimum} | received: ${raw}`);
+  }
+  return value;
+}
+
 /** Abort if any positional args were left unconsumed. */
 export function assertNoUnexpectedArguments(positional: string[]): void {
   if (positional.length > 0) {

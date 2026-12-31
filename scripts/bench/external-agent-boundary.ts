@@ -13,6 +13,7 @@ import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, parseArgs } from '../lib/args';
+import { rotatedOrder } from '../lib/bench-order';
 import { median, nearestRank } from '../lib/latency-stats';
 import { sha256OfFile } from '../lib/script-guards';
 
@@ -210,17 +211,7 @@ export async function collectBoundarySamples(options: {
   const raw: RawBoundarySample[] = [];
   for (const test of tests) {
     for (let index = 0; index < samples; index++) {
-      const order: readonly (readonly [BoundaryRole, BoundaryBinary])[] =
-        index % 2 === 0
-          ? [
-              ['base', base],
-              ['head', head],
-            ]
-          : [
-              ['head', head],
-              ['base', base],
-            ];
-      for (const [role, side] of order)
+      for (const [role, side] of rotatedOrder(sides, index))
         raw.push(await runSample(role, resolve(side.binary), side.sourceSha, test, rssPath));
     }
   }
