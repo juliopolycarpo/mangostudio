@@ -244,6 +244,7 @@ describe('executeGlob', () => {
       { pattern: '*.ts', cwd: tempDir },
       makeContext({ absolute: true })
     );
+    expect(result.matches.length).toBeGreaterThan(0);
     for (const match of result.matches) {
       expect(match.startsWith(tempDir)).toBe(true);
     }

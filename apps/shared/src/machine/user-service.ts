@@ -491,11 +491,11 @@ function rotateLogStatement(logFile: string): string {
   return `$log = ${powerShellQuote(logFile)}; if ((Test-Path -LiteralPath $log) -and ((Get-Item -LiteralPath $log).Length -gt ${HUB_LOG_MAX_BYTES})) { Move-Item -Force -LiteralPath $log -Destination "$log.1" }`;
 }
 
+/** Only a task that is not there counts as absent: any other failed query fails the script. */
 function renderScheduledTaskStatusScript(taskName: string): string {
   return [
     "$ErrorActionPreference = 'Stop'",
-    `$task = Get-ScheduledTask -TaskName ${powerShellQuote(taskName)} -ErrorAction SilentlyContinue`,
-    'if ($null -eq $task) { Write-Output \'{"installed":false}\'; exit 0 }',
+    `try { $task = Get-ScheduledTask -TaskName ${powerShellQuote(taskName)} } catch { if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') { throw }; '{"installed":false}'; exit 0 }`,
     '$info = $task | Get-ScheduledTaskInfo',
     '$action = @($task.Actions)[0]',
     '@{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; lastResult = [int]$info.LastTaskResult } | ConvertTo-Json -Compress',
@@ -592,8 +592,10 @@ function renderScheduledTaskSetArgumentsScript(taskName: string, taskArguments: 
  *
  * `-EncodedCommand` with a piped stderr makes PowerShell write its streams as CLIXML. The
  * preamble silences the progress records (a cold start emits "Preparing modules for first
- * use."); the error records cannot be silenced on 5.1, so `run` decodes them. It shares the
- * script's first line, so error positions keep their line numbers.
+ * use."); the error records cannot be silenced on 5.1, so `run` decodes them. It also cuts the
+ * module path to the folder that ships with Windows, which has every command the scripts use:
+ * PowerShell looks through all of it for the first command of each module, over 20 s with many
+ * modules installed. It shares the script's first line, so error positions keep their line numbers.
  * // Usage: await deps.exec(powershellArgv('Get-Date'))
  */
 export function powershellArgv(script: string): string[] {
@@ -604,7 +606,9 @@ export function powershellArgv(script: string): string[] {
     '-ExecutionPolicy',
     'Bypass',
     '-EncodedCommand',
-    encodePowerShell(`$ProgressPreference = 'SilentlyContinue'; ${script}`),
+    encodePowerShell(
+      `$ProgressPreference = 'SilentlyContinue'; $env:PSModulePath = "$PSHOME\\Modules"; ${script}`
+    ),
   ];
 }
 

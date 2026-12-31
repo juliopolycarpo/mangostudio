@@ -33,6 +33,7 @@ import { createRealtimeBus, type RealtimeBus } from '../../../src/services/realt
 import { fixtureBrowserSession } from '../../support/browser-session-fixture';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
 import { listenOnEphemeralPort } from '../../support/listen-ephemeral';
+import { waitUntil } from '../../support/wait-until';
 
 interface TestUser {
   id: string;
@@ -868,17 +869,21 @@ describe('realtime WebSocket subscriptions', () => {
     });
     send(client.socket, { type: 'unsubscribe', topics: [SETTINGS_TOPIC] });
     send(client.socket, { type: 'unsubscribe', topics: [SETTINGS_TOPIC] });
-    await Bun.sleep(10);
+    // The server answers frames in order, so this reply follows both unsubscribes.
+    const unsupported = { type: 'error', error: 'Unsupported realtime topic' };
+    send(client.socket, { type: 'subscribe', topics: ['barrier'] });
+    expect(await client.nextMessage()).toMatchObject(unsupported);
 
     const beforePublish = client.messages.length;
     bus.publish(user.id, { type: 'invalidate', topic: SETTINGS_TOPIC });
-    await Bun.sleep(50);
-    expect(client.messages).toHaveLength(beforePublish);
+    // A delivered invalidation would be sent before the reply to this frame.
+    send(client.socket, { type: 'subscribe', topics: ['barrier'] });
+    expect(await client.nextMessage()).toMatchObject(unsupported);
+    expect(client.messages).toHaveLength(beforePublish + 1);
 
     client.socket.close();
     await client.closed;
-    await Bun.sleep(10);
-    expect(activeListeners).toBe(0);
+    await waitUntil(() => activeListeners === 0, 'no bus listener after the socket closed');
     expect(() => bus.publish(user.id, { type: 'invalidate', topic: SETTINGS_TOPIC })).not.toThrow();
   });
 });

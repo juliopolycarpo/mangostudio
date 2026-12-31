@@ -19,6 +19,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { HomePage, type HomePageProps } from '../../../src/features/home/HomePage';
+import { homeLibraryInstance } from '../../support/fixtures/home-library-instance';
 import { localEnvironment } from '../../support/fixtures/local-environment';
 import { flushAsyncRender } from '../../support/harness/render';
 import { renderWithRouter } from '../../support/harness/render-with-router';
@@ -37,26 +38,14 @@ function folder(id: string, title: string, workdir: string, sessionCount = 1): C
   };
 }
 
-function subagentInstance(locationId: string, contentHash: string) {
-  return {
-    locationId,
-    path: `/home/u/${locationId}/reviewer.md`,
-    modifiedAtMs: 1,
-    format: 'markdown-frontmatter' as const,
-    valid: true as const,
-    contentHash,
-    sizeBytes: 10,
-  };
-}
-
 /** A divergence in a kind the chat hub's skills-only scan would never see. */
 const DIVERGENT_SUBAGENT = {
   ref: { kind: 'subagent', slug: 'reviewer' },
   key: 'subagent:reviewer',
   instances: [
-    subagentInstance('claude-home', 'aaa'),
-    subagentInstance('codex-home', 'aaa'),
-    subagentInstance('cursor-home', 'bbb'),
+    homeLibraryInstance('claude-home', 'aaa', 'reviewer.md'),
+    homeLibraryInstance('codex-home', 'aaa', 'reviewer.md'),
+    homeLibraryInstance('cursor-home', 'bbb', 'reviewer.md'),
   ],
   coverage: [
     {

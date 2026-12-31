@@ -23,6 +23,7 @@ import {
   ExternalAgentDiscoverParamsSchema,
   ExternalAgentRuntimeDescriptorSchema,
   ExternalAgentTargetIdSchema,
+  NO_EXTERNAL_AGENT_CAPABILITIES,
 } from '../../src/external-agents';
 import { GIT_SCOPES, RealtimeInvalidateMessageSchema, SETTINGS_SCOPES } from '../../src/realtime';
 import { RUNTIME_SLOTS, RuntimeSlotSchema } from '../../src/runtime-home';
@@ -185,10 +186,12 @@ describe('Type.Omit on a composed shape', () => {
       targetId: EXTERNAL_AGENT_TARGET_IDS[0],
       installed: false,
       authState: 'unknown',
-      capabilities: {},
+      capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
       supportedConfigurations: [],
     };
 
+    // Valid without the key, so the rejection below can only come from the key.
+    expect(Value.Check(ExternalAgentRuntimeDescriptorSchema, descriptor)).toBe(true);
     expect(
       Value.Check(ExternalAgentRuntimeDescriptorSchema, { ...descriptor, environmentId: 'x' })
     ).toBe(false);

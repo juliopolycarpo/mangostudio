@@ -12,6 +12,7 @@ import { describe, expect, it } from 'bun:test';
 import type { Message } from '@mangostudio/shared/chat';
 import { useQueryClient } from '@tanstack/react-query';
 
+import { summarizeMessageRange } from '../../../support/fixtures/message-range-summary';
 import { act, renderHook, waitFor } from '../../../support/harness/render';
 import { FakeTranscriptApi } from '../../../support/mocks/fake-transcript-api';
 
@@ -23,20 +24,13 @@ const { messageKeys } = await import('../../../../src/features/chat/queries');
 
 const CHAT_ID = 'chat-1';
 
-/** `msg-071 .. msg-120 (50)`: the first and last text and the count, for a one-line failure. */
-function summarize(messages: readonly Message[]): string {
-  const first = messages[0]?.text ?? 'none';
-  const last = messages.at(-1)?.text ?? 'none';
-  return `${first} .. ${last} (${messages.length})`;
-}
-
 /**
  * Fails as `expected transcript: msg-021 .. msg-120 (100) | received: ...`, and
  * also when the messages are not one unbroken chronological run: a repeated or
  * missing message anywhere inside the span fails even if the ends are right.
  */
 function expectTranscript(messages: readonly Message[], expected: string) {
-  const received = summarize(messages);
+  const received = summarizeMessageRange(messages);
   if (received !== expected) {
     throw new Error(`expected transcript: ${expected} | received: ${received}`);
   }

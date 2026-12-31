@@ -16,6 +16,7 @@ import { buildShellTool } from '../../../../src/services/tools/builtin/_shell-to
 import { TODO_WRITE_TOOL_NAME } from '../../../../src/services/tools/builtin/todo';
 import { buildToolExecutionTimeoutDescriptor } from '../../../../src/services/tools/execution-timeout';
 import { clearRegistry, registerTool } from '../../../../src/services/tools/registry';
+import { mcpFailure } from '../../../support/mocks/mcp-failure';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 import { isShellAvailable } from '../../../support/shell-availability';
@@ -91,15 +92,6 @@ function bashSettings(timeoutSeconds: number) {
       },
     ],
   ]);
-}
-
-/** The shape an MCP failure reaches the hub in: classified by the runtime. */
-function mcpFailure(failure: 'timeout' | 'server_closed', message: string): RemoteError {
-  return new RemoteError('INTERNAL', message, {
-    kind: 'mcp_call',
-    serverSlug: 'fixture',
-    mcpFailure: failure,
-  });
 }
 
 describe('classifyMcpElicitationCancelReason', () => {

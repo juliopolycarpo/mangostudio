@@ -1,14 +1,9 @@
 import type { InstallRecipePreview, InstallStreamEvent } from '@mangostudio/shared/environments';
 
+import { jsonResponse } from './json-response';
+
 /** The requests of one install step that a test can hold back. */
 type HoldableRequest = 'prepare' | 'start';
-
-function json(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 /**
  * The hub's install endpoints, driven by the test one step at a time.
@@ -85,24 +80,24 @@ export class FakeInstallServer {
       const runId = decodeURIComponent(run[1] ?? '');
       if (run[2] === 'log') return this.#openLog(runId);
       this.cancelledRunIds.push(runId);
-      return json({ runId, cancellationRequested: true });
+      return jsonResponse({ runId, cancellationRequested: true });
     }
 
     if (pathname.endsWith('/environments/install/prepare')) {
       const recipe = this.#requestedRecipe(init);
       this.prepared.push(recipe.id);
       await this.#holds.get(`prepare ${recipe.id}`);
-      return json({ preparationId: `preparation-${recipe.id}`, expiresAt: null, recipe });
+      return jsonResponse({ preparationId: `preparation-${recipe.id}`, expiresAt: null, recipe });
     }
 
     if (pathname.endsWith('/environments/install')) {
       const recipe = this.#requestedRecipe(init);
       this.started.push(recipe.id);
       await this.#holds.get(`start ${recipe.id}`);
-      return json({ runId: FakeInstallServer.runIdFor(recipe.id), attached: false });
+      return jsonResponse({ runId: FakeInstallServer.runIdFor(recipe.id), attached: false });
     }
 
-    return json(this.#answers.get(pathname) ?? {});
+    return jsonResponse(this.#answers.get(pathname) ?? {});
   }) as typeof fetch;
 
   #openLog(runId: string): Response {

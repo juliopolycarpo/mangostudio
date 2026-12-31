@@ -197,18 +197,19 @@ describe('executeWriteFile', () => {
     expect(await readBack(filePath)).toBe('initial');
   });
 
-  it('preserves the existing file mode across an atomic overwrite', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')(
+    'preserves the existing file mode across an atomic overwrite',
+    async () => {
+      const filePath = join(tempDir, 'mode.txt');
+      await seedFile(filePath, 'initial');
+      chmodSync(filePath, 0o640);
+      await executeReadFile({ path: filePath }, makeContext());
 
-    const filePath = join(tempDir, 'mode.txt');
-    await seedFile(filePath, 'initial');
-    chmodSync(filePath, 0o640);
-    await executeReadFile({ path: filePath }, makeContext());
+      await executeWriteFile({ path: filePath, content: 'replacement' }, makeContext());
 
-    await executeWriteFile({ path: filePath, content: 'replacement' }, makeContext());
-
-    expect(statSync(filePath).mode & 0o777).toBe(0o640);
-  });
+      expect(statSync(filePath).mode & 0o777).toBe(0o640);
+    }
+  );
 
   it('commits through a same-directory temp file without leaving artifacts', async () => {
     const filePath = join(tempDir, 'atomic.txt');
@@ -219,49 +220,51 @@ describe('executeWriteFile', () => {
     expect(readdirSync(tempDir)).toEqual(['atomic.txt']);
   });
 
-  it('refuses to replace a symlink and leaves its target untouched', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')(
+    'refuses to replace a symlink and leaves its target untouched',
+    async () => {
+      const targetPath = join(tempDir, 'target.txt');
+      const linkPath = join(tempDir, 'link.txt');
+      await seedFile(targetPath, 'original');
+      symlinkSync(targetPath, linkPath);
+      await executeReadFile({ path: linkPath }, makeContext());
 
-    const targetPath = join(tempDir, 'target.txt');
-    const linkPath = join(tempDir, 'link.txt');
-    await seedFile(targetPath, 'original');
-    symlinkSync(targetPath, linkPath);
-    await executeReadFile({ path: linkPath }, makeContext());
-
-    const error = await executeWriteFile(
-      { path: linkPath, content: 'via link' },
-      makeContext()
-    ).catch((thrown: unknown) => thrown);
-
-    expect(error).toBeInstanceOf(PathAccessError);
-    expect((error as Error).message).toContain('symbolic link');
-    expect((error as Error).message).toContain(targetPath);
-    expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
-    expect(await readBack(targetPath)).toBe('original');
-  });
-
-  it('refuses to overwrite a read-only file', async () => {
-    // root bypasses the file's own write permission, so the guard cannot fire.
-    if (process.platform === 'win32' || process.getuid?.() === 0) return;
-
-    const filePath = join(tempDir, 'readonly.txt');
-    await seedFile(filePath, 'protected');
-    await executeReadFile({ path: filePath }, makeContext());
-    chmodSync(filePath, 0o444);
-
-    try {
       const error = await executeWriteFile(
-        { path: filePath, content: 'replacement' },
+        { path: linkPath, content: 'via link' },
         makeContext()
       ).catch((thrown: unknown) => thrown);
 
       expect(error).toBeInstanceOf(PathAccessError);
-      expect((error as Error).message).toContain('not writable');
-      expect(await readBack(filePath)).toBe('protected');
-    } finally {
-      chmodSync(filePath, 0o600);
+      expect((error as Error).message).toContain('symbolic link');
+      expect((error as Error).message).toContain(targetPath);
+      expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
+      expect(await readBack(targetPath)).toBe('original');
     }
-  });
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses to overwrite a read-only file',
+    async () => {
+      // root bypasses the file's own write permission, so the guard cannot fire.
+      const filePath = join(tempDir, 'readonly.txt');
+      await seedFile(filePath, 'protected');
+      await executeReadFile({ path: filePath }, makeContext());
+      chmodSync(filePath, 0o444);
+
+      try {
+        const error = await executeWriteFile(
+          { path: filePath, content: 'replacement' },
+          makeContext()
+        ).catch((thrown: unknown) => thrown);
+
+        expect(error).toBeInstanceOf(PathAccessError);
+        expect((error as Error).message).toContain('not writable');
+        expect(await readBack(filePath)).toBe('protected');
+      } finally {
+        chmodSync(filePath, 0o600);
+      }
+    }
+  );
 
   it('reports a directory destination instead of demanding an impossible read', async () => {
     const dirPath = join(tempDir, 'a-directory');

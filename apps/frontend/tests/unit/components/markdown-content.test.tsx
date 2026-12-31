@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 
-import { useTheme } from '../../../src/hooks/use-theme';
 import { HIGHLIGHT_FIRST_SLICE_MS } from '../../../src/lib/highlight-slices';
 import { stubClipboard } from '../../support/harness/clipboard';
+import { CodeThemeSwitch } from '../../support/harness/code-theme-switch';
 import { render, screen, waitFor } from '../../support/harness/render';
 import { advanceTimersByTimeAsync, useFakeTimers } from '../../support/harness/timers';
 
@@ -38,27 +38,6 @@ const { createParser } = await import('../../../src/lib/markdown-parser');
 
 /** What the renderer passes the highlighter for a block's first draw: the rest is coloured in slices. */
 const FIRST_DRAW_OPTIONS = { budgetMs: HIGHLIGHT_FIRST_SLICE_MS };
-
-/** Switches the code theme the way the appearance settings do. */
-function CodeThemeSwitch() {
-  const { setConfig } = useTheme();
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        setConfig({
-          codeTheme: {
-            mode: 'manual',
-            darkTheme: 'github-dark-dimmed',
-            lightTheme: 'github-light',
-          },
-        })
-      }
-    >
-      switch code theme
-    </button>
-  );
-}
 
 function createPendingPreload(): Promise<boolean> {
   return new Promise(() => undefined);

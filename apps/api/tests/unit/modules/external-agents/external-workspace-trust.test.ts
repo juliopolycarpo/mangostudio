@@ -159,7 +159,8 @@ describe('listing and revoking workspace trust', () => {
     });
   });
 
-  it('hides a grant from an older text version but still lets it be removed', async () => {
+  // Stored versions start at 1, the current one, so only a later one can differ.
+  it('hides a grant from another text version but still lets it be removed', async () => {
     const scope = await newScope();
     await updateAppSettings(getDb(), scope.userId, {
       externalAgentSettings: {

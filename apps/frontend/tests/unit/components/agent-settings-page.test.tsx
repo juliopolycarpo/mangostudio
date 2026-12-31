@@ -741,7 +741,7 @@ describe('AgentToolPicker', () => {
     expect(onChange).toHaveBeenCalledWith(['read_file', 'list_directory']);
   });
 
-  // jsdom lays nothing out, so this pins the class: a fieldset is otherwise as wide
+  // happy-dom lays nothing out, so this pins the class: a fieldset is otherwise as wide
   // as its longest tool name and runs off a narrow screen.
   it('lets a long tool name be cut instead of widening the page', () => {
     render(

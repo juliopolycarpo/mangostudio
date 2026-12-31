@@ -51,6 +51,7 @@ function snapshotWithStatus(status: ToolExecutionStatus): ToolExecutionSnapshot 
 
 describe('tool execution transition table', () => {
   it('accepts exactly the documented edges across the full matrix', () => {
+    expect(TOOL_EXECUTION_STATUSES, 'statuses derived from the schema').toContain('failed');
     for (const from of TOOL_EXECUTION_STATUSES) {
       for (const to of TOOL_EXECUTION_STATUSES) {
         expect(canTransitionToolExecution(from, to), `${from} -> ${to}`).toBe(

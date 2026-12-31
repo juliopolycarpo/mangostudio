@@ -164,7 +164,7 @@ test('after a hub upgrade the page offers one Reload, and never reloads by itsel
   expect(
     shellFetches.length,
     `expected one index.html probe for the page | received: ${shellFetches.length}`
-  ).toBeLessThanOrEqual(2);
+  ).toBe(1);
 
   await page.unroute('**/index.html');
   await page.unroute(GITHUB_PANEL_CHUNK);

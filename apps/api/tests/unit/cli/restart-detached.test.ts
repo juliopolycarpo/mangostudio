@@ -174,38 +174,41 @@ describe('restartDetachedHub after a delegated upgrade', () => {
         expect(install.stoppedPids).toEqual([PREVIOUS_HUB_PID]);
       });
 
-      it('fails clearly and leaves the old hub running when the launcher cannot run', async () => {
-        if (scenario.restartsThrough === undefined) return;
-        const install = new FakeUpgradedInstall(scenario.execPath);
-        scenario.layout(install);
-        // The launcher is on disk (so it is offered) but the new build behind it is broken.
-        install.place(scenario.restartsThrough, UPGRADED_VERSION, { broken: true });
-        const launcherPath = launcherFor(scenario, install);
+      it.skipIf(scenario.restartsThrough === undefined)(
+        'fails clearly and leaves the old hub running when the launcher cannot run',
+        async () => {
+          const restartsThrough = scenario.restartsThrough ?? '';
+          const install = new FakeUpgradedInstall(scenario.execPath);
+          scenario.layout(install);
+          // The launcher is on disk (so it is offered) but the new build behind it is broken.
+          install.place(restartsThrough, UPGRADED_VERSION, { broken: true });
+          const launcherPath = launcherFor(scenario, install);
 
-        const attempt = restartDetachedHub(
-          {
-            state: install.previousHub,
-            executable: { pointer: 'versioned', argv: [scenario.execPath] },
-            launcherPath,
-          },
-          restartDepsFor(install)
-        );
+          const attempt = restartDetachedHub(
+            {
+              state: install.previousHub,
+              executable: { pointer: 'versioned', argv: [scenario.execPath] },
+              launcherPath,
+            },
+            restartDepsFor(install)
+          );
 
-        await expect(attempt).rejects.toThrow(
-          `Cannot run "${scenario.restartsThrough} --version" (exited with code 1); the running hub was not stopped.`
-        );
-        expect({
-          stopped: install.stoppedPids,
-          running: install.runningVersion(),
-          oldHubAlive: install.isAlive(PREVIOUS_HUB_PID),
-          spawned: install.spawnedArgv.length,
-        }).toEqual({
-          stopped: [],
-          running: PREVIOUS_VERSION,
-          oldHubAlive: true,
-          spawned: 0,
-        });
-      });
+          await expect(attempt).rejects.toThrow(
+            `Cannot run "${restartsThrough} --version" (exited with code 1); the running hub was not stopped.`
+          );
+          expect({
+            stopped: install.stoppedPids,
+            running: install.runningVersion(),
+            oldHubAlive: install.isAlive(PREVIOUS_HUB_PID),
+            spawned: install.spawnedArgv.length,
+          }).toEqual({
+            stopped: [],
+            running: PREVIOUS_VERSION,
+            oldHubAlive: true,
+            spawned: 0,
+          });
+        }
+      );
     });
   }
 

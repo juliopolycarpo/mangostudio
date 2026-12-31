@@ -18,6 +18,7 @@ import {
 import { executeTool } from '../../../../src/services/tools/registry';
 import type { ToolContext } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { writeAndReadFile } from '../../../support/seed-read-file';
 
 let tempDir: string;
 
@@ -36,13 +37,6 @@ function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
   return { userId: 'u1', chatId: 'c1', parameters };
 }
 
-async function seedAndRead(name: string, content: string): Promise<string> {
-  const filePath = join(tempDir, name);
-  await Bun.write(filePath, content);
-  await executeReadFile({ path: filePath }, makeContext());
-  return filePath;
-}
-
 describe('executeReplaceRange', () => {
   it.each([
     ['first', 1, 1, 'ONE', 'ONE\ntwo\nthree\n'],
@@ -51,7 +45,12 @@ describe('executeReplaceRange', () => {
   ])(
     'replaces the %s line inclusively',
     async (_position, startLine, endLine, content, expected) => {
-      const filePath = await seedAndRead(`${_position}.txt`, 'one\ntwo\nthree\n');
+      const filePath = await writeAndReadFile(
+        tempDir,
+        `${_position}.txt`,
+        'one\ntwo\nthree\n',
+        makeContext()
+      );
 
       const result = await executeReplaceRange(
         { path: filePath, startLine, endLine, content },
@@ -66,7 +65,12 @@ describe('executeReplaceRange', () => {
   );
 
   it('grows and shrinks the number of lines', async () => {
-    const filePath = await seedAndRead('resize.txt', 'one\ntwo\nthree\nfour');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'resize.txt',
+      'one\ntwo\nthree\nfour',
+      makeContext()
+    );
 
     const grown = await executeReplaceRange(
       { path: filePath, startLine: 2, endLine: 2, content: 'two-a\ntwo-b\ntwo-c' },
@@ -86,7 +90,12 @@ describe('executeReplaceRange', () => {
   });
 
   it('deletes a range when content is empty', async () => {
-    const filePath = await seedAndRead('delete.txt', 'one\ntwo\nthree\nfour\n');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'delete.txt',
+      'one\ntwo\nthree\nfour\n',
+      makeContext()
+    );
 
     const result = await executeReplaceRange(
       { path: filePath, startLine: 2, endLine: 3, content: '' },
@@ -98,7 +107,7 @@ describe('executeReplaceRange', () => {
   });
 
   it('empties the file when every logical line is deleted', async () => {
-    const filePath = await seedAndRead('delete-all.txt', 'one\ntwo\n');
+    const filePath = await writeAndReadFile(tempDir, 'delete-all.txt', 'one\ntwo\n', makeContext());
 
     const result = await executeReplaceRange(
       { path: filePath, startLine: 1, endLine: 2, content: '' },
@@ -110,8 +119,18 @@ describe('executeReplaceRange', () => {
   });
 
   it('preserves whether the source ends with a final newline', async () => {
-    const withNewline = await seedAndRead('with-newline.txt', 'one\ntwo\n');
-    const withoutNewline = await seedAndRead('without-newline.txt', 'one\ntwo');
+    const withNewline = await writeAndReadFile(
+      tempDir,
+      'with-newline.txt',
+      'one\ntwo\n',
+      makeContext()
+    );
+    const withoutNewline = await writeAndReadFile(
+      tempDir,
+      'without-newline.txt',
+      'one\ntwo',
+      makeContext()
+    );
 
     await executeReplaceRange(
       { path: withNewline, startLine: 2, endLine: 2, content: 'TWO' },
@@ -127,7 +146,12 @@ describe('executeReplaceRange', () => {
   });
 
   it('round-trips untouched CRLF line endings', async () => {
-    const filePath = await seedAndRead('crlf.txt', 'one\r\ntwo\r\nthree\r\n');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'crlf.txt',
+      'one\r\ntwo\r\nthree\r\n',
+      makeContext()
+    );
 
     await executeReplaceRange(
       { path: filePath, startLine: 2, endLine: 2, content: 'TWO\r' },
@@ -140,7 +164,12 @@ describe('executeReplaceRange', () => {
   });
 
   it('reports actual line totals for invalid ranges', async () => {
-    const filePath = await seedAndRead('bounds.txt', 'one\ntwo\nthree');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'bounds.txt',
+      'one\ntwo\nthree',
+      makeContext()
+    );
 
     for (const range of [
       { startLine: 0, endLine: 1 },
@@ -167,7 +196,7 @@ describe('executeReplaceRange', () => {
     ).rejects.toBeInstanceOf(FileNotReadError);
     expect(await Bun.file(unreadPath).text()).toBe('one\ntwo');
 
-    const stalePath = await seedAndRead('stale.txt', 'one\ntwo');
+    const stalePath = await writeAndReadFile(tempDir, 'stale.txt', 'one\ntwo', makeContext());
     await Bun.write(stalePath, 'changed outside the tool');
     await expect(
       executeReplaceRange(
@@ -197,7 +226,7 @@ describe('executeReplaceRange', () => {
   });
 
   it('refuses content that would turn a text file binary', async () => {
-    const filePath = await seedAndRead('nul.txt', 'one\ntwo\n');
+    const filePath = await writeAndReadFile(tempDir, 'nul.txt', 'one\ntwo\n', makeContext());
 
     await expect(
       executeReplaceRange(
@@ -224,7 +253,12 @@ describe('executeReplaceRange', () => {
   });
 
   it('allows sequential ranges after one read while the line count holds', async () => {
-    const filePath = await seedAndRead('sequential.txt', 'one\ntwo\nthree');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'sequential.txt',
+      'one\ntwo\nthree',
+      makeContext()
+    );
 
     await executeReplaceRange(
       { path: filePath, startLine: 1, endLine: 1, content: 'ONE' },
@@ -239,7 +273,12 @@ describe('executeReplaceRange', () => {
   });
 
   it('refuses line numbers an earlier size-changing splice invalidated', async () => {
-    const filePath = await seedAndRead('shifted.txt', 'a\nb\nc\nd\ne\nf\n');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'shifted.txt',
+      'a\nb\nc\nd\ne\nf\n',
+      makeContext()
+    );
 
     await executeReplaceRange(
       { path: filePath, startLine: 1, endLine: 1, content: 'A1\nA2\nA3' },
@@ -261,7 +300,7 @@ describe('executeReplaceRange', () => {
   });
 
   it('still accepts ranges inside the prefix a splice left in place', async () => {
-    const filePath = await seedAndRead('prefix.txt', 'a\nb\nc\nd\n');
+    const filePath = await writeAndReadFile(tempDir, 'prefix.txt', 'a\nb\nc\nd\n', makeContext());
 
     await executeReplaceRange(
       { path: filePath, startLine: 4, endLine: 4, content: 'D1\nD2' },
@@ -276,7 +315,7 @@ describe('executeReplaceRange', () => {
   });
 
   it('keeps the narrowed frontier when a later edit_file leaves the line count alone', async () => {
-    const filePath = await seedAndRead('mixed.txt', 'a\nb\nc\nd\n');
+    const filePath = await writeAndReadFile(tempDir, 'mixed.txt', 'a\nb\nc\nd\n', makeContext());
 
     await executeReplaceRange(
       { path: filePath, startLine: 1, endLine: 1, content: 'A1\nA2' },
@@ -291,7 +330,7 @@ describe('executeReplaceRange', () => {
   });
 
   it('refuses line numbers an edit_file changed the line count under', async () => {
-    const filePath = await seedAndRead('edited.txt', 'a\nb\nc\nd\n');
+    const filePath = await writeAndReadFile(tempDir, 'edited.txt', 'a\nb\nc\nd\n', makeContext());
 
     await executeEditFile({ path: filePath, oldString: 'b', newString: 'b1\nb2' }, makeContext());
 
@@ -302,7 +341,7 @@ describe('executeReplaceRange', () => {
   });
 
   it('enforces path policy before modifying the file', async () => {
-    const filePath = await seedAndRead('blocked.txt', 'keep');
+    const filePath = await writeAndReadFile(tempDir, 'blocked.txt', 'keep', makeContext());
 
     await expect(
       executeReplaceRange(
@@ -316,7 +355,7 @@ describe('executeReplaceRange', () => {
 
 describe('replace_range argument handling', () => {
   it('preserves replacement content supplied through the registry', async () => {
-    const filePath = await seedAndRead('verbatim.txt', 'one\ntwo\n');
+    const filePath = await writeAndReadFile(tempDir, 'verbatim.txt', 'one\ntwo\n', makeContext());
 
     await executeTool(
       'replace_range',
@@ -328,7 +367,7 @@ describe('replace_range argument handling', () => {
   });
 
   it('rejects non-integer line numbers and non-string content', async () => {
-    const filePath = await seedAndRead('raw-invalid.txt', 'keep');
+    const filePath = await writeAndReadFile(tempDir, 'raw-invalid.txt', 'keep', makeContext());
 
     await expect(
       executeTool(

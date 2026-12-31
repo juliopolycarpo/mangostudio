@@ -17,6 +17,7 @@ import { makeKyselyChain } from '../../../support/mocks/kysely-chain';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
 import { registryServing } from '../../../support/providers/registry-serving';
 import { makeStreamChatRow } from '../../../support/stream-chat-row';
+import { waitUntil } from '../../../support/wait-until';
 
 const mockModule = moduleMockerFor(import.meta.dir);
 
@@ -159,7 +160,8 @@ describe('respond-stream abort signal', () => {
   });
 
   it('stream cancel callback aborts the signal', async () => {
-    const aborted: boolean[] = [];
+    let providerSignal: AbortSignal | undefined;
+    const release = Promise.withResolvers<void>();
 
     await mockModule('../../../../src/services/providers/core/provider-registry', () =>
       registryServing({
@@ -168,13 +170,11 @@ describe('respond-stream abort signal', () => {
         generateAgentTurnStream: async function* (
           req: AgentTurnRequest
         ): AsyncIterable<AgentEvent> {
-          await Promise.resolve();
-          // Yield slowly so there's time to cancel
-          for (let i = 0; i < 10; i++) {
-            aborted.push(req.signal?.aborted ?? false);
-            if (req.signal?.aborted) break;
-            yield { type: 'assistant_text_delta', text: `chunk-${i}` };
-          }
+          providerSignal = req.signal;
+          req.signal?.addEventListener('abort', () => release.resolve(), { once: true });
+          yield { type: 'assistant_text_delta', text: 'chunk' };
+          // Held here like a provider waiting on the network: only the abort lets go.
+          await release.promise;
           yield { type: 'turn_completed' };
         },
       })
@@ -201,17 +201,19 @@ describe('respond-stream abort signal', () => {
 
     expect(response.status).toBe(200);
 
-    // Cancel the stream immediately
     if (!response.body) throw new Error('expected response body for stream-abort test');
     const reader = response.body.getReader();
-    await reader.cancel();
+    await waitUntil(() => providerSignal !== undefined, 'the provider turn to start');
 
-    // After cancel, signal should eventually be aborted on next iteration
-    // (the provider checks signal.aborted before each yield)
-    // Give the stream a moment to propagate
-    await new Promise((r) => setTimeout(r, 10));
-
-    // The stream was cancelled — confirm it didn't throw
-    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    try {
+      await reader.cancel();
+      await waitUntil(
+        () => providerSignal?.aborted === true,
+        'the provider signal to abort after the client cancelled'
+      );
+      expect(providerSignal?.reason).toBe('client_disconnect');
+    } finally {
+      release.resolve();
+    }
   });
 });

@@ -377,6 +377,35 @@ describe('runRestart', () => {
     await expect(runRestart(deps)).rejects.toThrow(/No running instance to restart/);
   });
 
+  it('advises only a detached hub where no service manager exists', async () => {
+    const { deps, manager } = baseDeps();
+    manager.setStatus({
+      ...installedAndRunning(),
+      platform: 'unsupported',
+      installed: false,
+      running: false,
+      error: 'systemd is not available',
+      errorCode: 'no-systemd',
+    });
+    await expect(runRestart(deps)).rejects.toThrow(
+      /^No running instance to restart\. Start one with "mangostudio serve -d"\.$/
+    );
+  });
+
+  it('gives the reason when the service cannot be looked up, and starts nothing', async () => {
+    const { deps, manager } = baseDeps();
+    manager.setStatus({
+      ...installedAndRunning(),
+      installed: false,
+      running: false,
+      error: 'the scheduler does not answer',
+    });
+    await expect(runRestart(deps)).rejects.toThrow(
+      'Could not check whether the service is installed: the scheduler does not answer'
+    );
+    expect(manager.calls).toEqual(['status']);
+  });
+
   it('gives up when the successor never becomes healthy', async () => {
     const { deps } = baseDeps({
       controller: new FakeProcessController([42]),

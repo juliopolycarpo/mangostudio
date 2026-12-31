@@ -430,9 +430,11 @@ describe('relevance policy parity', () => {
   );
 
   test('every Rust detector helper triggers both of the lanes it can suppress', () => {
-    for (const path of RUST_WORKSPACE_PATHS.filter(
+    const helpers = RUST_WORKSPACE_PATHS.filter(
       (path) => path.includes('lanes.ts') || path.includes('changed-paths.ts')
-    )) {
+    );
+    expect(helpers, 'expected the Rust detector helpers').toContain('scripts/lib/rust-lanes.ts');
+    for (const path of helpers) {
       expect(classifyChangedPaths([path]), path).toEqual({ rust: true, qualification: true });
     }
   });

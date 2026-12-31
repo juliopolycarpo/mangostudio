@@ -18,10 +18,12 @@
  */
 
 import { describe, expect, it } from 'bun:test';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import * as ts from '@typescript/typescript6';
+
+import { typescriptFilesUnder } from '../support/harness/source-files';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../../..');
 const SHARED_ROOT = join(REPO_ROOT, 'apps/shared');
@@ -42,13 +44,6 @@ const NODE_GLOBALS = new Set([
 const SPECIFIER = /(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g;
 /** Type-only statements are erased before the bundler ever sees them. */
 const TYPE_ONLY = /(?:^|[\s;}])(?:import|export)\s+type\s[^'"]*$/;
-
-function sourceFilesUnder(directory: string): string[] {
-  return readdirSync(directory, { recursive: true, encoding: 'utf8' })
-    .filter((entry) => entry.endsWith('.ts') || entry.endsWith('.tsx'))
-    .map((entry) => join(directory, entry))
-    .filter((path) => statSync(path).isFile());
-}
 
 /** Every specifier in a file, minus the ones that vanish at compile time. */
 function specifiersIn(file: string): string[] {
@@ -548,7 +543,7 @@ describe('Node-global scanner', () => {
 describe('shared modules the frontend imports', () => {
   const entryPoints = sharedEntryPoints();
   const imported = new Set([
-    ...sourceFilesUnder(FRONTEND_SRC)
+    ...typescriptFilesUnder(FRONTEND_SRC)
       .flatMap(specifiersIn)
       .filter((specifier) => specifier === PACKAGE || specifier.startsWith(`${PACKAGE}/`)),
     ...WATCHED_BEFORE_FIRST_IMPORT,

@@ -2,18 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { clearRegistry, getAllTools, registerTool } from '../../../src/services/tools/registry';
 import type { RegisteredTool } from '../../../src/services/tools/types';
+import { registeredToolNames } from '../../support/registered-tool-names';
 import { expectedToolNames } from '../../support/registration-expectations';
 import {
   captureToolRegistryBaseline,
   restoreToolRegistryBaseline,
   useIsolatedToolRegistry,
 } from '../../support/setup/tool-registry-baseline';
-
-function registeredToolNames(): string[] {
-  return getAllTools()
-    .map((tool) => tool.definition.name)
-    .sort();
-}
 
 function createStubTool(name: string): RegisteredTool {
   return {

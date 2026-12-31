@@ -10,7 +10,7 @@ import { assertTestEnvironmentReady } from '../setup/test-environment';
 import { useAuthStartupTracking } from './auth-startup';
 import { closedResponses } from './closed-responses';
 import { fakeGetSession } from './fake-get-session';
-type ApiTestPlugin = Parameters<Elysia['use']>[0];
+export type ApiTestPlugin = Parameters<Elysia['use']>[0];
 
 // Belongs to the file that imports this module first. A lane without module isolation shares it
 // with the files after that one, which is fine: nothing is torn down between them.

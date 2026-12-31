@@ -13,28 +13,11 @@ import {
   type RemovalPreviewEntry,
   type ResourceKind,
 } from '@mangostudio/shared/library';
-import { getLibraryLocation } from '@mangostudio/shared/library/host';
 import type { RuntimeLibrarySharing } from '@mangostudio/shared/runtime-contract';
 
 import { previewLibraryRemoval } from '../../../../src/modules/library/application/removal-preview';
+import { makeGhLibraryInstance } from '../../../support/library-instance';
 import { libraryLocationStatus } from '../../../support/library-location-status';
-
-function instance(
-  locationId: LibraryLocationId,
-  contentHash: string,
-  overrides: Partial<LibraryInstance> = {}
-): LibraryInstance {
-  return {
-    locationId,
-    path: `/home/test/${locationId}/gh`,
-    modifiedAtMs: 1,
-    format: getLibraryLocation(locationId)?.format ?? 'markdown-frontmatter',
-    valid: true,
-    contentHash,
-    sizeBytes: 12,
-    ...overrides,
-  } as LibraryInstance;
-}
 
 function resource(instances: LibraryInstance[], kind: ResourceKind = 'skill'): LibraryResource {
   return {
@@ -139,7 +122,7 @@ function locationAt(entry: RemovalPreviewEntry, locationId: LibraryLocationId): 
 describe('previewLibraryRemoval classification', () => {
   it('classifies a readable copy in a writable location as removable', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
     });
 
     const row = locationAt(firstEntry(result), 'claude-skills');
@@ -150,7 +133,7 @@ describe('previewLibraryRemoval classification', () => {
 
   it('blocks a failed location while keeping a verified copy removable', async () => {
     const result = await preview(['skill:gh'], ['claude-skills', 'mango-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       failedLocationIds: ['mango-skills'],
     });
 
@@ -164,7 +147,7 @@ describe('previewLibraryRemoval classification', () => {
 
   it('shows a location with no copy rather than hiding it', async () => {
     const result = await preview(['skill:gh'], ['claude-skills', 'mango-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
     });
 
     const row = locationAt(firstEntry(result), 'mango-skills');
@@ -174,7 +157,7 @@ describe('previewLibraryRemoval classification', () => {
 
   it('blocks removal from a read-only location', async () => {
     const result = await preview(['skill:gh'], ['cursor-skills-builtin'], {
-      resources: [resource([instance('cursor-skills-builtin', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('cursor-skills-builtin', 'hash-a')])],
     });
 
     const row = locationAt(firstEntry(result), 'cursor-skills-builtin');
@@ -184,7 +167,7 @@ describe('previewLibraryRemoval classification', () => {
 
   it('blocks removal from an unwritable location', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       statuses: { 'claude-skills': libraryLocationStatus('claude-skills', { writable: false }) },
     });
 
@@ -197,7 +180,7 @@ describe('previewLibraryRemoval classification', () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
       resources: [
         resource([
-          instance('claude-skills', 'hash-a', {
+          makeGhLibraryInstance('claude-skills', 'hash-a', {
             valid: false,
             invalidReason: 'unreadable',
           } as Partial<LibraryInstance>),
@@ -223,7 +206,7 @@ describe('previewLibraryRemoval classification', () => {
 
   it('offers only locations that store the resource kind', async () => {
     const result = await preview(['skill:gh'], ['claude-skills', 'claude-agents'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
     });
 
     expect(firstEntry(result).locations.map((row) => row.locationId)).toEqual(['claude-skills']);
@@ -233,7 +216,7 @@ describe('previewLibraryRemoval classification', () => {
   // hiding the plan for every other location in the request.
   it('blocks a disabled location while the enabled one still previews', async () => {
     const result = await preview(['skill:gh'], ['claude-skills', 'mango-skills'], {
-      resources: [resource([instance('mango-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('mango-skills', 'hash-a')])],
       enabledLocationIds: ['mango-skills'],
     });
 
@@ -248,7 +231,7 @@ describe('previewLibraryRemoval classification', () => {
 
   it('blocks a disabled location that lists a copy, never offering it for removal', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       enabledLocationIds: [],
     });
 
@@ -261,7 +244,7 @@ describe('previewLibraryRemoval classification', () => {
   it('keeps a permanent reason ahead of a disabled location', async () => {
     // Switching a read-only vendor location on would not make it removable.
     const result = await preview(['skill:gh'], ['cursor-skills-builtin'], {
-      resources: [resource([instance('cursor-skills-builtin', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('cursor-skills-builtin', 'hash-a')])],
       enabledLocationIds: [],
     });
 
@@ -276,7 +259,7 @@ describe('previewLibraryRemoval classification', () => {
       // The offline machine still lists a copy, so the resource is observed.
       environments: {
         'remote-1': {
-          resources: [resource([instance('claude-skills', 'hash-a')])],
+          resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
           blockedReason: 'environment-offline',
         },
       },
@@ -290,7 +273,7 @@ describe('previewLibraryRemoval classification', () => {
 
   it('does not report a last copy while a disabled location is the only one holding it', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       enabledLocationIds: [],
     });
 
@@ -302,7 +285,10 @@ describe('previewLibraryRemoval last-copy detection', () => {
   it('reports the last copy when every location holding one is on offer', async () => {
     const result = await preview(['skill:gh'], ['claude-skills', 'mango-skills'], {
       resources: [
-        resource([instance('claude-skills', 'hash-a'), instance('mango-skills', 'hash-a')]),
+        resource([
+          makeGhLibraryInstance('claude-skills', 'hash-a'),
+          makeGhLibraryInstance('mango-skills', 'hash-a'),
+        ]),
       ],
     });
 
@@ -312,7 +298,10 @@ describe('previewLibraryRemoval last-copy detection', () => {
   it('does not report a last copy while one location is left out', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
       resources: [
-        resource([instance('claude-skills', 'hash-a'), instance('mango-skills', 'hash-a')]),
+        resource([
+          makeGhLibraryInstance('claude-skills', 'hash-a'),
+          makeGhLibraryInstance('mango-skills', 'hash-a'),
+        ]),
       ],
     });
 
@@ -329,8 +318,8 @@ describe('previewLibraryRemoval last-copy detection', () => {
     const result = await preview(['skill:gh'], ['claude-skills', 'cursor-skills-builtin'], {
       resources: [
         resource([
-          instance('claude-skills', 'hash-a'),
-          instance('cursor-skills-builtin', 'hash-a'),
+          makeGhLibraryInstance('claude-skills', 'hash-a'),
+          makeGhLibraryInstance('cursor-skills-builtin', 'hash-a'),
         ]),
       ],
     });
@@ -340,7 +329,7 @@ describe('previewLibraryRemoval last-copy detection', () => {
 
   it('reports no last copy when nothing on offer can be removed', async () => {
     const result = await preview(['skill:gh'], ['cursor-skills-builtin'], {
-      resources: [resource([instance('cursor-skills-builtin', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('cursor-skills-builtin', 'hash-a')])],
     });
 
     expect(firstEntry(result).wouldRemoveLastCopy).toBe(false);
@@ -351,7 +340,10 @@ describe('previewLibraryRemoval content groups', () => {
   it('marks a removal that would take the only copy of its version', async () => {
     const result = await preview(['skill:gh'], ['claude-skills', 'mango-skills'], {
       resources: [
-        resource([instance('claude-skills', 'hash-a'), instance('mango-skills', 'hash-b')]),
+        resource([
+          makeGhLibraryInstance('claude-skills', 'hash-a'),
+          makeGhLibraryInstance('mango-skills', 'hash-b'),
+        ]),
       ],
     });
 
@@ -363,7 +355,10 @@ describe('previewLibraryRemoval content groups', () => {
   it('does not mark a removal whose version survives elsewhere', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
       resources: [
-        resource([instance('claude-skills', 'hash-a'), instance('mango-skills', 'hash-a')]),
+        resource([
+          makeGhLibraryInstance('claude-skills', 'hash-a'),
+          makeGhLibraryInstance('mango-skills', 'hash-a'),
+        ]),
       ],
     });
 
@@ -374,10 +369,10 @@ describe('previewLibraryRemoval content groups', () => {
 describe('previewLibraryRemoval tokens', () => {
   it('binds the token to the observation, so an edited copy mints a different one', async () => {
     const before = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
     });
     const after = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-b')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-b')])],
     });
 
     expect(after.previewToken).not.toBe(before.previewToken);
@@ -386,7 +381,7 @@ describe('previewLibraryRemoval tokens', () => {
 
   it('surfaces temp trees an interrupted removal left behind', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       staleStagedRemovals: [
         {
           locationId: 'claude-skills',
@@ -402,7 +397,7 @@ describe('previewLibraryRemoval tokens', () => {
   it('does not search a folder that did not answer the scan', async () => {
     const searchedLocationIds: LibraryLocationId[] = [];
     await preview(['skill:gh'], ['agents-skills', 'claude-skills'], {
-      resources: [resource([instance('agents-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('agents-skills', 'hash-a')])],
       statuses: {
         'claude-skills': libraryLocationStatus('claude-skills', {
           readable: false,
@@ -425,10 +420,10 @@ describe('previewLibraryRemoval tokens', () => {
 describe('previewLibraryRemoval across machines', () => {
   it('offers each machine its own copies', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       environmentIds: ['local', 'wsl-ubuntu'],
       environments: {
-        'wsl-ubuntu': { resources: [resource([instance('claude-skills', 'hash-a')])] },
+        'wsl-ubuntu': { resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])] },
       },
     });
 
@@ -445,13 +440,13 @@ describe('previewLibraryRemoval across machines', () => {
 
   it('does not call it a last copy while another machine still holds one', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       environmentIds: ['local', 'wsl-ubuntu'],
       environments: {
         // Present on the second machine, but that machine's location was never
         // offered for removal — so removing everything on screen leaves a copy.
         'wsl-ubuntu': {
-          resources: [resource([instance('claude-skills', 'hash-a')])],
+          resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
           blockedReason: 'environment-readonly',
         },
       },
@@ -462,10 +457,10 @@ describe('previewLibraryRemoval across machines', () => {
 
   it('calls it a last copy only when every machine in scope would lose it', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       environmentIds: ['local', 'wsl-ubuntu'],
       environments: {
-        'wsl-ubuntu': { resources: [resource([instance('claude-skills', 'hash-a')])] },
+        'wsl-ubuntu': { resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])] },
       },
     });
 
@@ -474,7 +469,7 @@ describe('previewLibraryRemoval across machines', () => {
 
   it('blocks copies on a machine it could not reach, and treats them as unknown', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       environmentIds: ['local', 'ssh-box'],
       environments: {
         'ssh-box': {
@@ -497,10 +492,10 @@ describe('previewLibraryRemoval across machines', () => {
 
   it('reports two machines holding different bytes as divergent', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       environmentIds: ['local', 'wsl-ubuntu'],
       environments: {
-        'wsl-ubuntu': { resources: [resource([instance('claude-skills', 'hash-b')])] },
+        'wsl-ubuntu': { resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-b')])] },
       },
     });
 
@@ -512,12 +507,12 @@ describe('previewLibraryRemoval across machines', () => {
 
   it('does not report mixed directory-hash domains as divergent', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       directoryHashDomain: 2,
       environmentIds: ['local', 'wsl-ubuntu'],
       environments: {
         'wsl-ubuntu': {
-          resources: [resource([instance('claude-skills', 'hash-b')])],
+          resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-b')])],
           directoryHashDomain: 1,
         },
       },
@@ -529,12 +524,16 @@ describe('previewLibraryRemoval across machines', () => {
 
   it('still compares file-backed kinds across mixed directory-hash domains', async () => {
     const result = await preview(['instruction:gh'], ['claude-instructions'], {
-      resources: [resource([instance('claude-instructions', 'hash-a')], 'instruction')],
+      resources: [
+        resource([makeGhLibraryInstance('claude-instructions', 'hash-a')], 'instruction'),
+      ],
       directoryHashDomain: 2,
       environmentIds: ['local', 'wsl-ubuntu'],
       environments: {
         'wsl-ubuntu': {
-          resources: [resource([instance('claude-instructions', 'hash-b')], 'instruction')],
+          resources: [
+            resource([makeGhLibraryInstance('claude-instructions', 'hash-b')], 'instruction'),
+          ],
           directoryHashDomain: 1,
         },
       },
@@ -546,7 +545,7 @@ describe('previewLibraryRemoval across machines', () => {
 
   it('names the machine a stale staged directory was left on', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
-      resources: [resource([instance('claude-skills', 'hash-a')])],
+      resources: [resource([makeGhLibraryInstance('claude-skills', 'hash-a')])],
       environmentIds: ['local'],
       staleStagedRemovals: [
         {
@@ -569,8 +568,8 @@ describe('previewLibraryRemoval with copies that are one file', () => {
   const linkedSkill: PreviewHarness = {
     resources: [
       resource([
-        instance('agents-skills', 'a'),
-        instance('claude-skills', 'a', {
+        makeGhLibraryInstance('agents-skills', 'a'),
+        makeGhLibraryInstance('claude-skills', 'a', {
           valid: false,
           invalidReason: 'path-escape',
           contentHash: undefined,
@@ -623,9 +622,9 @@ describe('previewLibraryRemoval with copies that are one file', () => {
     const both = ['skill:gh', 'skill:gh-old'];
     const harness: PreviewHarness = {
       resources: [
-        resource([instance('agents-skills', 'a')]),
+        resource([makeGhLibraryInstance('agents-skills', 'a')]),
         {
-          ...resource([instance('agents-skills', 'a')]),
+          ...resource([makeGhLibraryInstance('agents-skills', 'a')]),
           key: 'skill:gh-old',
           ref: { kind: 'skill', slug: 'gh-old' },
         },
@@ -655,7 +654,7 @@ describe('previewLibraryRemoval with copies that are one file', () => {
       locationAt(
         firstEntry(
           await preview(['skill:gh'], ['agents-skills', 'codex-skills'], {
-            resources: [resource([instance('agents-skills', 'a')])],
+            resources: [resource([makeGhLibraryInstance('agents-skills', 'a')])],
             sharing: { unreadable: [locationId] },
           })
         ),

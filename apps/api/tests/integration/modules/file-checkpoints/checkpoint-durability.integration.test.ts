@@ -23,17 +23,18 @@ import { hashCheckpointBytes } from '../../../../src/modules/file-checkpoints/in
 import { insertCheckpointRow } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
 import { registerActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
 import { executeEditFile } from '../../../../src/services/tools/builtin/edit-file';
-import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
 import {
   type FileMutationBeforeFields,
   withMutationPersistence,
 } from '../../../../src/services/tools/file-mutation-snapshot';
 import type { ToolContext } from '../../../../src/services/tools/types';
+import { readCheckpointRows } from '../../../support/checkpoint-rows';
 import { insertCheckpointTurn } from '../../../support/checkpoint-turn';
 import { type ChatFixture, insertTestMessage, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { writeAndReadFile } from '../../../support/seed-read-file';
 
 let tempDir: string;
 let chat: ChatFixture;
@@ -59,24 +60,8 @@ afterEach(() => {
   removeFixtureDirSync({ role: 'checkpoint-durability', path: tempDir });
 });
 
-async function seedAndRead(name: string, content: string): Promise<string> {
-  const path = join(tempDir, name);
-  await Bun.write(path, content);
-  await executeReadFile({ path, maxLines: 5000 }, turnContext());
-  return path;
-}
-
 function hashOf(content: string): string {
   return hashCheckpointBytes(Buffer.from(content));
-}
-
-async function checkpointRows() {
-  return await getDb()
-    .selectFrom('file_checkpoints')
-    .selectAll()
-    .where('chatId', '=', chat.id)
-    .orderBy('id', 'asc')
-    .execute();
 }
 
 /**
@@ -157,7 +142,7 @@ async function editAs(owner: string, name: string): Promise<void> {
 
 /** File names of the chat's checkpoint rows, oldest first. */
 async function checkpointedFiles(): Promise<string[]> {
-  return (await checkpointRows()).map((row) => basename(row.path));
+  return (await readCheckpointRows(chat.id)).map((row) => basename(row.path));
 }
 
 describe('mutation and checkpoint under one lock', () => {
@@ -167,7 +152,7 @@ describe('mutation and checkpoint under one lock', () => {
     const rowsVisibleAtMutationStart: number[] = [];
 
     const record = async () => {
-      rowsVisibleAtMutationStart.push((await checkpointRows()).length);
+      rowsVisibleAtMutationStart.push((await readCheckpointRows(chat.id)).length);
     };
     // Queued in this order: the lock tail is registered before the first await
     // inside withMutationPersistence, so the second call is deterministically
@@ -198,14 +183,14 @@ describe('mutation and checkpoint under one lock', () => {
       withMutationPersistence(turnContext(), [path], () => stubMutation(path, 'v2\n', 'v3\n')),
     ]);
 
-    const rows = await checkpointRows();
+    const rows = await readCheckpointRows(chat.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.beforeHash).toBe(hashOf('v1\n'));
     expect(rows[0]?.afterHash).toBe(hashOf('v3\n'));
   });
 
   it('serialises two edit_file calls on one path within a turn', async () => {
-    const path = await seedAndRead('edited.txt', 'one\n');
+    const path = await writeAndReadFile(tempDir, 'edited.txt', 'one\n', turnContext(), 5000);
 
     // The second edit only matches if the first has already been applied, so a
     // resolved pair of promises is itself part of the assertion.
@@ -215,19 +200,19 @@ describe('mutation and checkpoint under one lock', () => {
     ]);
 
     expect(await Bun.file(path).text()).toBe('three\n');
-    const rows = await checkpointRows();
+    const rows = await readCheckpointRows(chat.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.beforeHash).toBe(hashOf('one\n'));
     expect(rows[0]?.afterHash).toBe(hashOf('three\n'));
   });
 
   it('stores an empty snapshot so revert can restore a zero-byte file', async () => {
-    const path = await seedAndRead('empty.txt', '');
+    const path = await writeAndReadFile(tempDir, 'empty.txt', '', turnContext(), 5000);
     const written = await executeWriteFile({ path, content: 'filled\n' }, turnContext());
     expect(written.before).toBe('');
     expect(written.beforeOmitted).toBeUndefined();
 
-    const rows = await checkpointRows();
+    const rows = await readCheckpointRows(chat.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.beforeHash).toBe(hashOf(''));
     expect(rows[0]?.blobKey).not.toBeNull();
@@ -346,7 +331,7 @@ describe('a snapshot that fails its integrity check', () => {
     expect(capturedFields).toEqual({ beforeOmitted: 'corrupt' });
     expect(await Bun.file(path).text()).toBe('v2\n');
 
-    const rows = await checkpointRows();
+    const rows = await readCheckpointRows(chat.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.afterHash).toBe(hashOf('v2\n'));
     // Nothing was stored, so the row must not claim it has something to restore.
@@ -374,7 +359,7 @@ describe('a snapshot that fails its integrity check', () => {
       expect(outcome.captured[0]?.fields).toEqual({ beforeOmitted: 'corrupt' });
     });
 
-    expect((await checkpointRows())[0]?.blobKey).toBeNull();
+    expect((await readCheckpointRows(chat.id))[0]?.blobKey).toBeNull();
   });
 
   it('keeps the corrupt reason when a later mutation collapses onto the same row', async () => {

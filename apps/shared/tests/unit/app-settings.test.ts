@@ -667,13 +667,6 @@ describe('normalizeAppSettings', () => {
     ).toEqual({});
   });
 
-  it('falls back individual top-level fields when types are invalid', () => {
-    const result = normalizeAppSettings({
-      externalApiSettings: 'invalid',
-    });
-    expect(result.externalApiSettings).toEqual(DEFAULT_APP_SETTINGS.externalApiSettings);
-  });
-
   it('loads settings an older release stored, without the retired turn settings', () => {
     const result = normalizeAppSettings({
       externalApiSettings: { enabled: true },

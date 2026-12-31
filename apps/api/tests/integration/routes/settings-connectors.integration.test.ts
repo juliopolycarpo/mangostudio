@@ -630,7 +630,7 @@ describe('openai connector routes', () => {
     );
   });
 
-  it('POST /settings/connectors with provider deepseek stores default baseUrl metadata', async () => {
+  it('POST /settings/connectors with provider deepseek stores no baseUrl', async () => {
     const realFetch = globalThis.fetch;
     // matches the fetch signature
     const deepseekModelsFetch = (async (input: string | URL | Request, init?: RequestInit) => {

@@ -24,15 +24,9 @@ import {
   TEST_ACCOUNT_ID,
   TEST_EMAIL,
 } from '../../../support/chatgpt';
+import { jsonResponse } from '../../../support/mocks/json-response';
 
 const AUTH_BASE_URL = 'https://fake-auth.test';
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 describe('createPkcePair', () => {
   it('produces an S256 challenge matching the verifier', async () => {

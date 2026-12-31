@@ -1,7 +1,6 @@
 /**
  * Qualifies the third transport, paired connect, against the real, compiled
- * `crates/mangostudio-runtime` binary — never the TypeScript dialer
- * (`connectWebSocket` standing in for a runtime) that
+ * `crates/mangostudio-runtime` binary, not the `connectWebSocket` stand-in that
  * `runtime-socket.integration.test.ts` uses to exercise the same accept
  * route.
  *
@@ -15,20 +14,10 @@
  * narrower slice (no upgrade-limit or gated-adopt test hooks).
  *
  * See `rust-runtime-qualification.integration.test.ts` for the stdio and
- * direct-URL-serve transports, and its own doc comment for the named
- * TS-to-Rust test inventory covering `runtime.health`, `workspace.*`, and
- * the typed `probing.*` request path. This file adds one further inventory
- * entry:
- *
- * | Pure-TS runtime assertion | Now also covered by |
- * | --- | --- |
- * | `apps/runtime/tests/unit/manifest.test.ts`'s handshake-manifest assertions, exercised here over a real hub-accepted WebSocket rather than an in-memory port pair | 'adopts a paired real runtime and answers runtime.health' |
- *
- * Paired connect has no TypeScript-runtime analogue for the redial/backoff
- * loop itself (`transport::connect::run_one_connection`'s own Rust unit
- * tests already cover that in isolation); this file only proves the hub's
- * real accept route completes a handshake with the compiled binary and can
- * route calls to it, which is the gap this whole task exists to close.
+ * direct-URL-serve transports. The redial and backoff loop is covered by the
+ * Rust unit tests of `transport::connect::run_one_connection`; this file only
+ * proves the hub's accept route completes a handshake with the compiled binary
+ * and can route calls to it.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';

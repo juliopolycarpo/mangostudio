@@ -29,7 +29,7 @@ let layout: FakeTranscriptLayout;
 let idle: FakeIdleScheduler;
 let api: FakeTranscriptApi;
 /** The query client the feed under test runs on, for a test that refetches. */
-const captured: { queryClient?: QueryClient; busy?: boolean } = {};
+const captured: { queryClient?: QueryClient; busy?: boolean; loaded?: number } = {};
 
 beforeEach(() => {
   layout = new FakeTranscriptLayout();
@@ -48,6 +48,7 @@ function TranscriptFeed({ isGenerating = false }: { isGenerating?: boolean }) {
   const { messages, older, status } = useChatPageMessages({ chatId: CHAT_ID });
   captured.queryClient = useQueryClient();
   captured.busy = older.ahead?.busy ?? false;
+  captured.loaded = messages.length;
   if (status !== 'success') return null;
   return (
     <ChatFeed chatId={CHAT_ID} messages={messages} older={older} isGenerating={isGenerating} />
@@ -145,15 +146,14 @@ describe('ChatFeed read-ahead is additive', () => {
     await waitFor(() =>
       expect(`older requests: ${api.olderRequests.length}`).toBe('older requests: 1')
     );
+    const loadedBefore = captured.loaded as number;
     api.release();
-    await waitFor(() => {
-      layout.settle(port);
-      expect(port.textContent?.includes('msg-220')).toBe(true);
-      expect(api.requests.length).toBeGreaterThan(1);
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await eventually(() =>
+      expect(`older rows landed: ${(captured.loaded ?? 0) > loadedBefore}`).toBe(
+        'older rows landed: true'
+      )
+    );
+    layout.settle(port);
     watch.stop();
 
     expect(`indicator ever shown: ${watch.seen}`).toBe('indicator ever shown: false');

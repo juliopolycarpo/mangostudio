@@ -4,11 +4,7 @@ import {
   createReadinessCache,
   createReadinessCacheKey,
 } from '../../../../src/services/providers/core/readiness-cache';
-
-function expectCount(label: string, expected: number, received: number): void {
-  if (expected === received) return;
-  throw new Error(`expected ${label}: ${expected} | received: ${received}`);
-}
+import { expectCount } from '../../../support/expect-outcomes';
 
 describe('createReadinessCacheKey', () => {
   it('joins user and model with a NUL separator', () => {

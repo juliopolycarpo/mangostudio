@@ -27,9 +27,11 @@ import { getRuntimeClient } from '../../../../src/services/runtime-client';
 import { executeMoveFile } from '../../../../src/services/tools/builtin/move-file';
 import { withMutationPersistence } from '../../../../src/services/tools/file-mutation-snapshot';
 import type { ToolContext } from '../../../../src/services/tools/types';
+import { readCheckpointRows } from '../../../support/checkpoint-rows';
 import { insertCheckpointTurn } from '../../../support/checkpoint-turn';
 import { type ChatFixture, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
+import { patternBytes } from '../../../support/pattern-bytes';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 const MIB = 1024 * 1024;
@@ -59,22 +61,6 @@ function hashOf(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-/** Non-repeating bytes, so a dropped or reordered chunk changes the digest. */
-function patternBytes(length: number): Buffer {
-  const bytes = Buffer.alloc(length);
-  for (let index = 0; index < length; index += 1) bytes[index] = (index * 131) % 251;
-  return bytes;
-}
-
-async function checkpointRows() {
-  return await getDb()
-    .selectFrom('file_checkpoints')
-    .selectAll()
-    .where('chatId', '=', chat.id)
-    .orderBy('id', 'asc')
-    .execute();
-}
-
 describe('a file past one frame', () => {
   it('is checkpointed on move and restored byte-identical on revert', async () => {
     const from = join(tempDir, 'big.bin');
@@ -85,7 +71,7 @@ describe('a file past one frame', () => {
     await executeMoveFile({ from, to }, turnContext());
 
     expect(existsSync(from)).toBe(false);
-    const rows = await checkpointRows();
+    const rows = await readCheckpointRows(chat.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.beforeHash).toBe(hashOf(bytes));
     expect(rows[0]?.blobKey).toBe(hashOf(bytes));
@@ -161,7 +147,7 @@ describe('a file past one frame', () => {
     }
     expect(statSync(from).size).toBe(size);
     expect(existsSync(to)).toBe(false);
-    expect(await checkpointRows()).toHaveLength(0);
+    expect(await readCheckpointRows(chat.id)).toHaveLength(0);
   });
 
   it('records a degraded row, without failing the mutation, when the staged capture is gone', async () => {
@@ -188,7 +174,7 @@ describe('a file past one frame', () => {
     );
 
     expect(captured[0]?.fields).toEqual({ beforeOmitted: 'corrupt' });
-    const rows = await checkpointRows();
+    const rows = await readCheckpointRows(chat.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.blobKey).toBeNull();
     expect(rows[0]?.beforeHash).toBeNull();
@@ -216,7 +202,7 @@ describe('a file past one frame', () => {
     );
 
     expect(captured[0]?.fields).toEqual({ beforeOmitted: 'corrupt' });
-    expect((await checkpointRows())[0]?.blobKey).toBeNull();
+    expect((await readCheckpointRows(chat.id))[0]?.blobKey).toBeNull();
   });
 });
 

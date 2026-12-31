@@ -20,6 +20,7 @@ import {
 } from '../../src/modules/connectors/infrastructure/chatgpt/token-service';
 import { makeTokenBundle } from '../support/chatgpt';
 import { type FakeChatGptServer, startFakeChatGptServer } from '../support/chatgpt/fake-server';
+import { findCheckRow } from '../support/doctor-check-row';
 import {
   createMockSecretStore,
   type InMemorySecretStore,
@@ -89,12 +90,6 @@ function makeDeps(): ChatGptDoctorDeps {
   };
 }
 
-function find(results: Awaited<ReturnType<typeof collectChatGptDoctorChecks>>, label: string) {
-  const row = results.find((result) => result.label === label);
-  if (!row) throw new Error(`missing check row: ${label}`);
-  return row;
-}
-
 describe('doctor ChatGPT section (integration)', () => {
   it('reads token state and probes the fake endpoints without refreshing', async () => {
     await seedBundle(Date.now() + 3_600_000);
@@ -106,10 +101,10 @@ describe('doctor ChatGPT section (integration)', () => {
       makeDeps()
     );
 
-    expect(find(results, 'ChatGPT secrets').status).toBe('ok');
-    expect(find(results, 'ChatGPT tokens').status).toBe('ok');
-    expect(find(results, 'ChatGPT auth').status).toBe('ok');
-    expect(find(results, 'ChatGPT backend').status).toBe('ok');
+    expect(findCheckRow(results, 'ChatGPT secrets').status).toBe('ok');
+    expect(findCheckRow(results, 'ChatGPT tokens').status).toBe('ok');
+    expect(findCheckRow(results, 'ChatGPT auth').status).toBe('ok');
+    expect(findCheckRow(results, 'ChatGPT backend').status).toBe('ok');
     expect(fakeChatGpt.countTokenRequests()).toBe(0);
     expect(secretStore.store.has('mangostudio:__doctor-write-probe__')).toBe(false);
   });
@@ -120,7 +115,7 @@ describe('doctor ChatGPT section (integration)', () => {
 
     const results = await collectChatGptDoctorChecks(makeConfig(), [], false, makeDeps());
 
-    const secrets = find(results, 'ChatGPT secrets');
+    const secrets = findCheckRow(results, 'ChatGPT secrets');
     expect(secrets.status).toBe('fail');
     expect(secrets.detail).toContain('code: 1783');
   });
@@ -135,8 +130,8 @@ describe('doctor ChatGPT section (integration)', () => {
       makeDeps()
     );
 
-    expect(find(results, 'ChatGPT tokens').status).toBe('warn');
-    const refresh = find(results, 'ChatGPT refresh');
+    expect(findCheckRow(results, 'ChatGPT tokens').status).toBe('warn');
+    const refresh = findCheckRow(results, 'ChatGPT refresh');
     expect(refresh.status).toBe('ok');
     expect(refresh.detail).toContain('refresh token rotated');
     expect(fakeChatGpt.countTokenRequests('refresh_token')).toBe(1);
@@ -160,7 +155,7 @@ describe('doctor ChatGPT section (integration)', () => {
       makeDeps()
     );
 
-    const refresh = find(results, 'ChatGPT refresh');
+    const refresh = findCheckRow(results, 'ChatGPT refresh');
     expect(refresh.status).toBe('fail');
     expect(refresh.detail).toContain('invalid_grant');
   });

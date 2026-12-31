@@ -228,11 +228,21 @@ describe('appendMergedMessagePart', () => {
       { type: 'text', text: 'After.' },
     ];
 
-    const built = buildPartByPart(deltas);
-    const merged = mergeMessageParts(deltas);
+    const expected: MessagePart[] = [
+      { type: 'thinking', text: 'Look first.', redacted: true },
+      { type: 'text', text: 'Calling a tool.' },
+      { type: 'tool_call', toolCallId: 'c1', name: 'grep', args: { pattern: 'x' } },
+      { type: 'tool_result', toolCallId: 'c1', content: 'none' },
+      { type: 'thinking', text: 'Nothing.' },
+      { type: 'text', text: 'Done.' },
+      { type: 'system_event', event: 'cursor_internal_tool_call', detail: 'read_file' },
+      { type: 'text', text: 'After.' },
+    ];
 
-    expect(JSON.stringify(built)).toBe(JSON.stringify(merged));
-    expect(JSON.stringify(mergeMessageParts(built))).toBe(JSON.stringify(merged));
+    const built = buildPartByPart(deltas);
+
+    expect(JSON.stringify(built)).toBe(JSON.stringify(expected));
+    expect(JSON.stringify(mergeMessageParts(built))).toBe(JSON.stringify(expected));
   });
 
   it('holds one part after many same-kind deltas', () => {

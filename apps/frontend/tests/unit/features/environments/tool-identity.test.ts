@@ -20,23 +20,10 @@ import {
   isIdentityNameEditable,
   resolveToolIdentity,
 } from '../../../../src/features/environments/identity/resolve';
+import { relativeLuminance } from '../../../support/harness/wcag-luminance';
 
 /** WCAG 2.1 AA for normal-size text. */
 const AA_CONTRAST = 4.5;
-
-function channelLuminance(channel: number): number {
-  const value = channel / 255;
-  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-}
-
-function relativeLuminance(hex: string): number {
-  const rgb = Number.parseInt(hex.slice(1), 16);
-  return (
-    0.2126 * channelLuminance((rgb >> 16) & 255) +
-    0.7152 * channelLuminance((rgb >> 8) & 255) +
-    0.0722 * channelLuminance(rgb & 255)
-  );
-}
 
 function contrastRatio({ bg, fg }: ToolAvatarColors): number {
   const [lighter, darker] = [relativeLuminance(bg), relativeLuminance(fg)].sort((a, b) => b - a);

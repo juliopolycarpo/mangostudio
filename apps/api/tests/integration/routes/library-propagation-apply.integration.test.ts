@@ -30,10 +30,8 @@ import {
 } from '../../../src/modules/library/application/propagation-apply';
 import { previewLibraryPropagation } from '../../../src/modules/library/application/propagation-preview';
 import { LibraryCache } from '../../../src/modules/library/infrastructure/library-cache';
-import {
-  createLibraryPathEnv,
-  describeLocation,
-} from '../../../src/modules/library/infrastructure/location-probe';
+import { describeLocation } from '../../../src/modules/library/infrastructure/location-probe';
+import { createFixtureLibraryPathEnv } from '../../support/library-path-env';
 import { refuseLibraryApply } from '../../support/mocks/refusing-library-runtime';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
@@ -108,13 +106,6 @@ function makeDirectories(...locationIds: LibraryLocationId[]): void {
   }
 }
 
-function pathEnv() {
-  return createLibraryPathEnv({
-    homeDir: home,
-    env: { SKILLS_DIR: join(home, '.mango', 'skills') },
-  });
-}
-
 function settings(locationIds: readonly LibraryLocationId[]): typeof DEFAULT_APP_SETTINGS {
   return withLibraryLocations(DEFAULT_APP_SETTINGS, DEFAULT_PROFILE_ID, {
     home: Object.fromEntries(locationIds.map((id) => [id, true])),
@@ -134,7 +125,7 @@ function preview(
     'cursor-rules',
   ]
 ): Promise<PropagationPreview> {
-  const env = pathEnv();
+  const env = createFixtureLibraryPathEnv(home);
   const cache = new LibraryCache();
   const enabled = settings(enabledLocationIds);
   return previewLibraryPropagation(userId(), request, {
@@ -170,7 +161,7 @@ function preview(
 function applyDeps(overrides: Partial<PropagationApplyDeps> = {}): Partial<PropagationApplyDeps> {
   return {
     preview: (_userId, request) => preview(request),
-    pathEnv,
+    pathEnv: () => createFixtureLibraryPathEnv(home),
     runtimeApply: refuseLibraryApply,
     ...overrides,
   };
@@ -831,7 +822,7 @@ function previewRemoteMachines(
   request: PropagationPreviewRequest,
   machines: RemoteMachineState = {}
 ): Promise<PropagationPreview> {
-  const env = pathEnv();
+  const env = createFixtureLibraryPathEnv(home);
   const enabled = settings(SKILL_LOCATIONS);
   return previewLibraryPropagation(userId(), request, {
     // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.

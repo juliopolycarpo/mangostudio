@@ -13,8 +13,8 @@ import {
 } from '../../src/streaming';
 
 /**
- * One of every neutral event, so a new member added to the contract without a
- * corresponding chunk fails here rather than being silently dropped on the wire.
+ * Most neutral events; `external-stream-chunk-bounds.test.ts` covers the rest
+ * (reasoning start and end, thread usage, account limits, thread status).
  */
 const EVERY_EVENT: readonly ExternalAgentEvent[] = [
   { type: 'session_started', sessionId: 'thread_1', resumed: false },
@@ -47,6 +47,7 @@ const EVERY_EVENT: readonly ExternalAgentEvent[] = [
   },
   { type: 'usage', usage: { inputTokens: 12, outputTokens: 3 } },
   { type: 'completed' },
+  { type: 'cancelled' },
   { type: 'notice', severity: 'warning', title: 'Rate limit close', description: 'Resets soon.' },
   { type: 'error', error: { code: 'vendor_failed', message: 'boom' } },
   // One vendor sends help text with each name and the other sends names alone,
@@ -85,8 +86,9 @@ describe('external stream chunks', () => {
       expect(chunk.type.startsWith('external_')).toBe(true);
     }
     // `session_started` is re-announced with the hub's own id; `completed` is the
-    // turn's ordinary `done`. Anything else here is an event nobody renders.
-    expect(unmapped.sort()).toEqual(['completed', 'session_started']);
+    // turn's ordinary `done`, and `cancelled` only marks the `completed` after
+    // it. Anything else here is an event nobody renders.
+    expect(unmapped.sort()).toEqual(['cancelled', 'completed', 'session_started']);
   });
 
   it('projects a notice with its severity and words, and never as text', () => {

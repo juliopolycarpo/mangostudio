@@ -18,33 +18,24 @@ import { navigateCommands } from '../../../../src/features/command-palette/sourc
 import { sessionCommands } from '../../../../src/features/command-palette/sources/session-commands';
 import { filterChats } from '../../../../src/features/sidebar/lib/filter-chats';
 import { runnerBadge } from '../../../../src/features/sidebar/lib/runner-badge';
+import { sidebarChat } from '../../../support/fixtures/sidebar-chat';
 
 const NOW = 1_760_000_000_000;
 const HOUR = 3_600_000;
 
-function chatFixture(
-  id: string,
-  title: string,
-  updatedAt: number,
-  runner: Chat['runner'],
-  workdir: string | null = null
-): Chat {
-  return { id, title, updatedAt, runner, workdir } as unknown as Chat;
-}
-
 const CHATS: Chat[] = [
-  chatFixture(
+  sidebarChat(
     'c-old',
     'Ancient refactor',
     NOW - 50 * HOUR,
     { kind: 'external', targetId: 'claude' },
     '/home/u/projects/mango-lsp-store'
   ),
-  chatFixture('c-new', 'Plugin LSP TypeScript', NOW - HOUR, {
+  sidebarChat('c-new', 'Plugin LSP TypeScript', NOW - HOUR, {
     kind: 'external',
     targetId: 'codex',
   }),
-  chatFixture('c-mid', 'sse-soak load test', NOW - 5 * HOUR, {
+  sidebarChat('c-mid', 'sse-soak load test', NOW - 5 * HOUR, {
     kind: 'mangostudio',
     agentId: 'default',
   } as Chat['runner']),
@@ -82,7 +73,7 @@ describe('sessionCommands', () => {
   // The stored marker for a chat nobody has named is English, Title Case and
   // timestamped; a row shows the reader's word for an untitled chat instead.
   it('names an untitled chat in the reader’s words, and keeps a real title', () => {
-    const untitled = chatFixture('c-untitled', 'New Chat [2026-10-21 14:24]', NOW, {
+    const untitled = sidebarChat('c-untitled', 'New Chat [2026-10-21 14:24]', NOW, {
       kind: 'external',
       targetId: 'codex',
     });

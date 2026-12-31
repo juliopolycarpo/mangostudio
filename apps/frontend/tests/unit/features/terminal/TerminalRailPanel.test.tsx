@@ -3,6 +3,7 @@ import { describe, expect, it, mock } from 'bun:test';
 import type { TerminalSession } from '@mangostudio/shared/terminal';
 import userEvent from '@testing-library/user-event';
 
+import { terminalSession } from '../../../support/fixtures/terminal-session';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
@@ -31,24 +32,6 @@ const { requestNewTerminalSession } =
 const ENVIRONMENT_ID = 'env-1';
 const CHAT_ID = 'chat-1';
 
-function session(overrides: Partial<TerminalSession> = {}): TerminalSession {
-  return {
-    id: 'term-1',
-    environmentId: ENVIRONMENT_ID,
-    chatId: CHAT_ID,
-    title: 'Terminal 1',
-    shell: 'bash',
-    cwd: null,
-    cols: 80,
-    rows: 24,
-    status: 'running',
-    attached: false,
-    createdAt: 1,
-    lastActivityAt: 1,
-    ...overrides,
-  };
-}
-
 describe('TerminalRailPanel', () => {
   const fetchScenario = installFetchScenario();
 
@@ -73,7 +56,7 @@ describe('TerminalRailPanel', () => {
     fetchScenario.respondWithJson(
       'GET',
       `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
-      { body: { sessions: [session()] } }
+      { body: { sessions: [terminalSession()] } }
     );
 
     render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
@@ -178,7 +161,7 @@ describe('TerminalRailPanel', () => {
     fetchScenario.respondWithJson(
       'GET',
       `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
-      { body: { sessions: [session()] } }
+      { body: { sessions: [terminalSession()] } }
     );
 
     render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
@@ -218,8 +201,8 @@ describe('TerminalRailPanel', () => {
 
   it('gives the keyboard to a session it just opened, not to one it shows again', async () => {
     const user = userEvent.setup();
-    const first = session();
-    const second = session({ id: 'term-2', title: 'Terminal 2' });
+    const first = terminalSession();
+    const second = terminalSession({ id: 'term-2', title: 'Terminal 2' });
     const listOf = (sessions: TerminalSession[]) =>
       fetchScenario.respondWithJson(
         'GET',
@@ -257,8 +240,8 @@ describe('TerminalRailPanel', () => {
 
   it('comes back to the tab that was open, and to the first once that one is closed', async () => {
     const user = userEvent.setup();
-    const first = session();
-    const second = session({ id: 'term-2', title: 'Terminal 2' });
+    const first = terminalSession();
+    const second = terminalSession({ id: 'term-2', title: 'Terminal 2' });
     const listOf = (sessions: TerminalSession[]) =>
       fetchScenario.respondWithJson(
         'GET',
@@ -332,7 +315,7 @@ describe('TerminalRailPanel', () => {
     );
     fetchScenario.respondWithJson('POST', '/api/terminals', {
       status: 201,
-      body: { session: session() },
+      body: { session: terminalSession() },
     });
 
     // The palette opens the rail and fires in the same tick, so the panel's
@@ -357,7 +340,7 @@ describe('TerminalRailPanel', () => {
     fetchScenario.respondWithJson(
       'GET',
       `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
-      { body: { sessions: [session()] } }
+      { body: { sessions: [terminalSession()] } }
     );
     fetchScenario.respondWithJson('DELETE', '/api/terminals/term-1', { status: 204 });
 
@@ -392,7 +375,7 @@ describe('TerminalRailPanel', () => {
     fetchScenario.respondWithJson(
       'GET',
       `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
-      { body: { sessions: [session()] } }
+      { body: { sessions: [terminalSession()] } }
     );
     fetchScenario.respondWithJson('PATCH', '/api/terminals/term-1', {
       status: 500,
@@ -418,7 +401,7 @@ describe('TerminalRailPanel', () => {
     render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the terminals.');
 
-    fetchScenario.respondWithJson('GET', listUrl, { body: { sessions: [session()] } });
+    fetchScenario.respondWithJson('GET', listUrl, { body: { sessions: [terminalSession()] } });
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByTestId('terminal-tab-term-1')).toHaveTextContent('Terminal 1');
   });

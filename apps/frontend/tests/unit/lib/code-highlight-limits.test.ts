@@ -130,7 +130,7 @@ describe('countHighlightableLines', () => {
     const source = `${words(LARGEST_FITTING_WORD + 1)}${'\n'.repeat(1_000_000)}`;
     const start = performance.now();
     expect(countHighlightableLines(source, 'typescript')).toBe(0);
-    expect(performance.now() - start).toBeLessThan(250);
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
 

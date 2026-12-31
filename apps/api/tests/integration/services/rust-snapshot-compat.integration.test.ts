@@ -22,6 +22,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { accessSync, constants, statSync } from 'node:fs';
 import {
   chmod,
   mkdir,
@@ -48,6 +49,7 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 
 import type { RuntimeClient } from '../../../src/services/runtime-client/runtime-client';
+import { patternBytes } from '../../support/pattern-bytes';
 import { recordedFileAccess } from '../../support/recorded-file-access';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 import {
@@ -61,6 +63,19 @@ import {
 } from '../../support/rust-runtime-client';
 
 const binary = resolveRustRuntimeBinary();
+
+/** A cross-device move needs Linux's tmpfs on another device than the temp directory. */
+function probeCrossDeviceFixture(): boolean {
+  if (process.platform !== 'linux') return false;
+  try {
+    accessSync('/dev/shm', constants.W_OK);
+    return statSync('/dev/shm').dev !== statSync(tmpdir()).dev;
+  } catch {
+    return false;
+  }
+}
+
+const hasCrossDeviceFixture = probeCrossDeviceFixture();
 /** A debug-profile runtime moves 20 MiB in chunks slower than bun's 5 s default allows. */
 const LARGE_TRANSFER_TIMEOUT_MS = 60_000;
 
@@ -116,29 +131,12 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     return await realpath(await mkdtemp(join(root, `${label}-`)));
   }
 
-  async function crossDeviceFixture(label: string): Promise<CrossDevicePaths | null> {
-    if (process.platform !== 'linux') return null;
-
-    let destinationParent: string;
-    try {
-      destinationParent = await mkdtemp('/dev/shm/mango-rust-snapshot-compat-');
-    } catch {
-      return null;
-    }
-    const sourceRoot = await fixtureRoot(label);
-    try {
-      if ((await stat(sourceRoot)).dev === (await stat(destinationParent)).dev) {
-        await removeFixtureDir({ role: 'rust-snapshot-compat', path: destinationParent });
-        return null;
-      }
-      const destinationRoot = join(destinationParent, 'rust');
-      await mkdir(destinationRoot);
-      crossDeviceRoots.push(destinationParent);
-      return { sourceRoot, destinationRoot };
-    } catch (error) {
-      await removeFixtureDir({ role: 'rust-snapshot-compat', path: destinationParent });
-      throw error;
-    }
+  async function crossDeviceFixture(label: string): Promise<CrossDevicePaths> {
+    const destinationParent = await mkdtemp('/dev/shm/mango-rust-snapshot-compat-');
+    crossDeviceRoots.push(destinationParent);
+    const destinationRoot = join(destinationParent, 'rust');
+    await mkdir(destinationRoot);
+    return { sourceRoot: await fixtureRoot(label), destinationRoot };
   }
 
   async function reversalFixture(root: string): Promise<ReversalFixture> {
@@ -372,8 +370,7 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     async () => {
       const directory = await realpath(await mkdtemp(join(root, 'large-')));
       const path = join(directory, 'large.bin');
-      const bytes = Buffer.alloc(20 * 1024 * 1024 + 3);
-      for (let index = 0; index < bytes.length; index += 1) bytes[index] = (index * 131) % 251;
+      const bytes = patternBytes(20 * 1024 * 1024 + 3);
       await writeFile(path, bytes);
 
       const captured = await rust.snapshot.capture({ path });
@@ -466,11 +463,10 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     await assertReversal(rust, await reversalFixture(await fixtureRoot('reversal')));
   });
 
-  it.each(['short', 'long'] as const)(
+  it.skipIf(!hasCrossDeviceFixture).each(['short', 'long'] as const)(
     'moves a snapshot with a %s source name back across Linux filesystems',
     async (nameLength) => {
       const fixture = await crossDeviceFixture('cross-device-move');
-      if (!fixture) return;
       const bytes = Buffer.from('cross-device \u{1F30D}\n', 'utf8');
 
       async function assertCrossDeviceMove(
@@ -516,71 +512,78 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     }
   );
 
-  it('can retry a cross-device revert after source removal is denied', async () => {
-    if (process.getuid?.() === 0) return;
-    const fixture = await crossDeviceFixture('cross-device-retry');
-    if (!fixture) return;
-    const bytes = Buffer.from('retained until the reverse move commits');
+  // root ignores the directory mode that denies the removal.
+  it.skipIf(!hasCrossDeviceFixture || process.getuid?.() === 0)(
+    'can retry a cross-device revert after source removal is denied',
+    async () => {
+      const fixture = await crossDeviceFixture('cross-device-retry');
+      const bytes = Buffer.from('retained until the reverse move commits');
 
-    async function assertRetry(client: RuntimeClient, paths: CrossDevicePaths): Promise<void> {
-      const path = join(paths.sourceRoot, 'before.txt');
-      const movedTo = join(paths.destinationRoot, 'after.txt');
-      const sourceMode = (await stat(paths.destinationRoot)).mode & 0o7777;
-      await writeFile(movedTo, bytes);
-      const params: RuntimeSnapshotRevertParams = {
-        chatId: 'cross-device-retry',
-        expected: [
-          { path, afterHash: RUNTIME_ABSENT_HASH, revertedHash: hashOf(bytes) },
-          { path: movedTo, afterHash: hashOf(bytes), revertedHash: RUNTIME_ABSENT_HASH },
-        ],
-        operations: [{ type: 'move', path, movedTo, contentBase64: base64Of(bytes) }],
-      };
-      try {
-        await chmod(paths.destinationRoot, 0o555);
-        const error = await rejectionFrom(Error, () => client.snapshot.revert(params));
-        expect(error.message).toMatch(/permission denied|EACCES/i);
-        await assertBytes(movedTo, bytes);
-        expect(await client.snapshot.capture({ path })).toEqual({ exists: false });
-      } finally {
-        await chmod(paths.destinationRoot, sourceMode);
-      }
-      expect(await client.snapshot.revert(params)).toEqual({ revertedFiles: 1 });
-      await assertBytes(path, bytes);
-      expect(await client.snapshot.capture({ path: movedTo })).toEqual({ exists: false });
-    }
-
-    await assertRetry(rust, fixture);
-  });
-
-  it('reports a taken name as a conflict in a cross-device revert', async () => {
-    const fixture = await crossDeviceFixture('cross-device-collision');
-    if (!fixture) return;
-    const movedBytes = Buffer.from('captured source');
-    const occupiedBytes = Buffer.from('existing destination');
-
-    async function assertCollision(client: RuntimeClient, paths: CrossDevicePaths): Promise<void> {
-      const path = join(paths.sourceRoot, 'occupied.txt');
-      const movedTo = join(paths.destinationRoot, 'moved.txt');
-      await writeFile(path, occupiedBytes);
-      await writeFile(movedTo, movedBytes);
-      const error = await rejectionFrom(Error, () =>
-        client.snapshot.revert({
-          chatId: 'cross-device-collision',
+      async function assertRetry(client: RuntimeClient, paths: CrossDevicePaths): Promise<void> {
+        const path = join(paths.sourceRoot, 'before.txt');
+        const movedTo = join(paths.destinationRoot, 'after.txt');
+        const sourceMode = (await stat(paths.destinationRoot)).mode & 0o7777;
+        await writeFile(movedTo, bytes);
+        const params: RuntimeSnapshotRevertParams = {
+          chatId: 'cross-device-retry',
           expected: [
-            { path, afterHash: hashOf(occupiedBytes) },
-            { path: movedTo, afterHash: hashOf(movedBytes) },
+            { path, afterHash: RUNTIME_ABSENT_HASH, revertedHash: hashOf(bytes) },
+            { path: movedTo, afterHash: hashOf(bytes), revertedHash: RUNTIME_ABSENT_HASH },
           ],
-          operations: [{ type: 'move', path, movedTo, contentBase64: base64Of(movedBytes) }],
-        })
-      );
-      expect(error).toBeInstanceOf(RuntimeSnapshotConflictError);
-      expect((error as RuntimeSnapshotConflictError).resolvedPath).toBe(path);
-      await assertBytes(path, occupiedBytes);
-      await assertBytes(movedTo, movedBytes);
-    }
+          operations: [{ type: 'move', path, movedTo, contentBase64: base64Of(bytes) }],
+        };
+        try {
+          await chmod(paths.destinationRoot, 0o555);
+          const error = await rejectionFrom(Error, () => client.snapshot.revert(params));
+          expect(error.message).toMatch(/permission denied|EACCES/i);
+          await assertBytes(movedTo, bytes);
+          expect(await client.snapshot.capture({ path })).toEqual({ exists: false });
+        } finally {
+          await chmod(paths.destinationRoot, sourceMode);
+        }
+        expect(await client.snapshot.revert(params)).toEqual({ revertedFiles: 1 });
+        await assertBytes(path, bytes);
+        expect(await client.snapshot.capture({ path: movedTo })).toEqual({ exists: false });
+      }
 
-    await assertCollision(rust, fixture);
-  });
+      await assertRetry(rust, fixture);
+    }
+  );
+
+  it.skipIf(!hasCrossDeviceFixture)(
+    'reports a taken name as a conflict in a cross-device revert',
+    async () => {
+      const fixture = await crossDeviceFixture('cross-device-collision');
+      const movedBytes = Buffer.from('captured source');
+      const occupiedBytes = Buffer.from('existing destination');
+
+      async function assertCollision(
+        client: RuntimeClient,
+        paths: CrossDevicePaths
+      ): Promise<void> {
+        const path = join(paths.sourceRoot, 'occupied.txt');
+        const movedTo = join(paths.destinationRoot, 'moved.txt');
+        await writeFile(path, occupiedBytes);
+        await writeFile(movedTo, movedBytes);
+        const error = await rejectionFrom(Error, () =>
+          client.snapshot.revert({
+            chatId: 'cross-device-collision',
+            expected: [
+              { path, afterHash: hashOf(occupiedBytes) },
+              { path: movedTo, afterHash: hashOf(movedBytes) },
+            ],
+            operations: [{ type: 'move', path, movedTo, contentBase64: base64Of(movedBytes) }],
+          })
+        );
+        expect(error).toBeInstanceOf(RuntimeSnapshotConflictError);
+        expect((error as RuntimeSnapshotConflictError).resolvedPath).toBe(path);
+        await assertBytes(path, occupiedBytes);
+        await assertBytes(movedTo, movedBytes);
+      }
+
+      await assertCollision(rust, fixture);
+    }
+  );
 
   it('treats an empty containment root as omitted during replay', async () => {
     const directory = await fixtureRoot('empty-containment');

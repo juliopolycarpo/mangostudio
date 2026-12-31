@@ -7,12 +7,15 @@
 import { describe, expect, it } from 'bun:test';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
+import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 import type { RemovalApply, RemovalPreview } from '@mangostudio/shared/library';
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 
 import { ResourceDetail } from '../../../../src/features/library/components/ResourceDetail';
-import { screen, waitFor } from '../../../support/harness/render';
+import { libraryKeys } from '../../../../src/features/library/queries';
+import { flushAsyncRender, screen, waitFor } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { createFakeUndoEndpoint } from './fake-undo-endpoint';
@@ -67,6 +70,14 @@ const lastCopyRemoved: RemovalApply = {
 
 const scenario = installFetchScenario();
 
+/** The query client the page under test runs on. */
+const captured: { queryClient?: QueryClient } = {};
+
+function CaptureQueryClient() {
+  captured.queryClient = useQueryClient();
+  return null;
+}
+
 /** Opens the page on a skill with one copy and removes that copy through the wizard. */
 async function removeLastCopy() {
   scenario
@@ -93,7 +104,12 @@ async function removeLastCopy() {
   for (const path of RESOURCE_PATHS) scenario.respondWithJson('GET', path, present);
 
   const user = userEvent.setup();
-  const { router } = await renderWithRouter(<ResourceDetail resourceKey="skill:gh" />);
+  const { router } = await renderWithRouter(
+    <>
+      <CaptureQueryClient />
+      <ResourceDetail resourceKey="skill:gh" />
+    </>
+  );
   const open = await screen.findByTestId('remove-resource');
   await waitFor(() => expect(open).toBeEnabled());
   await user.click(open);
@@ -104,19 +120,16 @@ async function removeLastCopy() {
   // From here the hub no longer has the resource.
   const gone = { status: 404, body: { error: 'Unknown resource.', code: 'NOT_FOUND' } };
   for (const path of RESOURCE_PATHS) scenario.respondWithJson('GET', path, gone);
-  const readsBefore = resourceReads();
   await user.click(screen.getByTestId('remove-button'));
-  await waitFor(() => expect(resourceReads()).toBeGreaterThan(readsBefore));
-  // Lets the "not found" answer reach the page.
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The "not found" answer has to reach the page before anything is checked.
+  const resourceQuery = libraryKeys.resource('skill:gh', LOCAL_ENVIRONMENT_ID);
+  await waitFor(() =>
+    expect(`resource query: ${captured.queryClient?.getQueryState(resourceQuery)?.status}`).toBe(
+      'resource query: error'
+    )
+  );
+  await flushAsyncRender();
   return { user, router, present };
-}
-
-function resourceReads(): number {
-  return scenario.fetchMock.mock.calls.filter(([input]) => {
-    const url = input instanceof Request ? input.url : String(input);
-    return RESOURCE_PATHS.some((path) => url.includes(path));
-  }).length;
 }
 
 describe('ResourceDetail after the last copy is removed', () => {

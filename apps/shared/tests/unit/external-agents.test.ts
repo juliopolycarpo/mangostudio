@@ -691,7 +691,7 @@ describe('the neutral event contract', () => {
     expect(received).toEqual([false, false, false, false]);
   });
 
-  it('covers every declared event type exactly once', () => {
+  it('covers every declared event type', () => {
     expect(new Set(valid.map((event) => event.type)).size).toBe(
       ExternalAgentEventSchema.anyOf.length
     );

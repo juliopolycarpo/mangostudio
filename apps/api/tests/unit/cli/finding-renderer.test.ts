@@ -66,6 +66,7 @@ describe('renderFinding', () => {
   });
 
   it('interpolates every placeholder for every finding code', () => {
+    expect(RUNTIME_FINDING_CODES.length).toBeGreaterThan(0);
     for (const code of RUNTIME_FINDING_CODES) {
       const params = sampleParamsForCode(code);
       const line = renderFinding({ code, params });

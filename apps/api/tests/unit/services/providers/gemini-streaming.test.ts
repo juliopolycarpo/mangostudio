@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
 import { generateGeminiTextStream } from '../../../../src/services/providers/gemini/text';
-import type {
-  StreamingChunk,
-  TextGenerationRequest,
-} from '../../../../src/services/providers/types';
+import type { TextGenerationRequest } from '../../../../src/services/providers/types';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
+import { collectStream } from '../../../support/providers/collect-stream';
 
 const mockModule = moduleMockerFor(import.meta.dir);
 
@@ -54,12 +52,6 @@ const BASE_REQUEST: TextGenerationRequest = {
   modelName: 'gemini-2.0-flash',
 };
 
-async function collectChunks(stream: AsyncIterable<StreamingChunk>): Promise<StreamingChunk[]> {
-  const chunks: StreamingChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
 function mockGeminiSecretModule() {
   return {
     GeminiApiKeyMissingError: class GeminiApiKeyMissingError extends Error {},
@@ -71,7 +63,7 @@ function mockGeminiSecretModule() {
 
 describe('generateGeminiTextStream', () => {
   it('yields text chunks and a final done:true sentinel', async () => {
-    const chunks = await collectChunks(
+    const chunks = await collectStream(
       generateGeminiTextStream(
         createFakeGeminiTextClient(() => mockStream()),
         BASE_REQUEST
@@ -93,7 +85,7 @@ describe('generateGeminiTextStream', () => {
     );
 
     await expect(
-      collectChunks(generateGeminiTextStream(client, { ...BASE_REQUEST, prompt: 'bad prompt' }))
+      collectStream(generateGeminiTextStream(client, { ...BASE_REQUEST, prompt: 'bad prompt' }))
     ).rejects.toThrow('Prompt blocked: SAFETY');
   });
 
@@ -102,7 +94,7 @@ describe('generateGeminiTextStream', () => {
       yieldChunks({ candidates: [{ finishReason: 'RECITATION' }] })
     );
 
-    await expect(collectChunks(generateGeminiTextStream(client, BASE_REQUEST))).rejects.toThrow(
+    await expect(collectStream(generateGeminiTextStream(client, BASE_REQUEST))).rejects.toThrow(
       'Generation stopped: RECITATION'
     );
   });
@@ -128,7 +120,7 @@ describe('generateGeminiTextStream', () => {
     const client = createFakeGeminiTextClient(() => mockStream());
 
     await expect(
-      collectChunks(generateGeminiTextStream(client, { ...BASE_REQUEST, modelName: '' }))
+      collectStream(generateGeminiTextStream(client, { ...BASE_REQUEST, modelName: '' }))
     ).rejects.toThrow('No Gemini text model was provided.');
   });
 
@@ -146,7 +138,7 @@ describe('generateGeminiTextStream', () => {
       })
     );
 
-    const chunks = await collectChunks(
+    const chunks = await collectStream(
       generateGeminiTextStream(client, {
         ...BASE_REQUEST,
         modelName: 'gemini-2.0-flash-thinking-exp',
@@ -168,7 +160,7 @@ describe('generateGeminiTextStream', () => {
       });
     });
 
-    await collectChunks(
+    await collectStream(
       generateGeminiTextStream(client, {
         ...BASE_REQUEST,
         generationConfig: { thinkingEnabled: false, reasoningEffort: 'medium' },
@@ -185,7 +177,7 @@ describe('generateGeminiTextStream', () => {
       yieldChunks({ text: 'Fallback text', candidates: [{ finishReason: 'STOP' }] })
     );
 
-    const chunks = await collectChunks(
+    const chunks = await collectStream(
       generateGeminiTextStream(client, {
         ...BASE_REQUEST,
         generationConfig: { thinkingEnabled: true, reasoningEffort: 'medium' },
@@ -214,7 +206,7 @@ describe('generateGeminiTextStream', () => {
       });
     });
 
-    const chunks = await collectChunks(
+    const chunks = await collectStream(
       generateGeminiTextStream(client, { ...BASE_REQUEST, signal: controller.signal })
     );
 

@@ -42,6 +42,7 @@ import { insertCheckpointTurn } from '../../../support/checkpoint-turn';
 import { type ChatFixture, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { writeAndReadFile } from '../../../support/seed-read-file';
 
 let tempDir: string;
 let outsideDir: string;
@@ -70,13 +71,6 @@ afterEach(() => {
   removeFixtureDirSync({ role: 'revert-file-checkpoints', path: outsideDir });
 });
 
-async function seedAndRead(name: string, content: string): Promise<string> {
-  const path = join(tempDir, name);
-  await Bun.write(path, content);
-  await executeReadFile({ path, maxLines: 5000 }, turnContext());
-  return path;
-}
-
 function revert() {
   return revertMessageFileCheckpoints(getDb(), chat.id, messageId);
 }
@@ -99,7 +93,7 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('restores the pre-turn content of an overwritten file', async () => {
-    const path = await seedAndRead('notes.md', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'notes.md', 'original\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'rewritten\n' }, turnContext());
 
     expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
@@ -107,7 +101,7 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('restores a deleted file', async () => {
-    const path = await seedAndRead('gone.txt', 'keep me\n');
+    const path = await writeAndReadFile(tempDir, 'gone.txt', 'keep me\n', turnContext(), 5000);
     await executeDeleteFile({ path }, turnContext());
     expect(existsSync(path)).toBe(false);
 
@@ -116,7 +110,13 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('moves a renamed file back', async () => {
-    const from = await seedAndRead('a.ts', 'export const a = 1;\n');
+    const from = await writeAndReadFile(
+      tempDir,
+      'a.ts',
+      'export const a = 1;\n',
+      turnContext(),
+      5000
+    );
     const to = join(tempDir, 'b.ts');
     await executeMoveFile({ from, to }, turnContext());
 
@@ -126,7 +126,7 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('collapses repeated mutations of one file into a single revert', async () => {
-    const path = await seedAndRead('iterated.txt', 'v1\n');
+    const path = await writeAndReadFile(tempDir, 'iterated.txt', 'v1\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'v2\n' }, turnContext());
     await executeWriteFile({ path, content: 'v3\n' }, turnContext());
 
@@ -139,7 +139,13 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('restores content for a patch that moved and rewrote a file at once', async () => {
-    const from = await seedAndRead('src/app.ts', 'const value = 1;\n');
+    const from = await writeAndReadFile(
+      tempDir,
+      'src/app.ts',
+      'const value = 1;\n',
+      turnContext(),
+      5000
+    );
     const to = join(tempDir, 'src/main.ts');
     await executeApplyPatch(
       {
@@ -163,7 +169,13 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('reverts a file recreated at a path the same turn moved away from', async () => {
-    const from = await seedAndRead('index.ts', 'export * from "./impl";\n');
+    const from = await writeAndReadFile(
+      tempDir,
+      'index.ts',
+      'export * from "./impl";\n',
+      turnContext(),
+      5000
+    );
     const to = join(tempDir, 'impl.ts');
     await executeMoveFile({ from, to }, turnContext());
     await executeCreateFile(
@@ -177,8 +189,14 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('reverts an edit of a file moved to a path the same turn had deleted', async () => {
-    const target = await seedAndRead('target.txt', 'old target\n');
-    const source = await seedAndRead('source.txt', 'source\n');
+    const target = await writeAndReadFile(
+      tempDir,
+      'target.txt',
+      'old target\n',
+      turnContext(),
+      5000
+    );
+    const source = await writeAndReadFile(tempDir, 'source.txt', 'source\n', turnContext(), 5000);
     await executeDeleteFile({ path: target }, turnContext());
     await executeMoveFile({ from: source, to: target }, turnContext());
     await executeWriteFile({ path: target, content: 'edited\n' }, turnContext());
@@ -189,7 +207,7 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('reverts a chain of moves through the same intermediate path', async () => {
-    const first = await seedAndRead('one.txt', 'chained\n');
+    const first = await writeAndReadFile(tempDir, 'one.txt', 'chained\n', turnContext(), 5000);
     const second = join(tempDir, 'two.txt');
     const third = join(tempDir, 'three.txt');
     await executeMoveFile({ from: first, to: second }, turnContext());
@@ -202,7 +220,7 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('restores a file the turn moved below a directory of the same name', async () => {
-    const notes = await seedAndRead('notes', 'my notes\n');
+    const notes = await writeAndReadFile(tempDir, 'notes', 'my notes\n', turnContext(), 5000);
     const aside = join(tempDir, 'notes.tmp');
     await executeMoveFile({ from: notes, to: aside }, turnContext());
     await executeCreateFile({ path: join(notes, 'index.md'), content: 'index\n' }, turnContext());
@@ -214,7 +232,7 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('restores a file whose content was deleted where a directory now is', async () => {
-    const source = await seedAndRead('b', 'original\n');
+    const source = await writeAndReadFile(tempDir, 'b', 'original\n', turnContext(), 5000);
     const target = join(tempDir, 'x');
     await executeMoveFile({ from: source, to: target }, turnContext());
     await executeReadFile({ path: target, maxLines: 10 }, turnContext());
@@ -228,7 +246,7 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('restores a file that was a directory in between', async () => {
-    const path = await seedAndRead('a', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'a', 'original\n', turnContext(), 5000);
     const inside = join(path, 'inside');
     const moved = join(tempDir, 'moved');
     await executeDeleteFile({ path }, turnContext());
@@ -244,7 +262,7 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('ignores a row whose tool threw before completing the mutation', async () => {
-    const path = await seedAndRead('edited.txt', 'alpha\n');
+    const path = await writeAndReadFile(tempDir, 'edited.txt', 'alpha\n', turnContext(), 5000);
     await expect(
       executeEditFile({ path, oldString: 'nowhere', newString: 'x' }, turnContext())
     ).rejects.toThrow();
@@ -261,7 +279,7 @@ describe('revertMessageFileCheckpoints', () => {
 
   it('refuses to restore a stored blob that no longer matches its hash', async () => {
     const original = `original ${messageId}\n`;
-    const path = await seedAndRead('notes.md', original);
+    const path = await writeAndReadFile(tempDir, 'notes.md', original, turnContext(), 5000);
     await executeWriteFile({ path, content: 'rewritten\n' }, turnContext());
     const blobKey = hashCheckpointBytes(new TextEncoder().encode(original));
     await Bun.write(
@@ -274,7 +292,7 @@ describe('revertMessageFileCheckpoints', () => {
   });
 
   it('refuses to revert a file changed on disk after the turn', async () => {
-    const path = await seedAndRead('notes.md', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'notes.md', 'original\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'rewritten\n' }, turnContext());
     await Bun.write(path, 'edited by the user\n');
 
@@ -316,8 +334,8 @@ describe('a file somebody else changed between two edits of the turn', () => {
 
   it('is named, reverted, and what was saved stays in the store', async () => {
     const saved = `first edit\nmy own paragraph ${messageId}\n`;
-    const path = await seedAndRead('todo.md', 'original\n');
-    const other = await seedAndRead('other.md', 'other\n');
+    const path = await writeAndReadFile(tempDir, 'todo.md', 'original\n', turnContext(), 5000);
+    const other = await writeAndReadFile(tempDir, 'other.md', 'other\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'first edit\n' }, turnContext());
     await Bun.write(path, saved);
     await executeWriteFile({ path: other, content: 'edited once\n' }, turnContext());
@@ -333,7 +351,7 @@ describe('a file somebody else changed between two edits of the turn', () => {
   });
 
   it('is reverted when a formatter ran after every edit', async () => {
-    const path = await seedAndRead('index.ts', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'index.ts', 'original\n', turnContext(), 5000);
     for (const step of [1, 2, 3]) {
       await readAndWrite(path, `edit ${step}`);
       if (step < 3) await Bun.write(path, `edit ${step};\n`);
@@ -347,7 +365,7 @@ describe('a file somebody else changed between two edits of the turn', () => {
   it('is named when the turn created, moved or deleted it', async () => {
     const created = join(tempDir, 'created.txt');
     const moved = join(tempDir, 'moved.txt');
-    const source = await seedAndRead('source.txt', 'source\n');
+    const source = await writeAndReadFile(tempDir, 'source.txt', 'source\n', turnContext(), 5000);
     await executeCreateFile({ path: created, content: 'created\n' }, turnContext());
     await executeMoveFile({ from: source, to: moved }, turnContext());
     await Bun.write(created, `saved in created ${messageId}\n`);
@@ -368,7 +386,7 @@ describe('a file somebody else changed between two edits of the turn', () => {
   it.each(['edited', 'moved'])(
     'does not block the revert when it stands where the turn moved a file away and was %s',
     async (change) => {
-      const path = await seedAndRead('notes.md', 'original\n');
+      const path = await writeAndReadFile(tempDir, 'notes.md', 'original\n', turnContext(), 5000);
       await executeMoveFile({ from: path, to: join(tempDir, 'old.md') }, turnContext());
       await Bun.write(path, `a new file ${messageId}\n`);
       if (change === 'edited') await readAndWrite(path, 'edited\n');
@@ -384,7 +402,7 @@ describe('a file somebody else changed between two edits of the turn', () => {
   );
 
   it('does not block the revert when it stands in a folder where the turn deleted a file', async () => {
-    const path = await seedAndRead('notes', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'notes', 'original\n', turnContext(), 5000);
     await executeDeleteFile({ path }, turnContext());
     const inside = join(path, 'readme.md');
     await Bun.write(inside, `a new file ${messageId}\n`);
@@ -397,7 +415,13 @@ describe('a file somebody else changed between two edits of the turn', () => {
   });
 
   it('does not block the revert when it stands where the turn deleted a folder', async () => {
-    const inside = await seedAndRead(join('notes', 'readme.md'), 'original\n');
+    const inside = await writeAndReadFile(
+      tempDir,
+      join('notes', 'readme.md'),
+      'original\n',
+      turnContext(),
+      5000
+    );
     await executeDeleteFile({ path: inside }, turnContext());
     const path = join(tempDir, 'notes');
     rmdirSync(path);
@@ -411,7 +435,7 @@ describe('a file somebody else changed between two edits of the turn', () => {
   });
 
   it('is not named when the revert puts back what was saved', async () => {
-    const path = await seedAndRead('notes.md', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'notes.md', 'original\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'first edit\n' }, turnContext());
     await Bun.write(path, 'original\n');
     await readAndWrite(path, 'second edit\n');
@@ -422,7 +446,7 @@ describe('a file somebody else changed between two edits of the turn', () => {
   });
 
   it('is still refused when the save came after the last edit', async () => {
-    const path = await seedAndRead('notes.md', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'notes.md', 'original\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'first edit\n' }, turnContext());
     await Bun.write(path, 'saved in between\n');
     await readAndWrite(path, 'second edit\n');
@@ -433,7 +457,7 @@ describe('a file somebody else changed between two edits of the turn', () => {
   });
 
   it('is reverted without a name when an older version recorded one row', async () => {
-    const path = await seedAndRead('notes.md', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'notes.md', 'original\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'first edit\n' }, turnContext());
     await Bun.write(path, 'second edit over a save\n');
     // Until now a second edit only updated the hash of the first row.
@@ -452,11 +476,11 @@ describe('a file somebody else changed between two edits of the turn', () => {
 /** A retried tool call writes for its message again, after or during a revert. */
 describe('a write for a message that was reverted', () => {
   it('can be reverted to what the user had in the file', async () => {
-    const path = await seedAndRead('notes.md', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'notes.md', 'original\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'from the turn\n' }, turnContext());
     await revert();
 
-    await seedAndRead('notes.md', 'my own work\n');
+    await writeAndReadFile(tempDir, 'notes.md', 'my own work\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'from the retry\n' }, turnContext());
 
     expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
@@ -504,7 +528,7 @@ describe('revert retried after its bookkeeping write did not land', () => {
   }
 
   it('converges on a restored file', async () => {
-    const path = await seedAndRead('notes.md', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'notes.md', 'original\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'rewritten\n' }, turnContext());
 
     await revertTwice();
@@ -521,7 +545,13 @@ describe('revert retried after its bookkeeping write did not land', () => {
   });
 
   it('converges on a file moved back', async () => {
-    const from = await seedAndRead('a.ts', 'export const a = 1;\n');
+    const from = await writeAndReadFile(
+      tempDir,
+      'a.ts',
+      'export const a = 1;\n',
+      turnContext(),
+      5000
+    );
     const to = join(tempDir, 'b.ts');
     await executeMoveFile({ from, to }, turnContext());
 
@@ -531,7 +561,7 @@ describe('revert retried after its bookkeeping write did not land', () => {
   });
 
   it('converges on a chain of moves through the same intermediate path', async () => {
-    const first = await seedAndRead('one.txt', 'chained\n');
+    const first = await writeAndReadFile(tempDir, 'one.txt', 'chained\n', turnContext(), 5000);
     const second = join(tempDir, 'two.txt');
     const third = join(tempDir, 'three.txt');
     await executeMoveFile({ from: first, to: second }, turnContext());
@@ -548,7 +578,13 @@ describe('revert retried after its bookkeeping write did not land', () => {
   });
 
   it('converges on a file recreated at a path the same turn moved away from', async () => {
-    const from = await seedAndRead('index.ts', 'export * from "./impl";\n');
+    const from = await writeAndReadFile(
+      tempDir,
+      'index.ts',
+      'export * from "./impl";\n',
+      turnContext(),
+      5000
+    );
     const to = join(tempDir, 'impl.ts');
     await executeMoveFile({ from, to }, turnContext());
     await executeCreateFile(
@@ -562,7 +598,7 @@ describe('revert retried after its bookkeeping write did not land', () => {
   });
 
   it('still refuses when the file was changed by someone else after the revert', async () => {
-    const path = await seedAndRead('notes.md', 'original\n');
+    const path = await writeAndReadFile(tempDir, 'notes.md', 'original\n', turnContext(), 5000);
     await executeWriteFile({ path, content: 'rewritten\n' }, turnContext());
 
     expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
@@ -625,7 +661,13 @@ describe('revert containment against the chat workdir', () => {
   });
 
   it('reverts on the environment that recorded the rows, not the one the chat moved to', async () => {
-    const path = await seedAndRead('recorded-here.txt', 'original\n');
+    const path = await writeAndReadFile(
+      tempDir,
+      'recorded-here.txt',
+      'original\n',
+      turnContext(),
+      5000
+    );
     await executeWriteFile({ path, content: 'rewritten\n' }, turnContext());
     await pointChatAt('remote-box');
 
@@ -636,7 +678,13 @@ describe('revert containment against the chat workdir', () => {
   });
 
   it('refuses to replay another environment’s checkpoints on the chat’s current one', async () => {
-    const path = await seedAndRead('recorded-elsewhere.txt', 'original\n');
+    const path = await writeAndReadFile(
+      tempDir,
+      'recorded-elsewhere.txt',
+      'original\n',
+      turnContext(),
+      5000
+    );
     await executeWriteFile({ path, content: 'rewritten\n' }, turnContext());
     await getDb()
       .updateTable('file_checkpoints')
@@ -656,7 +704,13 @@ describe('checkpoint blob retention', () => {
   it('drops a deleted chat’s blobs once its manifest rows are gone', async () => {
     // Blobs are content-addressed and shared across chats, so this snapshot must
     // be unique to the chat under test for the GC to be observable.
-    const path = await seedAndRead('notes.md', `retention ${fixtures.uuid()}\n`);
+    const path = await writeAndReadFile(
+      tempDir,
+      'notes.md',
+      `retention ${fixtures.uuid()}\n`,
+      turnContext(),
+      5000
+    );
     await executeWriteFile({ path, content: 'rewritten\n' }, turnContext());
 
     const row = await getDb()

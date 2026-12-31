@@ -18,7 +18,7 @@ import { createScratchDirs } from './scratch-dirs';
 const SOURCE_SHA = 'abcdef0123456789abcdef0123456789abcdef01';
 
 /** The slot `src/main.rs` links in before stamping: the magic, then zeros. */
-function unstampedReleaseSlot(): Uint8Array {
+export function unstampedReleaseSlot(): Uint8Array {
   const slot = new Uint8Array(RELEASE_STAMP_SLOT_BYTES);
   slot.set(RELEASE_STAMP_MAGIC, 0);
   return slot;

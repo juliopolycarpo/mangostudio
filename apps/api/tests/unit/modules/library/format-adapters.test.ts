@@ -144,6 +144,7 @@ describe('default format adapter registry', () => {
       )
     );
 
+    expect(reachablePairs.length).toBeGreaterThan(0);
     for (const [source, target] of reachablePairs) {
       expect(
         registry.coverageFor(source.kind, source.format, target.format),

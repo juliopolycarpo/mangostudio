@@ -61,6 +61,11 @@ test('signup lands in first-run setup, resumes on reload, and skipping reaches t
   const email = uniqueEmail();
   const password = 'smoke-pass-123';
 
+  const generationRequests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/api/respond')) generationRequests.push(request.url());
+  });
+
   await page.goto('/signup');
   await page.locator('#name').fill('Setup User');
   await page.locator('#email').fill(email);
@@ -85,8 +90,12 @@ test('signup lands in first-run setup, resumes on reload, and skipping reaches t
   await expect(page).not.toHaveURL(/\/welcome/, { timeout: 10_000 });
   await expect(page.getByTestId('logout-button')).toBeVisible({ timeout: 10_000 });
 
-  // Skipping is not a send: nothing was asked, so no chat exists to answer.
-  await expect(page.locator('[data-testid="onboarding-chat-answered"]')).toHaveCount(0);
+  // Skipping is not a send. Checked once the landing's composer, which would send it, is up.
+  await expect(page.getByTestId('composer')).toBeVisible({ timeout: 10_000 });
+  expect(
+    generationRequests,
+    `expected no generation request | received: ${generationRequests.join(', ')}`
+  ).toEqual([]);
 });
 
 // Signing in is a client-side navigation, so whatever the tab remembers of the

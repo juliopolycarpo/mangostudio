@@ -144,7 +144,9 @@ describe('ip-address', () => {
       // The invariant health.ts depends on. Unparseable input (`256.1.1.1`) is handed
       // back as-is and is not a usable host — but isLoopback rejects it, so no caller
       // reaches a fetch with it.
-      for (const { input } of ADDRESS_FIXTURES.filter((fixture) => fixture.loopback)) {
+      const loopbacks = ADDRESS_FIXTURES.filter((fixture) => fixture.loopback);
+      expect(loopbacks.length).toBeGreaterThan(0);
+      for (const { input } of loopbacks) {
         expect(() => new URL(`http://${formatHostForUrl(input)}:3001/api/health`)).not.toThrow();
       }
     });

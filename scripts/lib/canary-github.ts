@@ -1,12 +1,11 @@
+import { parseGitHubPages } from './github-pages';
 import type { GitHubNetworkFailure } from './github-retry';
 import {
   failureFromGhStderr,
   GitHubHttpFailure,
   GitHubRetry,
-  IncompleteListing,
   malformedResponse,
   STANDARD_RETRY_POLICY,
-  UnstableListing,
 } from './github-retry';
 import {
   isCommitSha,
@@ -156,7 +155,7 @@ export class CanaryGitHub {
       requireOk(annotation.status, 'annotated tag');
       current = requireJsonRecord(annotation.body, 'annotated tag').object;
     }
-    throw new Error('Annotated tag depth exceeds8; expected bounded tag chain ending in commit');
+    throw new Error('Annotated tag depth exceeds 8; expected bounded tag chain ending in commit');
   }
 
   /** Read every asset page before deciding release completeness. Example: await client.listAssets(123). */
@@ -175,7 +174,7 @@ export class CanaryGitHub {
     } catch {
       throw malformedResponse(
         { request: `GET ${path}` },
-        `valid JSON for HTTP${response.status}`,
+        `valid JSON for HTTP ${response.status}`,
         text
       );
     }
@@ -214,56 +213,7 @@ export class CanaryGitHub {
       );
     }
     const text = Buffer.from(result.stdout).toString('utf8');
-    const site = { request: `paginated GET ${path}` };
-    let pages: unknown;
-    try {
-      pages = JSON.parse(text);
-    } catch {
-      throw malformedResponse(site, 'JSON page collection', text);
-    }
-    if (!Array.isArray(pages) || pages.length === 0) {
-      throw malformedResponse(site, 'nonempty array of pages', text);
-    }
-    let total: number | undefined;
-    const entries: unknown[] = [];
-    for (const page of pages) {
-      let values: unknown;
-      if (key === undefined) {
-        values = page;
-      } else {
-        const collection = requireJsonRecord(page, 'GitHub page');
-        if (!Number.isSafeInteger(collection.total_count) || Number(collection.total_count) < 0) {
-          throw new Error(
-            `GitHub page total_count: expected nonnegative safe integer; received ${String(collection.total_count)}`
-          );
-        }
-        if (total !== undefined && total !== collection.total_count) {
-          throw new UnstableListing(
-            `GitHub page total_count changed: expected ${total}; received ${String(collection.total_count)}`
-          );
-        }
-        total = Number(collection.total_count);
-        values = collection[key];
-      }
-      if (!Array.isArray(values))
-        throw new Error('GitHub page: expected complete array collection');
-      entries.push(...values);
-    }
-    if (total !== undefined && entries.length !== total) {
-      throw new IncompleteListing(
-        `Incomplete GitHub pages: expected ${total} entries; received ${entries.length}`
-      );
-    }
-    const seen = new Set<number>();
-    for (const entry of entries) {
-      if (!entry || typeof entry !== 'object' || !('id' in entry)) continue;
-      requirePositiveSafeInteger(entry.id, 'paginated entry ID');
-      // An entry shifting to the next page while the listing is being read shows up as a repeat.
-      if (seen.has(Number(entry.id)))
-        throw new UnstableListing(`Duplicate GitHub paginated entry ID: ${String(entry.id)}`);
-      seen.add(Number(entry.id));
-    }
-    return entries;
+    return parseGitHubPages(text, path, key);
   }
 
   /** Run a publisher-owned gh command, preserving its result and rejecting failures. Example: client.writeCommand(['release','upload',tag,path,'--repo','owner/repo']). */

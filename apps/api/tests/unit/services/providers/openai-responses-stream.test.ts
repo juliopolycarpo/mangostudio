@@ -12,15 +12,12 @@ import {
   toolDefsToResponsesAPI,
 } from '../../../../src/services/providers/core/tool-mapper';
 import { streamAgentTurnWithResponsesAPI } from '../../../../src/services/providers/openai/responses-stream';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  ProviderRuntimeAttachment,
-} from '../../../../src/services/providers/types';
+import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
 import {
   expectContinuationDegraded,
   expectTurnCompletedEnvelope,
 } from '../../../../tests/support/providers/contract-assertions';
+import { runtimeAttachment } from '../../../support/providers/runtime-attachment';
 
 type CreateFn = (
   params: Record<string, unknown>,
@@ -87,20 +84,6 @@ const ATTACHMENT_CAPABILITIES = {
   pdfInput: true,
   textFileInput: true,
 };
-
-function runtimeAttachment(
-  overrides: Partial<ProviderRuntimeAttachment> = {}
-): ProviderRuntimeAttachment {
-  return {
-    id: 'attachment-a',
-    originalName: 'attachment.png',
-    mimeType: 'image/png',
-    sizeBytes: 2,
-    kind: 'image',
-    bytes: new Uint8Array([1, 2]),
-    ...overrides,
-  };
-}
 
 // ---------------------------------------------------------------------------
 // isStrictCompatible

@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { getDb } from '../../../src/db/database';
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import {
-  insertTestChat,
+  insertTestChatId,
   insertTestMessage,
   insertTestUser,
   type UserFixture,
@@ -108,11 +108,6 @@ async function seedTranscript(chatId: string, positions = TOTAL) {
     .execute();
 }
 
-async function newChat(): Promise<string> {
-  const chat = await insertTestChat(TEST_USER.id);
-  return chat.id;
-}
-
 function rawGet(chatId: string, query: string) {
   const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
   authRestores.push(restore);
@@ -164,7 +159,7 @@ function expectedDescPages(limit: number): string[] {
 
 describe('GET /chats/:id/messages?order=desc', () => {
   it('opens on the newest rows, chronological inside the page', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId);
 
     const page = await fetchPage(chatId, 'desc');
@@ -174,7 +169,7 @@ describe('GET /chats/:id/messages?order=desc', () => {
   });
 
   it('pages back to the first row, every row exactly once, newest page first', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId);
 
     const pages = await readAllPages(chatId, 'desc', PAGE_SIZE);
@@ -186,7 +181,7 @@ describe('GET /chats/:id/messages?order=desc', () => {
   it.each([[1], [7], [13], [47], [60], [99], [100]])(
     'reads each row exactly once with a page size of %d across the ties',
     async (limit) => {
-      const chatId = await newChat();
+      const chatId = await insertTestChatId(TEST_USER.id);
       await seedTranscript(chatId);
 
       const pages = await readAllPages(chatId, 'desc', limit);
@@ -196,7 +191,7 @@ describe('GET /chats/:id/messages?order=desc', () => {
   );
 
   it('ends on null when the last page holds exactly one page of rows', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId);
 
     const pages = await readAllPages(chatId, 'desc', 60);
@@ -212,7 +207,7 @@ describe('GET /chats/:id/messages?order=desc', () => {
     [100, 99, [99, 1]],
     [30, 100, [30]],
   ])('pages %d rows with limit %d into %p', async (rows, limit, sizes) => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId, rows);
 
     const pages = await readAllPages(chatId, 'desc', limit);
@@ -224,7 +219,7 @@ describe('GET /chats/:id/messages?order=desc', () => {
   });
 
   it('is not disturbed by rows inserted after the first page was read', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId, 100);
 
     const first = await fetchPage(chatId, 'desc');
@@ -239,7 +234,7 @@ describe('GET /chats/:id/messages?order=desc', () => {
   });
 
   it('keeps paging when the cursor row is deleted between pages', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId);
 
     const first = await fetchPage(chatId, 'desc');
@@ -251,7 +246,7 @@ describe('GET /chats/:id/messages?order=desc', () => {
   });
 
   it('sends rows in the same wire shape as asc: a transcript that fits one page is the same bytes', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId, 5);
 
     const asc = await (await rawGet(chatId, pageQuery('asc', null, PAGE_SIZE))).text();
@@ -261,7 +256,7 @@ describe('GET /chats/:id/messages?order=desc', () => {
   });
 
   it('returns an empty first page for an empty chat', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
 
     const page = await fetchPage(chatId, 'desc');
 
@@ -272,7 +267,7 @@ describe('GET /chats/:id/messages?order=desc', () => {
 
 describe('GET /chats/:id/messages?order=asc', () => {
   it('answers byte for byte as a request without an order does', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId);
 
     const defaulted = await readRawPages(chatId, null);
@@ -283,7 +278,7 @@ describe('GET /chats/:id/messages?order=asc', () => {
   });
 
   it('pages oldest first, chronological inside each page, as before', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId);
 
     const pages = await readAllPages(chatId, null, PAGE_SIZE);
@@ -306,7 +301,7 @@ describe('GET /chats/:id/messages?order=asc', () => {
 
 describe('GET /chats/:id/messages cursors in both orders', () => {
   it.each<Order>(['asc', 'desc'])('refuses an empty cursor with order=%s', async (order) => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId, 3);
 
     const response = await rawGet(chatId, `order=${order}&cursor=`);
@@ -317,7 +312,7 @@ describe('GET /chats/:id/messages cursors in both orders', () => {
   });
 
   it.each<Order>(['asc', 'desc'])('refuses a malformed cursor with order=%s', async (order) => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId, 3);
 
     const response = await rawGet(chatId, `order=${order}&cursor=not-a-cursor`);
@@ -328,7 +323,7 @@ describe('GET /chats/:id/messages cursors in both orders', () => {
   });
 
   it('reads a bare numeric cursor as after every row of that timestamp when paging asc', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId);
 
     const page = await fetchPage(chatId, 'asc', String(timestampOf(47)), 3);
@@ -337,7 +332,7 @@ describe('GET /chats/:id/messages cursors in both orders', () => {
   });
 
   it('reads a bare numeric cursor as before every row of that timestamp when paging desc', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId);
 
     const page = await fetchPage(chatId, 'desc', String(timestampOf(47)), 3);
@@ -346,7 +341,7 @@ describe('GET /chats/:id/messages cursors in both orders', () => {
   });
 
   it('treats a cursor as a position, whichever order issued it', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId);
 
     const ascFirst = await fetchPage(chatId, 'asc', null, 10);
@@ -361,7 +356,7 @@ describe('GET /chats/:id/messages cursors in both orders', () => {
   });
 
   it('refuses an unknown order instead of falling back to a default', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await seedTranscript(chatId, 3);
 
     const response = await rawGet(chatId, 'order=newest');

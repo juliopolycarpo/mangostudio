@@ -394,10 +394,9 @@ export async function assertRustRuntimeSnapshotMethods(
 
 /**
  * Exercises the ten `library.*` methods over the production client, diffs
- * the scan against the TypeScript reader on the same tree, and proves the
- * backup store is shared both ways: a set the Rust runtime writes is listed
- * and restored by the TypeScript engine, and a set the TypeScript engine
- * writes is listed and undone by the Rust runtime.
+ * the scan against `scanLibraryInstances` on the same tree, and checks the
+ * backup sets the runtime writes with the independent reader in
+ * `library-backup-reader.ts`.
  *
  * `SKILLS_DIR`/`AGENTS_DIR` are pinned to scratch directories, every write
  * names a scratch `backupRoot`, and `locationSettings` enables nothing, so

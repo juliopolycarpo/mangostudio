@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'bun:test';
 
-import type { TerminalAvailability, TerminalSession } from '@mangostudio/shared/terminal';
+import type { TerminalAvailability } from '@mangostudio/shared/terminal';
 import { useQueryClient } from '@tanstack/react-query';
 
 import {
@@ -16,6 +16,7 @@ import {
   useTerminalSessionsQuery,
 } from '../../../../src/features/terminal/services/terminal-service';
 import { ApiError } from '../../../../src/lib/utils';
+import { terminalSession } from '../../../support/fixtures/terminal-session';
 import { renderHook, waitFor } from '../../../support/harness/render';
 import {
   type FetchScenarioMock,
@@ -67,24 +68,6 @@ function describeAvailabilityQuery(
     observer: describeQueryPhase(observer),
     cache: describeQueryPhase(cached),
     requests: calls.map(describeFetchCall),
-  };
-}
-
-function session(overrides: Partial<TerminalSession> = {}): TerminalSession {
-  return {
-    id: 'term-1',
-    environmentId: ENVIRONMENT_ID,
-    chatId: CHAT_ID,
-    title: 'Terminal 1',
-    shell: 'bash',
-    cwd: null,
-    cols: 80,
-    rows: 24,
-    status: 'running',
-    attached: false,
-    createdAt: 1,
-    lastActivityAt: 1,
-    ...overrides,
   };
 }
 
@@ -297,13 +280,13 @@ describe('terminal-service', () => {
       fetchScenario.respondWithJson(
         'GET',
         `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
-        { body: { sessions: [session()] } }
+        { body: { sessions: [terminalSession()] } }
       );
 
       const { result } = renderHook(() => useTerminalSessionsQuery(ENVIRONMENT_ID, CHAT_ID));
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(result.current.data).toEqual([session()]);
+      expect(result.current.data).toEqual([terminalSession()]);
     });
 
     it('omits the chat id when listing every session for the environment', async () => {
@@ -336,13 +319,15 @@ describe('terminal-service', () => {
 
   describe('useOpenTerminalMutation', () => {
     it('posts the open body and resolves the created session', async () => {
-      fetchScenario.respondWithJson('POST', '/api/terminals', { body: { session: session() } });
+      fetchScenario.respondWithJson('POST', '/api/terminals', {
+        body: { session: terminalSession() },
+      });
 
       const { result } = renderHook(() => useOpenTerminalMutation());
       result.current.mutate({ environmentId: ENVIRONMENT_ID, chatId: CHAT_ID });
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(result.current.data).toEqual(session());
+      expect(result.current.data).toEqual(terminalSession());
       const [, init] = fetchScenario.fetchMock.mock.calls[0] ?? [];
       // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The fixture expects the request body to contain serialized JSON.
       expect(JSON.parse(String(init?.body))).toEqual({
@@ -354,7 +339,7 @@ describe('terminal-service', () => {
 
   describe('useRenameTerminalMutation', () => {
     it('patches the title and resolves the renamed session', async () => {
-      const renamed = session({ title: 'build' });
+      const renamed = terminalSession({ title: 'build' });
       fetchScenario.respondWithJson('PATCH', '/api/terminals/term-1', {
         body: { session: renamed },
       });
@@ -369,7 +354,7 @@ describe('terminal-service', () => {
     it('reads the list again when the terminal has already ended', async () => {
       const list = `/api/terminals?environmentId=${ENVIRONMENT_ID}`;
       fetchScenario
-        .respondWithJson('GET', list, { body: { sessions: [session()] } })
+        .respondWithJson('GET', list, { body: { sessions: [terminalSession()] } })
         .respondWithJson('PATCH', '/api/terminals/term-1', {
           status: 404,
           body: { error: 'Terminal session not found.', code: 'NOT_FOUND' },
@@ -402,7 +387,7 @@ describe('terminal-service', () => {
     async function closeListedTerminal(status: number) {
       const list = `/api/terminals?environmentId=${ENVIRONMENT_ID}`;
       fetchScenario
-        .respondWithJson('GET', list, { body: { sessions: [session()] } })
+        .respondWithJson('GET', list, { body: { sessions: [terminalSession()] } })
         .respondWithJson('DELETE', '/api/terminals/term-1', {
           status,
           body: { error: 'Terminal session not found.', code: 'NOT_FOUND' },

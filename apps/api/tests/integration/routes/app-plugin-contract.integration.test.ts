@@ -26,6 +26,7 @@ import { getConfig, loadConfigForTest } from '../../../src/lib/config';
 import { REALTIME_WEBSOCKET_OPTIONS } from '../../../src/modules/realtime/http/realtime-routes';
 import { insertTestUser } from '../../support/factories';
 import { mockSignedInUser } from '../../support/harness/create-api-test-app';
+import { createOpenApiDocumentLoader } from '../../support/harness/openapi-document';
 import { listenOnEphemeralPort, stopEphemeralServer } from '../../support/listen-ephemeral';
 import { SPLIT_DEPLOYMENT_TEST_ORIGIN } from '../../support/setup/test-environment';
 
@@ -51,15 +52,7 @@ type OpenApiDocument = {
 
 const HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'patch', 'head', 'options', 'trace']);
 
-let cachedDocument: OpenApiDocument | null = null;
-
-async function openApiDocument(): Promise<OpenApiDocument> {
-  if (cachedDocument) return cachedDocument;
-  const response = await app.handle(new Request('http://localhost/scalar/json'));
-  expect(response.status).toBe(200);
-  cachedDocument = (await response.json()) as OpenApiDocument;
-  return cachedDocument;
-}
+const openApiDocument = createOpenApiDocumentLoader<OpenApiDocument>(app);
 
 /**
  * Reduce the document to `path -> sorted methods`.

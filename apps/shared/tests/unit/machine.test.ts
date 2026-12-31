@@ -78,7 +78,7 @@ describe('machine contract', () => {
     expect(Value.Check(HubProcessStatusSchema, { running: true, launch: 'cron' })).toBe(false);
   });
 
-  it('rejects a service action outside install and uninstall', () => {
+  it('rejects a guard reason the status does not declare', () => {
     expect(
       Value.Check(MachineStatusSchema, {
         ...STATUS,

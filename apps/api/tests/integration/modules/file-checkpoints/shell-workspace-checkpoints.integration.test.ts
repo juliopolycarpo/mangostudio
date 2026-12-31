@@ -38,6 +38,7 @@ import { insertMessage } from '../../../../src/modules/messages/infrastructure/m
 import { registerTools } from '../../../../src/services/tools/register-tools';
 import type { EffectiveToolSettings } from '../../../../src/services/tools/types';
 import { bashPath } from '../../../support/bash-path';
+import { readUncheckpointedSources } from '../../../support/checkpoint-rows';
 import { type ChatFixture, insertTestChat, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { initFixtureRepository, runFixtureGit } from '../../../support/git-repository';
@@ -147,16 +148,6 @@ function initRepository(files: Record<string, string | Uint8Array>, ignore = '')
   return initFixtureRepository(workdir, { files: { '.gitignore': ignore, ...files } });
 }
 
-async function storedSources(): Promise<string[]> {
-  const rows = await getDb()
-    .selectFrom('message_uncheckpointed_sources')
-    .select('source')
-    .where('chatId', '=', chat.id)
-    .where('messageId', '=', messageId)
-    .execute();
-  return rows.map((row) => row.source);
-}
-
 function revert() {
   return revertMessageFileCheckpoints(getDb(), chat.id, messageId);
 }
@@ -172,7 +163,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
       "printf 'a-shell\\n' > a.txt; rm b.txt; printf 'new\\n' > c.txt; mkdir -p out; printf 'artifact\\n' > out/build.bin"
     );
 
-    expect(await storedSources()).toEqual([]);
+    expect(await readUncheckpointedSources(chat.id, messageId)).toEqual([]);
     expect(await revert()).toEqual({ revertedFiles: 3, uncheckpointedSources: [] });
     expect(read('a.txt')).toBe('a-original\n');
     expect(read('b.txt')).toBe('b-original\n');
@@ -186,7 +177,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     await initRepository({ 'dir/a.txt': 'a-original\n', 'dir/sub/b.txt': 'b-original\n' });
     await runBash("rm -r dir; printf 'now a file\\n' > dir");
 
-    expect(await storedSources()).toEqual([]);
+    expect(await readUncheckpointedSources(chat.id, messageId)).toEqual([]);
     expect(await revert()).toEqual({ revertedFiles: 3, uncheckpointedSources: [] });
     expect(read('dir/a.txt')).toBe('a-original\n');
     expect(read('dir/sub/b.txt')).toBe('b-original\n');
@@ -198,7 +189,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
       "rm a.txt; mkdir -p a.txt/sub; printf 'x\\n' > a.txt/b; printf 'y\\n' > a.txt/sub/c"
     );
 
-    expect(await storedSources()).toEqual([]);
+    expect(await readUncheckpointedSources(chat.id, messageId)).toEqual([]);
     expect(await revert()).toEqual({ revertedFiles: 3, uncheckpointedSources: [] });
     expect(read('a.txt')).toBe('a-original\n');
   });
@@ -246,7 +237,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     await initRepository({ 'a.txt': 'a-original\n' });
     await runBash('cat a.txt');
 
-    expect(await storedSources()).toEqual([]);
+    expect(await readUncheckpointedSources(chat.id, messageId)).toEqual([]);
     expect(await revert()).toEqual({ revertedFiles: 0, uncheckpointedSources: [] });
   });
 
@@ -262,7 +253,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
       writeFileSync(join(workdir, 'go'), '');
       await running;
     }
-    expect(await storedSources()).toEqual([]);
+    expect(await readUncheckpointedSources(chat.id, messageId)).toEqual([]);
   });
 
   it('keeps today’s disclosure when the option is off', async () => {
@@ -320,7 +311,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     // revert that removed it would destroy a file the command never created.
     await revert();
     expect(read('secret.env')).toBe('API_KEY=1\n');
-    expect(await storedSources()).toEqual(['shell']);
+    expect(await readUncheckpointedSources(chat.id, messageId)).toEqual(['shell']);
   });
 
   it('never deletes a pre-existing ignored file the command force-adds', async () => {
@@ -443,7 +434,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
       expect(existsSync(locked)).toBe(true);
       expect(read('locked.txt')).toBe('precious\ntouched\n');
       // Nothing could be restored for it, so the call is not fully covered.
-      expect(await storedSources()).toEqual(['shell']);
+      expect(await readUncheckpointedSources(chat.id, messageId)).toEqual(['shell']);
     }
   );
 
@@ -461,7 +452,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
       await revert();
       expect(read('foo.ts')).toBe('export const foo = 1;\n');
       expect(read('Foo.ts')).toBe('export const foo = 1;\n');
-      expect(await storedSources()).toEqual(['shell']);
+      expect(await readUncheckpointedSources(chat.id, messageId)).toEqual(['shell']);
     }
   );
 
@@ -488,7 +479,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
 
     await revert();
     expect(read('older.txt')).toBe('not ours\n');
-    expect(await storedSources()).toEqual(['shell']);
+    expect(await readUncheckpointedSources(chat.id, messageId)).toEqual(['shell']);
   });
 
   it('still reverts a file the command moved, though a move keeps its modification time', async () => {

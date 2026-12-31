@@ -17,6 +17,7 @@ import { respondRoutes } from '../../../src/modules/generation/http/respond-rout
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import { insertTestChat, insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 
 let user: UserFixture;
 let restore: () => void;
@@ -39,14 +40,6 @@ afterEach(() => {
   restore();
 });
 
-function post(path: string, body: unknown) {
-  return new Request(`http://localhost${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
 /** Asserts the status, then the `ApiErrorResponse` envelope and code of the body. */
 async function expectRefusal(response: Response, status: number, code: string) {
   expect(`status ${response.status}`).toBe(`status ${status}`);
@@ -58,7 +51,9 @@ async function expectRefusal(response: Response, status: number, code: string) {
 describe('generation routes answer failures with their own status', () => {
   it('POST /respond answers 404 for a chat the user does not own', async () => {
     await expectRefusal(
-      await app.handle(post('/respond', { chatId: 'missing-chat', prompt: 'Hello' })),
+      await app.handle(
+        jsonRequest('/respond', 'POST', { chatId: 'missing-chat', prompt: 'Hello' })
+      ),
       404,
       ERROR_CODES.NOT_FOUND
     );
@@ -67,7 +62,7 @@ describe('generation routes answer failures with their own status', () => {
   it('POST /respond answers 400 for an empty turn', async () => {
     const chat = await insertTestChat(user.id);
     await expectRefusal(
-      await app.handle(post('/respond', { chatId: chat.id, prompt: '' })),
+      await app.handle(jsonRequest('/respond', 'POST', { chatId: chat.id, prompt: '' })),
       400,
       ERROR_CODES.VALIDATION
     );
@@ -76,7 +71,11 @@ describe('generation routes answer failures with their own status', () => {
   it('POST /respond keeps 404 when the keyed path refuses an unknown chat', async () => {
     await expectRefusal(
       await app.handle(
-        post('/respond', { chatId: 'missing-chat', prompt: 'Hello', operationId: 'respond-key' })
+        jsonRequest('/respond', 'POST', {
+          chatId: 'missing-chat',
+          prompt: 'Hello',
+          operationId: 'respond-key',
+        })
       ),
       404,
       ERROR_CODES.NOT_FOUND
@@ -85,7 +84,7 @@ describe('generation routes answer failures with their own status', () => {
 
   it('POST /respond/stream answers 404 as JSON before any stream starts', async () => {
     const response = await app.handle(
-      post('/respond/stream', { chatId: 'missing-chat', prompt: 'Hello' })
+      jsonRequest('/respond/stream', 'POST', { chatId: 'missing-chat', prompt: 'Hello' })
     );
     expect(response.headers.get('Content-Type')).toContain('application/json');
     await expectRefusal(response, 404, ERROR_CODES.NOT_FOUND);
@@ -93,14 +92,18 @@ describe('generation routes answer failures with their own status', () => {
 
   it('POST /respond/stream answers 400 for an empty turn as JSON', async () => {
     const chat = await insertTestChat(user.id);
-    const response = await app.handle(post('/respond/stream', { chatId: chat.id, prompt: '' }));
+    const response = await app.handle(
+      jsonRequest('/respond/stream', 'POST', { chatId: chat.id, prompt: '' })
+    );
     expect(response.headers.get('Content-Type')).toContain('application/json');
     await expectRefusal(response, 400, ERROR_CODES.VALIDATION);
   });
 
   it('POST /generate answers 404 for a chat the user does not own', async () => {
     await expectRefusal(
-      await app.handle(post('/generate', { chatId: 'missing-chat', prompt: 'A sunset' })),
+      await app.handle(
+        jsonRequest('/generate', 'POST', { chatId: 'missing-chat', prompt: 'A sunset' })
+      ),
       404,
       ERROR_CODES.NOT_FOUND
     );

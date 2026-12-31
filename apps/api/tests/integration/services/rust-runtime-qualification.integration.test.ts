@@ -1,8 +1,6 @@
 /**
  * Qualifies two of the three ways a runtime reaches a hub against the real,
- * compiled `crates/mangostudio-runtime` binary — never the TypeScript
- * in-process runtime every other integration test in this repository spawns
- * or dials instead:
+ * compiled `crates/mangostudio-runtime` binary:
  *
  * - **stdio**: the hub spawns the binary as a child, exactly the way
  *   `resolveRuntimeLaunchCommand`'s `MANGOSTUDIO_RUNTIME_BINARY` override
@@ -11,9 +9,7 @@
  * - **direct URL ("serve")**: the binary is spawned as `mangostudio-runtime
  *   serve --listen <addr> --token env`, and the hub dials it with the real
  *   `connectHttpRuntime`, `RuntimeConnectionManager`, and
- *   `createEnvironmentService` — the identical path
- *   `connect-http-runtime.integration.test.ts` exercises against the
- *   TypeScript runtime's own `serveRuntime`.
+ *   `createEnvironmentService`.
  *
  * The third transport, paired connect (the binary dialling into the hub),
  * is qualified separately in
@@ -21,37 +17,8 @@
  * since it needs the hub's real accept route rather than a service-level
  * connector.
  *
- * ## Named TS-to-Rust test inventory
- *
- * `crates/mangostudio-runtime/src/health.rs`'s own module doc names what this
- * crate deliberately does not build yet (`auditError`, optional on the wire).
- * External-agent admission is qualified in
- * `rust-runtime-external-agents-qualification.integration.test.ts`. The pure-TypeScript
- * runtime assertions below are now also proven end-to-end against the real
- * Rust binary, through the real hub call path, by the named test in this
- * file (or its `-connect` sibling):
- *
- * | Pure-TS runtime assertion | Now also covered by |
- * | --- | --- |
- * | `apps/runtime/tests/unit/cli.test.ts` "serves a handshake and a request over its pipes, then exits on EOF" (asserts `hello.capabilities.pathStyle` and `runtime.health.runtimeVersion` over a real stdio child) | this file's "stdio" describe block, every test |
- * | `apps/runtime/tests/unit/manifest.test.ts` "derives a full profile from the full allow set" | "reports the shape runtime.health promises, over stdio" / "…over a direct URL serve connection" (asserts `allow`/`profile` for a freshly auto-granted slot) |
- * | `apps/runtime/tests/unit/services/workspace-browse.test.ts` "returns directories only, sorted case-insensitively, with hidden metadata" | "workspace methods round-trip over stdio" / "…over a direct URL serve connection" (browse success case) |
- * | `apps/runtime/tests/unit/services/workspace-browse.test.ts` "maps missing paths without exposing raw filesystem messages" | same tests (browse error case) |
- * | `apps/runtime/tests/unit/services/workdir-validation.test.ts` "returns the resolved path for an existing directory" | same tests (validate success case) |
- * | `apps/runtime/tests/unit/services/workdir-validation.test.ts` "distinguishes missing paths from regular files" | same tests (validate `{ ok: false }` case) |
- * | `apps/runtime/tests/unit/services/workdir-validation.test.ts` "rejects empty paths with WorkspacePathError" | same tests (validate thrown-error case) |
- * | `apps/runtime/tests/unit/services/workspace-resolve-contained.test.ts` "returns the root-relative path for a file inside the root" | same tests (resolve-contained success case) |
- * | `apps/runtime/tests/unit/services/workspace-resolve-contained.test.ts` "rejects the root itself, which is not a path within the root" (an escape) | same tests (resolve-contained error case) |
- * | `apps/runtime/tests/unit/services/probing/toolchains.test.ts` typed `probing.*` request/result handling | the health tests over stdio and direct URL, through `assertRustRuntimeProbingMethods` |
- * | `apps/runtime/tests/unit/services/library/library-service.test.ts` "library.read containment" and "library.scan caps" (contained reads, denied outside paths, invalid instances reported) | the workspace tests over stdio, direct URL and paired connect, through `assertRustRuntimeLibraryMethods`, which also diffs the scan against `scanLibraryInstances` on the same tree |
- * | `apps/runtime/tests/unit/services/install.test.ts` "streams lines, writes a bounded raw log, and records success" | "runs, streams and cancels a controlled install through the hub relay over stdio" |
- * | `apps/runtime/tests/unit/services/install.test.ts` "kills a child the hub asked it to cancel" (corrected: cancel stops the chain, the running step finishes) | same test (cancel mid-step, effect applied once) |
- * | `apps/runtime/tests/unit/services/install.test.ts` "stops streaming once the hub session refuses a line, without abandoning the install" | "keeps a running install owned after the hub disconnects from a serve runtime" |
- *
- * **Not yet replaced** — external-agent turns, which the Rust runtime does not
- * serve yet. PTY qualification now lives in the stdio test.
- * GitHub CLI availability and consent revocation are covered here. The paired-connect
- * transport's inventory entries live in the `-connect` sibling file instead.
+ * External-agent turns are qualified in
+ * `rust-runtime-external-agents-qualification.integration.test.ts`.
  */
 
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';

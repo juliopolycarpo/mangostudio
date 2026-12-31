@@ -68,7 +68,7 @@ describe('runner selector groups', () => {
     expect(within(list).queryByRole('option', { name: /Sub only/ })).toBeNull();
   });
 
-  // jsdom lays nothing out, so this pins the class that keeps the menu on a phone.
+  // happy-dom lays nothing out, so this pins the class that keeps the menu on a phone.
   it('caps the menu to what is left of a narrow screen beside the trigger', () => {
     renderSelector();
 

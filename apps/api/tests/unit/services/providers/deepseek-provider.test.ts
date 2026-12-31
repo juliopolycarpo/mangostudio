@@ -568,21 +568,14 @@ describe('streamDeepSeekAgentTurn', () => {
     });
 
     const events: unknown[] = [];
-    try {
-      for await (const ev of streamDeepSeekAgentTurn(brokenClient as never, baseReq)) {
-        events.push(ev);
-      }
-    } catch {
-      // some iterations may throw instead of yielding turn_error
+    for await (const ev of streamDeepSeekAgentTurn(brokenClient as never, baseReq)) {
+      events.push(ev);
     }
 
-    const error = events.find(
-      (e): e is { type: 'turn_error'; error: string } =>
-        (e as { type: string }).type === 'turn_error'
-    );
-    if (error) {
-      expect(error.error).toContain('API connection failed');
-    }
+    expect(events.at(-1)).toMatchObject({
+      type: 'turn_error',
+      error: expect.stringContaining('API connection failed'),
+    });
   });
 
   it('respects abort signal', async () => {

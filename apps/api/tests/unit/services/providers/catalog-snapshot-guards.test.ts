@@ -5,6 +5,7 @@ import type { SecretMetadataRow } from '@mangostudio/shared/types';
 
 import { createUnifiedModelCatalogService } from '../../../../src/services/providers/catalog';
 import type { AIProvider } from '../../../../src/services/providers/types';
+import { expectCount, expectRetained } from '../../../support/expect-outcomes';
 
 const MAX_CATALOG_ENTRIES = 1000;
 const USER_COUNT = 2000;
@@ -15,12 +16,6 @@ const TEXT_MODEL = {
   provider: 'gemini' as const,
   capabilities: { text: true, image: false, streaming: true },
 };
-
-/** Fails with `expected <label>: <expected> | received: <actual>` so a red run names the defect. */
-function expectCount(label: string, expected: number, received: number): void {
-  if (received === expected) return;
-  throw new Error(`expected ${label}: ${expected} | received: ${received}`);
-}
 
 function metadataRows(enabledModels: string[]): SecretMetadataRow[] {
   return [
@@ -284,12 +279,6 @@ describe('catalog snapshot eviction order', () => {
     expectCount('snapshots', MAX_CATALOG_ENTRIES, snapshotStore.size);
   });
 });
-
-/** Fails with `expected <label>: <expected> | received: <actual>` for boolean outcomes. */
-function expectRetained(label: string, received: boolean): void {
-  if (received) return;
-  throw new Error(`expected ${label} retained: true | received: ${received}`);
-}
 
 describe('catalog eviction follows recency of refresh', () => {
   const HOT_USER = 'hot-user';

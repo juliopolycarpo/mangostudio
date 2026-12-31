@@ -22,6 +22,7 @@ import {
 } from '../../../../src/modules/skills/application/skill-discovery';
 import { upsertSkillSettings } from '../../../../src/modules/skills/infrastructure/skill-settings-repository';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { writeSkillFile } from '../../../support/skill-files';
 
 let skillsDir: string;
 let agentsDir: string;
@@ -53,10 +54,7 @@ async function enableSources(
 }
 
 function writeSkillIn(dir: string, slug: string, frontmatter: string, body = 'Do it.'): string {
-  const skillDir = join(dir, slug);
-  mkdirSync(skillDir, { recursive: true });
-  writeFileSync(join(skillDir, 'SKILL.md'), `---\n${frontmatter}\n---\n\n${body}\n`, 'utf8');
-  return skillDir;
+  return writeSkillFile(dir, slug, frontmatter, body);
 }
 
 function writeSkill(slug: string, frontmatter: string, body = 'Do the thing.'): string {

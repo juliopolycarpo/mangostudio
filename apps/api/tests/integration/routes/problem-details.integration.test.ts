@@ -23,6 +23,7 @@ import Value from 'typebox/value';
 import { app } from '../../../src/app';
 import { insertTestUser } from '../../support/factories';
 import { mockSignedInUser } from '../../support/harness/create-api-test-app';
+import { createOpenApiDocumentLoader } from '../../support/harness/openapi-document';
 
 interface OpenApiDocument {
   info?: { description?: string };
@@ -33,15 +34,7 @@ interface OpenApiDocument {
   >;
 }
 
-let cachedDocument: OpenApiDocument | null = null;
-
-async function openApiDocument(): Promise<OpenApiDocument> {
-  if (cachedDocument) return cachedDocument;
-  const response = await app.handle(new Request('http://localhost/scalar/json'));
-  expect(response.status).toBe(200);
-  cachedDocument = (await response.json()) as OpenApiDocument;
-  return cachedDocument;
-}
+const openApiDocument = createOpenApiDocumentLoader<OpenApiDocument>(app);
 
 /** An unauthenticated request to a guarded route: a real 401 through the real stack. */
 function unauthenticated(accept?: string) {

@@ -17,7 +17,7 @@ import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { requireAuth } from '../../../src/plugins/auth-middleware';
 import { authRoutes } from '../../../src/routes/auth';
-import { insertTestUser, type UserFixture } from '../../support/factories';
+import { enableExternalApi, insertTestUser, type UserFixture } from '../../support/factories';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
@@ -27,21 +27,6 @@ import {
 async function createTestApiKey(userId: string, scope: ApiKeyScope): Promise<string> {
   const created = await getApiKeyApi().createApiKey({ body: { userId, metadata: { scope } } });
   return created.key;
-}
-
-/** Enables the external API toggle for `userId` by writing app settings directly. */
-async function enableExternalApi(userId: string): Promise<void> {
-  const now = Date.now();
-  await getDb()
-    .insertInto('user_app_settings')
-    .values({
-      id: `external-api-settings-${userId}`,
-      userId,
-      settingsJson: JSON.stringify({ externalApiSettings: { enabled: true } }),
-      createdAt: now,
-      updatedAt: now,
-    })
-    .execute();
 }
 
 describe('API key authentication', () => {

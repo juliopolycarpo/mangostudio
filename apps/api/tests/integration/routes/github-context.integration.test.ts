@@ -24,6 +24,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { getChatRoute } from '../../support/harness/get-chat-route';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 
 let tempDirs: GithubFixtureDirectory[] = [];
@@ -55,7 +56,7 @@ async function createTempDir(role: 'workdir' | 'fake-gh-bin'): Promise<string> {
  * A scenario that is `unusable` fails every call, which is how the runtime's
  * manifest probe reports "no GitHub CLI here". Deleting `gh` from PATH is not
  * an option: PATH is process-wide, and replacing it wholesale would break every
- * other spawn the in-process runtime makes.
+ * other spawn this test process makes.
  */
 async function installGhShim(scenario: FakeGhScenario): Promise<void> {
   const binDir = await installFakeGh(built, scenario, await createTempDir('fake-gh-bin'));
@@ -71,12 +72,6 @@ async function installGhShim(scenario: FakeGhScenario): Promise<void> {
 async function createGithubPlugin(scenario: FakeGhScenario = { unusable: true }) {
   await installGhShim(scenario);
   return createGithubRoutes({ resolveContext: createGithubContextService(createGhCli()) });
-}
-
-function getContext(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], chatId: string) {
-  const url = new URL('http://localhost/github/context');
-  url.searchParams.set('chatId', chatId);
-  return app.handle(new Request(url.toString()));
 }
 
 beforeAll(async () => {
@@ -134,7 +129,7 @@ describe('GitHub context routes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
     restoreAuth = restore;
 
-    const response = await getContext(app, chat.id);
+    const response = await getChatRoute(app, '/github/context', chat.id);
     const payload = (await response.json()) as GithubContext;
 
     expect(response.status).toBe(200);
@@ -160,7 +155,7 @@ describe('GitHub context routes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
     restoreAuth = restore;
 
-    const response = await getContext(app, chat.id);
+    const response = await getChatRoute(app, '/github/context', chat.id);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ state: 'ok', pr: null });
   });
@@ -173,7 +168,7 @@ describe('GitHub context routes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
     restoreAuth = restore;
 
-    const response = await getContext(app, chat.id);
+    const response = await getChatRoute(app, '/github/context', chat.id);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ state: 'gh-not-installed' });
   });
@@ -213,7 +208,7 @@ describe('GitHub context routes', () => {
       restoreAuth = restore;
 
       try {
-        const response = await getContext(app, chat.id);
+        const response = await getChatRoute(app, '/github/context', chat.id);
         expect(response.status).toBe(200);
         const payload = await response.json();
         // The whole body, so a regression that appends gh's stderr to an
@@ -241,21 +236,21 @@ describe('GitHub context routes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(requestingUser, plugin);
     restoreAuth = restore;
 
-    const forbidden = await getContext(app, foreignChat.id);
+    const forbidden = await getChatRoute(app, '/github/context', foreignChat.id);
     expect(forbidden.status).toBe(403);
     expect(await forbidden.json()).toEqual({
       error: 'Chat belongs to another user',
       code: 'OWNERSHIP',
     });
 
-    const noWorkdir = await getContext(app, ownChat.id);
+    const noWorkdir = await getChatRoute(app, '/github/context', ownChat.id);
     expect(noWorkdir.status).toBe(409);
     expect(await noWorkdir.json()).toEqual({
       error: 'Chat has no working directory',
       code: 'CONFLICT',
     });
 
-    const missing = await getContext(app, 'chat-does-not-exist');
+    const missing = await getChatRoute(app, '/github/context', 'chat-does-not-exist');
     expect(missing.status).toBe(404);
     expect(await missing.json()).toEqual({ error: 'Chat not found', code: 'NOT_FOUND' });
   });
@@ -268,7 +263,7 @@ describe('GitHub context routes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
     restoreAuth = restore;
 
-    const response = await getContext(app, chat.id);
+    const response = await getChatRoute(app, '/github/context', chat.id);
     expect(response.status).toBe(500);
     // gh's own output never reaches the body: the route answers with a fixed
     // message and a code, and logs the detail server-side.

@@ -55,12 +55,11 @@ function getRequestMethod(input: RequestInfo | URL, init?: RequestInit): string 
 /**
  * Creates a fetch scenario registry for frontend integration tests.
  *
- * **Escopo:** Use exclusivamente em testes de hooks React (ex: `use-messages-query`,
- * `use-gallery-query`) que disparam `fetch` via Eden Treaty no ambiente DOM
- * simulado — onde o app Elysia não está disponível.
+ * **Scope:** frontend tests whose code calls `fetch` through Eden Treaty in the
+ * simulated DOM, where the Elysia app is not available.
  *
- * Para testes de contrato de API, prefira `createApiTestApp` + `app.handle()`
- * no workspace `@mangostudio/api`.
+ * For API contract tests, prefer `createApiTestApp` + `app.handle()` in the
+ * `@mangostudio/api` workspace.
  *
  * Prefer {@link installFetchScenario}, which installs and restores it around each
  * test. Call this one directly when a test needs `fetch` untouched until a given

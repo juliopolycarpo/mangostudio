@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, afterEach, describe, expect, it, spyOn } from 'bun:test';
 
 import { skipWithoutRustBinary } from '../../support/rust-runtime-binary';
 
@@ -6,6 +6,11 @@ const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
 
 afterEach(() => {
   warn.mockClear();
+});
+
+// Files of one worker share `console`, so the next file must get the real one back.
+afterAll(() => {
+  warn.mockRestore();
 });
 
 describe('skipWithoutRustBinary', () => {

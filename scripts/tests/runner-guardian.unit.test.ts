@@ -18,6 +18,7 @@ import {
   runGuardian,
   stopRegistered,
 } from '../lib/runner-guardian';
+import { expectIdentical } from './support/expect-identical';
 import { isAlive } from './support/process-liveness';
 import { forceKill, forceKillGroup, waitFor } from './support/process-tree';
 import { countScanWork } from './support/scan-work';
@@ -90,18 +91,10 @@ function chunksOf(...chunks: string[]): ReadableStream<Uint8Array> {
   });
 }
 
-/** Fails with `(runner guardian): expected <what>: <expected> | received: <actual>`. */
-function expectState(what: string, expected: unknown, actual: unknown): void {
-  if (Object.is(expected, actual)) return;
-  throw new Error(
-    `(runner guardian): expected ${what}: ${String(expected)} | received: ${String(actual)}`
-  );
-}
-
 /** The pid must stop running within `ms`; a survivor is named in the failure. */
 async function expectGone(what: string, pid: number, ms = 2_000): Promise<void> {
   await waitFor(() => !isAlive(pid), ms);
-  expectState(`${what} (pid ${pid}) running`, false, isAlive(pid));
+  expectIdentical(`${what} (pid ${pid}) running`, false, isAlive(pid), 'runner guardian');
 }
 
 const GROUP: GuardedChild = { kind: 'group', pid: 4001 };
@@ -604,7 +597,7 @@ describe.skipIf(IS_WINDOWS)('the guardian program', () => {
     const reader = guardian.stdout.getReader();
     const first = new TextDecoder().decode((await reader.read()).value);
     reader.releaseLock();
-    expectState('first line of the guardian', GUARDIAN_READY, first.trim());
+    expectIdentical('first line of the guardian', GUARDIAN_READY, first.trim(), 'runner guardian');
   }
 
   /** Closes the runner's end, as a SIGKILLed runner does. */
@@ -619,7 +612,7 @@ describe.skipIf(IS_WINDOWS)('the guardian program', () => {
 
     await hangUp(guardian, encodeWatch({ kind: 'group', pid: bystander.pid }));
 
-    expectState('guardian exit status', 0, await guardian.exited);
+    expectIdentical('guardian exit status', 0, await guardian.exited, 'runner guardian');
     await expectGone('registered bystander', bystander.pid);
   });
 
@@ -629,7 +622,7 @@ describe.skipIf(IS_WINDOWS)('the guardian program', () => {
 
     await hangUp(guardian, encodeWatch({ kind: 'pid', pid: bystander.pid }));
 
-    expectState('guardian exit status', 0, await guardian.exited);
+    expectIdentical('guardian exit status', 0, await guardian.exited, 'runner guardian');
     await expectGone('registered bystander', bystander.pid);
   });
 
@@ -643,11 +636,12 @@ describe.skipIf(IS_WINDOWS)('the guardian program', () => {
       encodeDone(bystander.pid)
     );
 
-    expectState('guardian exit status', 0, await guardian.exited);
-    expectState(
+    expectIdentical('guardian exit status', 0, await guardian.exited, 'runner guardian');
+    expectIdentical(
       `deregistered bystander (pid ${bystander.pid}) running`,
       true,
-      isAlive(bystander.pid)
+      isAlive(bystander.pid),
+      'runner guardian'
     );
     forceKillGroup(bystander.pid);
   });
@@ -661,14 +655,15 @@ describe.skipIf(IS_WINDOWS)('the guardian program', () => {
 
     for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) guardian.kill(name);
     await Bun.sleep(300);
-    expectState(
+    expectIdentical(
       `guardian (pid ${guardian.pid}) running after SIGINT, SIGTERM, SIGHUP`,
       true,
-      isAlive(guardian.pid)
+      isAlive(guardian.pid),
+      'runner guardian'
     );
 
     await guardian.stdin.end();
-    expectState('guardian exit status', 0, await guardian.exited);
+    expectIdentical('guardian exit status', 0, await guardian.exited, 'runner guardian');
     await expectGone('registered bystander', bystander.pid);
   });
 
@@ -684,7 +679,7 @@ describe.skipIf(IS_WINDOWS)('the guardian program', () => {
     await untilReady(guardian);
     await hangUp(guardian);
 
-    expectState('guardian exit status', 0, await guardian.exited);
+    expectIdentical('guardian exit status', 0, await guardian.exited, 'runner guardian');
     expect(readdirSync(home), 'entries in the home of the guardian').toEqual([]);
   });
 

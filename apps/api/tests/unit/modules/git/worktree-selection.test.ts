@@ -10,23 +10,10 @@ import {
   isWithinWorktree,
   markBoundByOtherChat,
   markCurrentWorktree,
-  type WorktreePathSemantics,
 } from '../../../../src/modules/git/domain/worktree-selection';
-import { createTargetPaths } from '../../../../src/services/runtime-client/target-paths';
+import { worktreePathsFor } from '../../../support/worktree-path-semantics';
 
-/**
- * The real `TargetPaths` for each platform, not a stub: the reason these
- * functions take path semantics at all is that the hub and the runtime can be
- * different platforms, and a stub would test the hub's own `node:path` again.
- */
-function pathsFor(pathStyle: 'posix' | 'win32'): WorktreePathSemantics {
-  return createTargetPaths({
-    pathStyle,
-    homeDir: pathStyle === 'win32' ? 'C:\\Users\\dev' : '/home/dev',
-  } as Parameters<typeof createTargetPaths>[0]);
-}
-
-const posixPaths = pathsFor('posix');
+const posixPaths = worktreePathsFor('posix');
 
 function worktree(path: string, overrides: Partial<GitWorktree> = {}): GitWorktree {
   return {
@@ -89,7 +76,7 @@ describe('findWorktree', () => {
    */
   it('matches a Windows runtime\u2019s paths only under Windows semantics', () => {
     const windowsWorktrees = [worktree('C:\\work\\feature')];
-    const windowsPaths = pathsFor('win32');
+    const windowsPaths = worktreePathsFor('win32');
 
     expect(
       findWorktree(windowsWorktrees, 'C:\\repo', 'C:\\work\\.\\feature\\', windowsPaths)?.path
@@ -105,7 +92,7 @@ describe('findWorktree', () => {
 
   it('matches a Windows runtime\u2019s listed path regardless of casing', () => {
     const windowsWorktrees = [worktree('C:\\Work\\Feature')];
-    const windowsPaths = pathsFor('win32');
+    const windowsPaths = worktreePathsFor('win32');
 
     expect(
       findWorktree(windowsWorktrees, 'c:\\repo', 'c:\\work\\feature', windowsPaths)?.path
@@ -133,7 +120,7 @@ describe('markCurrentWorktree', () => {
   });
 
   it('folds case on a Windows runtime, so a differently cased root still matches', () => {
-    const windowsPaths = pathsFor('win32');
+    const windowsPaths = worktreePathsFor('win32');
     const marked = markCurrentWorktree(
       [{ ...parsedLinked, path: 'C:\\Work\\Feature' }],
       'c:\\work\\feature\\',
@@ -170,7 +157,7 @@ describe('isSameWorktreePath', () => {
    * removing the worktree it is currently running in.
    */
   it('folds case on a Windows runtime, where the same directory can be spelled two ways', () => {
-    const windowsPaths = pathsFor('win32');
+    const windowsPaths = worktreePathsFor('win32');
     expect(isSameWorktreePath('C:\\Work\\Feature', 'c:\\work\\feature', windowsPaths)).toBe(true);
   });
 
@@ -201,7 +188,7 @@ describe('isWithinWorktree', () => {
 
   it('folds case on a Windows runtime and not on posix', () => {
     expect(
-      isWithinWorktree(['c:\\work\\feature\\pkg'], ['C:\\Work\\Feature'], pathsFor('win32'))
+      isWithinWorktree(['c:\\work\\feature\\pkg'], ['C:\\Work\\Feature'], worktreePathsFor('win32'))
     ).toBe(true);
     expect(isWithinWorktree(['/Work/Feature/pkg'], ['/work/feature'], posixPaths)).toBe(false);
   });
@@ -244,7 +231,7 @@ describe('isSameDirectory', () => {
   });
 
   it('folds case only where the target does', () => {
-    expect(isSameDirectory(['c:\\repo'], ['C:\\Repo'], pathsFor('win32'))).toBe(true);
+    expect(isSameDirectory(['c:\\repo'], ['C:\\Repo'], worktreePathsFor('win32'))).toBe(true);
     expect(isSameDirectory(['/Repo'], ['/repo'], posixPaths)).toBe(false);
   });
 

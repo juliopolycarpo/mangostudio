@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { getDb } from '../../../src/db/database';
 import { messageRoutes } from '../../../src/modules/messages/http/message-routes';
+import { expectCount } from '../../support/expect-outcomes';
 import { insertTestChat, insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 
@@ -139,21 +140,16 @@ async function readAll(limit = PAGE_SIZE): Promise<string[]> {
   throw new Error(`expected pages to end within 200 requests | received: a cursor that never ends`);
 }
 
-function expectSize(label: string, expected: number, received: number) {
-  if (expected === received) return;
-  throw new Error(`expected ${label}: ${expected} images | received: ${received}`);
-}
-
 describe('GET /messages/images tie-safe cursor', () => {
   it('returns every artifact image of a 65-image timestamp tie across two pages', async () => {
     await insertArtifactImages(descendingIds('art', 65));
 
     const first = await fetchPage();
-    expectSize('first page', PAGE_SIZE, first.items.length);
+    expectCount('first page', PAGE_SIZE, first.items.length, 'images');
     const second = await fetchPage(first.nextCursor);
 
     const ids = [...first.items, ...second.items].map((item) => item.id);
-    expectSize('combined gallery pages', 65, ids.length);
+    expectCount('combined gallery pages', 65, ids.length, 'images');
     expect(new Set(ids).size).toBe(65);
     expect(second.nextCursor).toBeNull();
   });
@@ -165,7 +161,7 @@ describe('GET /messages/images tie-safe cursor', () => {
     const second = await fetchPage(first.nextCursor);
 
     const ids = [...first.items, ...second.items].map((item) => item.id);
-    expectSize('combined gallery pages', 65, ids.length);
+    expectCount('combined gallery pages', 65, ids.length, 'images');
     expect(new Set(ids).size).toBe(65);
     expect(second.nextCursor).toBeNull();
   });
@@ -178,7 +174,7 @@ describe('GET /messages/images tie-safe cursor', () => {
     for (const limit of [7, 33, 32, 1]) {
       const paged = await readAll(limit);
 
-      expectSize(`combined gallery pages at limit ${limit}`, 65, paged.length);
+      expectCount(`combined gallery pages at limit ${limit}`, 65, paged.length, 'images');
       expect(new Set(paged).size).toBe(65);
     }
   });
@@ -192,7 +188,7 @@ describe('GET /messages/images tie-safe cursor', () => {
     const unpaged = await fetchPage(null, 100);
     const paged = await readAll(6);
 
-    expectSize('unpaged images', 50, unpaged.items.length);
+    expectCount('unpaged images', 50, unpaged.items.length, 'images');
     expect(paged).toEqual(unpaged.items.map((item) => item.id));
   });
 

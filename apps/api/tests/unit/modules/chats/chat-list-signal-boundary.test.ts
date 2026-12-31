@@ -30,8 +30,10 @@
  */
 
 import { describe, expect, it } from 'bun:test';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+
+import { typescriptFilesUnder } from '../../../support/source-files';
 
 const API_SRC = resolve(import.meta.dir, '../../../../src');
 
@@ -62,13 +64,6 @@ const CHATS_UPDATED_AT_WRITE = /updateTable\(\s*'chats'\s*\)\s*\.set\(\s*\{[^}]*
 
 const PUBLISH_CALL = /\bpublishChatListInvalidation\s*\(/;
 
-function sourceFiles(directory: string): string[] {
-  return readdirSync(directory, { recursive: true, encoding: 'utf8' })
-    .filter((entry) => entry.endsWith('.ts') || entry.endsWith('.tsx'))
-    .map((entry) => join(directory, entry))
-    .filter((path) => statSync(path).isFile());
-}
-
 /** Source with comment lines dropped, so prose naming a call is not a call. */
 function codeOnly(path: string): string {
   return readFileSync(path, 'utf8')
@@ -81,7 +76,7 @@ function codeOnly(path: string): string {
 }
 
 function filesMatching(pattern: RegExp): string[] {
-  return sourceFiles(API_SRC)
+  return typescriptFilesUnder(API_SRC)
     .filter((path) => pattern.test(codeOnly(path)))
     .map((path) => relative(API_SRC, path).replaceAll('\\', '/'))
     .sort();

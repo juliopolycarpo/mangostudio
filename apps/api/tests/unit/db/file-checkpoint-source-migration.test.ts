@@ -9,6 +9,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { sql } from 'kysely';
 
+import { seedLegacyCheckpointRow } from '../../support/legacy-checkpoint-row';
 import { useMigrationDatabase } from '../../support/migration-database';
 
 const BEFORE = '067_message_expanded_text';
@@ -17,28 +18,9 @@ const TARGET = '068_file_checkpoint_source';
 const replay = useMigrationDatabase({ from: BEFORE, foreignKeys: true });
 const { migrateTo } = replay;
 
-async function seedCheckpointRow(): Promise<void> {
-  await sql`
-    INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
-    VALUES ('user-1', 'user-1', 'user-1@example.test', 0, 0, 0)
-  `.execute(replay.db);
-  await sql`
-    INSERT INTO chats (id, title, createdAt, updatedAt, userId)
-    VALUES ('chat-1', 'Chat', 0, 0, 'user-1')
-  `.execute(replay.db);
-  await sql`
-    INSERT INTO messages (id, chatId, role, text, timestamp, isGenerating, interactionMode)
-    VALUES ('message-1', 'chat-1', 'ai', '', 0, 0, 'chat')
-  `.execute(replay.db);
-  await sql`
-    INSERT INTO file_checkpoints (chatId, messageId, path, op, afterHash, createdAt)
-    VALUES ('chat-1', 'message-1', '/work/a.txt', 'edit', 'hash', 0)
-  `.execute(replay.db);
-}
-
 describe('068_file_checkpoint_source', () => {
   it('reads rows that predate the column back as builtin', async () => {
-    await seedCheckpointRow();
+    await seedLegacyCheckpointRow(replay.db);
 
     await migrateTo(TARGET);
 
@@ -49,7 +31,7 @@ describe('068_file_checkpoint_source', () => {
   });
 
   it('drops the column on the way down and keeps the rows', async () => {
-    await seedCheckpointRow();
+    await seedLegacyCheckpointRow(replay.db);
     await migrateTo(TARGET);
 
     await migrateTo(BEFORE);

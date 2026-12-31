@@ -715,7 +715,7 @@ async function restartServiceUnit(d: MachineServiceDeps): Promise<void> {
     await restartHubService(d.manager, launcherPath, { probe, warn });
     return;
   }
-  const stale = await staleHubServiceMove(d.manager, launcherPath, probe);
+  const stale = await staleHubServiceMove(d.manager, launcherPath, probe, warn);
   if (stale) {
     try {
       await d.manager.startRetargetHelper(

@@ -17,6 +17,7 @@ import {
   useUpgradeStream,
 } from '../../../../src/features/environments/machine/hooks/use-upgrade-stream';
 import { renderHook, waitFor } from '../../../support/harness/render';
+import { jsonResponse } from '../../../support/mocks/json-response';
 
 function sse(events: readonly UpgradeStreamEvent[]): string {
   return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
@@ -47,13 +48,6 @@ function streamingResponse(
     },
   });
   return new Response(body, { status: 200 });
-}
-
-function jsonResponse(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
 }
 
 const DONE_EVENT: UpgradeStreamEvent = {
@@ -112,11 +106,14 @@ describe('useUpgradeStream', () => {
 
   it('treats a 409 JSON body as a refusal without reading a stream', async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse(409, {
-        error: 'A package manager owns this install.',
-        code: 'UNSUPPORTED',
-        details: { reason: 'package-manager', command: 'npm update -g mangostudio' },
-      })
+      jsonResponse(
+        {
+          error: 'A package manager owns this install.',
+          code: 'UNSUPPORTED',
+          details: { reason: 'package-manager', command: 'npm update -g mangostudio' },
+        },
+        409
+      )
     );
 
     const { result } = renderHook(() => useUpgradeStream());
@@ -131,11 +128,14 @@ describe('useUpgradeStream', () => {
 
   it('treats a 403 loopback-guard body as a refusal too', async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse(403, {
-        error: 'not local',
-        code: 'PERMISSION_DENIED',
-        details: { reasons: 'client-not-loopback' },
-      })
+      jsonResponse(
+        {
+          error: 'not local',
+          code: 'PERMISSION_DENIED',
+          details: { reasons: 'client-not-loopback' },
+        },
+        403
+      )
     );
 
     const { result } = renderHook(() => useUpgradeStream());

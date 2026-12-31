@@ -6,6 +6,7 @@ import type { GenerateImageToolOutcome } from '../../../../src/services/tools/bu
 import * as realGenerateImage from '../../../../src/services/tools/builtin/generate-image';
 import { registerTools } from '../../../../src/services/tools/register-tools';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
+import { firstToolCallExecution } from '../../../support/tool-call-execution';
 
 const mockModule = moduleMockerFor(import.meta.dir);
 
@@ -99,7 +100,7 @@ async function runImageCall(options: {
       checkpoint: (checkpointOptions) => {
         checkpoints.push({
           durable: checkpointOptions?.durable === true,
-          execution: toolCallExecution(allParts)?.status,
+          execution: firstToolCallExecution(allParts)?.status,
           images: imageStatuses(allParts),
         });
         if (checkpointOptions?.durable) options.onDurableCheckpoint?.(controller);
@@ -124,11 +125,6 @@ interface RecordedCheckpoint {
   readonly images: string[];
 }
 
-function toolCallExecution(parts: MessagePart[]) {
-  const call = parts.find((part) => part.type === 'tool_call');
-  return call?.type === 'tool_call' ? call.execution : undefined;
-}
-
 function imageStatuses(parts: MessagePart[]): string[] {
   return parts.filter((part) => part.type === 'generated_image').map((part) => part.status);
 }
@@ -141,7 +137,7 @@ describe('executeImageGenerationCall — abandoned images', () => {
   it('settles a call the turn aborted as cancelled, not as a succeeded no-op', async () => {
     const { allParts } = await runImageCall({ reachedCount: 1, count: 3, aborted: true });
 
-    expect(toolCallExecution(allParts)).toMatchObject({
+    expect(firstToolCallExecution(allParts)).toMatchObject({
       status: 'cancelled',
       reasonCode: 'user_cancelled',
     });
@@ -183,7 +179,7 @@ describe('executeImageGenerationCall — abandoned images', () => {
   it('still settles a fully generated call as succeeded', async () => {
     const { allParts } = await runImageCall({ reachedCount: 2, count: 2, aborted: false });
 
-    expect(toolCallExecution(allParts)).toMatchObject({ status: 'succeeded' });
+    expect(firstToolCallExecution(allParts)).toMatchObject({ status: 'succeeded' });
     expect(imageStatuses(allParts)).toEqual(['completed', 'completed']);
   });
 
@@ -237,7 +233,7 @@ describe('executeImageGenerationCall — running marker gates the generation', (
     expect(generator.plans).toEqual([]);
     expect(allParts.filter((part) => part.type === 'generated_image')).toEqual([]);
     expect(events.some((event) => event.type === 'image_generation_started')).toBe(false);
-    expect(toolCallExecution(allParts)).toMatchObject({
+    expect(firstToolCallExecution(allParts)).toMatchObject({
       status: 'failed',
       reasonCode: 'execution_error',
     });
@@ -257,7 +253,7 @@ describe('executeImageGenerationCall — running marker gates the generation', (
     });
 
     expect(generator.plans).toEqual([]);
-    expect(toolCallExecution(allParts)).toMatchObject({
+    expect(firstToolCallExecution(allParts)).toMatchObject({
       status: 'cancelled',
       reasonCode: 'user_cancelled',
     });

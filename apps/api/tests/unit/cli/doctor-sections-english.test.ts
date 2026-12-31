@@ -54,6 +54,7 @@ import { makeMcpServerRow } from '../../support/mcp-server-row';
 import { FakeProcessController } from '../../support/mocks/fake-process-controller';
 import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
+import { writeSkillFile } from '../../support/skill-files';
 
 interface EnglishRow {
   readonly label: string;
@@ -568,11 +569,6 @@ function skillsDirs(caseName: string): SkillsDirs {
   return { mango: join(root, 'mango'), agents: join(root, 'agents'), claude: join(root, 'claude') };
 }
 
-function writeSkill(dir: string, slug: string, frontmatter: string): void {
-  mkdirSync(join(dir, slug), { recursive: true });
-  writeFileSync(join(dir, slug, 'SKILL.md'), `---\n${frontmatter}\n---\n\nBody.\n`, 'utf8');
-}
-
 /** A directory that is a plain file, so reading it as a source fails. */
 function writeUnreadableSource(path: string): void {
   mkdirSync(join(path, '..'), { recursive: true });
@@ -607,11 +603,11 @@ const SKILLS_CASES: readonly SectionCase[] = [
     name: 'every source and skill state, from a toml config',
     rows: () => {
       const { mango, agents, claude } = STATES_DIRS;
-      writeSkill(mango, 'alpha', 'name: alpha\ndescription: Alpha');
-      writeSkill(mango, 'broken', 'name: nope\ndescription: bad');
-      writeSkill(mango, 'muted', 'name: muted\ndescription: off');
-      writeSkill(mango, 'shared', 'name: shared\ndescription: mango');
-      writeSkill(agents, 'shared', 'name: shared\ndescription: agents');
+      writeSkillFile(mango, 'alpha', 'name: alpha\ndescription: Alpha');
+      writeSkillFile(mango, 'broken', 'name: nope\ndescription: bad');
+      writeSkillFile(mango, 'muted', 'name: muted\ndescription: off');
+      writeSkillFile(mango, 'shared', 'name: shared\ndescription: mango');
+      writeSkillFile(agents, 'shared', 'name: shared\ndescription: agents');
       writeUnreadableSource(claude);
       return skillsRows(STATES_DIRS, {
         origin: 'toml',
@@ -669,7 +665,7 @@ const SKILLS_CASES: readonly SectionCase[] = [
   {
     name: 'a default config and a populated source that is switched off',
     rows: () => {
-      writeSkill(SOLO_DIRS.agents, 'solo', 'name: solo\ndescription: Solo');
+      writeSkillFile(SOLO_DIRS.agents, 'solo', 'name: solo\ndescription: Solo');
       return skillsRows(SOLO_DIRS, { origin: 'default' }).slice(0, 3);
     },
     expected: [
@@ -689,8 +685,8 @@ const SKILLS_CASES: readonly SectionCase[] = [
   {
     name: 'a switched-off source holding several skills',
     rows: () => {
-      writeSkill(PAIR_DIRS.agents, 'first', 'name: first\ndescription: First');
-      writeSkill(PAIR_DIRS.agents, 'second', 'name: second\ndescription: Second');
+      writeSkillFile(PAIR_DIRS.agents, 'first', 'name: first\ndescription: First');
+      writeSkillFile(PAIR_DIRS.agents, 'second', 'name: second\ndescription: Second');
       return skillsRows(PAIR_DIRS, { origin: 'default' }).filter(
         (row) => row.label === 'Skills agents'
       );
@@ -707,7 +703,7 @@ const SKILLS_CASES: readonly SectionCase[] = [
     // A link to nowhere stands for a higher-priority source that could not be scanned.
     name: 'a skill whose higher-priority location could not be scanned',
     rows: () => {
-      writeSkill(WITHHELD_DIRS.claude, 'fallback', 'name: fallback\ndescription: Claude');
+      writeSkillFile(WITHHELD_DIRS.claude, 'fallback', 'name: fallback\ndescription: Claude');
       // Each group reads its cases more than once, so the setup must be repeatable.
       removeFixtureDirSync({ role: 'doctor-sections-english', path: WITHHELD_DIRS.agents });
       // A junction, not a 'dir' symlink: Windows creates one without the symlink privilege,
@@ -1267,6 +1263,7 @@ describe('doctor sections beyond the core, keys', () => {
       const rowsOfGroup = async (): Promise<CheckResult[]> => {
         const rows: CheckResult[] = [];
         for (const testCase of group.cases) rows.push(...(await testCase.rows()));
+        expect(rows.length, `(${group.name}): expected doctor rows to check`).toBeGreaterThan(0);
         return rows;
       };
 

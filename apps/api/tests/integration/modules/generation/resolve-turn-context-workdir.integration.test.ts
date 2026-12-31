@@ -12,13 +12,13 @@ import { join } from 'node:path';
 
 import { getDb } from '../../../../src/db/database';
 import { loadConfigForTest } from '../../../../src/lib/config';
-import { updateAgentProfile } from '../../../../src/modules/agents/application/agent-settings-service';
 import { resolveTurnContext } from '../../../../src/modules/generation/application/resolve-turn-context';
 import {
   resetSkillsCache,
   setThirdPartySkillDirsForTest,
 } from '../../../../src/modules/skills/application/skill-discovery';
 import { WORKDIR_RESTRICTED_PROMPT_LINE } from '../../../../src/modules/workspaces/application/workdir-prompt-section';
+import { allowAllToolsForDefaultAgent } from '../../../support/agent-profile-fixtures';
 import {
   insertTestChat,
   insertTestConnector,
@@ -41,19 +41,6 @@ let boundWorkdir: string;
 let agentsDir: string;
 let skillsDir: string;
 
-async function allowAllToolsForDefaultAgent(): Promise<void> {
-  await updateAgentProfile(getDb(), user.id, 'default', {
-    name: 'Default',
-    description: '',
-    role: 'both',
-    systemPrompt: '',
-    toolNames: ['*'],
-    toolsEnabled: true,
-    subagentIds: [],
-    metadata: {},
-  });
-}
-
 beforeEach(async () => {
   agentsDir = mkdtempSync(join(tmpdir(), 'mango-workdir-scope-agents-'));
   boundWorkdir = mkdtempSync(join(tmpdir(), 'mango-bound-workdir-'));
@@ -70,7 +57,7 @@ beforeEach(async () => {
   const chat = await insertTestChat(user.id, { workdir: boundWorkdir, restrictToolsToWorkdir: 1 });
   chatId = chat.id;
   await insertTestConnector(user.id, { enabledModels: [MODEL_ID] });
-  await allowAllToolsForDefaultAgent();
+  await allowAllToolsForDefaultAgent(user.id);
   installProvider(new FakeAgentProvider(() => []));
 });
 

@@ -287,6 +287,28 @@ describe('a unit written before the launcher was recorded', () => {
     expect(warnings[0]).toContain('launchctl bootstrap failed (exit 5)');
   });
 
+  it('restarts the unit as installed, and warns, when it cannot be read', async () => {
+    const [layout] = LAYOUTS;
+    if (!layout) throw new Error('no layouts');
+    const manager = new FakeServiceManager({
+      ...installedAndRunning(),
+      installed: false,
+      error: 'the scheduler does not answer',
+    });
+    const warnings: string[] = [];
+
+    const moved = await restartHubService(manager, layout.launcher, {
+      probe: { platform: 'linux', pathExists: () => true },
+      warn: (message) => warnings.push(message),
+    });
+
+    expect(moved).toBeNull();
+    expect(manager.calls).toEqual(['status', 'restart']);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('the scheduler does not answer');
+    expect(warnings[0]).toContain('mangostudio service install');
+  });
+
   it('says the unit could not be moved only for a failed rewrite, and then restarts it as installed', async () => {
     const [layout] = LAYOUTS;
     if (!layout) throw new Error('no layouts');

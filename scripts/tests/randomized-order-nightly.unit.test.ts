@@ -105,6 +105,7 @@ describe('randomized order nightly workflow', () => {
       .filter((entry) => entry.includes('path: ""'))
       .map((entry) => /workspace: (\S+)/.exec(entry)?.[1] ?? '');
 
+    expect(workspaces, 'expected the workspaces that own a test lane').toContain('api');
     for (const workspace of workspaces) {
       expect(wholeSuite).toContain(workspace);
     }
