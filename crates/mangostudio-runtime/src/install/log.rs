@@ -67,18 +67,20 @@ fn remove_older_logs(current: &Path, kept: usize) {
     }
 }
 
-/// Whether a file name is one the hub gives an install log: a run's UUID, after `install-` on a
-/// remote machine.
+/// Whether a file name is one the hub gives an install log: `<runId>.log`, or
+/// `install-<runId>.log` on a remote machine. A run ID is what the hub's `generateId` makes:
+/// the time in milliseconds, a dash and 16 hexadecimal digits.
 fn is_install_log_name(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".log") else {
         return false;
     };
     let run_id = stem.strip_prefix("install-").unwrap_or(stem);
-    run_id.len() == 36
-        && run_id.bytes().enumerate().all(|(index, byte)| match index {
-            8 | 13 | 18 | 23 => byte == b'-',
-            _ => byte.is_ascii_hexdigit(),
-        })
+    run_id.split_once('-').is_some_and(|(time, random)| {
+        !time.is_empty()
+            && time.bytes().all(|byte| byte.is_ascii_digit())
+            && random.len() == 16
+            && random.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
 
 /// The production [`InstallLog`]: real files, called only on the blocking pool.
@@ -176,7 +178,7 @@ mod tests {
     }
 
     fn run_log(index: usize) -> String {
-        format!("install-00000000-0000-4000-8000-{index:012x}.log")
+        format!("install-1798675902723-{index:016x}.log")
     }
 
     /// Writes a log that is `age` hours old.
@@ -201,9 +203,14 @@ mod tests {
         for age in 1..=4 {
             write_aged(&scratch.join(run_log(age)), age);
         }
-        let hub_named = "00000000-0000-4000-8000-0000000000ff.log";
+        let hub_named = "1798675902723-9228ec2be2281e0c.log";
         write_aged(&scratch.join(hub_named), 90);
-        let others = ["install-notes.log", "runtime.log", "service.log"];
+        let others = [
+            "install-1798675902723.log",
+            "install-notes.log",
+            "runtime.log",
+            "service.log",
+        ];
         for name in others {
             write_aged(&scratch.join(name), 99);
         }
