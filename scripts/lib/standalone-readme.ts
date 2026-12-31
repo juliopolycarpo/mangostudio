@@ -56,7 +56,7 @@ meant to be launched by hand.
 
 3. **Environment Variables**:
    - DATABASE_PATH: Custom path to SQLite database file
-   - GEMINI_API_KEY: Google Gemini API key (required)
+   - GEMINI_API_KEY: Google Gemini API key (optional; keys can also be added in Settings)
    - API_PORT: Port to listen on (default: 3001)
    - UPLOADS_DIR: Directory for uploaded files (default: ~/.mango/uploads)
 

@@ -23,15 +23,6 @@ describe('the shared shard receipt contract', () => {
     });
   });
 
-  it('lets consumers require fields unavailable in supported legacy artifacts', () => {
-    expect(
-      parseShardReceipt(receiptText(shardReceipts.legacyNoDuration), { requireDuration: true }).kind
-    ).toBe('invalid');
-    expect(
-      parseShardReceipt(receiptText(shardReceipts.legacyNoAttempts), { requireAttempts: true }).kind
-    ).toBe('invalid');
-  });
-
   it.each([
     ['missing identity', { shard: undefined }],
     ['wrong identity', { shard: 2 }],

@@ -27,6 +27,7 @@ import {
   DEFAULT_COMMIT_MESSAGE_PROMPT,
 } from '../git/commit-message';
 import { LIBRARY_SCOPES } from '../library/choices';
+import { ALWAYS_ENABLED_LIBRARY_LOCATIONS } from '../library/locations';
 import {
   DEFAULT_ONBOARDING_STATE,
   normalizeOnboardingState,
@@ -126,11 +127,7 @@ export const DEFAULT_MULTI_AGENT_SETTINGS: MultiAgentSettings = {
 };
 
 export const DEFAULT_LIBRARY_LOCATION_SETTINGS: LibraryLocationSettings = {
-  home: {
-    'mango-agents': true,
-    'mango-commands': true,
-    'mango-skills': true,
-  },
+  home: Object.fromEntries(ALWAYS_ENABLED_LIBRARY_LOCATIONS.map((id) => [id, true])),
   workspace: {},
 };
 
@@ -388,10 +385,7 @@ export function normalizeLibraryLocationSettings(
   const homeSource = nested ? source.home : source;
 
   const home = normalizeLibraryLocationToggles(homeSource, defaults.home);
-  // MangoStudio's native resource locations are non-toggleable sources.
-  home['mango-agents'] = true;
-  home['mango-commands'] = true;
-  home['mango-skills'] = true;
+  for (const id of ALWAYS_ENABLED_LIBRARY_LOCATIONS) home[id] = true;
 
   // Only `home` is materialised today. The schema admits every scope so
   // defining the first workspace location is a normalizer change rather than a

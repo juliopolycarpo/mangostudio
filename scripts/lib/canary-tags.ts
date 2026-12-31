@@ -3,7 +3,7 @@ import {
   type RegistryClient,
   verifyCanaryNpmPublication,
 } from './canary-publication';
-import { isCanaryVersionOf } from './canary-version';
+import { canarySourcePrefix, isCanaryVersionOf } from './canary-version';
 import { type CanaryVisibilityOptions, CanaryVisibilityWindow } from './canary-visibility';
 import type { DistributionManifest } from './distribution-manifest';
 import { MAIN_PACKAGE, NPM_PLATFORMS, platformPackageName } from './npm-pack';
@@ -299,11 +299,10 @@ export async function planCanaryTagUpdates(
     }
     if (typeof version === 'string') sourcePrefix(version, name);
   }
-  const names = [...NPM_PLATFORMS.map(platformPackageName), MAIN_PACKAGE];
   const updates: string[] = [];
   const unchanged: string[] = [];
   const resolved = new Map<string, string>();
-  for (const name of names) {
+  for (const name of expectedNames) {
     const version = canaryOwners[name];
     if (version === null) {
       updates.push(name);
@@ -347,19 +346,13 @@ export async function planCanaryTagUpdates(
 }
 
 function sourcePrefix(version: string, name: string): string {
-  const match = /^(.+)-canary\.(g0\d{6}|[0-9a-f]{7})$/.exec(version);
-  if (
-    !isValidSemver(version) ||
-    normalizeVersion(version) !== version ||
-    !match?.[1] ||
-    !isValidSemver(match[1]) ||
-    normalizeVersion(match[1]) !== match[1]
-  ) {
+  const prefix = canarySourcePrefix(version);
+  if (!prefix) {
     throw new Error(
       `Invalid canary owner for ${name}: expected SHA-stamped canary version; received ${JSON.stringify(version)}`
     );
   }
-  return match[2].startsWith('g') ? match[2].slice(1) : match[2];
+  return prefix;
 }
 
 function requireCommand(result: NpmCommandResult, label: string, oidcWrite = false): void {

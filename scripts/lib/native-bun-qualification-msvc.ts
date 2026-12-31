@@ -1,17 +1,12 @@
 import { win32 } from 'node:path';
 
-interface NativeMsvcTool {
-  readonly path: string;
-  readonly fileVersion: string;
-  readonly productVersion: string;
-  readonly sha256: string;
-}
+import type { NativeWindowsTool } from './native-bun-qualification-windows';
 
 export interface NativeMsvcInventory {
   readonly os64Bit: true;
   readonly process64Bit: true;
-  readonly installedTools: readonly NativeMsvcTool[];
-  readonly vctip: readonly NativeMsvcTool[];
+  readonly installedTools: readonly NativeWindowsTool[];
+  readonly vctip: readonly NativeWindowsTool[];
 }
 
 /**
@@ -29,7 +24,7 @@ export function parseNativeMsvcInventory(text: string): NativeMsvcInventory {
     throw new Error(
       `Invalid MSVC inventory ${text}; expected native x64 host and nonempty installed tools`
     );
-  const tools = new Map<string, NativeMsvcTool>();
+  const tools = new Map<string, NativeWindowsTool>();
   for (const tool of value.installedTools) {
     if (
       !tool ||

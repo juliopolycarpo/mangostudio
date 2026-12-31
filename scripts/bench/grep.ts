@@ -218,7 +218,7 @@ async function cancelledGrep(
   const outcome = await pending;
   const elapsedMs = performance.now() - abortedAt;
   if (outcome.answered) {
-    fatal(
+    throw new Error(
       `expected the catastrophic grep to still be running ${CANCEL_AFTER_MS} ms in | received: an answer before the abort`
     );
   }
@@ -227,7 +227,7 @@ async function cancelledGrep(
   const code = (outcome.error as { code?: unknown } | null)?.code;
   if (code !== RESERVED_ERROR_CODES.CANCELLED) {
     const reason = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
-    fatal(
+    throw new Error(
       `expected the aborted grep to end with ${RESERVED_ERROR_CODES.CANCELLED} | received: ${String(code)}: ${reason}`
     );
   }

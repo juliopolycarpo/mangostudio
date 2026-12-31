@@ -25,10 +25,5 @@ export interface ConnectorStatus {
   connectors: Connector[];
 }
 
-/** Response for DELETE /api/settings/connectors/:id */
-export interface DeleteConnectorResponse {
-  success: true;
-}
-
 // Re-export from schemas for convenience
 export type { AddConnectorBody, UpdateConnectorModelsBody } from './schemas';

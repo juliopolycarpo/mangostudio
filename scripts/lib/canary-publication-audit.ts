@@ -10,9 +10,9 @@ import {
   verifyCanaryReleasePublication,
 } from './canary-release';
 import { type CanaryTagAncestry, planCanaryTagUpdates } from './canary-tags';
+import { canarySourcePrefix } from './canary-version';
 import type { DistributionManifest } from './distribution-manifest';
 import { MAIN_PACKAGE, NPM_PLATFORMS, platformPackageName } from './npm-pack';
-import { isValidSemver, normalizeVersion } from './release-version';
 import { isCommitSha, requireJsonRecord } from './script-guards';
 
 /** Complete paginated release reads, in addition to the selected release's integrity boundary. */
@@ -293,23 +293,12 @@ async function resolveCanaryTag(
   github: CanaryReleaseClient,
   allowAbsent = false
 ): Promise<string | null> {
-  const version = tag.startsWith('v') ? tag.slice(1) : '';
-  const match = /^(.+)-canary\.(g0\d{6}|[0-9a-f]{7})$/.exec(version);
-  const root = match?.[1];
-  const identifier = match?.[2];
-  if (
-    !isValidSemver(version) ||
-    normalizeVersion(version) !== version ||
-    !root ||
-    !isValidSemver(root) ||
-    normalizeVersion(root) !== root ||
-    !identifier
-  ) {
+  const prefix = tag.startsWith('v') ? canarySourcePrefix(tag.slice(1)) : null;
+  if (!prefix) {
     throw new Error(
       `Invalid published canary tag ${JSON.stringify(tag)}: expected canonical v<version>-canary.<sha7>`
     );
   }
-  const prefix = identifier.startsWith('g') ? identifier.slice(1) : identifier;
   const resolved = await github.resolveTag(tag);
   if (allowAbsent && resolved.status === 404) return null;
   if (resolved.status !== 200 || !isCommitSha(resolved.body) || !resolved.body.startsWith(prefix)) {
