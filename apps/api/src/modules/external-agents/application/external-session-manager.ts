@@ -44,6 +44,7 @@ import type { Kysely } from 'kysely';
 import { getDb } from '../../../db/database';
 import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { settledWithin } from '../../../lib/settled-within';
 import {
   getExistingRuntimeClient,
   getRuntimeClient,
@@ -185,21 +186,6 @@ function untilStopped<T>(
     signal.addEventListener('abort', onAbort, { once: true });
     pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
   });
-}
-
-/** Resolves once `pending` settles either way, or after `waitMs`, whichever comes first. */
-async function settledWithin(pending: Promise<unknown>, waitMs: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    pending.then(
-      () => undefined,
-      () => undefined
-    ),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, waitMs);
-    }),
-  ]);
-  clearTimeout(timer);
 }
 
 /**
