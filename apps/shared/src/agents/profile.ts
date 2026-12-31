@@ -1,11 +1,12 @@
 import { MAX_TOOL_ITERATIONS_MAX, MAX_TOOL_ITERATIONS_MIN } from '../agentic-limits';
 import type { MarkdownFrontmatter, MarkdownFrontmatterValue } from '../markdown/frontmatter';
 import { splitFrontmatterBlocks, splitMarkdownFrontmatter } from '../markdown/frontmatter';
+import { ReasoningEffortSchema } from '../provider-settings/schemas';
 import { isAgentId, isBuiltInAgentId } from './agent-id';
-import type { AgentId, AgentProfile, AgentRole } from './schemas';
+import { type AgentId, type AgentProfile, type AgentRole, AgentRoleSchema } from './schemas';
 
-const AGENT_ROLE_VALUES = ['primary', 'subagent', 'both'] as const;
-const REASONING_EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const AGENT_ROLE_VALUES = AgentRoleSchema.anyOf.map((literal) => literal.const);
+const REASONING_EFFORT_VALUES = ReasoningEffortSchema.anyOf.map((literal) => literal.const);
 const FRONTMATTER_BOUNDARY = '---';
 /** Frontmatter keys that set a profile field; every other key is agent metadata. */
 const PROFILE_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([

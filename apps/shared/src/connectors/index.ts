@@ -1,10 +1,5 @@
-export type {
-  AddConnectorBody,
-  Connector,
-  ConnectorStatus,
-  UpdateConnectorModelsBody,
-} from './contracts';
 export {
+  type AddConnectorBody,
   AddConnectorBodySchema,
   type ChatGptOAuthStatus,
   ChatGptOAuthStatusSchema,
@@ -23,8 +18,10 @@ export {
   ChatGptUsageStatsSchema,
   type ChatGptUsageWindowKey,
   ChatGptUsageWindowKeySchema,
+  type Connector,
   type ConnectorKeyCheckReason,
   ConnectorKeyCheckReasonSchema,
+  type ConnectorStatus,
   ConnectorStatusSchema,
   type RedeemChatGptResetCreditBody,
   RedeemChatGptResetCreditBodySchema,
@@ -34,5 +31,6 @@ export {
   StartChatGptOAuthBodySchema,
   type StartChatGptOAuthResponse,
   StartChatGptOAuthResponseSchema,
+  type UpdateConnectorModelsBody,
   UpdateConnectorModelsBodySchema,
 } from './schemas';

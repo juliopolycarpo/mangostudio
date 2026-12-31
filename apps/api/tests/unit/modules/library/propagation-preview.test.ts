@@ -4,7 +4,7 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
   type AdapterStrategy,
   CUSTOM_INSTRUCTION_LOCATION_ID,
-  directoryHashDomainVersion,
+  DIRECTORY_HASH_DOMAIN_VERSION,
   type LibraryInstance,
   type LibraryLocationId,
   type LibraryLocationStatus,
@@ -119,7 +119,7 @@ function snapshotFor(
         (id) => [id, machine.statuses?.[id] ?? libraryLocationStatus(id)] as const
       )
     ),
-    directoryHashDomain: machine.directoryHashDomain ?? directoryHashDomainVersion(),
+    directoryHashDomain: machine.directoryHashDomain ?? DIRECTORY_HASH_DOMAIN_VERSION,
     ...(harness.sharing !== null && {
       sharing: { copies: [], folders: [], unreadable: [], ...harness.sharing },
     }),

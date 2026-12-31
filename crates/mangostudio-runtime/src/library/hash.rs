@@ -22,8 +22,8 @@ pub(crate) const DIRECTORY_HASH_DOMAIN: &[u8] = b"mangostudio/library/dir/v2\0";
 
 /// The version the capability manifest advertises as `directoryHashDomain`,
 /// derived from [`DIRECTORY_HASH_DOMAIN`] at compile time so a v3 bump cannot
-/// forget the advertisement (`directoryHashDomainVersion` in
-/// `apps/shared/src/library/hash.ts` makes the same derivation).
+/// forget the advertisement (`apps/shared/src/library/hash.ts` goes the other
+/// way and builds its domain string from `DIRECTORY_HASH_DOMAIN_VERSION`).
 ///
 /// Usage: `manifest.directory_hash_domain = Some(DIRECTORY_HASH_DOMAIN_VERSION)`.
 pub(crate) const DIRECTORY_HASH_DOMAIN_VERSION: u32 =

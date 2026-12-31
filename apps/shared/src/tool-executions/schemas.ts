@@ -1,18 +1,5 @@
 import Type, { type Static } from 'typebox';
 
-export const TOOL_EXECUTION_STATUSES = [
-  'queued',
-  'running',
-  'awaiting_user',
-  'succeeded',
-  'failed',
-  'cancelled',
-  'timed_out',
-] as const;
-
-// Written as a literal tuple rather than mapped from the array above:
-// TypeBox infers a union by walking a tuple, and a mapped array widens to
-// `TSchema[]`, which infers as `never` and silently erases the type.
 export const ToolExecutionStatusSchema = Type.Union([
   Type.Literal('queued'),
   Type.Literal('running'),
@@ -25,11 +12,9 @@ export const ToolExecutionStatusSchema = Type.Union([
 
 export type ToolExecutionStatus = Static<typeof ToolExecutionStatusSchema>;
 
-export const TOOL_EXECUTION_SOURCES = ['builtin', 'skill', 'mcp', 'subagent'] as const;
+export const TOOL_EXECUTION_STATUSES: readonly ToolExecutionStatus[] =
+  ToolExecutionStatusSchema.anyOf.map((literal) => literal.const);
 
-// Written as a literal tuple rather than mapped from the array above:
-// TypeBox infers a union by walking a tuple, and a mapped array widens to
-// `TSchema[]`, which infers as `never` and silently erases the type.
 export const ToolExecutionSourceSchema = Type.Union([
   Type.Literal('builtin'),
   Type.Literal('skill'),
@@ -39,27 +24,9 @@ export const ToolExecutionSourceSchema = Type.Union([
 
 export type ToolExecutionSource = Static<typeof ToolExecutionSourceSchema>;
 
-/**
- * Safe, enumerable explanation for a terminal transition. Free-text detail
- * never travels in the snapshot; the sanitized error message lives in the
- * matching tool_result content instead.
- */
-export const TOOL_EXECUTION_REASON_CODES = [
-  'timeout',
-  'user_cancelled',
-  'turn_aborted',
-  'not_allowed',
-  'tool_disabled',
-  'unknown_tool',
-  'validation_failed',
-  'server_closed',
-  'execution_error',
-  'outcome_unknown',
-] as const;
+export const TOOL_EXECUTION_SOURCES: readonly ToolExecutionSource[] =
+  ToolExecutionSourceSchema.anyOf.map((literal) => literal.const);
 
-// Written as a literal tuple rather than mapped from the array above:
-// TypeBox infers a union by walking a tuple, and a mapped array widens to
-// `TSchema[]`, which infers as `never` and silently erases the type.
 export const ToolExecutionReasonCodeSchema = Type.Union([
   Type.Literal('timeout'),
   Type.Literal('user_cancelled'),
@@ -75,11 +42,14 @@ export const ToolExecutionReasonCodeSchema = Type.Union([
 
 export type ToolExecutionReasonCode = Static<typeof ToolExecutionReasonCodeSchema>;
 
-export const TOOL_RETRY_SAFETY_VALUES = ['safe_read', 'confirmation_required', 'unknown'] as const;
+/**
+ * Safe, enumerable explanation for a terminal transition. Free-text detail
+ * never travels in the snapshot; the sanitized error message lives in the
+ * matching tool_result content instead.
+ */
+export const TOOL_EXECUTION_REASON_CODES: readonly ToolExecutionReasonCode[] =
+  ToolExecutionReasonCodeSchema.anyOf.map((literal) => literal.const);
 
-// Written as a literal tuple rather than mapped from the array above:
-// TypeBox infers a union by walking a tuple, and a mapped array widens to
-// `TSchema[]`, which infers as `never` and silently erases the type.
 /**
  * The one vocabulary for whether running a call again is safe: `safe_read`
  * changes nothing, `confirmation_required` may change something the reader
@@ -92,6 +62,10 @@ export const ToolRetrySafetySchema = Type.Union([
   Type.Literal('unknown'),
 ]);
 export type ToolRetrySafety = Static<typeof ToolRetrySafetySchema>;
+
+export const TOOL_RETRY_SAFETY_VALUES: readonly ToolRetrySafety[] = ToolRetrySafetySchema.anyOf.map(
+  (literal) => literal.const
+);
 
 /**
  * Provider-independent lifecycle snapshot of one tool call, persisted on the

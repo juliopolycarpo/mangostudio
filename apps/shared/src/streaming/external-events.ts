@@ -59,8 +59,8 @@ export interface ExternalStreamSession {
  * Announces how the turn ended, with the same value the durable record keeps.
  *
  * `done` says the stream is over; this says why. Without it a live view could
- * only ever show the vendor's own two outcomes, and reloading the page would
- * replace them with one of the hub's seven — a turn whose explanation changes
+ * only ever show the vendor's own outcomes, and reloading the page would
+ * replace them with one of the hub's — a turn whose explanation changes
  * when the user refreshes.
  */
 export function externalTurnCompletedChunk(reason: ExternalTurnTerminalReason): StreamChunk {
@@ -146,8 +146,8 @@ export function externalSteerChunk(
  *
  * - `session_started` carries the vendor's resumable handle and is announced
  *   instead through {@link externalSessionStartedChunk} with the hub's id.
- * - `completed` is one of ten ways a turn ends, and the hub decides eight of
- *   them, so the terminal state is announced once through
+ * - `completed` is only one of the ways a turn ends, and the hub decides most
+ *   of them, so the terminal state is announced once through
  *   {@link externalTurnCompletedChunk} instead of twice with different
  *   vocabularies.
  * - `cancelled` is dropped for the same reason and not a different one: it is

@@ -16,28 +16,14 @@ import type {
 import type { ImageGenerationErrorCode } from '../generation/schemas';
 import type { McpElicitationPart } from '../mcp/schemas';
 import type { QuestionSpec } from '../questions/schemas';
+import type { ContinuationReasonCode } from '../streaming/schemas';
 import type { TodoItem } from '../todos/schemas';
 import type { ToolExecutionSnapshot } from '../tool-executions/schemas';
 import type { TurnCheckpointPart } from '../turn-recovery/schemas';
 import type { ProviderType } from './provider';
 
 export type { McpElicitationPart } from '../mcp/schemas';
-
-/**
- * Normalized reason for a continuation degradation event.
- * Used in both persisted MessageParts and live SSE events.
- */
-export type ContinuationReasonCode =
-  | 'provider_changed'
-  | 'model_changed'
-  | 'system_prompt_changed'
-  | 'toolset_changed'
-  | 'agent_changed'
-  | 'agent_runtime_changed'
-  | 'cursor_expired'
-  | 'cursor_invalid'
-  | 'tool_result_cursor_loss'
-  | 'envelope_malformed';
+export type { ContinuationReasonCode } from '../streaming/schemas';
 
 /** A single event emitted during an agentic turn (streaming tool loop). */
 export type AgentEvent =

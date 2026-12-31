@@ -16,7 +16,7 @@
 //!   of them, since every location in that table is read by at least one of
 //!   exactly these targets.
 //! - The per-target ordered, deduplicated location-id lists
-//!   `listLibraryTargetLocationIds` computes from `TargetDefinition.reads` —
+//!   that flattening `TargetDefinition.reads` in `registry.ts` gives —
 //!   hardcoded here as [`location_ids_for_target`] rather than re-deriving
 //!   them from a ported `reads` map, since the five lists are themselves
 //!   the whole fact this crate needs and never change independently of the
@@ -301,8 +301,8 @@ pub fn location_by_id(id: &str) -> Option<&'static LocationDefinition> {
 }
 
 /// The ordered, deduplicated location ids `target` reads — this crate's
-/// hardcoded mirror of `listLibraryTargetLocationIds`, which computes the
-/// same list by flattening `TargetDefinition.reads` (in `skill`,
+/// hardcoded mirror of `registry.ts`: the same list comes from flattening
+/// `TargetDefinition.reads` (in `skill`,
 /// `subagent`, `command`, `instruction`, `setting`, `hook` order) and
 /// deduplicating. Hardcoded rather than re-derived because these four
 /// lists — not a general `reads` map — are the whole fact this crate needs,

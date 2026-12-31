@@ -56,8 +56,8 @@ export interface ExternalPermissionPreset {
  * The three, ordered from most to least supervised.
  *
  * `autonomous` lists `full-access × user` **first** and `default × auto-review`
- * second, which looks backwards until you read `permission-matrix.ts`: both are
- * `unattended`, and the first is the one every vendor can express. The second
+ * second, which looks backwards until you read the configurations each adapter
+ * reports: both are `unattended`, and the first is the one every vendor can express. The second
  * is Claude's account-gated classifier, so leading with it would leave the
  * preset greyed out for most users of the other two vendors.
  */
