@@ -17,6 +17,7 @@ import { getLibraryLocation } from '@mangostudio/shared/library/host';
 import type { RuntimeLibrarySharing } from '@mangostudio/shared/runtime-contract';
 
 import { previewLibraryRemoval } from '../../../../src/modules/library/application/removal-preview';
+import { libraryLocationStatus } from '../../../support/library-location-status';
 
 function instance(
   locationId: LibraryLocationId,
@@ -44,26 +45,6 @@ function resource(instances: LibraryInstance[], kind: ResourceKind = 'skill'): L
     divergence: 'uniform',
     whitespaceOnlyDivergence: false,
     contentGroups: [],
-  };
-}
-
-function status(
-  id: LibraryLocationId,
-  overrides: Partial<LibraryLocationStatus> = {}
-): LibraryLocationStatus {
-  const location = getLibraryLocation(id);
-  if (!location) throw new Error(`Unknown test location: ${id}`);
-  return {
-    id,
-    kind: location.kind,
-    scope: location.scope,
-    path: `/home/test/${id}`,
-    access: location.access,
-    exists: true,
-    readable: true,
-    writable: location.access === 'read-write',
-    targetIds: [...location.readBy],
-    ...overrides,
   };
 }
 
@@ -123,7 +104,9 @@ function preview(
               failedLocationIds: new Set(harness.failedLocationIds),
             }),
           statuses: new Map(
-            locationIds.map((id) => [id, machine.statuses?.[id] ?? status(id)] as const)
+            locationIds.map(
+              (id) => [id, machine.statuses?.[id] ?? libraryLocationStatus(id)] as const
+            )
           ),
           directoryHashDomain: machine.directoryHashDomain ?? directoryHashDomainVersion(),
           ...(harness.sharing !== null && {
@@ -202,7 +185,7 @@ describe('previewLibraryRemoval classification', () => {
   it('blocks removal from an unwritable location', async () => {
     const result = await preview(['skill:gh'], ['claude-skills'], {
       resources: [resource([instance('claude-skills', 'hash-a')])],
-      statuses: { 'claude-skills': status('claude-skills', { writable: false }) },
+      statuses: { 'claude-skills': libraryLocationStatus('claude-skills', { writable: false }) },
     });
 
     expect(locationAt(firstEntry(result), 'claude-skills').blockedReason).toBe(
@@ -420,7 +403,12 @@ describe('previewLibraryRemoval tokens', () => {
     const searchedLocationIds: LibraryLocationId[] = [];
     await preview(['skill:gh'], ['agents-skills', 'claude-skills'], {
       resources: [resource([instance('agents-skills', 'hash-a')])],
-      statuses: { 'claude-skills': status('claude-skills', { readable: false, writable: false }) },
+      statuses: {
+        'claude-skills': libraryLocationStatus('claude-skills', {
+          readable: false,
+          writable: false,
+        }),
+      },
       searchedLocationIds,
     });
 

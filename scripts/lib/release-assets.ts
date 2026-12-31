@@ -217,12 +217,9 @@ export interface CanaryAssetSelection {
  * also changing this function and the test that pins it.
  * // Usage: selectCanaryAssets(createReleaseAssetPlan({ version }))
  */
-export function selectCanaryAssets(
-  plan: ReleaseAssetPlan,
-  platforms: readonly string[] = CANARY_PAIR_PLATFORMS
-): CanaryAssetSelection {
+export function selectCanaryAssets(plan: ReleaseAssetPlan): CanaryAssetSelection {
   const rawBinaries: string[] = [];
-  for (const platform of platforms) {
+  for (const platform of CANARY_PAIR_PLATFORMS) {
     const pair = plan.rawBinaries.filter((asset) => asset.platform === platform);
     const hub = pair.find((asset) => asset.kind === 'hub');
     const runtime = pair.find((asset) => asset.kind === 'runtime');
@@ -237,7 +234,7 @@ export function selectCanaryAssets(
     rawBinaries.push(hub.assetName, runtime.assetName);
   }
   for (const { platform } of plan.platformArchives) {
-    if (platforms.includes(platform.arch)) continue;
+    if (CANARY_PAIR_PLATFORMS.includes(platform.arch)) continue;
     const runtime = plan.rawBinaries.find(
       (asset) => asset.platform === platform.arch && asset.kind === 'runtime'
     );

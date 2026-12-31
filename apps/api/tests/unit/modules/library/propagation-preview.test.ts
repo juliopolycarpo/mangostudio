@@ -25,6 +25,7 @@ import {
   previewLibraryPropagation,
 } from '../../../../src/modules/library/application/propagation-preview';
 import { LibraryRequestError } from '../../../../src/modules/library/domain/library-request-error';
+import { libraryLocationStatus } from '../../../support/library-location-status';
 
 function instance(
   locationId: LibraryLocationId,
@@ -57,26 +58,6 @@ function resource(
     divergence: 'uniform',
     whitespaceOnlyDivergence: false,
     contentGroups: [],
-  };
-}
-
-function status(
-  id: LibraryLocationId,
-  overrides: Partial<LibraryLocationStatus> = {}
-): LibraryLocationStatus {
-  const location = getLibraryLocation(id);
-  if (!location) throw new Error(`Unknown test location: ${id}`);
-  return {
-    id,
-    kind: location.kind,
-    scope: location.scope,
-    path: `/home/test/${id}`,
-    access: location.access,
-    exists: true,
-    readable: true,
-    writable: location.access === 'read-write',
-    targetIds: [...location.readBy],
-    ...overrides,
   };
 }
 
@@ -134,7 +115,9 @@ function snapshotFor(
         failedLocationIds: new Set(harness.failedLocationIds),
       }),
     statuses: new Map(
-      targetLocationIds.map((id) => [id, machine.statuses?.[id] ?? status(id)] as const)
+      targetLocationIds.map(
+        (id) => [id, machine.statuses?.[id] ?? libraryLocationStatus(id)] as const
+      )
     ),
     directoryHashDomain: machine.directoryHashDomain ?? directoryHashDomainVersion(),
     ...(harness.sharing !== null && {
@@ -315,7 +298,9 @@ describe('previewLibraryPropagation — blocked destinations', () => {
     expect(
       await blockedReasonFor('cursor-skills', {
         resources: [ghSkill],
-        statuses: { 'cursor-skills': status('cursor-skills', { path: null, exists: false }) },
+        statuses: {
+          'cursor-skills': libraryLocationStatus('cursor-skills', { path: null, exists: false }),
+        },
       })
     ).toBe('unsupported-location');
   });
@@ -324,7 +309,7 @@ describe('previewLibraryPropagation — blocked destinations', () => {
     expect(
       await blockedReasonFor('cursor-skills', {
         resources: [ghSkill],
-        statuses: { 'cursor-skills': status('cursor-skills', { writable: false }) },
+        statuses: { 'cursor-skills': libraryLocationStatus('cursor-skills', { writable: false }) },
       })
     ).toBe('location-unwritable');
   });
@@ -550,7 +535,7 @@ describe('previewLibraryPropagation — staleness binding', () => {
   it('changes the state hash when a destination stops being writable', async () => {
     const before = await previewGh([instance('mango-skills', 'hash-a')]);
     const after = await previewGh([instance('mango-skills', 'hash-a')], {
-      'claude-skills': status('claude-skills', { writable: false }),
+      'claude-skills': libraryLocationStatus('claude-skills', { writable: false }),
     });
 
     expect(after.stateHash).not.toBe(before.stateHash);

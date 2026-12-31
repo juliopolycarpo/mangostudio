@@ -190,14 +190,10 @@ async function spawnAndWait(
 /** Run `bun run --filter <pkg> <script>` for a workspace. */
 export async function runWorkspaceScript(
   workspace: WorkspaceName,
-  script: string,
-  opts?: { ifPresent?: boolean }
+  script: string
 ): Promise<RunResult> {
   const ws = WORKSPACES[workspace];
-  const cmd = ['bun', 'run'];
-  if (opts?.ifPresent) cmd.push('--if-present');
-  cmd.push('--filter', ws.packageName, script);
-  return runCommand(`${workspace}:${script}`, cmd);
+  return runCommand(`${workspace}:${script}`, ['bun', 'run', '--filter', ws.packageName, script]);
 }
 
 /**

@@ -1,11 +1,5 @@
-import type { Kysely } from 'kysely';
-
 import { getDb } from '../../../db/database';
-import type {
-  Database,
-  LibraryDivergenceAckInsert,
-  LibraryDivergenceAckSelect,
-} from '../../../db/types';
+import type { LibraryDivergenceAckInsert, LibraryDivergenceAckSelect } from '../../../db/types';
 import { generateId } from '../../../utils/id';
 
 export interface DivergenceAckRecord {
@@ -55,18 +49,14 @@ function toRecords(rows: readonly LibraryDivergenceAckSelect[]): DivergenceAckRe
 }
 
 /**
- * `injected` is resolved per call rather than defaulted at construction, so that
+ * `getDb()` is called per operation rather than at construction, so that
  * `resolveDeps` in `conflict-resolution.ts` gets its stated guarantee from this
  * factory instead of from the discipline of calling it lazily.
  */
-export function createDivergenceAckRepository(
-  injected?: Kysely<Database>
-): DivergenceAckRepository {
-  const db = (): Kysely<Database> => injected ?? getDb();
-
+export function createDivergenceAckRepository(): DivergenceAckRepository {
   return {
     async list(userId, profileId) {
-      const rows = await db()
+      const rows = await getDb()
         .selectFrom('library_divergence_acks')
         .selectAll()
         .where('userId', '=', userId)
@@ -78,7 +68,7 @@ export function createDivergenceAckRepository(
 
     async listFor(userId, profileId, resourceKeys) {
       if (resourceKeys.length === 0) return [];
-      const rows = await db()
+      const rows = await getDb()
         .selectFrom('library_divergence_acks')
         .selectAll()
         .where('userId', '=', userId)
@@ -98,7 +88,7 @@ export function createDivergenceAckRepository(
         contentHashesJson: JSON.stringify(record.contentHashes),
         acknowledgedAt: record.acknowledgedAtMs,
       };
-      await db()
+      await getDb()
         .insertInto('library_divergence_acks')
         .values(values)
         // Re-acknowledging a resource replaces the accepted hash set instead of
@@ -115,7 +105,7 @@ export function createDivergenceAckRepository(
 
     async remove(userId, profileId, resourceKeys) {
       if (resourceKeys.length === 0) return;
-      await db()
+      await getDb()
         .deleteFrom('library_divergence_acks')
         .where('userId', '=', userId)
         .where('profileId', '=', profileId)

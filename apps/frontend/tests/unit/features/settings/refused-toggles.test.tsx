@@ -6,7 +6,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
-import type { McpServer } from '@mangostudio/shared/mcp';
 import type { SkillDescriptor } from '@mangostudio/shared/skills';
 import type { ToolSettingsDescriptor } from '@mangostudio/shared/tool-settings';
 import userEvent from '@testing-library/user-event';
@@ -16,30 +15,13 @@ import { McpServerTools } from '../../../../src/features/settings/mcp/components
 import { SkillRow } from '../../../../src/features/settings/skills/components/SkillRow';
 import { SkillSourceToggles } from '../../../../src/features/settings/skills/components/SkillSourceToggles';
 import { ToolSettingsRow } from '../../../../src/features/settings/tools/components/ToolSettingsRow';
+import { mcpServer } from '../../../support/fixtures/mcp-server';
 import { fireEvent, render, screen } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const scenario = installFetchScenario();
 
-const SERVER: McpServer = {
-  id: 'server-1',
-  name: 'Weather',
-  slug: 'weather',
-  transport: 'stdio',
-  environmentId: 'local',
-  command: 'bunx',
-  args: ['weather-mcp'],
-  env: {},
-  secretEnvNames: [],
-  url: null,
-  headerNames: [],
-  enabled: true,
-  timeoutMs: null,
-  status: 'connected',
-  createdAt: 1,
-  updatedAt: 1,
-  revision: '"1"',
-};
+const SERVER = mcpServer();
 
 const SKILL: SkillDescriptor = {
   key: 'mango:gh',

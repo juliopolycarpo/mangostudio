@@ -10,6 +10,7 @@ import {
   removeDirectoryWithRetry,
 } from '../github-fixture-cleanup';
 import { isProcessAbsent, type ProcessLivenessProbe } from '../process-liveness';
+import { reserveEphemeralPort } from '../rust-serve-dial';
 import { createReleaseDiagnostics, readRootIdentity } from './managed-process-diagnostics';
 
 const DEFAULT_DIAGNOSTIC_LIMIT_BYTES = 32 * 1024;
@@ -83,23 +84,6 @@ export function shellRemovalError(stderr: string): NodeJS.ErrnoException {
   return Object.assign(new Error(stderr.trim()), code ? { code } : {});
 }
 
-/** Allocates an OS-selected loopback port and releases the reservation immediately. */
-async function reserveEphemeralPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  const address = server.address();
-  await new Promise<void>((resolve, reject) => {
-    server.close((error) => (error ? reject(error) : resolve()));
-  });
-  if (!address || typeof address === 'string') {
-    throw new Error('Failed to allocate an ephemeral fixture port.');
-  }
-  return address.port;
-}
-
 /**
  * Owns one child process, its ephemeral port, bounded diagnostics, and temp
  * storage. Teardown escalates from SIGTERM to SIGKILL and supports a final
@@ -111,7 +95,7 @@ export async function createManagedProcessFixture(options: {
   /** Inject removal failures/postconditions without racing the host filesystem. */
   removeTempDir?: (path: string) => Promise<void>;
 }): Promise<ManagedProcessFixture> {
-  let port = await reserveEphemeralPort();
+  let port = reserveEphemeralPort();
   const tempDir = await mkdtemp(join(tmpdir(), options.tempPrefix));
   const limit = options.diagnosticLimitBytes ?? DEFAULT_DIAGNOSTIC_LIMIT_BYTES;
   let child: Bun.Subprocess | null = null;
@@ -196,7 +180,7 @@ export async function createManagedProcessFixture(options: {
     await Promise.all([stdoutCapture, stderrCapture]);
     if (!PORT_TAKEN_PATTERN.test(stderr)) return false;
     lostPorts.push(port);
-    port = await reserveEphemeralPort();
+    port = reserveEphemeralPort();
     stdout = '';
     stderr = '';
     startChild(buildSpawnOptions(port));

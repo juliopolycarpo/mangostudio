@@ -29,17 +29,14 @@ export interface GitSummaryBatcher {
  * window focus refetches every mounted badge) leave as one request per
  * {@link GIT_BATCH_STATE_MAX_CHAT_IDS} ids, the most the endpoint accepts.
  *
- * `flushDelayMs` is how long a read waits for company. Zero is a macrotask: late
- * enough for every query a single commit starts, early enough not to be felt.
+ * A read waits one zero-delay macrotask for company: late enough for every query
+ * a single commit starts, early enough not to be felt.
  *
  * @example
  * const batcher = createGitSummaryBatcher(fetchChunk);
  * const [a, b] = await Promise.all([batcher.load('chat-a'), batcher.load('chat-b')]); // one request
  */
-export function createGitSummaryBatcher(
-  fetchChunk: FetchGitSummaryChunk,
-  flushDelayMs = 0
-): GitSummaryBatcher {
+export function createGitSummaryBatcher(fetchChunk: FetchGitSummaryChunk): GitSummaryBatcher {
   const waiting = new Map<string, PendingRead[]>();
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -73,7 +70,7 @@ export function createGitSummaryBatcher(
         const readers = waiting.get(chatId);
         if (readers) readers.push({ resolve, reject });
         else waiting.set(chatId, [{ resolve, reject }]);
-        flushTimer ??= setTimeout(flush, flushDelayMs);
+        flushTimer ??= setTimeout(flush, 0);
       }),
   };
 }

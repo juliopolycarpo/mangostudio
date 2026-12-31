@@ -110,15 +110,6 @@ export interface HubTerminationDeps {
   readonly removeState?: typeof removeState;
 }
 
-/** What `stopPidOrThrow` needs from its caller's dependency bag. */
-export type StopDeps = HubTerminationDeps;
-
-export interface TerminateHubOptions {
-  /** Budget for the pid to exit after a SIGTERM (POSIX). The win32 budgets are fixed above. */
-  readonly timeoutMs?: number;
-  readonly intervalMs?: number;
-}
-
 /**
  * End the hub and wait for its pid to go; true if it did.
  *
@@ -134,23 +125,18 @@ export interface TerminateHubOptions {
  * here, only while the file still names this pid: a successor may already have written its own.
  * // Usage: const stopped = await terminateHub(d, state)
  */
-export async function terminateHub(
-  d: HubTerminationDeps,
-  state: ServerState,
-  options: TerminateHubOptions = {}
-): Promise<boolean> {
-  const intervalMs = options.intervalMs ?? STOP_POLL_INTERVAL_MS;
+export async function terminateHub(d: HubTerminationDeps, state: ServerState): Promise<boolean> {
   const wait = (budgetMs: number) =>
     waitForExit(d.controller, state.pid, {
       timeoutMs: Math.max(0, budgetMs),
-      intervalMs,
+      intervalMs: STOP_POLL_INTERVAL_MS,
       now: d.now,
       sleep: d.sleep,
     });
 
   if ((d.platform ?? process.platform) !== 'win32') {
     d.controller.terminate(state.pid);
-    return await wait(options.timeoutMs ?? HUB_SHUTDOWN_WAIT_MS);
+    return await wait(HUB_SHUTDOWN_WAIT_MS);
   }
 
   const deadline = d.now() + HUB_STOP_DEADLINE_MS;
@@ -231,7 +217,7 @@ export async function assertSignalsReachHub(
  * // Usage: await stopPidOrThrow(d, state, `PID ${state.pid} did not stop.`)
  */
 export async function stopPidOrThrow(
-  d: StopDeps,
+  d: HubTerminationDeps,
   state: ServerState,
   message: string
 ): Promise<void> {

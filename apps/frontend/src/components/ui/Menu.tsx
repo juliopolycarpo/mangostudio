@@ -20,7 +20,6 @@ interface MenuProps {
   readonly onOpenChange: (open: boolean) => void;
   /** Rendered inside the positioning wrapper so the panel anchors to it. */
   readonly trigger: (props: MenuTriggerProps) => ReactNode;
-  readonly align?: 'left' | 'right';
   readonly panelClassName?: string;
   readonly children: ReactNode;
 }
@@ -31,7 +30,6 @@ export function Menu({
   open,
   onOpenChange,
   trigger,
-  align = 'right',
   // As wide as its longest entry, which a translation can make longer than the English.
   panelClassName = 'w-max min-w-56 max-w-[min(20rem,calc(100vw-2rem))]',
   children,
@@ -90,9 +88,7 @@ export function Menu({
             {...popoverBelow}
             role="menu"
             onClickCapture={handleClickCapture}
-            className={`dropdown-panel absolute top-full mt-1 p-1 ${
-              align === 'right' ? 'right-0' : 'left-0'
-            } ${panelClassName}`}
+            className={`dropdown-panel absolute top-full right-0 mt-1 p-1 ${panelClassName}`}
           >
             {children}
           </motion.div>

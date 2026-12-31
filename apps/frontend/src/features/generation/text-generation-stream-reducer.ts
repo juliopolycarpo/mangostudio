@@ -223,7 +223,7 @@ export function reduceTextGenerationStreamChunk(
     case 'external_session_started':
       return reduceExternalSessionStarted(nextState, chunk);
     case 'external_text':
-      return reduceExternalText(nextState, chunk.text);
+      return reduceTextDelta(nextState, chunk.text);
     case 'external_reasoning_started':
       // Opens the same empty trailing `thinking` part a `thinking_start`
       // chunk opens for an internal turn — `display: "omitted"` is the API
@@ -768,12 +768,6 @@ function reduceExternalSessionRebound(
   };
   const parts = state.parts.map((part, at) => (at === index ? rebound : part));
   return withAiMessageUpdate({ ...state, parts }, { parts });
-}
-
-function reduceExternalText(state: TextGenerationStreamState, textDelta: string) {
-  const text = `${state.text}${textDelta}`;
-  const parts = appendTrailingText(state.parts, 'text', textDelta);
-  return withAiMessageUpdate({ ...state, text, parts }, { text, parts });
 }
 
 /**

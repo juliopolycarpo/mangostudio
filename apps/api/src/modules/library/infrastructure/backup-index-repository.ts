@@ -13,10 +13,9 @@
  */
 
 import type { BackupSetOperation } from '@mangostudio/shared/library';
-import type { Kysely } from 'kysely';
 
 import { getDb } from '../../../db/database';
-import type { Database, LibraryBackupInsert, LibraryBackupSelect } from '../../../db/types';
+import type { LibraryBackupInsert, LibraryBackupSelect } from '../../../db/types';
 import { generateId } from '../../../utils/id';
 
 export interface LibraryBackupIndexRow {
@@ -67,18 +66,16 @@ function toRow(row: LibraryBackupSelect): LibraryBackupIndexRow {
 }
 
 /**
- * `injected` is resolved per call rather than defaulted at construction. Callers
- * already build this inside a function for exactly this reason — see
- * `conflict-resolution.ts` — but an eager `= getDb()` default leaves that as a
+ * `getDb()` is called per operation rather than at construction. Callers already
+ * build this inside a function for exactly this reason — see
+ * `conflict-resolution.ts` — but an eager `getDb()` here would leave that as a
  * rule every future caller has to know: construct me at module scope and I open
- * SQLite. Resolving here makes the safe thing the default.
+ * SQLite. Resolving per operation keeps construction safe anywhere.
  */
-export function createLibraryBackupIndex(injected?: Kysely<Database>): LibraryBackupIndex {
-  const db = (): Kysely<Database> => injected ?? getDb();
-
+export function createLibraryBackupIndex(): LibraryBackupIndex {
   return {
     async list(userId) {
-      const rows = await db()
+      const rows = await getDb()
         .selectFrom('library_backups')
         .selectAll()
         .where('userId', '=', userId)
@@ -100,7 +97,7 @@ export function createLibraryBackupIndex(injected?: Kysely<Database>): LibraryBa
         pinned: row.pinned ? 1 : 0,
         operation: row.operation,
       }));
-      await db()
+      await getDb()
         .insertInto('library_backups')
         .values(values)
         // Re-recording is how a listing reconciles: the machine has just been
@@ -119,7 +116,7 @@ export function createLibraryBackupIndex(injected?: Kysely<Database>): LibraryBa
 
     async forget(userId, environmentId, backupIds) {
       if (backupIds.length === 0) return;
-      await db()
+      await getDb()
         .deleteFrom('library_backups')
         .where('userId', '=', userId)
         .where('environmentId', '=', environmentId)

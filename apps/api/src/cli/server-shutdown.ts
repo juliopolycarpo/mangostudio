@@ -26,20 +26,15 @@ export interface ServerShutdownDeps {
   requestShutdown: HubShutdownRequester;
 }
 
+const KILL_TIMEOUT_MS = 3000;
+const KILL_POLL_INTERVAL_MS = 100;
+
 interface RunServerStopCommandOptions {
   deps?: Partial<ServerShutdownDeps>;
   signal: 'terminate' | 'kill';
-  timeoutMs: number;
-  intervalMs: number;
   noInstanceMessage: string;
   successMessage: (pid: number) => string;
   failureMessage: (pid: number) => string;
-  /**
-   * Remove the state file once the signal is sent, whether or not the pid went. For `kill`,
-   * which the hub never gets to answer. (`terminate` on win32 clears a stopped hub's file inside
-   * `terminateHub`, since a hub ended hard never removed it.)
-   */
-  removeStateAfterSignal?: boolean;
   /**
    * `killserver --force`: trust the state file's pid without comparing start tokens. A dead pid
    * is still "no instance", and a pid at or below 1 is still refused.
@@ -67,12 +62,9 @@ function resolveServerShutdownDeps(
 export async function runServerStopCommand({
   deps,
   signal,
-  timeoutMs,
-  intervalMs,
   noInstanceMessage,
   successMessage,
   failureMessage,
-  removeStateAfterSignal = false,
   skipIdentityCheck = false,
 }: RunServerStopCommandOptions): Promise<void> {
   const d = resolveServerShutdownDeps(deps);
@@ -106,19 +98,19 @@ export async function runServerStopCommand({
       endedHard = true;
       d.log(message);
     };
-    stopped = await terminateHub({ ...d, notice }, state, { timeoutMs, intervalMs });
+    stopped = await terminateHub({ ...d, notice }, state);
     // A win32 hub that was ended hard never removed its file; `terminateHub` already cleared it.
   } else {
     d.controller.kill(state.pid);
     stopped = await waitForExit(d.controller, state.pid, {
-      timeoutMs,
-      intervalMs,
+      timeoutMs: KILL_TIMEOUT_MS,
+      intervalMs: KILL_POLL_INTERVAL_MS,
       now: d.now,
       sleep: d.sleep,
     });
+    // The hub never gets to answer a kill, so its file goes whether or not the pid did.
+    await d.removeState();
   }
-
-  if (removeStateAfterSignal) await d.removeState();
 
   if (stopped) {
     d.log(successMessage(state.pid));

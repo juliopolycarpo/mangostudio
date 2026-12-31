@@ -119,22 +119,14 @@ pub(super) trait WriteIo: Send + Sync {
         path: &Path,
         expected: &[u8],
         bytes: &[u8],
-    ) -> Result<f64, RemoteError>;
-}
-
-pub(super) struct NativeWriteIo;
-
-impl WriteIo for NativeWriteIo {
-    fn write_atomic_if_unchanged(
-        &self,
-        policy: &CompiledPolicy,
-        path: &Path,
-        expected: &[u8],
-        bytes: &[u8],
     ) -> Result<f64, RemoteError> {
         io::write_atomic_if_unchanged(policy, path, expected, bytes)
     }
 }
+
+pub(super) struct NativeWriteIo;
+
+impl WriteIo for NativeWriteIo {}
 
 #[derive(Clone)]
 pub(super) struct ResponseBudget {

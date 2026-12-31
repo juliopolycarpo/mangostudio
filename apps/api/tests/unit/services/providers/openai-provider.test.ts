@@ -6,6 +6,7 @@ import type { SecretMetadataRow } from '@mangostudio/shared/types';
 import { createProviderSecretService } from '../../../../src/services/providers/core/secret-service';
 import { createOpenAIClient } from '../../../../src/services/providers/openai/client';
 import { validateOpenAIAuthContext } from '../../../../src/services/providers/openai/index';
+import { makeKyselyChain } from '../../../support/mocks/kysely-chain';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
 import { createMetadataHarness } from '../../../support/mocks/secret-metadata-harness';
@@ -395,20 +396,6 @@ describe('openai-provider listModels filtering', () => {
   });
 
   it('returns empty array when no key is configured', async () => {
-    const makeChain = (firstValue: unknown): Record<string, unknown> => {
-      const terminal = {
-        execute: () => Promise.resolve([]),
-        executeTakeFirst: () => Promise.resolve(firstValue),
-      };
-      const proxy: Record<string, unknown> = new Proxy(terminal, {
-        get(target, prop) {
-          if (prop in target) return (target as Record<string, unknown>)[prop as string];
-          return () => proxy;
-        },
-      });
-      return proxy;
-    };
-
     const insertChain = {
       values: () => ({
         onConflict: () => ({ execute: () => Promise.resolve() }),
@@ -418,9 +405,9 @@ describe('openai-provider listModels filtering', () => {
 
     await mockModule('../../../../src/db/database', () => ({
       getDb: () => ({
-        selectFrom: () => makeChain(undefined),
+        selectFrom: () => makeKyselyChain(undefined),
         insertInto: () => insertChain,
-        updateTable: () => makeChain(undefined),
+        updateTable: () => makeKyselyChain(undefined),
       }),
     }));
 

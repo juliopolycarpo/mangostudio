@@ -7,9 +7,6 @@ import { runServerStopCommand, type ServerShutdownDeps } from '../server-shutdow
 
 export type KillDeps = ServerShutdownDeps;
 
-const KILL_TIMEOUT_MS = 3000;
-const POLL_INTERVAL_MS = 100;
-
 /**
  * Force-kill the running server and clear its state file. Without `--force` the recorded pid must
  * first be shown to be the hub.
@@ -23,11 +20,8 @@ export async function runKillServer(
     deps,
     skipIdentityCheck: args.force,
     signal: 'kill',
-    timeoutMs: KILL_TIMEOUT_MS,
-    intervalMs: POLL_INTERVAL_MS,
     noInstanceMessage: 'No running instance to kill.',
     successMessage: (pid) => `MangoStudio force-killed (PID ${pid}).`,
     failureMessage: (pid) => `Failed to kill PID ${pid}.`,
-    removeStateAfterSignal: true,
   });
 }

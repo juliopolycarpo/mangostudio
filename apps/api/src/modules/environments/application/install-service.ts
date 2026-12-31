@@ -514,16 +514,14 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
   const buildPreview = async (
     recipe: InstallRecipe,
     input: RecipeInput,
-    context: InstallRequestContext,
-    artifact?: InstallerArtifact
+    context: InstallRequestContext
   ): Promise<InstallRecipePreview> =>
     (
       await buildPreviewDetail(
         probeScopeFor(context),
         recipe,
         input,
-        await deps.resolveGuard(context),
-        artifact
+        await deps.resolveGuard(context)
       )
     ).preview;
 

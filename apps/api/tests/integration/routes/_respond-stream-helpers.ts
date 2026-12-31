@@ -16,6 +16,7 @@ import type {
   RegisteredTool,
   ToolContext,
 } from '../../../src/services/tools/types';
+import { makeKyselyChain } from '../../support/mocks/kysely-chain';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
 import { registryServing } from '../../support/providers/registry-serving';
 import { makeStreamChatRow, type StreamChatOverrides } from '../../support/stream-chat-row';
@@ -43,25 +44,6 @@ export function resetStreamTestState(): void {
   agentProfileSpy = undefined;
   subagentRunnerSpy?.mockRestore();
   subagentRunnerSpy = undefined;
-}
-
-/**
- * Creates a fully chainable Kysely-mock using a Proxy.
- * - executeTakeFirst() → firstValue  (ownership checks, single-row lookups)
- * - execute()          → []          (list queries like loadHistory)
- */
-function makeChain(firstValue: unknown): Record<string, unknown> {
-  const terminal = {
-    execute: () => Promise.resolve([]),
-    executeTakeFirst: () => Promise.resolve(firstValue),
-  };
-  const proxy: Record<string, unknown> = new Proxy(terminal, {
-    get(target, prop) {
-      if (prop in target) return (target as Record<string, unknown>)[prop as string];
-      return () => proxy;
-    },
-  });
-  return proxy;
 }
 
 export interface CapturedDbMock {
@@ -165,8 +147,8 @@ function defaultSelectFrom(
 ): (table: string) => Record<string, unknown> {
   return (table) =>
     TABLES_WITHOUT_ROWS.has(table)
-      ? makeChain(undefined)
-      : makeChain(makeStreamChatRow(userId, overrides));
+      ? makeKyselyChain(undefined)
+      : makeKyselyChain(makeStreamChatRow(userId, overrides));
 }
 
 /**
@@ -204,7 +186,7 @@ export function createTestStreamDb(options: TestStreamDbOptions): Record<string,
           `stream database: expected activity_events or message_checkpoint_deltas deletion | received: ${table}`
         );
       }
-      return makeChain({ numDeletedRows: 0n });
+      return makeKyselyChain({ numDeletedRows: 0n });
     },
     getExecutor: () => FullSynchronousExecutor,
     // Better Auth is built over the database with a plugin of the hub's.
