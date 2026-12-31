@@ -491,11 +491,11 @@ function rotateLogStatement(logFile: string): string {
   return `$log = ${powerShellQuote(logFile)}; if ((Test-Path -LiteralPath $log) -and ((Get-Item -LiteralPath $log).Length -gt ${HUB_LOG_MAX_BYTES})) { Move-Item -Force -LiteralPath $log -Destination "$log.1" }`;
 }
 
+/** Only a task that is not there counts as absent: any other failed query fails the script. */
 function renderScheduledTaskStatusScript(taskName: string): string {
   return [
     "$ErrorActionPreference = 'Stop'",
-    `$task = Get-ScheduledTask -TaskName ${powerShellQuote(taskName)} -ErrorAction SilentlyContinue`,
-    'if ($null -eq $task) { Write-Output \'{"installed":false}\'; exit 0 }',
+    `try { $task = Get-ScheduledTask -TaskName ${powerShellQuote(taskName)} } catch { if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') { throw }; '{"installed":false}'; exit 0 }`,
     '$info = $task | Get-ScheduledTaskInfo',
     '$action = @($task.Actions)[0]',
     '@{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; lastResult = [int]$info.LastTaskResult } | ConvertTo-Json -Compress',
