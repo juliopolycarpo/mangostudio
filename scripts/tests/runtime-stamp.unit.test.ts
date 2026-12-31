@@ -16,20 +16,14 @@ import {
   stampRuntimeFile,
 } from '../lib/runtime-stamp';
 import { fakeElf, fakePe, fakeSignedMachO, withTail } from './support/executable-fixtures';
+import { unstampedReleaseSlot } from './support/fake-native-build-inputs';
 import { useScratchDirs } from './support/scratch-dirs';
 
 const makeDir = useScratchDirs();
 
-/** The slot `src/main.rs` links in: the magic, then zeros (unstamped). */
-function unstampedSlot(): Uint8Array {
-  const slot = new Uint8Array(RELEASE_STAMP_SLOT_BYTES);
-  slot.set(RELEASE_STAMP_MAGIC, 0);
-  return slot;
-}
-
 /** A slot already stamped with `version`, laid out the way the patcher writes it. */
 function stampedSlot(version: string): Uint8Array {
-  const slot = unstampedSlot();
+  const slot = unstampedReleaseSlot();
   slot[RELEASE_STAMP_MAGIC.length] = version.length;
   slot.set(new TextEncoder().encode(version), RELEASE_STAMP_MAGIC.length + 1);
   return slot;
@@ -77,7 +71,7 @@ class FakeCodesign {
 
 describe('stampReleaseVersion on an ELF', () => {
   test('writes the version and zeroes the rest of the slot', () => {
-    const bytes = elfWith(unstampedSlot());
+    const bytes = elfWith(unstampedReleaseSlot());
     const before = Uint8Array.from(bytes);
 
     const outcome = stampReleaseVersion(bytes, '0.1.1-canary.1234abc');
@@ -94,7 +88,7 @@ describe('stampReleaseVersion on an ELF', () => {
   });
 
   test('two versions leave binaries that differ only inside the slot', () => {
-    const first = elfWith(unstampedSlot());
+    const first = elfWith(unstampedReleaseSlot());
     const second = Uint8Array.from(first);
     const { offset } = stampReleaseVersion(first, '0.1.1-canary.1111111');
     stampReleaseVersion(second, '0.1.1-canary.2222222');
@@ -106,7 +100,7 @@ describe('stampReleaseVersion on an ELF', () => {
   });
 
   test('is idempotent for the same version and writes nothing the second time', () => {
-    const bytes = elfWith(unstampedSlot());
+    const bytes = elfWith(unstampedReleaseSlot());
     stampReleaseVersion(bytes, '0.1.1');
     const once = Uint8Array.from(bytes);
 
@@ -131,7 +125,7 @@ describe('stampReleaseVersion on an ELF', () => {
   });
 
   test('refuses a binary holding the magic twice, naming the count and offsets', () => {
-    const bytes = elfWith(unstampedSlot(), unstampedSlot());
+    const bytes = elfWith(unstampedReleaseSlot(), unstampedReleaseSlot());
     const offsets = findReleaseStampSlots(bytes);
 
     expect(offsets).toHaveLength(2);
@@ -143,14 +137,14 @@ describe('stampReleaseVersion on an ELF', () => {
   test('refuses a version longer than the field, naming its length', () => {
     const tooLong = `1.0.0-${'a'.repeat(RELEASE_STAMP_VALUE_CAPACITY)}`;
 
-    expect(() => stampReleaseVersion(elfWith(unstampedSlot()), tooLong)).toThrow(
+    expect(() => stampReleaseVersion(elfWith(unstampedReleaseSlot()), tooLong)).toThrow(
       `expected a release version of at most 64 bytes | received: ${tooLong.length} bytes`
     );
   });
 
   test('accepts a version that fills the field exactly', () => {
     const exact = `1.0.0-${'a'.repeat(RELEASE_STAMP_VALUE_CAPACITY - 6)}`;
-    const bytes = elfWith(unstampedSlot());
+    const bytes = elfWith(unstampedReleaseSlot());
 
     stampReleaseVersion(bytes, exact);
 
@@ -158,7 +152,7 @@ describe('stampReleaseVersion on an ELF', () => {
   });
 
   test.each(['', ' 1.0.0', '1.0.0\n', '1.0.é'])('refuses the unstampable version %j', (version) => {
-    expect(() => stampReleaseVersion(elfWith(unstampedSlot()), version)).toThrow(
+    expect(() => stampReleaseVersion(elfWith(unstampedReleaseSlot()), version)).toThrow(
       'expected a release version of printable ASCII without spaces'
     );
   });
@@ -173,7 +167,7 @@ describe('stampReleaseVersion on an ELF', () => {
   });
 
   test('refuses a length byte above the capacity', () => {
-    const slot = unstampedSlot();
+    const slot = unstampedReleaseSlot();
     slot[RELEASE_STAMP_MAGIC.length] = 65;
 
     expect(() => readReleaseStamp(elfWith(slot))).toThrow(
@@ -184,7 +178,7 @@ describe('stampReleaseVersion on an ELF', () => {
   test('refuses a slot cut off by the end of the file', () => {
     const bytes = withTail(
       fakeElf({ arch: 'x64', interpreter: null }),
-      unstampedSlot().subarray(0, 40)
+      unstampedReleaseSlot().subarray(0, 40)
     );
 
     expect(() => stampReleaseVersion(bytes, '0.1.1')).toThrow(
@@ -195,7 +189,7 @@ describe('stampReleaseVersion on an ELF', () => {
 
 describe('stampReleaseVersion on a PE', () => {
   test('stamps while the optional-header CheckSum is 0', () => {
-    const bytes = withTail(fakePe('x64'), unstampedSlot());
+    const bytes = withTail(fakePe('x64'), unstampedReleaseSlot());
 
     const outcome = stampReleaseVersion(bytes, '0.1.1');
 
@@ -205,7 +199,7 @@ describe('stampReleaseVersion on a PE', () => {
   });
 
   test('refuses a non-zero CheckSum, which the patch would invalidate', () => {
-    const bytes = withTail(fakePe('arm64', { checkSum: 0x00ab_cdef }), unstampedSlot());
+    const bytes = withTail(fakePe('arm64', { checkSum: 0x00ab_cdef }), unstampedReleaseSlot());
 
     expect(() => stampReleaseVersion(bytes, '0.1.1')).toThrow(
       'expected a PE optional-header CheckSum of 0 (patching would invalidate it) | received: 0xabcdef'
@@ -232,7 +226,7 @@ describe('stampReleaseVersion on a Mach-O', () => {
   });
 
   test('a signed binary carries the identifier forward for the re-sign', () => {
-    const bytes = withTail(fakeSignedMachO('arm64', 'mangostudio-runtime'), unstampedSlot());
+    const bytes = withTail(fakeSignedMachO('arm64', 'mangostudio-runtime'), unstampedReleaseSlot());
 
     expect(stampReleaseVersion(bytes, '0.1.1')).toMatchObject({
       format: 'macho',
@@ -242,7 +236,10 @@ describe('stampReleaseVersion on a Mach-O', () => {
   });
 
   test('an unsigned x64 binary is patched without a signature to restore', () => {
-    const bytes = withTail(fakeSignedMachO('x64', 'unused', { unsigned: true }), unstampedSlot());
+    const bytes = withTail(
+      fakeSignedMachO('x64', 'unused', { unsigned: true }),
+      unstampedReleaseSlot()
+    );
 
     expect(stampReleaseVersion(bytes, '0.1.1')).toMatchObject({
       changed: true,
@@ -251,7 +248,10 @@ describe('stampReleaseVersion on a Mach-O', () => {
   });
 
   test('refuses an unsigned arm64 binary, which could not run once patched', () => {
-    const bytes = withTail(fakeSignedMachO('arm64', 'unused', { unsigned: true }), unstampedSlot());
+    const bytes = withTail(
+      fakeSignedMachO('arm64', 'unused', { unsigned: true }),
+      unstampedReleaseSlot()
+    );
 
     expect(() => stampReleaseVersion(bytes, '0.1.1')).toThrow(
       'expected a signed arm64 Mach-O (the linker signs arm64 output) | received: no LC_CODE_SIGNATURE'
@@ -282,7 +282,7 @@ describe('stampRuntimeFile', () => {
   }
 
   test('stamps an ELF in place without re-signing anything', () => {
-    const path = write('runtime', elfWith(unstampedSlot()));
+    const path = write('runtime', elfWith(unstampedReleaseSlot()));
     const codesign = new FakeCodesign();
 
     const outcome = stampRuntimeFile(path, '0.1.1-canary.1234abc', { codesign: codesign.run });
@@ -295,7 +295,7 @@ describe('stampRuntimeFile', () => {
   test('re-signs and verifies a signed Mach-O in a temporary file, then renames it over the original', () => {
     const path = write(
       'runtime',
-      withTail(fakeSignedMachO('arm64', 'mangostudio_runtime-3f9a'), unstampedSlot())
+      withTail(fakeSignedMachO('arm64', 'mangostudio_runtime-3f9a'), unstampedReleaseSlot())
     );
     chmodSync(path, 0o755);
     const codesign = new FakeCodesign();
@@ -314,7 +314,7 @@ describe('stampRuntimeFile', () => {
   });
 
   test('a failing codesign leaves the original bytes and no temporary file', () => {
-    const path = write('runtime', withTail(fakeSignedMachO('arm64', 'id'), unstampedSlot()));
+    const path = write('runtime', withTail(fakeSignedMachO('arm64', 'id'), unstampedReleaseSlot()));
     const before = readFileSync(path);
     const codesign = new FakeCodesign({
       sign: { exitCode: 1, output: 'resource fork, Finder information, or similar detritus' },
@@ -328,7 +328,7 @@ describe('stampRuntimeFile', () => {
   });
 
   test('a missing codesign fails the stamp of a signed Mach-O the same way', () => {
-    const path = write('runtime', withTail(fakeSignedMachO('arm64', 'id'), unstampedSlot()));
+    const path = write('runtime', withTail(fakeSignedMachO('arm64', 'id'), unstampedReleaseSlot()));
     const codesign = new FakeCodesign({ sign: { exitCode: 127, output: 'spawn codesign ENOENT' } });
 
     expect(() => stampRuntimeFile(path, '0.1.1', { codesign: codesign.run })).toThrow(
@@ -338,7 +338,7 @@ describe('stampRuntimeFile', () => {
   });
 
   test('a re-signed file that does not verify is never renamed over the original', () => {
-    const path = write('runtime', withTail(fakeSignedMachO('arm64', 'id'), unstampedSlot()));
+    const path = write('runtime', withTail(fakeSignedMachO('arm64', 'id'), unstampedReleaseSlot()));
     const before = readFileSync(path);
     const codesign = new FakeCodesign({ verify: { exitCode: 1, output: 'invalid signature' } });
 
@@ -378,7 +378,7 @@ describe('stampRuntimeFile', () => {
   });
 
   test('an unstamped ELF stamped through a temporary file keeps its mode and leaves no sibling', () => {
-    const path = write('runtime', elfWith(unstampedSlot()));
+    const path = write('runtime', elfWith(unstampedReleaseSlot()));
     chmodSync(path, 0o750);
 
     stampRuntimeFile(path, '0.1.1');
@@ -388,7 +388,7 @@ describe('stampRuntimeFile', () => {
   });
 
   test('a refused stamp leaves the file untouched', () => {
-    const path = write('runtime', elfWith(unstampedSlot(), unstampedSlot()));
+    const path = write('runtime', elfWith(unstampedReleaseSlot(), unstampedReleaseSlot()));
     const before = readFileSync(path);
 
     expect(() => stampRuntimeFile(path, '0.1.1')).toThrow('received: 2 at offsets');

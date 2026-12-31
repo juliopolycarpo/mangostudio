@@ -15,6 +15,7 @@ import {
   snapshotNativeProcesses,
   WINDOWS_CENSUS_TIMEOUT_MS,
 } from '../lib/native-bun-qualification-process';
+import { emptyNativeCensus } from './support/empty-native-census';
 import { isAlive } from './support/process-liveness';
 import { useScratchDirs } from './support/scratch-dirs';
 import { signalPid } from './support/signal-pid';
@@ -71,11 +72,6 @@ function linuxStat({ start = '321', parentPid = 7, group = 9, session = 0 } = {}
 async function unavailableSnapshot(): Promise<NativeProcess[]> {
   await Promise.resolve();
   throw new Error('named fake census permission failure');
-}
-
-async function emptySnapshot(): Promise<NativeProcess[]> {
-  await Promise.resolve();
-  return [];
 }
 
 async function waitForFixturePid(path: string): Promise<number> {
@@ -953,7 +949,7 @@ describe('single command receipt', () => {
       timeoutSeconds: 5,
       pollIntervalMs: 10,
       settleMs: 0,
-      snapshot: emptySnapshot,
+      snapshot: emptyNativeCensus,
       stream: new CapturedOutput(),
     });
     expect(result.settlement).toMatchObject({

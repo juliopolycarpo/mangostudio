@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path';
 import { runCommand, runParallel } from '../lib/exec';
 import { CANCEL_GRACE_MS } from '../lib/process-tree';
 import { fixtureChildEnvironment } from './support/child-supervision';
+import { expectIdentical } from './support/expect-identical';
 import { isAlive, readProcessState } from './support/process-liveness';
 import {
   ECHO_STDERR,
@@ -219,12 +220,6 @@ async function expectNothingLeft(pids: ReadyPids): Promise<void> {
   }
 }
 
-/** Fails with `expected <what>: <expected> | received: <actual>`, whatever the values. */
-function expectValue(what: string, expected: unknown, actual: unknown): void {
-  if (Object.is(expected, actual)) return;
-  throw new Error(`expected ${what}: ${String(expected)} | received: ${String(actual)}`);
-}
-
 /** Reads what a stream holds, giving up when a surviving child keeps the pipe open. */
 function readText(stream: ReadableStream<Uint8Array>): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -255,16 +250,20 @@ describe('cancelling a runner', () => {
     signalPid(child, 'SIGSTOP');
     try {
       await waitFor(() => readProcessState(child) === 'T', READY_TIMEOUT_MS);
-      expectValue(`state of stopped child ${child}`, 'T', readProcessState(child));
+      expectIdentical(`state of stopped child ${child}`, 'T', readProcessState(child));
 
       // Hold the parent stopped so the kernel retains the exited child's state.
       signalPid(grandchild, 'SIGKILL');
       await waitFor(() => readProcessState(grandchild) === 'Z', READY_TIMEOUT_MS);
-      expectValue(`state of unreaped grandchild ${grandchild}`, 'Z', readProcessState(grandchild));
+      expectIdentical(
+        `state of unreaped grandchild ${grandchild}`,
+        'Z',
+        readProcessState(grandchild)
+      );
 
       const liveGrandchildren = await stillAlive([grandchild]);
-      expectValue('live fixture grandchild PIDs', '', liveGrandchildren.join(','));
-      expectValue(`stopped fixture parent ${child} is alive`, true, isAlive(child));
+      expectIdentical('live fixture grandchild PIDs', '', liveGrandchildren.join(','));
+      expectIdentical(`stopped fixture parent ${child} is alive`, true, isAlive(child));
     } finally {
       signalPid(child, 'SIGCONT');
     }
@@ -281,7 +280,7 @@ describe('cancelling a runner', () => {
 
       await expectNothingLeft(pids);
       const admitted = readFileSync(join(dir, 'production-phases.log'), 'utf8').trim().split('\n');
-      expectValue(
+      expectIdentical(
         'production admitted phases',
         phase === 'build' ? 'production:build' : 'production:build,production:browser',
         admitted.join(',')
@@ -319,8 +318,8 @@ describe('cancelling a runner', () => {
       const exitCode = await runner.exited;
       const output = `${await readText(runner.stdout as ReadableStream<Uint8Array>)}${await readText(runner.stderr as ReadableStream<Uint8Array>)}`;
 
-      expectValue('runner exit status', 143, exitCode);
-      expectValue('cancelled command label in output', true, output.includes('fake-cargo'));
+      expectIdentical('runner exit status', 143, exitCode);
+      expectIdentical('cancelled command label in output', true, output.includes('fake-cargo'));
     }
   );
 
@@ -364,7 +363,7 @@ describe('cancelling a runner', () => {
       runner.kill('SIGINT');
       await runner.exited;
 
-      expectValue('SIGINT deliveries', 'child SIGINT x1', signalDeliveries());
+      expectIdentical('SIGINT deliveries', 'child SIGINT x1', signalDeliveries());
     });
 
     test('gets Ctrl-C typed at the terminal exactly once', async () => {
@@ -375,7 +374,7 @@ describe('cancelling a runner', () => {
       await runner.proc.exited;
       await expectNothingLeft(pids);
 
-      expectValue('SIGINT deliveries', ONCE_EACH, signalDeliveries());
+      expectIdentical('SIGINT deliveries', ONCE_EACH, signalDeliveries());
     });
 
     test('gets SIGTERM, not a second SIGINT, when a terminal run is interrupted from outside', async () => {
@@ -385,7 +384,7 @@ describe('cancelling a runner', () => {
       runner.proc.kill('SIGINT');
       await runner.proc.exited;
 
-      expectValue('deliveries', 'child SIGTERM x1', signalDeliveries());
+      expectIdentical('deliveries', 'child SIGTERM x1', signalDeliveries());
     });
   });
 
@@ -395,9 +394,9 @@ describe('cancelling a runner', () => {
       const pids = await readyPids();
 
       const childGroup = processGroupOf(pids.child);
-      expectValue('child process group', pids.child, childGroup);
-      expectValue('grandchild process group', pids.child, processGroupOf(pids.grandchild));
-      expectValue('runner left in its own group', runner.pid, processGroupOf(runner.pid));
+      expectIdentical('child process group', pids.child, childGroup);
+      expectIdentical('grandchild process group', pids.child, processGroupOf(pids.grandchild));
+      expectIdentical('runner left in its own group', runner.pid, processGroupOf(runner.pid));
     });
 
     test('a nested runner leaves its children in the group it was given', async () => {
@@ -406,8 +405,8 @@ describe('cancelling a runner', () => {
       });
       const pids = await readyPids();
 
-      expectValue('nested runner child process group', runner.pid, processGroupOf(pids.child));
-      expectValue(
+      expectIdentical('nested runner child process group', runner.pid, processGroupOf(pids.child));
+      expectIdentical(
         'nested runner grandchild process group',
         runner.pid,
         processGroupOf(pids.grandchild)
@@ -421,7 +420,7 @@ describe('cancelling a runner', () => {
       const runner = startRunner([], true, { MANGO_RUNNER_GROUP: '1' });
       const pids = await readyPids();
 
-      expectValue(
+      expectIdentical(
         'child process group under a stale marker',
         pids.child,
         processGroupOf(pids.child)
@@ -436,7 +435,7 @@ describe('cancelling a runner', () => {
       const runner = startRunner(['interactive'], true);
       const pids = await readyPids();
 
-      expectValue('interactive child process group', runner.pid, processGroupOf(pids.child));
+      expectIdentical('interactive child process group', runner.pid, processGroupOf(pids.child));
     });
   });
 
@@ -453,7 +452,7 @@ describe('cancelling a runner', () => {
       await runner.exited;
       await expectNothingLeft(pids);
 
-      expectValue('SIGINT deliveries', ONCE_EACH, signalDeliveries());
+      expectIdentical('SIGINT deliveries', ONCE_EACH, signalDeliveries());
     });
 
     test('typed at a real terminal, reaches each of them exactly once', async () => {
@@ -464,7 +463,7 @@ describe('cancelling a runner', () => {
       await runner.proc.exited;
       await expectNothingLeft(pids);
 
-      expectValue('SIGINT deliveries', ONCE_EACH, signalDeliveries());
+      expectIdentical('SIGINT deliveries', ONCE_EACH, signalDeliveries());
     });
 
     // The runner above owns the group both of them are in, so the group signal
@@ -479,18 +478,10 @@ describe('cancelling a runner', () => {
       await runner.exited;
       await expectNothingLeft(pids);
 
-      expectValue('SIGINT deliveries', ONCE_EACH, signalDeliveries());
+      expectIdentical('SIGINT deliveries', ONCE_EACH, signalDeliveries());
     });
   });
 });
-
-/** Fails with `(runner guardian): expected <what>: <expected> | received: <actual>`. */
-function expectGuarded(what: string, expected: unknown, actual: unknown): void {
-  if (Object.is(expected, actual)) return;
-  throw new Error(
-    `(runner guardian): expected ${what}: ${String(expected)} | received: ${String(actual)}`
-  );
-}
 
 // SIGKILL cannot be caught, so the runner forwards nothing. The guardian it
 // started, which holds the other end of a pipe from it, sees the pipe close and
@@ -519,17 +510,18 @@ describe.skipIf(IS_WINDOWS)('SIGKILL of the runner', () => {
     const pids = await readyPids();
 
     runner.kill('SIGKILL');
-    expectGuarded('runner exit status', 137, await runner.exited);
+    expectIdentical('runner exit status', 137, await runner.exited, 'runner guardian');
 
     const left = await survivorsAfter(
       { child: pids.child, grandchild: pids.grandchild },
       KILL_BOUND_MS
     );
-    expectGuarded('live fixture pids after the runner was killed', '', left);
-    expectGuarded(
+    expectIdentical('live fixture pids after the runner was killed', '', left, 'runner guardian');
+    expectIdentical(
       'signals the guardian sent',
       'child SIGTERM x1, grandchild SIGTERM x1',
-      signalDeliveries()
+      signalDeliveries(),
+      'runner guardian'
     );
   });
 
@@ -545,17 +537,23 @@ describe.skipIf(IS_WINDOWS)('SIGKILL of the runner', () => {
 
       // Still running well inside the grace: SIGTERM alone did not move it.
       await Bun.sleep(CANCEL_GRACE_MS / 2);
-      expectGuarded('grandchild running inside the grace', true, isAlive(pids.grandchild));
+      expectIdentical(
+        'grandchild running inside the grace',
+        true,
+        isAlive(pids.grandchild),
+        'runner guardian'
+      );
 
       const left = await survivorsAfter(
         { child: pids.child, grandchild: pids.grandchild },
         KILL_BOUND_MS
       );
-      expectGuarded('live fixture pids after the grace', '', left);
-      expectGuarded(
+      expectIdentical('live fixture pids after the grace', '', left, 'runner guardian');
+      expectIdentical(
         'grandchild outlived SIGTERM for at least the grace',
         true,
-        Date.now() - killedAt >= CANCEL_GRACE_MS - 250
+        Date.now() - killedAt >= CANCEL_GRACE_MS - 250,
+        'runner guardian'
       );
     },
     GRACE_TEST_TIMEOUT_MS
@@ -569,7 +567,7 @@ describe.skipIf(IS_WINDOWS)('SIGKILL of the runner', () => {
       await readyPids();
       const guardian = await guardianOf(runner);
 
-      expectGuarded('guardian session', guardian, sessionOf(guardian));
+      expectIdentical('guardian session', guardian, sessionOf(guardian), 'runner guardian');
     }
   );
 
@@ -578,11 +576,17 @@ describe.skipIf(IS_WINDOWS)('SIGKILL of the runner', () => {
     await readyPids();
     const guardian = await guardianOf(runner);
 
-    expectGuarded('guardian process group', guardian, processGroupOf(guardian));
-    expectGuarded(
+    expectIdentical(
+      'guardian process group',
+      guardian,
+      processGroupOf(guardian),
+      'runner guardian'
+    );
+    expectIdentical(
       'runner process group apart from guardian',
       runner.pid,
-      processGroupOf(runner.pid)
+      processGroupOf(runner.pid),
+      'runner guardian'
     );
   });
 
@@ -594,7 +598,12 @@ describe.skipIf(IS_WINDOWS)('SIGKILL of the runner', () => {
     for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) signalPid(guardian, name);
     await Bun.sleep(300);
 
-    expectGuarded('guardian running after SIGINT, SIGTERM and SIGHUP', true, isAlive(guardian));
+    expectIdentical(
+      'guardian running after SIGINT, SIGTERM and SIGHUP',
+      true,
+      isAlive(guardian),
+      'runner guardian'
+    );
   });
 
   // The runner's group is the terminal's foreground group, shared with the shell
@@ -609,11 +618,26 @@ describe.skipIf(IS_WINDOWS)('SIGKILL of the runner', () => {
     await runner.exited;
 
     const childLeft = await survivorsAfter({ child: pids.child }, KILL_BOUND_MS);
-    expectGuarded('live interactive child', '', childLeft);
+    expectIdentical('live interactive child', '', childLeft, 'runner guardian');
     const guardianLeft = await survivorsAfter({ guardian }, KILL_BOUND_MS);
-    expectGuarded('live guardian once its only entry is gone', '', guardianLeft);
-    expectGuarded('group-mate grandchild still running', true, isAlive(pids.grandchild));
-    expectGuarded('signals the guardian sent', 'child SIGTERM x1', signalDeliveries());
+    expectIdentical(
+      'live guardian once its only entry is gone',
+      '',
+      guardianLeft,
+      'runner guardian'
+    );
+    expectIdentical(
+      'group-mate grandchild still running',
+      true,
+      isAlive(pids.grandchild),
+      'runner guardian'
+    );
+    expectIdentical(
+      'signals the guardian sent',
+      'child SIGTERM x1',
+      signalDeliveries(),
+      'runner guardian'
+    );
   });
 });
 
@@ -624,10 +648,10 @@ describe.skipIf(IS_WINDOWS)('the guardian when the runner is not killed', () => 
     const guardian = await guardianOf(runner);
 
     writeFileSync(join(dir, RELEASE_FILE), 'go');
-    expectGuarded('runner exit status', 0, await runner.exited);
+    expectIdentical('runner exit status', 0, await runner.exited, 'runner guardian');
 
     const left = await waitFor(() => !isAlive(guardian), GUARDIAN_EXIT_BOUND_MS);
-    expectGuarded('guardian gone after a normal runner exit', true, left);
+    expectIdentical('guardian gone after a normal runner exit', true, left, 'runner guardian');
   });
 
   test('ends with the runner on SIGTERM, after the runner stopped its children', async () => {
@@ -636,19 +660,21 @@ describe.skipIf(IS_WINDOWS)('the guardian when the runner is not killed', () => 
     const guardian = await guardianOf(runner);
 
     runner.kill('SIGTERM');
-    expectGuarded('runner exit status', 143, await runner.exited);
+    expectIdentical('runner exit status', 143, await runner.exited, 'runner guardian');
 
     await expectNothingLeft(pids);
-    expectGuarded(
+    expectIdentical(
       'guardian gone',
       true,
-      await waitFor(() => !isAlive(guardian), GUARDIAN_EXIT_BOUND_MS)
+      await waitFor(() => !isAlive(guardian), GUARDIAN_EXIT_BOUND_MS),
+      'runner guardian'
     );
     // The runner stopped them once; a guardian acting as well would make it two.
-    expectGuarded(
+    expectIdentical(
       'SIGTERM deliveries',
       'child SIGTERM x1, grandchild SIGTERM x1',
-      signalDeliveries()
+      signalDeliveries(),
+      'runner guardian'
     );
   });
 
@@ -658,7 +684,12 @@ describe.skipIf(IS_WINDOWS)('the guardian when the runner is not killed', () => 
     });
     await readyPids();
 
-    expectGuarded('guardians of a nested runner', '', findGuardianPids(runner.pid).join(','));
+    expectIdentical(
+      'guardians of a nested runner',
+      '',
+      findGuardianPids(runner.pid).join(','),
+      'runner guardian'
+    );
   });
 
   test('a guardian that died does not change how the runner ends', async () => {
@@ -670,9 +701,19 @@ describe.skipIf(IS_WINDOWS)('the guardian when the runner is not killed', () => 
     await waitFor(() => !isAlive(guardian), GUARDIAN_EXIT_BOUND_MS);
     writeFileSync(join(dir, RELEASE_FILE), 'go');
 
-    expectGuarded('runner exit status with its guardian dead', 0, await runner.exited);
+    expectIdentical(
+      'runner exit status with its guardian dead',
+      0,
+      await runner.exited,
+      'runner guardian'
+    );
     const stderr = await readText(runner.stderr as ReadableStream<Uint8Array>);
-    expectGuarded('unhandled error on stderr', false, /unhandled|error:/i.test(stderr));
+    expectIdentical(
+      'unhandled error on stderr',
+      false,
+      /unhandled|error:/i.test(stderr),
+      'runner guardian'
+    );
   });
 });
 
@@ -710,7 +751,7 @@ describe.skipIf(IS_WINDOWS)('a runner that signalled its children and then went 
   async function expectBothGone(pids: ReadyPids): Promise<void> {
     await waitFor(() => !isAlive(pids.child) && !isAlive(pids.grandchild), KILL_BOUND_MS);
     const left = [pids.child, pids.grandchild].filter((pid) => isAlive(pid));
-    expectGuarded('live fixture pids', '', left.join(','));
+    expectIdentical('live fixture pids', '', left.join(','), 'runner guardian');
   }
 
   test(
@@ -721,14 +762,20 @@ describe.skipIf(IS_WINDOWS)('a runner that signalled its children and then went 
       const guardian = await guardianOf(runner);
 
       writeFileSync(join(dir, RELEASE_FILE), 'go');
-      expectGuarded('runner exit status', 0, await runner.exited);
+      expectIdentical('runner exit status', 0, await runner.exited, 'runner guardian');
       await expectBothGone(pids);
-      expectGuarded(
+      expectIdentical(
         'guardian gone after the children left',
         true,
-        await waitFor(() => !isAlive(guardian), GUARDIAN_EXIT_BOUND_MS)
+        await waitFor(() => !isAlive(guardian), GUARDIAN_EXIT_BOUND_MS),
+        'runner guardian'
       );
-      expectGuarded('SIGTERM deliveries', ONE_SIGTERM_EACH, signalDeliveries());
+      expectIdentical(
+        'SIGTERM deliveries',
+        ONE_SIGTERM_EACH,
+        signalDeliveries(),
+        'runner guardian'
+      );
     },
     GRACE_TEST_TIMEOUT_MS
   );
@@ -744,7 +791,12 @@ describe.skipIf(IS_WINDOWS)('a runner that signalled its children and then went 
         () => existsSync(join(dir, STOP_LISTENER_ARMED_FILE)),
         READY_TIMEOUT_MS
       );
-      expectGuarded('runner armed its stop marker before the SIGTERM', true, armed);
+      expectIdentical(
+        'runner armed its stop marker before the SIGTERM',
+        true,
+        armed,
+        'runner guardian'
+      );
 
       runner.kill('SIGTERM');
       // The children having logged their SIGTERM is not enough: the runner signals
@@ -755,13 +807,23 @@ describe.skipIf(IS_WINDOWS)('a runner that signalled its children and then went 
         () => existsSync(join(dir, STOP_ANNOUNCED_FILE)) && signalDeliveries() === ONE_SIGTERM_EACH,
         READY_TIMEOUT_MS
       );
-      expectGuarded('runner announced its stop and each child logged one SIGTERM', true, announced);
+      expectIdentical(
+        'runner announced its stop and each child logged one SIGTERM',
+        true,
+        announced,
+        'runner guardian'
+      );
       runner.kill('SIGKILL');
       await runner.exited;
 
       // Both ignore SIGTERM, so only the guardian's SIGKILL after the grace removes them.
       await expectBothGone(pids);
-      expectGuarded('SIGTERM deliveries', ONE_SIGTERM_EACH, signalDeliveries());
+      expectIdentical(
+        'SIGTERM deliveries',
+        ONE_SIGTERM_EACH,
+        signalDeliveries(),
+        'runner guardian'
+      );
     },
     GRACE_TEST_TIMEOUT_MS
   );
@@ -776,23 +838,23 @@ describe('a child that fails', () => {
     ]);
 
     const seen = results.map(({ label, exitCode }) => `${label}=${exitCode}`).join(' ');
-    expectValue('labels and exit codes', 'lane-ok=0 lane-23=23 lane-ok-too=0', seen);
+    expectIdentical('labels and exit codes', 'lane-ok=0 lane-23=23 lane-ok-too=0', seen);
   });
 
   test('exits the runner with the same code', async () => {
     const runner = startRunner(['exit', '23']);
 
-    expectValue('runner exit status', 23, await runner.exited);
+    expectIdentical('runner exit status', 23, await runner.exited);
   });
 
   test('streams the output of a child as it runs', async () => {
     const runner = startRunner(['echo']);
 
-    expectValue('runner exit status', 0, await runner.exited);
+    expectIdentical('runner exit status', 0, await runner.exited);
     const stdout = await readText(runner.stdout as ReadableStream<Uint8Array>);
     const stderr = await readText(runner.stderr as ReadableStream<Uint8Array>);
-    expectValue('child stdout on runner stdout', true, stdout.includes(ECHO_STDOUT));
-    expectValue('child stderr on runner stderr', true, stderr.includes(ECHO_STDERR));
+    expectIdentical('child stdout on runner stdout', true, stdout.includes(ECHO_STDOUT));
+    expectIdentical('child stderr on runner stderr', true, stderr.includes(ECHO_STDERR));
   });
 });
 
@@ -839,11 +901,11 @@ describe('nested parallel runners', () => {
     writeFileSync(join(dir, RELEASE_FILE), 'go');
     const exitCode = await runner.exited;
 
-    expectValue('first wave of workers started', true, firstWave);
-    expectValue('concurrent children', LIMIT, started);
-    expectValue('peak concurrent children', LIMIT, peakConcurrent());
-    expectValue('fan-out exit status', 0, exitCode);
+    expectIdentical('first wave of workers started', true, firstWave);
+    expectIdentical('concurrent children', LIMIT, started);
+    expectIdentical('peak concurrent children', LIMIT, peakConcurrent());
+    expectIdentical('fan-out exit status', 0, exitCode);
     const finished = workerEvents().filter((event) => event === 'end').length;
-    expectValue('finished workers', GROUPS * PER_GROUP, finished);
+    expectIdentical('finished workers', GROUPS * PER_GROUP, finished);
   });
 });
