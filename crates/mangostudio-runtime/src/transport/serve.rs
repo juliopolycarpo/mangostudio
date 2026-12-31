@@ -442,6 +442,16 @@ impl ServeState {
                 .is_some_and(|active| active.generation == generation)
     }
 
+    /// The code and reason to close a generation with that is no longer current: a newer hub took
+    /// its place, which it must not answer by dialling again, or this runtime is stopping.
+    fn displacement(&self) -> (u16, &'static str) {
+        if self.inner.lock().expect("ServeState mutex poisoned").closed {
+            (close_codes::RELEASED, "Runtime stopped")
+        } else {
+            (close_codes::SUPERSEDED, "Superseded")
+        }
+    }
+
     /// Gives the placeholder for `generation` its session, unless it has
     /// already stopped being current. Returns whether it took.
     fn publish(&self, generation: u64, session: Session) -> bool {
@@ -697,7 +707,8 @@ async fn serve_upgraded<P: Port>(
         state.clear_if_current(generation);
         // Nothing is held any more, so the successor does not wait for the close.
         drop(released_tx);
-        close_port(port, close_codes::RELEASED, "Runtime stopped").await;
+        let (code, reason) = state.displacement();
+        close_port(port, code, reason).await;
         return;
     }
 
@@ -721,7 +732,8 @@ async fn serve_upgraded<P: Port>(
     );
 
     if !state.publish(generation, session.clone()) {
-        session.close_now(close_codes::RELEASED, Some("Runtime stopped"));
+        let (code, reason) = state.displacement();
+        session.close_now(code, Some(reason));
         let _ = join_owned(driver_handle).await;
         return;
     }
@@ -1114,7 +1126,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use mango_protocol::frame::Frame;
-        use mango_protocol::port::{Inbound, Port, PortRx};
+        use mango_protocol::port::{Inbound, Port, PortClosure, PortRx};
 
         let state = Arc::new(ServeState::new());
         let Admission::Admitted {
@@ -1158,7 +1170,7 @@ mod tests {
                 (hub_port.split(), connection)
             }
         };
-        let (_second_hub, second) = dial(2).await;
+        let ((_second_tx, mut second_rx), second) = dial(2).await;
         let ((third_tx, mut third_rx), third) = dial(3).await;
 
         let early = tokio::time::timeout(Duration::from_millis(250), third_rx.recv()).await;
@@ -1175,6 +1187,20 @@ mod tests {
         assert!(
             matches!(hello, Some(Inbound::Frame(Frame::Hello(_)))),
             "expected the third dial's first frame: hello | received: {hello:.120?}"
+        );
+
+        let displaced = tokio::time::timeout(Duration::from_secs(30), second_rx.recv())
+            .await
+            .expect("expected the second dial to be closed");
+        assert!(
+            matches!(
+                &displaced,
+                Some(Inbound::Closed(PortClosure::Closed {
+                    code: Some(4409),
+                    ..
+                }))
+            ),
+            "expected the second dial closed as superseded: 4409 | received: {displaced:.200?}"
         );
 
         drop((third_tx, third_rx));
