@@ -1802,6 +1802,11 @@ mod real {
             events.lines()
         );
         assert!(
+            events.has_line("system", "left background processes running"),
+            "expected a notice about the stopped child | received {:?}",
+            events.lines()
+        );
+        assert!(
             pid_is_gone(&pid_file).await,
             "expected the background child in the step's group killed"
         );

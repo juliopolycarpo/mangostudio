@@ -54,10 +54,10 @@ const CONSENT_POLL: Duration = Duration::from_millis(100);
 /// Unread output chunks one run may hold before the pipe reader waits for the owner.
 const OUTPUT_TAP_CHUNKS: usize = 64;
 
-/// How long output is still read once the step has exited. A background process it left behind
-/// holds the pipes open, and waiting for it until the step's timeout would report a finished
-/// install as timed out.
-const POST_EXIT_DRAIN: Duration = Duration::from_secs(2);
+/// How long a background process that a step left behind may go on, with its output still read,
+/// once the step has exited. It holds the pipes open, and waiting for it until the step's timeout
+/// would report a finished install as timed out.
+const POST_EXIT_DRAIN: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 
 /// Publishes `install.output` frames for one run.
 pub(crate) trait InstallEvents: Send + Sync {
@@ -525,6 +525,12 @@ impl Service {
                 "system",
                 "The install step reached its timeout and its process tree was stopped; the \
                  machine may be partially changed.",
+            );
+        } else if status == RunStatus::Succeeded && terminal.ended_leftovers {
+            stream.line(
+                "system",
+                "The installer finished but left background processes running, which were \
+                 stopped; check that the tool works.",
             );
         }
         RunOutcome {

@@ -106,7 +106,9 @@ pub fn detect_external_agent_isolation() -> Option<ExternalIdentityIsolation> {
 /// Chooses the attestation by what this machine is: container first, because
 /// a container is also an OS account and the container check is the stricter
 /// one. `KUBERNETES_SERVICE_HOST` counts as a container too: a containerd pod
-/// with a private cgroup namespace shows none of the filesystem signs.
+/// with a private cgroup namespace shows none of the filesystem signs. Only on
+/// Linux, where pods run: elsewhere the variable is left over from a cluster
+/// tool, and no mount table could ever answer the stricter check.
 /// Never returns `single-user-host`.
 ///
 /// # Example
@@ -121,7 +123,8 @@ pub(crate) fn resolve_external_agent_isolation(
     mount_info: Option<&str>,
     env: &HashMap<String, String>,
 ) -> Option<ExternalIdentityIsolation> {
-    if containerized || non_empty(env, "KUBERNETES_SERVICE_HOST").is_some() {
+    let in_pod = cfg!(target_os = "linux") && non_empty(env, "KUBERNETES_SERVICE_HOST").is_some();
+    if containerized || in_pod {
         return container_isolation(home, secret, mount_info, env);
     }
     os_account_isolation(home, secret)
@@ -1013,7 +1016,7 @@ mod tests {
 
     // resolveExternalAgentIsolation
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_kubernetes_pod_without_markers_is_checked_as_a_container() {
         let (_home, path) = temp_home("isolation-kubernetes");
