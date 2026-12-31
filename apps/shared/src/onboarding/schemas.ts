@@ -4,23 +4,6 @@ import { ChatRunnerConfigurationSchema } from '../chat/schemas';
 import { GENERATION_PROMPT_MAX_LENGTH } from '../generation/limits';
 import { OperationIdSchema } from '../operations';
 
-/**
- * The first-run flow, in order. A step is a question the person answers once,
- * not a screen: `folder` asks where work happens, `chat` asks the agent to
- * answer. Order matters — resume walks this list and stops at the first step
- * the machine cannot already satisfy.
- */
-export const ONBOARDING_STEP_IDS = [
-  'welcome',
-  'folder',
-  'toolchain',
-  'agents',
-  'service',
-  'chat',
-] as const;
-
-export type OnboardingStepId = (typeof ONBOARDING_STEP_IDS)[number];
-
 export const OnboardingStepIdSchema = Type.Union([
   Type.Literal('welcome'),
   Type.Literal('folder'),
@@ -29,6 +12,18 @@ export const OnboardingStepIdSchema = Type.Union([
   Type.Literal('service'),
   Type.Literal('chat'),
 ]);
+
+export type OnboardingStepId = Static<typeof OnboardingStepIdSchema>;
+
+/**
+ * The first-run flow, in order. A step is a question the person answers once,
+ * not a screen: `folder` asks where work happens, `chat` asks the agent to
+ * answer. Order matters — resume walks this list and stops at the first step
+ * the machine cannot already satisfy.
+ */
+export const ONBOARDING_STEP_IDS: readonly OnboardingStepId[] = OnboardingStepIdSchema.anyOf.map(
+  (literal) => literal.const
+);
 
 /** Bounds a persisted path so a malformed client cannot grow the settings row without limit. */
 export const WORKDIR_MAX_LENGTH = 4096;

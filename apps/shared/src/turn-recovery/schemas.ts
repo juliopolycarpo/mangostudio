@@ -21,17 +21,6 @@ export const TURN_RECOVERY_MAX_RESULT_LENGTH = 2_000;
 export const TURN_RECOVERY_MAX_TEXT_LENGTH = 8_000;
 export const TURN_RECOVERY_MAX_RETRY_CALLS = 50;
 
-export const TURN_CHECKPOINT_STATUSES = [
-  'active',
-  'completed',
-  'interrupted',
-  'dismissed',
-  'resumed',
-] as const;
-
-// Written as a literal tuple rather than mapped from the array above:
-// TypeBox infers a union by walking a tuple, and a mapped array widens to
-// `TSchema[]`, which infers as `never` and silently erases the type.
 export const TurnCheckpointStatusSchema = Type.Union([
   Type.Literal('active'),
   Type.Literal('completed'),
@@ -41,18 +30,9 @@ export const TurnCheckpointStatusSchema = Type.Union([
 ]);
 export type TurnCheckpointStatus = Static<typeof TurnCheckpointStatusSchema>;
 
-export const TURN_INTERRUPTION_REASON_CODES = [
-  'client_disconnect',
-  'server_restart',
-  'provider_error',
-  'user_cancelled',
-  'tool_loop_exhausted',
-  'unknown',
-] as const;
+export const TURN_CHECKPOINT_STATUSES: readonly TurnCheckpointStatus[] =
+  TurnCheckpointStatusSchema.anyOf.map((literal) => literal.const);
 
-// Written as a literal tuple rather than mapped from the array above:
-// TypeBox infers a union by walking a tuple, and a mapped array widens to
-// `TSchema[]`, which infers as `never` and silently erases the type.
 export const TurnInterruptionReasonCodeSchema = Type.Union([
   Type.Literal('client_disconnect'),
   Type.Literal('server_restart'),
@@ -62,6 +42,9 @@ export const TurnInterruptionReasonCodeSchema = Type.Union([
   Type.Literal('unknown'),
 ]);
 export type TurnInterruptionReasonCode = Static<typeof TurnInterruptionReasonCodeSchema>;
+
+export const TURN_INTERRUPTION_REASON_CODES: readonly TurnInterruptionReasonCode[] =
+  TurnInterruptionReasonCodeSchema.anyOf.map((literal) => literal.const);
 
 export const IncompleteToolCallOutcomeSchema = Type.Union([
   Type.Literal('not_started'),

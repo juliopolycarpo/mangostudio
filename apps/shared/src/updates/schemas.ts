@@ -10,6 +10,7 @@ import type { Static } from 'typebox';
 import Type from 'typebox';
 
 import { SSEErrorEventSchema } from '../errors';
+import { SOURCE_SHA_PATTERN } from '../runtime-home/schemas';
 
 /** Release channel a build came from or an upgrade targets. */
 export const UpdateChannelSchema = Type.Union([Type.Literal('stable'), Type.Literal('canary')]);
@@ -122,7 +123,7 @@ export const MachineUpdateStatusSchema = Type.Object({
 });
 export type MachineUpdateStatus = Static<typeof MachineUpdateStatusSchema>;
 
-export const UPGRADE_SHA_PATTERN = '^[0-9a-f]{7,40}$';
+export const UPGRADE_SHA_PATTERN = SOURCE_SHA_PATTERN.source;
 
 /**
  * A pinned upgrade version: optional leading `v`, semver core, optional

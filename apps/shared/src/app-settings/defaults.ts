@@ -10,6 +10,7 @@ import {
   SUBAGENT_MAX_TURNS_MIN,
 } from '../agentic-limits';
 import type { ContextCompactionBehavior, ContextSettings } from '../chat';
+import { DEFAULT_CONTEXT_SETTINGS } from '../chat/context-severity';
 import { CHAT_TITLE_PROMPT_LENGTH_DEFAULT, clampChatTitlePromptLength } from '../chat/title';
 import {
   DEFAULT_EXTERNAL_AGENT_SETTINGS,
@@ -102,13 +103,7 @@ export const DEFAULT_PROMPT_SETTINGS: PromptSettings = {
   customRules: [],
 };
 
-export const DEFAULT_CONTEXT_SETTINGS: ContextSettings = {
-  compactionBehavior: 'ask',
-  warningThreshold: 0.85,
-  dangerThreshold: 0.92,
-  hardStopThreshold: 0.97,
-  preferredSummaryModel: 'current_model',
-};
+export { DEFAULT_CONTEXT_SETTINGS };
 
 export const DEFAULT_CHAT_TITLE_SETTINGS: ChatTitleSettings = {
   autoRenameEnabled: true,

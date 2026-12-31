@@ -18,7 +18,6 @@ import {
   LIBRARY_LOCATION_DEFINITIONS,
   LIBRARY_TARGET_DEFINITIONS,
   listLibraryTargetDescriptors,
-  listLibraryTargetLocationIds,
   MANGO_CONFIG_HOME_ENV_KEY,
 } from '@mangostudio/shared/library/host';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
@@ -306,7 +305,7 @@ describe('library target registry', () => {
    */
   it('roots every MangoStudio location at the one config home', () => {
     const mango = getLibraryTarget('mangostudio');
-    const mangoLocationIds = listLibraryTargetLocationIds('mangostudio').filter((id) =>
+    const mangoLocationIds = [...new Set(Object.values(mango?.reads ?? {}).flat())].filter((id) =>
       id.startsWith('mango-')
     );
     expect(mangoLocationIds.sort()).toEqual([
@@ -430,19 +429,6 @@ describe('library target registry', () => {
         env: {},
       })
     ).toBeNull();
-  });
-
-  it('lists every target location once', () => {
-    const ids = listLibraryTargetLocationIds('claude');
-
-    expect(ids).toEqual([
-      'claude-skills',
-      'claude-agents',
-      'claude-commands',
-      'claude-instructions',
-      'claude-settings',
-      'claude-hooks',
-    ]);
   });
 });
 

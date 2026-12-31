@@ -9,7 +9,6 @@ import { AGENT_CLI_DEFINITIONS } from '@mangostudio/shared/environments/detectio
 import {
   assertLibraryRegistryConsistency,
   getLibraryTarget,
-  listLibraryTargetLocationIds,
 } from '@mangostudio/shared/library/host';
 
 describe('AGENT_CLI_DEFINITIONS', () => {
@@ -34,7 +33,7 @@ describe('the Antigravity library target', () => {
   it('is registered with its documented locations and no command directory', () => {
     const target = getLibraryTarget('antigravity');
     expect(target?.displayNameKey).toBe('library.targets.antigravity');
-    expect(listLibraryTargetLocationIds('antigravity')).toEqual([
+    expect([...new Set(Object.values(target?.reads ?? {}).flat())]).toEqual([
       'antigravity-skills',
       'antigravity-cli-skills',
       'antigravity-gemini-skills',

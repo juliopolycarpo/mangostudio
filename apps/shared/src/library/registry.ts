@@ -726,12 +726,6 @@ export function getLibraryTarget(id: LibraryTargetId): TargetDefinition | undefi
   return targetById.get(id);
 }
 
-export function listLibraryTargetLocationIds(id: LibraryTargetId): LibraryLocationId[] {
-  const target = getLibraryTarget(id);
-  if (!target) return [];
-  return [...new Set(Object.values(target.reads).flat())];
-}
-
 export function listLibraryTargetDescriptors(): LibraryTargetDescriptor[] {
   return LIBRARY_TARGET_DEFINITIONS.map((target) => ({
     id: target.id,

@@ -25,18 +25,12 @@ import {
 import { RuntimeShellKindSchema } from '../manifest';
 import { RuntimeShellEnvPolicySchema } from './shell';
 
-/**
- * Bounds `assertTerminalSize` enforces by hand today (integer, `TERMINAL_COLS_MIN`
- * to `TERMINAL_COLS_MAX`); mirrored here rather than invented.
- */
+/** An integer from `TERMINAL_COLS_MIN` to `TERMINAL_COLS_MAX`; the runtime host checks it again. */
 const RuntimeTerminalColsSchema = Type.Integer({
   minimum: TERMINAL_COLS_MIN,
   maximum: TERMINAL_COLS_MAX,
 });
-/**
- * Bounds `assertTerminalSize` enforces by hand today (integer, `TERMINAL_ROWS_MIN`
- * to `TERMINAL_ROWS_MAX`); mirrored here rather than invented.
- */
+/** An integer from `TERMINAL_ROWS_MIN` to `TERMINAL_ROWS_MAX`; the runtime host checks it again. */
 const RuntimeTerminalRowsSchema = Type.Integer({
   minimum: TERMINAL_ROWS_MIN,
   maximum: TERMINAL_ROWS_MAX,

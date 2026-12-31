@@ -54,6 +54,11 @@ const ContinuationReasonCodeSchema = Type.Union([
   Type.Literal('tool_result_cursor_loss'),
   Type.Literal('envelope_malformed'),
 ]);
+/**
+ * Normalized reason for a continuation degradation event.
+ * Used in both persisted MessageParts and live SSE events.
+ */
+export type ContinuationReasonCode = Static<typeof ContinuationReasonCodeSchema>;
 
 export const SSEUserMessageIdEventSchema = Type.Object({
   type: Type.Literal('user_message_id'),
@@ -652,9 +657,9 @@ const SSEExternalNoticeEventSchema = Type.Object(
 /**
  * How the turn ended, as data rather than as prose.
  *
- * The vendor's own `completed` and `error` are only two of nine ways a turn
- * stops — the other seven are the hub's verdict on a vendor that stopped being
- * reachable, answerable or affordable. The durable record keeps all nine on
+ * The vendor finishing or failing is only part of how a turn stops: the rest is
+ * the user's cancel or the hub's verdict on a vendor that stopped being
+ * reachable, answerable or affordable. The durable record keeps the reason on
  * `external_turn.terminalReason`, so the live stream has to carry the same value
  * or a reload changes what the user is told about a turn they just watched.
  */

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
+import { ConnectorStatusSchema } from '@mangostudio/shared/connectors';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { MessagePart } from '@mangostudio/shared/types';
+import Value from 'typebox/value';
 
 import { getDb } from '../../src/db/database';
 import { getConfig } from '../../src/lib/config';
@@ -358,6 +360,8 @@ describe('ChatGPT connector lifecycle E2E', () => {
       planType: 'plus',
       resetCredits: { availableCount: 2 },
     });
+    // The shared schema must describe the fullest connector the route returns.
+    expect(Value.Check(ConnectorStatusSchema, { connectors: [relisted] })).toBe(true);
   });
 
   it('keeps the models enabled while the user signs in again', async () => {

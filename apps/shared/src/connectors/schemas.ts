@@ -216,10 +216,39 @@ export const ChatGptUsageStatsResponseSchema = Type.Object({
 
 export type ChatGptUsageStatsResponse = Static<typeof ChatGptUsageStatsResponseSchema>;
 
-/** Loose runtime check schema for ConnectorStatus — connectors array may contain any shape. */
-export const ConnectorStatusSchema = Type.Object({
-  connectors: Type.Array(Type.Any()),
+/** A configured API connector, as the connector routes return it. */
+const ConnectorSchema = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  provider: ProviderTypeSchema,
+  configured: Type.Boolean(),
+  source: SecretSourceSchema,
+  maskedSuffix: Type.Union([Type.String(), Type.Null()]),
+  updatedAt: Type.Number(),
+  lastValidatedAt: Type.Union([Type.Number(), Type.Null()]),
+  lastValidationError: Type.Union([Type.String(), Type.Null()]),
+  enabledModels: Type.Array(Type.String()),
+  userId: Type.Union([Type.String(), Type.Null()]),
+  baseUrl: Type.Union([Type.String(), Type.Null()]),
+  organizationId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  projectId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  /** UI-safe account label for OAuth-backed connectors. */
+  accountLabel: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  /** Provider-specific subscription plan label when known. */
+  planType: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  /** True when the connector must be signed in again before use. */
+  needsReauth: Type.Optional(Type.Boolean()),
+  /** Latest plan-quota snapshot for ChatGPT connectors, when one was captured. */
+  usage: Type.Optional(Type.Union([ChatGptUsageSnapshotSchema, Type.Null()])),
 });
+
+export type Connector = Static<typeof ConnectorSchema>;
+
+export const ConnectorStatusSchema = Type.Object({
+  connectors: Type.Array(ConnectorSchema),
+});
+
+export type ConnectorStatus = Static<typeof ConnectorStatusSchema>;
 
 export const StartChatGptOAuthBodySchema = Type.Object({
   name: Type.String({ minLength: 1 }),

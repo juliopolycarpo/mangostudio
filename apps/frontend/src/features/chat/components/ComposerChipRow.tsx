@@ -150,7 +150,7 @@ interface Chip {
 function SummaryContext({ info }: { info: ContextInfo }) {
   return (
     <span className="flex shrink-0 items-center gap-1 tabular-nums text-fg-muted">
-      <ContextRing ratio={info.estimatedUsageRatio} severity={info.severity} showValue={false} />
+      <ContextRing ratio={info.estimatedUsageRatio} showValue={false} />
       {`${Math.round(info.estimatedUsageRatio * 100)}%`}
     </span>
   );

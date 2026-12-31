@@ -1,10 +1,10 @@
 import type { ContextSeverity } from '@mangostudio/shared/chat';
 
+import { useContextSeverity } from '@/hooks/use-context-severity';
 import { useI18n } from '@/hooks/use-i18n';
 
 interface ContextRingProps {
   ratio: number;
-  severity: ContextSeverity;
   /**
    * Draws the percentage inside the ring. Turn it off where the caller prints
    * the figure beside the ring in running text, as the composer's chip does: a
@@ -49,7 +49,7 @@ const SEVERITY_STROKE: Record<ContextSeverity, string> = {
  * an `aria-hidden` wrapper — swallow the SVG `<title>` below, which is what
  * both of the current call sites do.
  */
-export function ContextRing({ ratio, severity, showValue = true }: ContextRingProps) {
+export function ContextRing({ ratio, showValue = true }: ContextRingProps) {
   const { t } = useI18n();
   const size = showValue ? 20 : 16;
   const stroke = 2.5;
@@ -58,7 +58,7 @@ export function ContextRing({ ratio, severity, showValue = true }: ContextRingPr
   const offset = circumference * (1 - Math.min(ratio, 1));
   const pct = Math.round(ratio * 100);
 
-  const color = SEVERITY_STROKE[severity];
+  const color = SEVERITY_STROKE[useContextSeverity(ratio)];
 
   return (
     <div

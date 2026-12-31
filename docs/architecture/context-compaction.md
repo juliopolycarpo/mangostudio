@@ -28,6 +28,8 @@ The computed `ContextSnapshot` above belongs to `context-policy.ts`. `buildPersi
 
 ## Severity Thresholds
 
+The default bands:
+
 | Ratio  | Severity   | Action                             |
 | ------ | ---------- | ---------------------------------- |
 | 0–69%  | `normal`   | No warning                         |
@@ -36,7 +38,7 @@ The computed `ContextSnapshot` above belongs to `context-policy.ts`. `buildPersi
 | 92–96% | `danger`   | `danger` ring + compaction callout |
 | 97%+   | `critical` | `danger` ring + immediate callout  |
 
-Display thresholds are defined in [`chat/context-severity.ts`](../../apps/shared/src/chat/context-severity.ts) and re-exported by `context-policy.ts`. They are separate from configurable compaction thresholds.
+Display thresholds are defined in [`chat/context-severity.ts`](../../apps/shared/src/chat/context-severity.ts) and re-exported by `context-policy.ts`. The context rings start `warning`, `danger` and `critical` at the user's own warning, danger and hard stop thresholds, like the warning callout does. The persisted `severity` always uses the defaults.
 
 ## Context Ring
 

@@ -122,6 +122,7 @@ export const ContextInfoSchema = Type.Object({
   contextLimit: Type.Number(),
   estimatedUsageRatio: Type.Number(),
   mode: ContextModeSchema,
+  /** Banded by the default thresholds. The app bands the ratio by the user's own. */
   severity: ContextSeveritySchema,
 });
 

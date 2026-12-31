@@ -13,7 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { join } from 'node:path';
 
-import { directoryHashDomainVersion } from '@mangostudio/shared/library';
+import { DIRECTORY_HASH_DOMAIN_VERSION } from '@mangostudio/shared/library';
 import type {
   RuntimeCapabilityManifest,
   RuntimeReadFileParams,
@@ -45,7 +45,7 @@ let previousLogGate: string | undefined;
 const CURRENT_MANIFEST: RuntimeCapabilityManifest = {
   ...TEST_RUNTIME_MANIFEST,
   enforcesPathPolicy: true,
-  directoryHashDomain: directoryHashDomainVersion(),
+  directoryHashDomain: DIRECTORY_HASH_DOMAIN_VERSION,
 };
 
 /** Answers a read the way a runtime would, so the hub sees a well-formed result. */

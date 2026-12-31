@@ -6,7 +6,11 @@ export {
   CHAT_ATTACHMENT_MAX_SIZE_BYTES,
   CHAT_ATTACHMENT_MAX_SIZE_MB,
 } from './attachment-types';
-export { type ContextSeverity, getContextSeverity } from './context-severity';
+export {
+  type ContextSeverity,
+  type ContextThresholds,
+  getContextSeverity,
+} from './context-severity';
 export {
   type GalleryPage,
   GalleryPageSchema,

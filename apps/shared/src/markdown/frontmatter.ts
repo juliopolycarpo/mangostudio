@@ -76,8 +76,8 @@ export interface FrontmatterBlock {
  * leave the text of every other as it is. The lines of all blocks, in order, are
  * the lines given.
  *
- * Unlike {@link parseMarkdownFrontmatter}, which reads a nested key as one more
- * top-level key, this keeps nested lines inside the entry they belong to.
+ * Unlike {@link parseMarkdownFrontmatter}, which skips the keys of a nested
+ * mapping, this keeps nested lines inside the entry they belong to.
  */
 export function splitFrontmatterBlocks(
   lines: ReadonlyArray<string>

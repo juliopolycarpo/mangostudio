@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
   CUSTOM_INSTRUCTION_LOCATION_ID,
-  directoryHashDomainVersion,
+  DIRECTORY_HASH_DOMAIN_VERSION,
   type LibraryInstance,
   type LibraryLocationId,
   type LibraryLocationStatus,
@@ -108,7 +108,7 @@ function preview(
               (id) => [id, machine.statuses?.[id] ?? libraryLocationStatus(id)] as const
             )
           ),
-          directoryHashDomain: machine.directoryHashDomain ?? directoryHashDomainVersion(),
+          directoryHashDomain: machine.directoryHashDomain ?? DIRECTORY_HASH_DOMAIN_VERSION,
           ...(harness.sharing !== null && {
             sharing: { copies: [], folders: [], unreadable: [], ...harness.sharing },
           }),

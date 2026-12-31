@@ -13,7 +13,10 @@ import type {
   PropagationPreviewEntry,
   PropagationPreviewRequest,
 } from '@mangostudio/shared/library';
-import { directoryHashDomainVersion, enabledLibraryLocations } from '@mangostudio/shared/library';
+import {
+  DIRECTORY_HASH_DOMAIN_VERSION,
+  enabledLibraryLocations,
+} from '@mangostudio/shared/library';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
 import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
@@ -150,7 +153,7 @@ function preview(
       statuses: new Map(
         request.targetLocationIds.map((id) => [id, describeLocation(id, env)] as const)
       ),
-      directoryHashDomain: directoryHashDomainVersion(),
+      directoryHashDomain: DIRECTORY_HASH_DOMAIN_VERSION,
       sharing: { copies: [], folders: [], unreadable: [] },
     }),
     // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
@@ -848,7 +851,7 @@ function previewRemoteMachines(
         statuses: new Map(
           request.targetLocationIds.map((id) => [id, describeLocation(id, env)] as const)
         ),
-        directoryHashDomain: machines.hashDomains?.[environmentId] ?? directoryHashDomainVersion(),
+        directoryHashDomain: machines.hashDomains?.[environmentId] ?? DIRECTORY_HASH_DOMAIN_VERSION,
         sharing: { copies: [], folders: [], unreadable: [] },
       };
     },
@@ -965,7 +968,7 @@ describe('propagation apply — keeping a divergence across machines', () => {
   it('refuses to keep hashes that runtimes computed in different directory domains', async () => {
     // Distinct hashes across directory-hash domains do not prove distinct content,
     // so the preview calls the skill incomparable and there is nothing to keep.
-    const hashDomains = { 'box-a': directoryHashDomainVersion(), 'box-b': 1 };
+    const hashDomains = { 'box-a': DIRECTORY_HASH_DOMAIN_VERSION, 'box-b': 1 };
     const { outcome, stored } = await keepDivergence(['box-a', 'box-b'], { hashDomains });
 
     expect({ outcome, stored }).toEqual({

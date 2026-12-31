@@ -10,7 +10,10 @@ import type {
   PropagationPreview,
   PropagationPreviewEntry,
 } from '@mangostudio/shared/library';
-import { directoryHashDomainVersion, enabledLibraryLocations } from '@mangostudio/shared/library';
+import {
+  DIRECTORY_HASH_DOMAIN_VERSION,
+  enabledLibraryLocations,
+} from '@mangostudio/shared/library';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
 import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
@@ -115,7 +118,7 @@ function previewSkills(
         statuses: new Map(
           [...targetLocationIds].map((id) => [id, describeLocation(id, pathEnv)] as const)
         ),
-        directoryHashDomain: directoryHashDomainVersion(),
+        directoryHashDomain: DIRECTORY_HASH_DOMAIN_VERSION,
         sharing: { copies: [], folders: [], unreadable: [] },
       }),
       // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.

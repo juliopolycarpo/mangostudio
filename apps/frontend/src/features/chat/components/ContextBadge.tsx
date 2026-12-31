@@ -1,11 +1,11 @@
 /**
  * How much of the model's window this chat has spent, as a composer chip.
  *
- * The same ring an external agent gets, drawn from the tracker's own ratio and
- * severity: the strip should not spell `context: 9.6k/1.0M` onto a wrapped line
- * for one runner and draw a ring for another. Escalation is the ring's colour,
- * and it stays quiet until the tracker says otherwise — a context figure that
- * shouts at 20% teaches people to ignore it at 95%.
+ * The same ring an external agent gets, drawn from the tracker's own ratio: the
+ * strip should not spell `context: 9.6k/1.0M` onto a wrapped line for one runner
+ * and draw a ring for another. Escalation is the ring's colour, and it stays
+ * quiet until the user's warning threshold — a context figure that shouts at
+ * 20% teaches people to ignore it at 95%.
  */
 
 import type { CoreMessages } from '@mangostudio/shared/i18n';
@@ -40,7 +40,6 @@ export function ContextBadge({ info }: { info: ContextInfo }) {
   return (
     <ContextUsageChip
       ratio={info.estimatedUsageRatio}
-      severity={info.severity}
       testId="context-badge"
       lines={[
         {

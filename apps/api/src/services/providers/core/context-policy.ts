@@ -10,9 +10,9 @@ import { type ContextSeverity, getContextSeverity } from '@mangostudio/shared/ch
 import { parseJsonWith } from '../../../lib/safe-parse';
 import type { ChatTurnContext, ToolDefinition } from '../types';
 
-// The bands live in shared because the composer colours an external agent's
-// context ring from the same numbers; re-exported here so every existing
-// caller keeps its import path.
+// The bands live in shared because the app's context rings use them too, with
+// the user's own thresholds; re-exported here so every existing caller keeps
+// its import path.
 export { type ContextSeverity, getContextSeverity };
 
 /**

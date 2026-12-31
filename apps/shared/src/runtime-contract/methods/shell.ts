@@ -56,27 +56,32 @@ export const RuntimeShellResultSchema = Type.Object({
 });
 export type RuntimeShellResult = Static<typeof RuntimeShellResultSchema>;
 
-export const RuntimeGitExecParamsSchema = Type.Object({
+/** What one vendor CLI call takes, whether the CLI is `git` or `gh`. */
+const RuntimeCliExecParamsSchema = Type.Object({
   args: ReadonlyArraySchema(Type.String()),
   cwd: Type.String(),
   timeoutMs: Type.Optional(Type.Number()),
   acceptedExitCodes: Type.Optional(ReadonlyArraySchema(Type.Number())),
 });
-export type RuntimeGitExecParams = Static<typeof RuntimeGitExecParamsSchema>;
 
-export const RuntimeGitExecResultSchema = Type.Object({
+const RuntimeCliExecResultSchema = Type.Object({
   stdout: Type.String(),
   stderr: Type.String(),
   exitCode: Type.Number(),
   /**
-   * Git exited, but a surviving helper (credential helper, backgrounded child)
-   * still held a pipe open when the capture stopped, so `stdout`/`stderr` may
-   * be short of what Git actually wrote. Omitted — not `false` — when the
-   * capture drained normally, so an older peer that has never heard of this
-   * field is read the same way as a complete capture.
+   * The CLI exited, but a surviving child (a credential helper, a backgrounded process; `gh` runs
+   * `git`, and `git` runs helpers) still held a pipe open when the capture stopped, so
+   * `stdout`/`stderr` may be short of what was written. Omitted, not `false`, when the capture
+   * drained normally, so an older peer that never learned the field reads the same as a complete
+   * capture.
    */
   incomplete: Type.Optional(Type.Boolean()),
 });
+
+export const RuntimeGitExecParamsSchema = RuntimeCliExecParamsSchema;
+export type RuntimeGitExecParams = Static<typeof RuntimeGitExecParamsSchema>;
+
+export const RuntimeGitExecResultSchema = RuntimeCliExecResultSchema;
 export type RuntimeGitExecResult = Static<typeof RuntimeGitExecResultSchema>;
 
 /**
@@ -84,28 +89,12 @@ export type RuntimeGitExecResult = Static<typeof RuntimeGitExecResultSchema>;
  *
  * One shape, two methods. The split is not about what a call looks like — it is
  * about what consent it needs, and the gate decides that from the method name
- * alone (see `consent-gate.ts`), so the read/write line has to be drawn between
- * two methods rather than between two values of one parameter.
+ * alone (each method declares its capabilities in `../contract.ts`), so the
+ * read/write line has to be drawn between two methods rather than between two
+ * values of one parameter.
  */
-export const RuntimeGhExecParamsSchema = Type.Object({
-  args: ReadonlyArraySchema(Type.String()),
-  cwd: Type.String(),
-  timeoutMs: Type.Optional(Type.Number()),
-  acceptedExitCodes: Type.Optional(ReadonlyArraySchema(Type.Number())),
-});
+export const RuntimeGhExecParamsSchema = RuntimeCliExecParamsSchema;
 export type RuntimeGhExecParams = Static<typeof RuntimeGhExecParamsSchema>;
 
-export const RuntimeGhExecResultSchema = Type.Object({
-  stdout: Type.String(),
-  stderr: Type.String(),
-  exitCode: Type.Number(),
-  /**
-   * `gh` exited, but a surviving child (it runs git, and git runs credential
-   * helpers) still held a pipe open when the capture stopped, so the captured
-   * text may be short of what `gh` actually wrote. Omitted rather than `false`
-   * on a clean drain, so an older peer that never learned the field reads the
-   * same as a complete capture.
-   */
-  incomplete: Type.Optional(Type.Boolean()),
-});
+export const RuntimeGhExecResultSchema = RuntimeCliExecResultSchema;
 export type RuntimeGhExecResult = Static<typeof RuntimeGhExecResultSchema>;
