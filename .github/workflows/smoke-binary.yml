@@ -16,10 +16,6 @@ on:
         description: JSON map of target IDs to immutable artifact names.
         type: string
         required: true
-      rebuild:
-        description: Rebuild each matrix target instead of consuming the caller's artifacts. No caller sets it; a manual dispatch does.
-        type: boolean
-        default: false
   workflow_dispatch:
     inputs:
       rebuild:

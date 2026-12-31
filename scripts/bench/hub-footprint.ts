@@ -25,6 +25,7 @@ import {
   createIsolatedHubHome,
   guardIsolatedHub,
   isolatedHubEnv,
+  killHubGroup,
   ownsServerState,
   removeIsolatedHubHome,
   reserveEphemeralPort,
@@ -261,14 +262,7 @@ async function measureCandidate(
       child.exited.then(() => true),
       Bun.sleep(5000).then(() => false),
     ]);
-    if (!exited) {
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        // Already gone.
-      }
-      await child.exited;
-    }
+    if (!exited) await killHubGroup(child);
     releaseGuard();
     removeIsolatedHubHome(home);
   }

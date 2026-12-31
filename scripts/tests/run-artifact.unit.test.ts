@@ -205,6 +205,18 @@ describe('runBounded', () => {
     expect(Date.now() - started, 'elapsed ms until the sleeper was killed').toBeLessThan(15_000);
   });
 
+  test.skipIf(process.platform === 'win32')(
+    'does not wait for a process left behind that holds the output open',
+    async () => {
+      const started = Date.now();
+      const result = await runBounded(['/bin/sh', '-c', "trap '' TERM; sleep 6 & wait"], {
+        timeoutMs: 200,
+      });
+      expect(result.timedOut).toBe(true);
+      expect(Date.now() - started, 'elapsed ms with a 200 ms bound').toBeLessThan(5_000);
+    }
+  );
+
   test('captures stdout of a process that finishes in time', async () => {
     const result = await runBounded(['bun', '-e', 'console.log("ready")'], { timeoutMs: 30_000 });
     expect(result).toEqual({ exitCode: 0, timedOut: false, stdout: 'ready\n' });

@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
+import { answerWithin } from './child-end';
 import {
   compareDottedVersions,
   type ExecutableArch,
@@ -602,26 +603,20 @@ export async function reportRuntimeVersion(
   budgetMs: number
 ): Promise<{ version: string; problem: string | null }> {
   const child = Bun.spawn([path, '--version'], { stdout: 'pipe', stderr: 'pipe' });
-  const answer = Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // Raced, not only killed: a process the binary started can hold its pipes open.
-  const expired = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      resolve(null);
-    }, budgetMs);
-  });
-  const answered = await Promise.race([answer, expired]);
-  clearTimeout(timer);
-  if (!answered) {
+  const { answer, timedOut } = await answerWithin(
+    child,
+    Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]),
+    budgetMs
+  );
+  if (timedOut || !answer) {
     const problem = `expected --version to exit 0 | received: no answer within ${budgetMs} ms`;
     return { version: '', problem };
   }
-  const [stdout, stderr, exitCode] = answered;
+  const [stdout, stderr, exitCode] = answer;
   const problem =
     exitCode === 0
       ? runtimeVersionProblem(stdout, version)

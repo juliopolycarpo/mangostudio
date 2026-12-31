@@ -4,6 +4,7 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
+import { answerWithin } from './child-end';
 import { createTextLineTee } from './native-command-output';
 
 export interface NativeProcess {
@@ -217,11 +218,22 @@ export async function captureSnapshot(
     windowsHide: process.platform === 'win32',
     env: { ...process.env, LC_ALL: 'C' },
   });
-  const [out, error, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
+  // Bun's own timeout ends the census; this ends the wait when something else holds its pipes.
+  const { answer } = await answerWithin(
+    child,
+    Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]),
+    timeoutMs + 1_000
+  );
+  if (!answer) {
+    throw new Error(
+      `Snapshot ${command[0]} gave no answer within its budget of ${timeoutMs}ms; expected a complete process census`
+    );
+  }
+  const [out, error, code] = answer;
   if (code === 0) return out;
   const elapsedMs = Math.round(now() - started);
   // Bun (1.4.3 to 1.5.0) marks even natural exits as killed. A signal is observable, but
@@ -584,11 +596,17 @@ export async function runNativeCommand(
       }
     }
   };
+  const settleMs = options.settleMs ?? 5_000;
   const terminate = async (): Promise<void> => {
     killGroup();
     if (!exited) child.kill('SIGKILL');
     await census();
-    await killOwned();
+    await killOwned().catch((error) => errors.push(`Owned cleanup failed: ${String(error)}`));
+    // A killed command whose exit is never reported would keep the monitor polling without end.
+    if (await waitForCommandEvent(execution, settleMs)) return;
+    errors.push(`Killed command PID ${child.pid} reported no exit within ${settleMs} ms`);
+    exited = true;
+    resolveExecution?.();
   };
   let timeoutCleanup: Promise<void> | null = null;
   let canceled = false;
@@ -617,13 +635,13 @@ export async function runNativeCommand(
   await Promise.all([execution, monitor()]);
   clearTimeout(timeout);
   if (timeoutCleanup) await timeoutCleanup;
-  const streamsClosed = await waitForCommandEvent(closed, options.settleMs ?? 5_000);
+  const streamsClosed = await waitForCommandEvent(closed, settleMs);
   if (!streamsClosed) {
     errors.push('Owned process output pipes did not close after command exit');
     child.stdout.destroy();
     child.stderr.destroy();
   }
-  const settleUntil = Date.now() + (options.settleMs ?? 5_000);
+  const settleUntil = Date.now() + settleMs;
   do {
     await census();
     if ((!current.length && lastCensusError === null) || Date.now() >= settleUntil) break;

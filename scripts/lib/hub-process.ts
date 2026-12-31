@@ -198,3 +198,28 @@ export async function reserveEphemeralPort(): Promise<number> {
   }
   return address.port;
 }
+
+/** How long to wait for a killed hub. Bun has left `exited` pending for one that was already gone. */
+const KILLED_HUB_WAIT_MS = 5_000;
+
+/**
+ * Kills a hub that leads its own process group, with everything it started, and waits for it, but
+ * never without end: the caller still has a home to remove.
+ * Example: await killHubGroup(Bun.spawn(cmd, { detached: true }))
+ */
+export async function killHubGroup(
+  hub: { readonly pid: number; readonly exited: Promise<unknown> },
+  waitMs = KILLED_HUB_WAIT_MS
+): Promise<void> {
+  try {
+    process.kill(-hub.pid, 'SIGKILL');
+  } catch {
+    // The group is already gone.
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const abandoned = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, waitMs);
+  });
+  await Promise.race([hub.exited, abandoned]);
+  clearTimeout(timer);
+}
