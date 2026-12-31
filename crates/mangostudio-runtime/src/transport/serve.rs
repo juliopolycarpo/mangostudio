@@ -4,12 +4,10 @@
 //! One hub connection at a time. A new upgrade supersedes the previous one —
 //! unless the previous one is live and bound to a different environment
 //! record (see `ServeState::try_admit`), in which case the new one is
-//! refused and the previous one is left alone. If the previous generation
-//! had already published a real session by then, the replacement waits for
-//! it to fully release before building its own — but a previous generation still in its own placeholder window (one
-//! that has not yet reached `publish`, so it has no session and nothing to
-//! wait on) releases instantly, and the two may briefly overlap while the
-//! newer one constructs. See `ServeState`, the one `Mutex` that makes
+//! refused and the previous one is left alone. The replacement waits for the
+//! previous generation to release before building its own session, and a
+//! superseded generation that has not published one yet releases only after
+//! its own predecessor has. See `ServeState`, the one `Mutex` that makes
 //! "which generation may become active" and "are we shutting down" the
 //! same synchronisation point (see [`crate::supervisor`]'s module docs for
 //! why that matters).
@@ -290,23 +288,28 @@ struct TestSeams {
 /// One admitted generation: enough for a later caller to supersede it
 /// (`session`, to close it) and to know once it has fully finished
 /// (`released`, which resolves — successfully or not, the value carries no
-/// meaning — the instant the owning task's local sender drops, at any of
-/// its return points). `binding` is the key its hub announced, if any.
+/// meaning — the instant the owning task drops its sender: when it returns,
+/// or once a superseded one has nothing left to release). `binding` is the
+/// key its hub announced, if any.
 struct ActiveGeneration {
     generation: u64,
     binding: Option<String>,
     session: Option<Session>,
-    released: Option<oneshot::Receiver<()>>,
+    released: oneshot::Receiver<()>,
 }
 
 impl ActiveGeneration {
-    fn placeholder(generation: u64, binding: Option<String>) -> Self {
-        Self {
+    /// A generation with no session yet, and the sender its task holds until
+    /// it has released what it took over.
+    fn placeholder(generation: u64, binding: Option<String>) -> (Self, oneshot::Sender<()>) {
+        let (released_tx, released) = oneshot::channel();
+        let placeholder = Self {
             generation,
             binding,
             session: None,
-            released: None,
-        }
+            released,
+        };
+        (placeholder, released_tx)
     }
 
     /// True when this generation holds the runtime for a binding key other
@@ -334,10 +337,12 @@ impl ActiveGeneration {
 enum Admission {
     /// This call is now the active generation. `previous`, if any, must be
     /// released (see [`release_active`]) before this generation may build a
-    /// session.
+    /// session. Dropping `released` tells whoever supersedes this generation
+    /// that it may proceed.
     Admitted {
         generation: u64,
         previous: Option<ActiveGeneration>,
+        released: oneshot::Sender<()>,
     },
     /// Shutdown had already started; nothing was claimed.
     Refused,
@@ -402,13 +407,13 @@ impl ServeState {
         }
         inner.generation += 1;
         let generation = inner.generation;
-        let previous = inner.active.replace(ActiveGeneration::placeholder(
-            generation,
-            binding.map(str::to_owned),
-        ));
+        let (placeholder, released) =
+            ActiveGeneration::placeholder(generation, binding.map(str::to_owned));
+        let previous = inner.active.replace(placeholder);
         Admission::Admitted {
             generation,
             previous,
+            released,
         }
     }
 
@@ -437,16 +442,21 @@ impl ServeState {
                 .is_some_and(|active| active.generation == generation)
     }
 
-    /// Replaces the placeholder for `generation` with the real thing, unless
-    /// it has already stopped being current. Returns whether it took.
-    fn publish(&self, generation: u64, active: ActiveGeneration) -> bool {
+    /// Gives the placeholder for `generation` its session, unless it has
+    /// already stopped being current. Returns whether it took.
+    fn publish(&self, generation: u64, session: Session) -> bool {
         let mut inner = self.inner.lock().expect("ServeState mutex poisoned");
-        if inner.closed
-            || inner.active.as_ref().map(|current| current.generation) != Some(generation)
-        {
+        if inner.closed {
             return false;
         }
-        inner.active = Some(active);
+        let Some(active) = inner
+            .active
+            .as_mut()
+            .filter(|active| active.generation == generation)
+        else {
+            return false;
+        };
+        active.session = Some(session);
         true
     }
 
@@ -509,9 +519,7 @@ async fn release_active(previous: ActiveGeneration, code: u16, reason: &str) {
     if let Some(session) = &previous.session {
         session.close_now(code, Some(reason));
     }
-    if let Some(released) = previous.released {
-        let _ = released.await;
-    }
+    let _ = previous.released.await;
 }
 
 /// Runs one accepted TCP connection from upgrade to release.
@@ -655,11 +663,14 @@ async fn serve_upgraded<P: Port>(
         hook();
     }
 
-    let (generation, previous) = match state.try_admit(binding.as_deref()) {
+    // `released_tx` lives until this function returns, which is what a
+    // successor's `release_active` waits on.
+    let (generation, previous, released_tx) = match state.try_admit(binding.as_deref()) {
         Admission::Admitted {
             generation,
             previous,
-        } => (generation, previous),
+            released,
+        } => (generation, previous, released),
         Admission::Refused => {
             close_port(port, close_codes::RELEASED, "Runtime stopped").await;
             return;
@@ -684,6 +695,8 @@ async fn serve_upgraded<P: Port>(
     }
     if !state.still_current(generation) {
         state.clear_if_current(generation);
+        // Nothing is held any more, so the successor does not wait for the close.
+        drop(released_tx);
         close_port(port, close_codes::RELEASED, "Runtime stopped").await;
         return;
     }
@@ -707,26 +720,11 @@ async fn serve_upgraded<P: Port>(
         context.slot.as_str(),
     );
 
-    let (released_tx, released_rx) = oneshot::channel();
-    let published = state.publish(
-        generation,
-        ActiveGeneration {
-            generation,
-            binding,
-            session: Some(session.clone()),
-            released: Some(released_rx),
-        },
-    );
-    if !published {
+    if !state.publish(generation, session.clone()) {
         session.close_now(close_codes::RELEASED, Some("Runtime stopped"));
         let _ = join_owned(driver_handle).await;
         return;
     }
-    // Held for the rest of this function: dropped on every return path from
-    // here on (including a handshake failure below), which is what
-    // `release_active` waits on.
-    let _released_tx = released_tx;
-
     if session.ready().await.is_err() {
         state.clear_if_current(generation);
         session.close_now(close_codes::RELEASED, Some("Handshake failed"));
@@ -1027,21 +1025,12 @@ mod tests {
         let state = Arc::new(ServeState::new());
         let Admission::Admitted {
             generation: superseded,
+            released: cleanup_finished,
             ..
         } = state.try_admit(None)
         else {
             panic!("expected an empty runtime to admit the first generation");
         };
-        let (cleanup_finished, cleanup) = oneshot::channel::<()>();
-        assert!(state.publish(
-            superseded,
-            ActiveGeneration {
-                generation: superseded,
-                binding: None,
-                session: None,
-                released: Some(cleanup),
-            },
-        ));
 
         let home = crate::test_support::scratch_dir("serve-held-cleanup");
         let log = RecordingLog::default();
@@ -1116,6 +1105,85 @@ mod tests {
             .await
             .expect("expected the newcomer to end once its hub went away")
             .expect("the connection task must not panic");
+    }
+
+    /// A generation superseded while still waiting for its predecessor has no
+    /// session, yet the third one must not run beside the first's teardown.
+    #[tokio::test]
+    async fn a_third_hello_waits_for_the_first_generations_cleanup() {
+        use std::time::{Duration, Instant};
+
+        use mango_protocol::frame::Frame;
+        use mango_protocol::port::{Inbound, Port, PortRx};
+
+        let state = Arc::new(ServeState::new());
+        let Admission::Admitted {
+            released: first_cleanup_finished,
+            ..
+        } = state.try_admit(None)
+        else {
+            panic!("expected an empty runtime to admit the first generation");
+        };
+
+        let home = crate::test_support::scratch_dir("serve-three-generations");
+        let log = RecordingLog::default();
+        let context = Arc::new(super::ConnectionContext {
+            token: "unused".into(),
+            slot: crate::runtime_home::RuntimeSlot::Host,
+            mango_home: home.to_path_buf(),
+            runtime_version: "0.0.0".into(),
+            restart: crate::transport::UpdateRestart::unsupervised(),
+            log: log.sink(),
+            seams: super::TestSeams::default(),
+        });
+        let dial = |expected_generation: u64| {
+            let (hub_port, runtime_port) = port_pair();
+            let connection = tokio::spawn(super::serve_upgraded(
+                runtime_port,
+                crate::transport::upgrade_head::BindingHeader::Absent,
+                Arc::clone(&state),
+                Arc::clone(&context),
+            ));
+            let state = Arc::clone(&state);
+            async move {
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while active_generation(&state) != Some(expected_generation) {
+                    assert!(
+                        Instant::now() < deadline,
+                        "expected claimed generation: {expected_generation} | received: {:?}",
+                        active_generation(&state)
+                    );
+                    tokio::task::yield_now().await;
+                }
+                (hub_port.split(), connection)
+            }
+        };
+        let (_second_hub, second) = dial(2).await;
+        let ((third_tx, mut third_rx), third) = dial(3).await;
+
+        let early = tokio::time::timeout(Duration::from_millis(250), third_rx.recv()).await;
+        assert!(
+            early.is_err(),
+            "expected nothing from the third dial while the first cleanup is held | received: \
+             {early:.120?}"
+        );
+
+        drop(first_cleanup_finished);
+        let hello = tokio::time::timeout(Duration::from_secs(30), third_rx.recv())
+            .await
+            .expect("expected the third dial's hello once the first cleanup finished");
+        assert!(
+            matches!(hello, Some(Inbound::Frame(Frame::Hello(_)))),
+            "expected the third dial's first frame: hello | received: {hello:.120?}"
+        );
+
+        drop((third_tx, third_rx));
+        for connection in [second, third] {
+            tokio::time::timeout(Duration::from_secs(30), connection)
+                .await
+                .expect("expected the connection task to end")
+                .expect("the connection task must not panic");
+        }
     }
 
     /// A dial that admission would refuse as already bound is refused
@@ -1421,13 +1489,7 @@ mod tests {
     /// that drop as a resolved receiver, not a hang.
     #[tokio::test]
     async fn a_released_generations_signal_resolves_once_its_owner_drops_the_sender() {
-        let (tx, rx) = oneshot::channel::<()>();
-        let previous = ActiveGeneration {
-            generation: 1,
-            binding: None,
-            session: None,
-            released: Some(rx),
-        };
+        let (previous, tx) = ActiveGeneration::placeholder(1, None);
         drop(tx); // the owning task's implicit drop on return
         super::release_active(
             previous,
@@ -1448,12 +1510,12 @@ mod tests {
             Admission::Admitted { generation, .. } => generation,
             Admission::Refused | Admission::AlreadyBound => unreachable!(),
         };
-        assert!(state.publish(first, ActiveGeneration::placeholder(first, None)));
 
         let second = match state.try_admit(None) {
             Admission::Admitted {
                 generation,
                 previous,
+                ..
             } => {
                 assert!(
                     previous.is_some(),
@@ -1463,7 +1525,6 @@ mod tests {
             }
             Admission::Refused | Admission::AlreadyBound => unreachable!(),
         };
-        assert!(state.publish(second, ActiveGeneration::placeholder(second, None)));
 
         // The (already-superseded) first generation's own task finally
         // finishes and tries to clear itself — it must be a no-op now.
@@ -1479,15 +1540,9 @@ mod tests {
         let Admission::Admitted { generation, .. } = state.try_admit(key) else {
             panic!("expected an empty runtime to admit the incumbent");
         };
-        assert!(state.publish(
-            generation,
-            ActiveGeneration {
-                generation,
-                binding: key.map(str::to_owned),
-                session,
-                released: None,
-            },
-        ));
+        if let Some(session) = session {
+            assert!(state.publish(generation, session));
+        }
         generation
     }
 

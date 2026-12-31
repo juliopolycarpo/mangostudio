@@ -35,7 +35,7 @@ use super::detection::binary_scan::{
     BinaryScanDeps, BinaryScanOptions, RuntimeDefinition, RuntimeScanResult, scan_runtime,
 };
 use super::detection::duplicate_analysis::{
-    RuntimeAnalysisOptions, analyze_runtime_scan, settle_off_path_finding,
+    RuntimeAnalysisOptions, analyze_runtime_scan, health_from_findings, settle_off_path_finding,
 };
 use super::detection::fnm::{FnmDetectionOptions, detect_fnm};
 use super::detection::node_release_schedule::NODE_RELEASE_SCHEDULE;
@@ -761,8 +761,8 @@ fn append_location_findings(findings: &mut Vec<RuntimeFinding>, locations: &[Loc
 /// Mirrors `healthForAgent`: `cli-not-installed` always wins (reported as
 /// `missing`, regardless of what the plain runtime scan's own health
 /// said); a scan that already reported `error` (a candidate existed but
-/// failed to run) keeps reporting `error`; otherwise, any finding at all
-/// downgrades to `warn`.
+/// failed to run) keeps reporting `error`; otherwise
+/// [`health_from_findings`] decides, so `info` findings leave it `ok`.
 fn health_for_agent(base_health: RuntimeHealth, findings: &[RuntimeFinding]) -> RuntimeHealth {
     if findings
         .iter()
@@ -773,11 +773,7 @@ fn health_for_agent(base_health: RuntimeHealth, findings: &[RuntimeFinding]) -> 
     if base_health == RuntimeHealth::Error {
         return RuntimeHealth::Error;
     }
-    if findings.is_empty() {
-        RuntimeHealth::Ok
-    } else {
-        RuntimeHealth::Warn
-    }
+    health_from_findings(findings)
 }
 
 /// Mirrors `describeSelfAgent`: MangoStudio never scans itself — it
@@ -837,11 +833,7 @@ async fn describe_self_agent(
         managed_by: None,
         path_source: None,
     };
-    let health = if findings.is_empty() {
-        RuntimeHealth::Ok
-    } else {
-        RuntimeHealth::Warn
-    };
+    let health = health_from_findings(&findings);
 
     AgentCliStatus {
         runtime: RuntimeStatus {
@@ -998,10 +990,30 @@ async fn handle_probe_agent_clis(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn info_findings_leave_an_agent_healthy() {
+        let mut finding = RuntimeFinding::new(RuntimeFindingCode::InstalledButNotOnPath, &[]);
+        finding.severity = Some(RuntimeFindingSeverity::Info);
+        let health = health_for_agent(RuntimeHealth::Ok, std::slice::from_ref(&finding));
+        assert_eq!(
+            health,
+            RuntimeHealth::Ok,
+            "expected health for an info finding: ok | received: {health:?}"
+        );
+
+        finding.severity = None;
+        let health = health_for_agent(RuntimeHealth::Ok, &[finding]);
+        assert_eq!(
+            health,
+            RuntimeHealth::Warn,
+            "expected health for a finding with no severity: warn | received: {health:?}"
+        );
+    }
+
     use std::path::Path;
 
     use super::*;
-    use crate::probing::detection::types::finding_params;
+    use crate::probing::detection::types::{RuntimeFindingSeverity, finding_params};
     use crate::test_support::scratch_dir;
     use mangostudio_runtime_core::serve::runtime_contract;
 

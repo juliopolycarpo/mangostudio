@@ -94,18 +94,20 @@ pub fn detect_external_agent_isolation() -> Option<ExternalIdentityIsolation> {
     let home = mangostudio_runtime_core::runtime_home::home_dir().ok()?;
     let secret = load_or_create(&host_secret_dir(&home)).ok()?;
     let env = crate::probing::host::build_runtime_path_env(None).env;
-    let containerized = is_containerized();
-    let mount_info = if containerized {
-        read_mount_info()
-    } else {
-        None
-    };
-    resolve_external_agent_isolation(&home, &secret, containerized, mount_info.as_deref(), &env)
+    resolve_external_agent_isolation(
+        &home,
+        &secret,
+        is_containerized(),
+        read_mount_info().as_deref(),
+        &env,
+    )
 }
 
 /// Chooses the attestation by what this machine is: container first, because
 /// a container is also an OS account and the container check is the stricter
-/// one. Never returns `single-user-host`.
+/// one. `KUBERNETES_SERVICE_HOST` counts as a container too: a containerd pod
+/// with a private cgroup namespace shows none of the filesystem signs.
+/// Never returns `single-user-host`.
 ///
 /// # Example
 ///
@@ -119,7 +121,7 @@ pub(crate) fn resolve_external_agent_isolation(
     mount_info: Option<&str>,
     env: &HashMap<String, String>,
 ) -> Option<ExternalIdentityIsolation> {
-    if containerized {
+    if containerized || non_empty(env, "KUBERNETES_SERVICE_HOST").is_some() {
         return container_isolation(home, secret, mount_info, env);
     }
     os_account_isolation(home, secret)
@@ -1010,6 +1012,37 @@ mod tests {
     }
 
     // resolveExternalAgentIsolation
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kubernetes_pod_without_markers_is_checked_as_a_container() {
+        let (_home, path) = temp_home("isolation-kubernetes");
+        let env = env_of("KUBERNETES_SERVICE_HOST", "10.0.0.1");
+        let resolve = |mount_point: &str| {
+            method_of(
+                resolve_external_agent_isolation(
+                    Path::new(&path),
+                    &host_secret(),
+                    false,
+                    Some(&mount_line(mount_point)),
+                    &env,
+                )
+                .as_ref(),
+            )
+        };
+
+        let shared = resolve(&format!("{path}/.claude"));
+        assert_eq!(
+            shared, None,
+            "expected a mounted credential path: no attestation | received: {shared:?}"
+        );
+        let private = resolve("/");
+        assert_eq!(
+            private,
+            Some(IdentityIsolationMethod::Container),
+            "expected method: container | received: {private:?}"
+        );
+    }
 
     #[test]
     fn resolve_reports_os_account_off_a_container() {
