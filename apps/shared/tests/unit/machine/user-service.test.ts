@@ -1126,6 +1126,27 @@ describe('createUserServiceManager restartRetargeted', () => {
       expect(host.files.get(LINUX_UNIT_PATH)).toBe(before);
     });
 
+    it('on linux puts the old unit back when the write stops halfway', async () => {
+      const host = linuxHost();
+      const before = host.files.get(LINUX_UNIT_PATH);
+      const deps = host.deps();
+      let writes = 0;
+      const manager = createUserServiceManager(IDENTITY, {
+        ...deps,
+        writeFile: async (path, content) => {
+          writes += 1;
+          await deps.writeFile(path, writes === 1 ? '' : content);
+          if (writes === 1) throw new Error('quota exceeded');
+        },
+      });
+
+      const failure = await failureOf(manager);
+
+      expect(failure).toMatchObject({ phase: 'rewrite', unitMoved: false });
+      expect((failure as Error).message).toContain('quota exceeded');
+      expect(host.files.get(LINUX_UNIT_PATH)).toBe(before);
+    });
+
     it('on linux keeps the reload error and says so when the old unit cannot be put back', async () => {
       const host = linuxHost('daemon-reload');
       const deps = host.deps();

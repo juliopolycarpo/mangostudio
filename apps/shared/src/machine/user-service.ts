@@ -958,14 +958,14 @@ export function createUserServiceManager(
     );
 
   /**
-   * Put the old body back after a reload systemd refused. A file that names the
-   * new program but was never read is not stale to any later restart, so none
-   * of them would reload it.
+   * Put the old body back after a write that failed halfway, or a reload systemd
+   * refused. A file that names the new program but was never read is not stale to
+   * any later restart, so none of them would reload it.
    */
   const restoreSystemdUnit = async (
     program: string,
     previous: string,
-    reloadFailure: unknown
+    rewriteFailure: unknown
   ): Promise<void> => {
     try {
       await deps.writeFile(unitPath as string, previous);
@@ -975,8 +975,8 @@ export function createUserServiceManager(
         program,
         unitMoved: true,
         cause: new Error(
-          `${errorText(reloadFailure)}; restoring the previous unit at ${unitPath} also failed: ${errorText(restoreFailure)}`,
-          { cause: reloadFailure }
+          `${errorText(rewriteFailure)}; restoring the previous unit at ${unitPath} also failed: ${errorText(restoreFailure)}`,
+          { cause: rewriteFailure }
         ),
       });
     }
@@ -1059,10 +1059,10 @@ export function createUserServiceManager(
         const previous = await readUnit();
         const updated = await retargetedUnitBody(program);
         if (previous === null || updated === null) return false;
-        await deps.writeFile(unitPath as string, updated);
         // The running process keeps the old program until the restart; systemd
         // must reread the file first or that restart reuses the old one.
         try {
+          await deps.writeFile(unitPath as string, updated);
           await requireCommand(['systemctl', '--user', 'daemon-reload'], 'systemctl daemon-reload');
         } catch (cause) {
           await restoreSystemdUnit(program, previous, cause);

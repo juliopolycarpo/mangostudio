@@ -28,6 +28,8 @@ O `ContextSnapshot` calculado acima pertence a `context-policy.ts`. `buildPersis
 
 ## Limiares De Severidade
 
+As faixas padrão:
+
 | Razão  | Severidade | Ação                                   |
 | ------ | ---------- | -------------------------------------- |
 | 0–69%  | `normal`   | Sem aviso                              |
@@ -36,7 +38,7 @@ O `ContextSnapshot` calculado acima pertence a `context-policy.ts`. `buildPersis
 | 92–96% | `danger`   | Anel `danger` + callout de compactação |
 | 97%+   | `critical` | Anel `danger` + callout imediato       |
 
-Os limiares de exibição são definidos em [`chat/context-severity.ts`](../../../apps/shared/src/chat/context-severity.ts) e reexportados por `context-policy.ts`. São separados dos limiares configuráveis de compactação.
+Os limiares de exibição são definidos em [`chat/context-severity.ts`](../../../apps/shared/src/chat/context-severity.ts) e reexportados por `context-policy.ts`. Os anéis de contexto iniciam `warning`, `danger` e `critical` nos limiares de aviso, perigo e parada definidos pelo usuário, como o callout de aviso. A `severity` persistida sempre usa os padrões.
 
 ## Context Ring
 
