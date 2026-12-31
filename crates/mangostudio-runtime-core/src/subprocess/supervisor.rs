@@ -1014,7 +1014,9 @@ async fn supervise_child(
     // that target without holding a captured pipe. A bounded drain concludes first; force any
     // remaining target-group members at the deadline, then always acknowledge final cleanup so
     // the guardian can reap itself after it has reported the target status.
-    if drain_reached_deadline {
+    // A child that ended in time skips the force: finalizing ends its leftovers as well, and only
+    // finds them to report while they still run.
+    if drain_reached_deadline && cause != ProcessTerminalCause::Exited {
         let _ = child.force();
     }
     // A child this supervisor stopped (a cancel, a force, an interrupt, or the deadline, which
