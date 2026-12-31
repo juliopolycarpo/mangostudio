@@ -1507,7 +1507,8 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
   test('--prune during a slow --use keeps the version --use is switching to', async () => {
     const probe = `#!/bin/sh
 : > "$FIXTURE_PROBE_STARTED"
-while [ ! -f "$FIXTURE_PROBE_RELEASE" ]; do sleep 0.1; done
+# Also ends when a failed test has removed the folder, so no probe is left behind.
+while [ -f "$FIXTURE_PROBE_STARTED" ] && [ ! -f "$FIXTURE_PROBE_RELEASE" ]; do sleep 0.1; done
 echo 0.1.0
 `;
     const { workDir, root, env, spare } = installedWithSpareVersion(probe);
