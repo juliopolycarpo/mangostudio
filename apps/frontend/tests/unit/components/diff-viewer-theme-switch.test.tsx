@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 
 import { initHighlighter, preloadCodeLanguages } from '@/lib/shiki';
 
-import { useTheme } from '../../../src/hooks/use-theme';
+import { CodeThemeSwitch } from '../../support/harness/code-theme-switch';
 import { render, waitFor } from '../../support/harness/render';
 
 // Kept apart from shiki-consumers.test.tsx, which loads every theme up front:
@@ -21,26 +21,6 @@ void mock.module('../../../src/features/workspace/hooks/use-git-state', () => ({
 }));
 
 const { DiffViewer } = await import('../../../src/features/workspace/DiffViewer');
-
-function CodeThemeSwitch() {
-  const { setConfig } = useTheme();
-  return (
-    <button
-      type="button"
-      onClick={() =>
-        setConfig({
-          codeTheme: {
-            mode: 'manual',
-            darkTheme: 'github-dark-dimmed',
-            lightTheme: 'github-light',
-          },
-        })
-      }
-    >
-      switch code theme
-    </button>
-  );
-}
 
 function tokenColours(container: HTMLElement): string[] {
   return [...container.querySelectorAll('code span[style]')].map(

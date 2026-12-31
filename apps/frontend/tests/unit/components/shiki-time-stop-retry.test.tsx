@@ -4,7 +4,7 @@ import type { GitDiffResponse } from '@mangostudio/shared/git';
 
 import { initHighlighter, preloadCodeLanguages } from '@/lib/shiki';
 
-import { flushAsyncRender, render } from '../../support/harness/render';
+import { render, settleFirstDraw } from '../../support/harness/render';
 import { FakeIdleScheduler } from '../../support/mocks/fake-idle-scheduler';
 import { frozenTokenizerClock, withTokenizerClock } from '../../support/mocks/fake-tokenizer-clock';
 
@@ -92,12 +92,6 @@ function showDiff(source: string) {
       selection={{ path: 'retry.ts', staged: false, title: 'View diff for retry.ts' }}
     />
   );
-}
-
-/** Lets the highlighter load and the first draw, stop included, happen. */
-async function settleFirstDraw(): Promise<void> {
-  await flushAsyncRender();
-  await flushAsyncRender();
 }
 
 describe('a code block stopped by a cold grammar', () => {

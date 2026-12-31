@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 import {
@@ -13,6 +13,8 @@ import * as ts from '@typescript/typescript6';
 import { messagesQueryOptions } from '@/features/chat/queries';
 import { queryRetryDelay, shouldRetryQuery } from '@/lib/environment-unavailable';
 import { queryClient } from '@/lib/query-client';
+
+import { typescriptFilesUnder } from '../../support/harness/source-files';
 
 const FRONTEND_ROOT = resolve(import.meta.dir, '../../..');
 const FRONTEND_SRC = join(FRONTEND_ROOT, 'src');
@@ -58,12 +60,6 @@ function findBackgroundPollingOverrides(
   };
   visit(parsed);
   return found;
-}
-
-function sourceFilesUnder(directory: string): string[] {
-  return readdirSync(directory, { recursive: true, encoding: 'utf8' })
-    .filter((entry) => entry.endsWith('.ts') || entry.endsWith('.tsx'))
-    .map((entry) => join(directory, entry));
 }
 
 describe('queryClient defaults', () => {
@@ -177,7 +173,7 @@ describe('a browser without a network', () => {
 
 describe('hidden-tab polling call sites', () => {
   it('has no query that opts in to polling while the tab is hidden', () => {
-    const files = sourceFilesUnder(FRONTEND_SRC);
+    const files = typescriptFilesUnder(FRONTEND_SRC);
     const sources = files.map((file) => ({ file, source: readFileSync(file, 'utf8') }));
     // Guards the scan against passing because it looked at nothing.
     const pollingFiles = sources.filter(({ source }) => source.includes('refetchInterval'));

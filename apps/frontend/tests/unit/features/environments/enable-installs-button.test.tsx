@@ -12,16 +12,10 @@ import userEvent from '@testing-library/user-event';
 
 import { CopyCommandBlock } from '../../../../src/features/environments/components/CopyCommandBlock';
 import { render, screen, waitFor } from '../../../support/harness/render';
+import { jsonResponse } from '../../../support/mocks/json-response';
 import { installRecipe } from './fixtures';
 
 const s = en.environments.install.enableInstalls;
-
-function json(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
 
 describe('CopyCommandBlock enable-installs affordance', () => {
   const fetchMock = jest.fn();
@@ -92,10 +86,14 @@ describe('CopyCommandBlock enable-installs affordance', () => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.includes('/api/machine/config')) {
         return Promise.resolve(
-          json({ applied: true, configFile: '/home/j/.mango/config.toml', installsEnabled: true })
+          jsonResponse({
+            applied: true,
+            configFile: '/home/j/.mango/config.toml',
+            installsEnabled: true,
+          })
         );
       }
-      return Promise.resolve(json({}));
+      return Promise.resolve(jsonResponse({}));
     });
 
     const recipe = installRecipe({ guard: { allowed: false, reasons: ['disabled'] } });
@@ -121,7 +119,7 @@ describe('CopyCommandBlock enable-installs affordance', () => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.includes('/api/machine/config')) {
         return Promise.resolve(
-          json({
+          jsonResponse({
             applied: false,
             configFile: '/home/j/.mango/config.toml',
             installsEnabled: false,
@@ -129,7 +127,7 @@ describe('CopyCommandBlock enable-installs affordance', () => {
           })
         );
       }
-      return Promise.resolve(json({}));
+      return Promise.resolve(jsonResponse({}));
     });
 
     const recipe = installRecipe({ guard: { allowed: false, reasons: ['disabled'] } });

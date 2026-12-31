@@ -16,6 +16,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 
 import { Sidebar } from '../../../src/features/sidebar/components/Sidebar';
+import { sidebarChat } from '../../support/fixtures/sidebar-chat';
 import { flushAsyncRender, render } from '../../support/harness/render';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
@@ -24,29 +25,19 @@ const todayNoon = new Date();
 todayNoon.setHours(12, 0, 0, 0);
 const DAY_MS = 86_400_000;
 
-function chatFixture(
-  id: string,
-  title: string,
-  updatedAt: number,
-  runner: Chat['runner'],
-  workdir: string | null = null
-): Chat {
-  return { id, title, updatedAt, runner, workdir } as unknown as Chat;
-}
-
 const CHATS = [
-  chatFixture(
+  sidebarChat(
     'c1',
     'Plugin LSP TypeScript',
     todayNoon.getTime(),
     { kind: 'external', targetId: 'codex' },
     '/home/u/projects/mango-lsp-store'
   ),
-  chatFixture('c2', 'sse-soak load test', todayNoon.getTime() - DAY_MS, {
+  sidebarChat('c2', 'sse-soak load test', todayNoon.getTime() - DAY_MS, {
     kind: 'mangostudio',
     agentId: 'default',
   } as Chat['runner']),
-  chatFixture('c3', 'Ancient refactor', todayNoon.getTime() - 70 * DAY_MS, {
+  sidebarChat('c3', 'Ancient refactor', todayNoon.getTime() - 70 * DAY_MS, {
     kind: 'external',
     targetId: 'claude',
   }),
@@ -433,7 +424,7 @@ describe('sidebar behaviors that must survive the overhaul', () => {
   // untitled chat, and keeping that word in the editor is not a rename: storing
   // it would stop the first prompt from naming the chat.
   it('shows an untitled chat by name, and saving that name unchanged renames nothing', () => {
-    const untitled = chatFixture('c0', 'New Chat [2026-10-21 14:24]', todayNoon.getTime(), {
+    const untitled = sidebarChat('c0', 'New Chat [2026-10-21 14:24]', todayNoon.getTime(), {
       kind: 'mangostudio',
       agentId: 'default',
     } as Chat['runner']);

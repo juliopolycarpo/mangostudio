@@ -16,6 +16,7 @@ import {
   type LocaleDictionaryStore,
   preloadStartupLocale,
 } from '../../../src/lib/locale-dictionaries';
+import { settleReactState } from '../../support/harness/render';
 import { blockBrowserStorage } from '../../support/mocks/fake-blocked-storage';
 import { createFakeDictionaryLoader } from '../../support/mocks/fake-locale-dictionaries';
 
@@ -60,13 +61,6 @@ function shown(): { text: string | null; locale: string | null } {
   };
 }
 
-/** Lets a settled dictionary promise reach React state. */
-async function settle(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-}
-
 /** The attribute `index.html` ships before hydration. */
 const SHELL_DOCUMENT_LANGUAGE = 'en';
 
@@ -109,7 +103,7 @@ describe('I18nProvider', () => {
     expect(screen.getByTestId('startup-spinner')).toBeInTheDocument();
 
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
 
     expect(shown()).toEqual({ text: ptBR.auth.loginButton, locale: 'pt-BR' });
   });
@@ -136,13 +130,13 @@ describe('I18nProvider', () => {
     void preloadStartupLocale(store);
 
     renderProbe(store);
-    await settle();
+    await settleReactState();
     expect(
       ptLoader.calls,
       `expected pt-BR loads, preload included: 1 | received: ${ptLoader.calls}`
     ).toBe(1);
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
 
     expect(shown().text).toBe(ptBR.auth.loginButton);
   });
@@ -153,7 +147,7 @@ describe('I18nProvider', () => {
 
     renderProbe(store);
     ptLoader.rejectNext(new Error('Failed to fetch dynamically imported module'));
-    await settle();
+    await settleReactState();
 
     expect(shown(), 'expected a failed pt-BR load to render the eager en dictionary').toEqual({
       text: en.auth.loginButton,
@@ -175,11 +169,11 @@ describe('I18nProvider', () => {
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('pt-BR');
 
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
     expect(shown()).toEqual({ text: ptBR.auth.loginButton, locale: 'pt-BR' });
 
     act(() => screen.getByRole('button', { name: 'to-en' }).click());
-    await settle();
+    await settleReactState();
     expect(shown()).toEqual({ text: en.auth.loginButton, locale: 'en' });
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en');
   });
@@ -194,7 +188,7 @@ describe('I18nProvider', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY }));
     });
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
 
     expect(shown()).toEqual({ text: ptBR.auth.loginButton, locale: 'pt-BR' });
   });
@@ -206,9 +200,9 @@ describe('I18nProvider', () => {
 
     act(() => screen.getByRole('button', { name: 'to-pt' }).click());
     act(() => screen.getByRole('button', { name: 'to-en' }).click());
-    await settle();
+    await settleReactState();
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
 
     expect(shown(), 'expected the later switch to en to win over the slower pt-BR load').toEqual({
       text: en.auth.loginButton,
@@ -223,7 +217,7 @@ describe('I18nProvider', () => {
 
     act(() => screen.getByRole('button', { name: 'to-pt' }).click());
     ptLoader.rejectNext(new Error('offline'));
-    await settle();
+    await settleReactState();
 
     expect(shown()).toEqual({ text: en.auth.loginButton, locale: 'en' });
   });
@@ -234,7 +228,7 @@ describe('I18nProvider', () => {
 
     renderProbe(store);
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
 
     expectDocumentLanguage('pt-BR');
   });
@@ -254,7 +248,7 @@ describe('I18nProvider', () => {
 
     renderProbe(store);
     ptLoader.rejectNext(new Error('Failed to fetch dynamically imported module'));
-    await settle();
+    await settleReactState();
 
     expectDocumentLanguage('en');
   });
@@ -268,11 +262,11 @@ describe('I18nProvider', () => {
     expectDocumentLanguage('en');
 
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
     expectDocumentLanguage('pt-BR');
 
     act(() => screen.getByRole('button', { name: 'to-en' }).click());
-    await settle();
+    await settleReactState();
     expectDocumentLanguage('en');
   });
 
@@ -283,7 +277,7 @@ describe('I18nProvider', () => {
 
     act(() => screen.getByRole('button', { name: 'to-pt' }).click());
     ptLoader.rejectNext(new Error('offline'));
-    await settle();
+    await settleReactState();
 
     expectDocumentLanguage('en');
   });

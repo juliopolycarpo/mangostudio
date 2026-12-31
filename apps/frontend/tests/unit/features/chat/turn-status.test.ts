@@ -9,13 +9,14 @@
 import { describe, expect, it } from 'bun:test';
 
 import type {
-  ExternalActivityPart,
   ExternalApprovalPart,
   ExternalTurnPart,
   MessagePart,
 } from '@mangostudio/shared/types';
 
 import { deriveTurnStatus, type TurnPhase } from '@/features/chat/lib/turn-status';
+
+import { activityPart } from '../../../support/fixtures/external-activity-part';
 
 function turnPart(overrides: Partial<ExternalTurnPart> = {}): ExternalTurnPart {
   return {
@@ -29,19 +30,6 @@ function turnPart(overrides: Partial<ExternalTurnPart> = {}): ExternalTurnPart {
     lastSequence: 1,
     eventCount: 1,
     persistedBytes: 10,
-    ...overrides,
-  };
-}
-
-function activityPart(overrides: Partial<ExternalActivityPart> = {}): ExternalActivityPart {
-  return {
-    type: 'external_activity',
-    targetId: 'codex',
-    callId: 'call-1',
-    name: 'shell',
-    kind: 'command',
-    title: 'bun run build',
-    status: 'completed',
     ...overrides,
   };
 }

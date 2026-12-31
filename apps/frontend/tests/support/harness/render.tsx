@@ -93,3 +93,16 @@ async function flushAsyncRender(): Promise<void> {
 
 export * from '@testing-library/react';
 export { flushAsyncRender, render, renderHook };
+
+/** Lets a settled promise, such as a lazily loaded dictionary, reach React state. */
+export async function settleReactState(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+/** Two flushes, enough for a highlighted code block to start its first draw. */
+export async function settleFirstDraw(): Promise<void> {
+  await flushAsyncRender();
+  await flushAsyncRender();
+}

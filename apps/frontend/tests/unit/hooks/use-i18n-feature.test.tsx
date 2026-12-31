@@ -18,6 +18,7 @@ import {
   createLocaleDictionaryStore,
   LOCALE_STORAGE_KEY,
 } from '../../../src/lib/locale-dictionaries';
+import { settleReactState } from '../../support/harness/render';
 import { createFakeDictionaryLoader } from '../../support/mocks/fake-locale-dictionaries';
 
 function LibraryProbe() {
@@ -90,13 +91,6 @@ function renderWithin(
   render(<I18nProvider dictionaries={store}>{child}</I18nProvider>);
 }
 
-/** Lets a settled dictionary promise reach React state. */
-async function settle(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-}
-
 function click(name: string) {
   act(() => screen.getByRole('button', { name }).click());
 }
@@ -130,7 +124,7 @@ describe('useI18n with a feature namespace', () => {
 
     renderWithin(store, <LibraryProbe />);
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
 
     expect(screen.getByTestId('feature-text')).toHaveTextContent(
       ptBR.library.removal.confirmDescriptionOther
@@ -167,11 +161,11 @@ describe('switching locale on a settings screen', () => {
     click('to-pt');
     expectSettingsScreen(en);
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
     expectSettingsScreen(ptBR);
 
     click('to-en');
-    await settle();
+    await settleReactState();
     expectSettingsScreen(en);
   });
 
@@ -180,11 +174,11 @@ describe('switching locale on a settings screen', () => {
     const { store, ptLoader } = storeWithFakePtLoader();
     renderWithin(store, <SettingsProbe />);
     ptLoader.resolveNext(ptBR);
-    await settle();
+    await settleReactState();
     expectSettingsScreen(ptBR);
 
     click('to-en');
-    await settle();
+    await settleReactState();
 
     expectSettingsScreen(en);
     expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en');
@@ -195,12 +189,12 @@ describe('switching locale on a settings screen', () => {
     const { store, ptLoader } = storeWithFakePtLoader();
     renderWithin(store, <SettingsProbe />);
     ptLoader.rejectNext(new Error('pt-BR chunk 404'));
-    await settle();
+    await settleReactState();
     expectSettingsScreen(en);
 
     click('to-pt');
     ptLoader.rejectNext(new Error('pt-BR chunk 404'));
-    await settle();
+    await settleReactState();
     expectSettingsScreen(en);
   });
 });

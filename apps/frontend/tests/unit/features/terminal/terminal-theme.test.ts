@@ -14,25 +14,12 @@ import {
   TERMINAL_PALETTES,
   type TerminalAnsiPalette,
 } from '../../../../src/features/terminal/terminal-theme';
+import { relativeLuminance } from '../../../support/harness/wcag-luminance';
 
 /** WCAG 2.1 AA for normal-size text. */
 const DEFAULT_FG_BG_CONTRAST = 4.5;
 /** The bar this brief sets for individual ANSI colours against the background. */
 const ANSI_CONTRAST = 3;
-
-function channelLuminance(channel: number): number {
-  const value = channel / 255;
-  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-}
-
-function relativeLuminance(hex: string): number {
-  const rgb = Number.parseInt(hex.slice(1), 16);
-  return (
-    0.2126 * channelLuminance((rgb >> 16) & 255) +
-    0.7152 * channelLuminance((rgb >> 8) & 255) +
-    0.0722 * channelLuminance(rgb & 255)
-  );
-}
 
 function contrastRatio(a: string, b: string): number {
   const [lighter, darker] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
