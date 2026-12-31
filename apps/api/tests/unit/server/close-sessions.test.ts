@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 
-import { closeSessions } from '../../../src/server/close-sessions';
+import { closeRuntimes, closeSessions } from '../../../src/server/close-sessions';
 
 describe('closeSessions', () => {
   it('starts every close while the first is still waiting', async () => {
@@ -40,5 +40,27 @@ describe('closeSessions', () => {
 
     expect(failures).toEqual([refused, broken]);
     expect(lastClosed).toBe(true);
+  });
+});
+
+describe('closeRuntimes', () => {
+  it('stops waiting for a frozen runtime', async () => {
+    const outcome = await Promise.race([
+      closeRuntimes(() => new Promise(() => undefined), 5).then(() => 'went on'),
+      Bun.sleep(2_000).then(() => 'still waiting'),
+    ]);
+
+    expect(outcome).toBe('went on');
+  });
+
+  it('warns about a failed close and goes on', async () => {
+    const refused = new Error('refused');
+    const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await closeRuntimes(() => Promise.reject(refused), 60_000);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('teardown failed'), refused);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
