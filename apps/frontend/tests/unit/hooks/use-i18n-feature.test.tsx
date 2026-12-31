@@ -18,7 +18,7 @@ import {
   createLocaleDictionaryStore,
   LOCALE_STORAGE_KEY,
 } from '../../../src/lib/locale-dictionaries';
-import { settleReactState } from '../../support/harness/render';
+import { settleReactState } from '../../support/harness/settle-react-state';
 import { createFakeDictionaryLoader } from '../../support/mocks/fake-locale-dictionaries';
 
 function LibraryProbe() {

@@ -16,7 +16,7 @@ import {
   type LocaleDictionaryStore,
   preloadStartupLocale,
 } from '../../../src/lib/locale-dictionaries';
-import { settleReactState } from '../../support/harness/render';
+import { settleReactState } from '../../support/harness/settle-react-state';
 import { blockBrowserStorage } from '../../support/mocks/fake-blocked-storage';
 import { createFakeDictionaryLoader } from '../../support/mocks/fake-locale-dictionaries';
 
