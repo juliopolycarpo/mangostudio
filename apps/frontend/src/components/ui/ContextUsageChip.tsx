@@ -8,8 +8,9 @@
  * something you read once a session.
  */
 
-import type { ContextSeverity } from '@mangostudio/shared/chat';
 import type { ReactNode } from 'react';
+
+import { useContextSeverity } from '@/hooks/use-context-severity';
 
 import { ContextRing } from './ContextRing';
 
@@ -23,7 +24,6 @@ export interface ContextUsageLine {
 interface ContextUsageChipProps {
   /** Omitted when nothing reports a window, which is when `fallback` shows instead. */
   readonly ratio?: number | null;
-  readonly severity?: ContextSeverity;
   /** Stands in for the ring when there is no ratio to draw. */
   readonly fallback?: ReactNode;
   readonly lines: readonly ContextUsageLine[];
@@ -37,7 +37,6 @@ interface ContextUsageChipProps {
 
 export function ContextUsageChip({
   ratio,
-  severity = 'normal',
   fallback,
   lines,
   ariaLabelPrefix,
@@ -45,6 +44,7 @@ export function ContextUsageChip({
 }: ContextUsageChipProps) {
   const hasRing = typeof ratio === 'number' && Number.isFinite(ratio);
   const percent = hasRing ? Math.round(ratio * 100) : null;
+  const severity = useContextSeverity(hasRing ? ratio : 0);
 
   // The whole breakdown, for anyone who will never hover it.
   const accessibleName = [
@@ -71,7 +71,7 @@ export function ContextUsageChip({
             {/* The figure is running text beside the ring, not a digit squeezed
                 inside it: the strip has room for 12px, and the number is the
                 reason anyone looks at this chip. */}
-            <ContextRing ratio={ratio} severity={severity} showValue={false} />
+            <ContextRing ratio={ratio} showValue={false} />
             <span aria-hidden="true" className="tabular-nums">{`${percent}%`}</span>
           </>
         ) : (

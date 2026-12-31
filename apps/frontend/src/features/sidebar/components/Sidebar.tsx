@@ -517,7 +517,7 @@ export function Sidebar({
                       ) : activity === 'answering' ? (
                         <StatusDot tone="accent" pulse />
                       ) : ctx ? (
-                        <ContextRing ratio={ctx.estimatedUsageRatio} severity={ctx.severity} />
+                        <ContextRing ratio={ctx.estimatedUsageRatio} />
                       ) : (
                         <MessageSquare size={ICON_MD} />
                       )}

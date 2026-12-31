@@ -88,10 +88,14 @@ export interface UserServiceDefinition {
   readonly logFile?: string;
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Which half of {@link UserServiceManager.restartRetargeted} failed. `rewrite`
  * is everything up to the supervisor reading the new definition: the unit is
- * as it was. `restart` is the bounce after it: the unit already names the new
+ * as it was, unless `unitMoved` says putting it back failed. `restart` is the bounce after it: the unit already names the new
  * program.
  */
 export type RestartRetargetedPhase = 'rewrite' | 'restart';
@@ -117,7 +121,7 @@ export class RestartRetargetedError extends RuntimeServiceManagementError {
     readonly unitMoved: boolean;
     readonly cause: unknown;
   }) {
-    const reason = input.cause instanceof Error ? input.cause.message : String(input.cause);
+    const reason = errorText(input.cause);
     super(
       'runtime_service_unsupported',
       input.phase === 'rewrite'
@@ -953,6 +957,31 @@ export function createUserServiceManager(
       )
     );
 
+  /**
+   * Put the old body back after a reload systemd refused. A file that names the
+   * new program but was never read is not stale to any later restart, so none
+   * of them would reload it.
+   */
+  const restoreSystemdUnit = async (
+    program: string,
+    previous: string,
+    reloadFailure: unknown
+  ): Promise<void> => {
+    try {
+      await deps.writeFile(unitPath as string, previous);
+    } catch (restoreFailure) {
+      throw new RestartRetargetedError({
+        phase: 'rewrite',
+        program,
+        unitMoved: true,
+        cause: new Error(
+          `${errorText(reloadFailure)}; restoring the previous unit at ${unitPath} also failed: ${errorText(restoreFailure)}`,
+          { cause: reloadFailure }
+        ),
+      });
+    }
+  };
+
   const linux = {
     async install(definition: UserServiceDefinition) {
       await requireSystemd();
@@ -1027,12 +1056,18 @@ export function createUserServiceManager(
     async restartRetargeted(program: string) {
       await requireSystemd();
       const moved = await retargetPhase('rewrite', program, false, async () => {
+        const previous = await readUnit();
         const updated = await retargetedUnitBody(program);
-        if (updated === null) return false;
+        if (previous === null || updated === null) return false;
         await deps.writeFile(unitPath as string, updated);
         // The running process keeps the old program until the restart; systemd
         // must reread the file first or that restart reuses the old one.
-        await requireCommand(['systemctl', '--user', 'daemon-reload'], 'systemctl daemon-reload');
+        try {
+          await requireCommand(['systemctl', '--user', 'daemon-reload'], 'systemctl daemon-reload');
+        } catch (cause) {
+          await restoreSystemdUnit(program, previous, cause);
+          throw cause;
+        }
         return true;
       });
       await retargetPhase('restart', program, moved, restartSystemd);
@@ -1296,6 +1331,7 @@ export function createUserServiceManager(
     try {
       return await work();
     } catch (cause) {
+      if (cause instanceof RestartRetargetedError) throw cause;
       throw new RestartRetargetedError({ phase, program, unitMoved, cause });
     }
   }

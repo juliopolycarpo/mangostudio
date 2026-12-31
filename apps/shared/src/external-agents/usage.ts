@@ -10,7 +10,6 @@
  * numerator.
  */
 
-import { type ContextSeverity, getContextSeverity } from '../chat/context-severity';
 import type { ExternalThreadUsage, ExternalUsage } from './schemas';
 
 export interface ExternalContextUsage {
@@ -22,7 +21,6 @@ export interface ExternalContextUsage {
   readonly ratio: number;
   /** `ratio` as whole percent, for display. */
   readonly percent: number;
-  readonly severity: ContextSeverity;
 }
 
 /**
@@ -56,6 +54,5 @@ export function externalContextUsage(
     windowTokens,
     ratio,
     percent: Math.round(ratio * 100),
-    severity: getContextSeverity(ratio),
   };
 }

@@ -360,6 +360,14 @@ describe('persisted context snapshots', () => {
 });
 
 describe('getContextSeverity', () => {
+  it('bands by the thresholds it is given', () => {
+    const thresholds = { warningThreshold: 0.6, dangerThreshold: 0.65, hardStopThreshold: 0.9 };
+    expect(getContextSeverity(0.6, thresholds)).toBe('warning');
+    expect(getContextSeverity(0.65, thresholds)).toBe('danger');
+    expect(getContextSeverity(0.9, thresholds)).toBe('critical');
+    expect(getContextSeverity(0.59, thresholds)).toBe('normal');
+  });
+
   it('returns normal below 70%', () => {
     expect(getContextSeverity(0)).toBe('normal');
     expect(getContextSeverity(0.69)).toBe('normal');

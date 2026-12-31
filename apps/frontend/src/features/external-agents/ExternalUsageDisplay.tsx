@@ -98,7 +98,6 @@ export function ExternalUsageDisplay({
   return (
     <ContextUsageChip
       ratio={context?.ratio}
-      severity={context?.severity}
       fallback={fallback === null ? '\u2014' : formatTokensCompact(fallback)}
       lines={lines}
       ariaLabelPrefix={labels.indicatorLabel}

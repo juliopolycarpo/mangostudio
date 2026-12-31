@@ -50,9 +50,9 @@ describe('ContextBadge', () => {
     );
   });
 
-  it('escalates through the severity the tracker already decided', () => {
+  it('escalates by the ratio, past the band the tracker persisted', () => {
     const { container } = render(
-      <ContextBadge info={info({ estimatedUsageRatio: 0.95, severity: 'danger' })} />
+      <ContextBadge info={info({ estimatedUsageRatio: 0.95, severity: 'normal' })} />
     );
 
     expect(container.querySelector('[data-severity="danger"]')).toBeTruthy();

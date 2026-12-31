@@ -51,17 +51,7 @@ describe('external usage and limits render contract', () => {
       windowTokens: 272_000,
       ratio: 30_000 / 272_000,
       percent: 11,
-      severity: 'normal',
     });
-  });
-
-  it('escalates severity on the same bands the hub persists', () => {
-    expect(
-      externalContextUsage({ last: { totalTokens: 95 }, contextWindowTokens: 100 })?.severity
-    ).toBe('danger');
-    expect(
-      externalContextUsage({ last: { totalTokens: 99 }, contextWindowTokens: 100 })?.severity
-    ).toBe('critical');
   });
 
   it('has no percentage to report without a window or a last request', () => {
