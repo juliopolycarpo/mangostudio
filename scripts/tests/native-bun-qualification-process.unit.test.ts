@@ -368,6 +368,42 @@ function temporaryDirectory(): string {
 }
 
 describe('native command cancellation', () => {
+  test('a killed command whose exit is never reported still ends the run', async () => {
+    const dir = temporaryDirectory();
+    const pidFile = join(dir, 'pid');
+    const groupSignal = spyOn(process, 'kill').mockImplementation(() => true);
+    const childSignal = spyOn(ChildProcess.prototype, 'kill').mockImplementation(() => true);
+    const pending = runNativeCommand({
+      label: 'unreported-exit',
+      command: [
+        process.execPath,
+        '-e',
+        'await Bun.write(process.argv[1], String(process.pid)); setTimeout(() => {}, 8_000)',
+        pidFile,
+      ],
+      root: dir,
+      out: dir,
+      env: { ...process.env },
+      timeoutSeconds: 1,
+      pollIntervalMs: 5,
+      settleMs: 50,
+      snapshot: () => Promise.resolve([]),
+      stream: new CapturedOutput(),
+    });
+    try {
+      const receipt = await Promise.race([pending, Bun.sleep(5_000).then(() => 'still polling')]);
+      if (typeof receipt === 'string') {
+        throw new Error(`expected a receipt after the timeout kill | received: ${receipt}`);
+      }
+      expect(receipt.timedOut).toBe(true);
+      expect(receipt.errors.join('\n')).toContain('reported no exit within 50 ms');
+    } finally {
+      groupSignal.mockRestore();
+      childSignal.mockRestore();
+      signalPid(await waitForFixturePid(pidFile), 'SIGKILL');
+      await pending;
+    }
+  });
   test('an already-aborted command never launches its executable', async () => {
     const dir = temporaryDirectory();
     const marker = join(dir, 'unexpected-launch');

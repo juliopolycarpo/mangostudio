@@ -32,6 +32,7 @@ import {
   createIsolatedHubHome,
   guardIsolatedHub,
   isolatedHubEnv,
+  killHubGroup,
   ownsServerState,
   removeIsolatedHubHome,
   reserveEphemeralPort,
@@ -337,14 +338,7 @@ export async function recordAotOrder(
     return await Promise.race([run, expired]);
   } finally {
     cancelDeadline?.();
-    if (hub) {
-      try {
-        process.kill(-hub.pid, 'SIGKILL');
-      } catch {
-        // The group is already gone.
-      }
-      await hub.exited;
-    }
+    if (hub) await killHubGroup(hub);
     releaseGuard?.();
     removeIsolatedHubHome(home);
   }

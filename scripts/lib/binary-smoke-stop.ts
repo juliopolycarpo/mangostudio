@@ -10,6 +10,8 @@
 
 import { connect } from 'node:net';
 
+import { answerWithin } from './child-end';
+
 /**
  * Text that appears in every notice `terminateHub` prints before it ends a hub hard: one when the
  * hub could not be asked or declined, one when it accepted and did not exit in time. They are
@@ -56,21 +58,17 @@ export async function runBoundedCommand(
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    child.kill();
-  }, options.budgetMs);
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([
+  const { answer, timedOut } = await answerWithin(
+    child,
+    Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
       child.exited,
-    ]);
-    return { exitCode: timedOut ? null : exitCode, timedOut, output: `${stdout}${stderr}` };
-  } finally {
-    clearTimeout(timer);
-  }
+    ]),
+    options.budgetMs
+  );
+  const [stdout, stderr, exitCode] = answer ?? ['', '', null];
+  return { exitCode: timedOut ? null : exitCode, timedOut, output: `${stdout}${stderr}` };
 }
 
 /** `refused` is the only state that proves nothing listens. */

@@ -584,11 +584,17 @@ export async function runNativeCommand(
       }
     }
   };
+  const settleMs = options.settleMs ?? 5_000;
   const terminate = async (): Promise<void> => {
     killGroup();
     if (!exited) child.kill('SIGKILL');
     await census();
     await killOwned();
+    // A killed command whose exit is never reported would keep the monitor polling without end.
+    if (await waitForCommandEvent(execution, settleMs)) return;
+    errors.push(`Killed command PID ${child.pid} reported no exit within ${settleMs} ms`);
+    exited = true;
+    resolveExecution?.();
   };
   let timeoutCleanup: Promise<void> | null = null;
   let canceled = false;
@@ -617,13 +623,13 @@ export async function runNativeCommand(
   await Promise.all([execution, monitor()]);
   clearTimeout(timeout);
   if (timeoutCleanup) await timeoutCleanup;
-  const streamsClosed = await waitForCommandEvent(closed, options.settleMs ?? 5_000);
+  const streamsClosed = await waitForCommandEvent(closed, settleMs);
   if (!streamsClosed) {
     errors.push('Owned process output pipes did not close after command exit');
     child.stdout.destroy();
     child.stderr.destroy();
   }
-  const settleUntil = Date.now() + (options.settleMs ?? 5_000);
+  const settleUntil = Date.now() + settleMs;
   do {
     await census();
     if ((!current.length && lastCensusError === null) || Date.now() >= settleUntil) break;

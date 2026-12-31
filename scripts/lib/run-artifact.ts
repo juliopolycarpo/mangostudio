@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { isSafeArchiveEntry, openZipArchive } from './archive';
+import { answerWithin } from './child-end';
 import { distributionBundleMember } from './distribution-artifact';
 import { ARTIFACT_DOWNLOAD_RETRY_POLICY, GitHubRetry, malformedResponse } from './github-retry';
 import { sha256OfFileStream } from './script-guards';
@@ -91,7 +92,8 @@ export function assertSafeZipEntries(entries: readonly string[]): void {
 }
 
 interface BoundedCommandResult {
-  readonly exitCode: number;
+  /** Null when it was killed at the bound and its exit was never reported. */
+  readonly exitCode: number | null;
   readonly timedOut: boolean;
   readonly stdout: string;
 }
@@ -109,33 +111,22 @@ export type BoundedRunner = (
  * // Usage: await runBounded(['gh', 'api', 'rate_limit'], { timeoutMs: 15_000 })
  */
 export const runBounded: BoundedRunner = async (command, options) => {
-  let timedOut = false;
-  const killAfterBound = (proc: { kill: () => void }): ReturnType<typeof setTimeout> =>
-    setTimeout(() => {
-      timedOut = true;
-      proc.kill();
-    }, options.timeoutMs);
-
   if (options.stdoutFile) {
     const proc = Bun.spawn([...command], {
       stdout: Bun.file(options.stdoutFile),
       stderr: 'inherit',
     });
-    const timer = killAfterBound(proc);
-    try {
-      return { exitCode: await proc.exited, timedOut, stdout: '' };
-    } finally {
-      clearTimeout(timer);
-    }
+    const { answer, timedOut } = await answerWithin(proc, proc.exited, options.timeoutMs);
+    return { exitCode: answer, timedOut, stdout: '' };
   }
   const proc = Bun.spawn([...command], { stdout: 'pipe', stderr: 'inherit' });
-  const timer = killAfterBound(proc);
-  try {
-    const stdout = await new Response(proc.stdout).text();
-    return { exitCode: await proc.exited, timedOut, stdout };
-  } finally {
-    clearTimeout(timer);
-  }
+  const { answer, timedOut } = await answerWithin(
+    proc,
+    Promise.all([new Response(proc.stdout).text(), proc.exited]),
+    options.timeoutMs
+  );
+  const [stdout, exitCode] = answer ?? ['', null];
+  return { exitCode, timedOut, stdout };
 };
 
 /** The digest in the form the artifact API records it. */
