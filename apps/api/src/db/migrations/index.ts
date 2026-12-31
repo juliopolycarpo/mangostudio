@@ -78,6 +78,7 @@ import { forgetDefaultImageTimeout } from './077_forget_default_image_timeout';
 import { mcpServerSecretSlot } from './078_mcp_server_secret_slot';
 import { pendingRemovals } from './079_pending_removals';
 import { messagePendingWrites } from './080_message_pending_writes';
+import { chatAttachmentChatIndex } from './081_chat_attachment_chat_index';
 
 export const allMigrations = {
   '001_initial_schema': initialSchema,
@@ -160,4 +161,5 @@ export const allMigrations = {
   '078_mcp_server_secret_slot': mcpServerSecretSlot,
   '079_pending_removals': pendingRemovals,
   '080_message_pending_writes': messagePendingWrites,
+  '081_chat_attachment_chat_index': chatAttachmentChatIndex,
 };
