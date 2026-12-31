@@ -69,7 +69,7 @@ function droppingAfterFirstOpen(
       const handle = await sessions.ensureSession(input);
       if (dropped) return handle;
       dropped = true;
-      await runtime.drop();
+      await runtime.close();
       return handle;
     },
   };

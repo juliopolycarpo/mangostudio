@@ -55,7 +55,7 @@ async function createTempDir(role: 'workdir' | 'fake-gh-bin'): Promise<string> {
  * A scenario that is `unusable` fails every call, which is how the runtime's
  * manifest probe reports "no GitHub CLI here". Deleting `gh` from PATH is not
  * an option: PATH is process-wide, and replacing it wholesale would break every
- * other spawn the in-process runtime makes.
+ * other spawn this test process makes.
  */
 async function installGhShim(scenario: FakeGhScenario): Promise<void> {
   const binDir = await installFakeGh(built, scenario, await createTempDir('fake-gh-bin'));

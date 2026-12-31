@@ -30,7 +30,6 @@ export interface GatedConnectRuntime {
   /** Lets every waiting (and every later) connect proceed. */
   releaseConnect(): void;
   /** Drops the live connection, as a runtime that went away. */
-  drop(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -40,7 +39,7 @@ export interface GatedConnectRuntime {
  * @example
  * const runtime = createGatedConnectRuntime();
  * const manager = new RuntimeConnectionManager({ connectors: { http: runtime.connector }, ... });
- * await runtime.drop();
+ * await runtime.close();
  * void manager.connect(userId, 'local', { force: true }); // held at the gate
  * runtime.releaseConnect();
  */
@@ -103,9 +102,6 @@ export function createGatedConnectRuntime(): GatedConnectRuntime {
     releaseConnect() {
       released = true;
       for (const resolve of waiting.splice(0)) resolve();
-    },
-    async drop() {
-      await live?.close();
     },
     async close() {
       await live?.close();
