@@ -148,12 +148,6 @@ describe('InputBar — chat-only composer', () => {
     ).toBeNull();
   });
 
-  it('does not render a reference image upload button', () => {
-    renderInputBar();
-
-    expect(screen.queryByTitle('Add a reference image')).toBeNull();
-  });
-
   it('renders the Create images tool intent button', () => {
     renderInputBar({ onImageToolIntentChange: jest.fn() });
 

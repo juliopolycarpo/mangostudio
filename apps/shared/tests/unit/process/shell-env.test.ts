@@ -118,8 +118,14 @@ describe('sanitizeShellEnv', () => {
   });
 
   it('defaults to the live process environment', () => {
-    const env = sanitizeShellEnv();
-    // PATH is present on every CI/runtime; secrets must never appear.
-    expect(Object.keys(env).every((key) => !isSecretEnvKey(key))).toBe(true);
+    process.env.MANGO_SHELL_ENV_PROBE = 'kept';
+    try {
+      const env = sanitizeShellEnv();
+
+      expect(env.MANGO_SHELL_ENV_PROBE).toBe('kept');
+      expect(Object.keys(env).every((key) => !isSecretEnvKey(key))).toBe(true);
+    } finally {
+      delete process.env.MANGO_SHELL_ENV_PROBE;
+    }
   });
 });

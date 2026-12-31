@@ -67,12 +67,22 @@ enabled = true
   });
 
   it('keeps invalid-metadata for malformed TOML without leaking the parser message', async () => {
-    const resource = await readAgent('name = "reviewer"\n[tools\n');
+    const contents = 'name = "reviewer"\n[tools\n';
+    let parserMessage = '';
+    try {
+      Bun.TOML.parse(contents);
+    } catch (error) {
+      parserMessage = (error as Error).message;
+    }
+    expect(parserMessage).not.toBe('');
+
+    const resource = await readAgent(contents);
 
     expect(resource?.instance).toMatchObject({
       valid: false,
       invalidReason: 'invalid-metadata',
       title: 'reviewer',
     });
+    expect(JSON.stringify(resource)).not.toContain(JSON.stringify(parserMessage).slice(1, -1));
   });
 });

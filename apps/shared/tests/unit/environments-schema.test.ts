@@ -157,6 +157,11 @@ describe('environment install schemas', () => {
     ];
 
     expect(events.every((event) => Value.Check(InstallStreamEventSchema, event))).toBe(true);
+    const flipped = events.map((event) => ({ ...event, done: !event.done }));
+    expect(
+      flipped.map((event) => Value.Check(InstallStreamEventSchema, event)),
+      'log, probe and exit with `done` flipped'
+    ).toEqual([false, false, false]);
   });
 });
 

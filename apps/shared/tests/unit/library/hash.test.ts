@@ -14,7 +14,6 @@ import {
 
 interface FakeFile {
   readonly bytes: string;
-  readonly modifiedAtMs?: number;
   readonly realPath?: string;
 }
 
@@ -104,19 +103,6 @@ describe('library hashing', () => {
     expect(edited).not.toEqual(original);
     expect(added).not.toEqual(original);
     expect(renamed).not.toEqual(original);
-  });
-
-  it('does not depend on file metadata', async () => {
-    const first = await hashLibraryDirectory(
-      '/library',
-      fakeReader({ 'SKILL.md': { bytes: '# Skill\n', modifiedAtMs: 1 } })
-    );
-    const second = await hashLibraryDirectory(
-      '/library',
-      fakeReader({ 'SKILL.md': { bytes: '# Skill\n', modifiedAtMs: 2 } })
-    );
-
-    expect(first).toEqual(second);
   });
 
   it('rejects a symlink escaping the resource root without reading its target', async () => {

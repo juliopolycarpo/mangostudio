@@ -116,9 +116,13 @@ describe('frontend build source inventory', () => {
   test('tracks symlink identity, rejects outside targets and cycles', () => {
     const f = fixture();
     writeFileSync(join(f.project, 'src/target.tsx'), 'one');
+    writeFileSync(join(f.project, 'src/twin.tsx'), 'one');
     symlinkSync('target.tsx', join(f.project, 'src/link.tsx'));
     const before = f.capture();
-    writeFileSync(join(f.project, 'src/target.tsx'), 'two');
+    expect(tailwindInputsAreCurrent(f.repository, before)).toBe(true);
+    // Same content behind another target: only the record of the link differs.
+    rmSync(join(f.project, 'src/link.tsx'));
+    symlinkSync('twin.tsx', join(f.project, 'src/link.tsx'));
     expect(tailwindInputsAreCurrent(f.repository, before)).toBe(false);
     const outside = fixture();
     symlinkSync(join(outside.project, 'src/main.tsx'), join(f.project, 'src/escape'), 'file');

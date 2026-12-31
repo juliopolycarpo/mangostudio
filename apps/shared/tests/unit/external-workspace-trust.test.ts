@@ -69,7 +69,7 @@ describe('needsWorkspaceTrust', () => {
 
   it('asks again when the disclosure text has moved on', () => {
     const stale: ExternalWorkspaceTrust[] = [
-      { ...KEY, version: EXTERNAL_WORKSPACE_TRUST_VERSION + 1, acceptedAt: 1_000 },
+      { ...KEY, version: EXTERNAL_WORKSPACE_TRUST_VERSION - 1, acceptedAt: 1_000 },
     ];
     expect(needsWorkspaceTrust(stale, KEY)).toBe(true);
   });
@@ -138,7 +138,7 @@ describe('withoutWorkspaceTrust', () => {
 
   it('removes a grant left over from an older text version as well', () => {
     const stale: ExternalWorkspaceTrust[] = [
-      { ...KEY, version: EXTERNAL_WORKSPACE_TRUST_VERSION + 1, acceptedAt: 1_000 },
+      { ...KEY, version: EXTERNAL_WORKSPACE_TRUST_VERSION - 1, acceptedAt: 1_000 },
     ];
 
     expect(withoutWorkspaceTrust(stale, KEY)).toEqual([]);
