@@ -28,12 +28,11 @@ test('the composer answers a slash with the command palette', async ({ page }) =
   // it is a modal whose backdrop swallows every click below it — a click waits
   // for a hit target it never gets, rather than failing fast.
   //
-  // Conditional because whether it appears depends on the hub under the suite,
-  // not on this spec: a fresh one always shows it, and `reuseExistingServer`
-  // means a local run without CI set reuses a dev server whose chat is already
-  // bound and shows nothing. Reproduce the CI shape with `CI=true bun run test
-  // --e2e`, and run the whole suite — the chat this picker needs is left behind
-  // by an alphabetically earlier spec.
+  // Conditional because whether it appears depends on what earlier specs left on
+  // the shared account, not on this spec. The suite always starts its own hub.
+  // Reproduce the CI shape with `CI=true bun run test --e2e`, and run the whole
+  // suite: the chat this picker needs is left behind by an alphabetically
+  // earlier spec.
   await dismissWorkdirPicker(page, 10_000);
 
   // Located by element, not by role: the composer is a `textbox` until the

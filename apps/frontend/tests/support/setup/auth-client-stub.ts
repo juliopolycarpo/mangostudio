@@ -10,9 +10,9 @@
  * environment is gone and the run dies with an unhandled `ReferenceError:
  * window is not defined` while every test still reports green.
  *
- * Why it is a resolver alias and not `mock.module`: `bun test` shares one
- * module graph across files and `mock.restore()` does not undo `mock.module`,
- * so a global module mock leaks into unrelated suites. The alias is applied by
+ * Why it is a resolver alias and not `mock.module`: every component that syncs
+ * anything reads the session, and a `mock.module` covers only the file that
+ * makes it. The alias covers all of them. It is applied by
  * `--tsconfig-override=./tsconfig.test.json`, which `Bun.build` and `tsc` never
  * read — the stub cannot reach a production bundle.
  *

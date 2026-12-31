@@ -835,6 +835,7 @@ describe('createUserServiceManager on win32', () => {
     await createUserServiceManager(IDENTITY, host.deps()).uninstall();
     const script = decodePowerShellArgv(host.argv[0] ?? []) ?? '';
     expect(script).toContain("Unregister-ScheduledTask -TaskName 'Example Unit' -Confirm:$false");
+    expect(script).toContain('Stop-ScheduledTask');
     expect(script.indexOf('Stop-ScheduledTask')).toBeLessThan(
       script.indexOf('Unregister-ScheduledTask')
     );
@@ -844,6 +845,7 @@ describe('createUserServiceManager on win32', () => {
     const host = new FakeServiceHost({ platform: 'win32' });
     await createUserServiceManager(IDENTITY, host.deps()).restart();
     const script = decodePowerShellArgv(host.argv[0] ?? []) ?? '';
+    expect(script).toContain('Stop-ScheduledTask');
     expect(script.indexOf('Stop-ScheduledTask')).toBeLessThan(script.indexOf('Start-Sleep'));
     expect(script.indexOf('Start-Sleep')).toBeLessThan(script.indexOf('Start-ScheduledTask'));
     expect(script).toContain("-eq 'Running'");
@@ -1454,7 +1456,7 @@ describe('currentUserName', () => {
     expect(currentUserName({})).toBe(userInfo().username);
   });
 
-  it('falls back to the environment only when there is no passwd entry to read', () => {
+  it('prefers the passwd entry over a login-shell variable', () => {
     expect(currentUserName({ USER: 'shell-user' })).toBe(userInfo().username);
   });
 });

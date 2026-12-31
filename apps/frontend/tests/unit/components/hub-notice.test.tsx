@@ -6,7 +6,7 @@ import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
 import { HubNotice } from '@/components/layout/HubNotice';
 import { getRealtimeClient, resetRealtimeClient } from '@/lib/realtime/realtime-client';
 
-import { act, render, screen } from '../../support/harness/render';
+import { act, render, screen, waitFor } from '../../support/harness/render';
 
 /** Stands in for the browser's socket to a hub the test can stop and start. */
 class FakeHubSocket {
@@ -52,8 +52,10 @@ describe('HubNotice', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
 
     FakeHubSocket.isHubUp = true;
-    await act(() => Bun.sleep(2_100));
-    expect(screen.queryByTestId('hub-notice')).not.toBeInTheDocument();
+    // The retry delay is random, up to 2 s.
+    await waitFor(() => expect(screen.queryByTestId('hub-notice')).not.toBeInTheDocument(), {
+      timeout: 5_000,
+    });
     release();
   });
 });

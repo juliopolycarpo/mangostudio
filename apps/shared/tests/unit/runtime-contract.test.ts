@@ -17,6 +17,7 @@ import {
   RuntimeCapabilityManifestSchema,
   RuntimeDiscoverResultSchema,
   RuntimeInstallRunParamsSchema,
+  RuntimeNoParamsSchema,
 } from '@mangostudio/shared/runtime-contract';
 import Type from 'typebox';
 import Value from 'typebox/value';
@@ -100,12 +101,20 @@ describe('RUNTIME_CONTRACT', () => {
   it('describes no method as a bare object', () => {
     // The whole point of the schemas: a catalog of `{ "type": "object" }` is a
     // catalog that tells a peer generated from it nothing at all.
+    // Only params may be empty, and only as the shared no-params schema.
+    const noParams = JSON.stringify(RuntimeNoParamsSchema);
     const bare = RUNTIME_CONTRACT.catalog()
       .methods.flatMap((method) => [
-        [`${method.name} params`, method.params] as const,
-        [`${method.name} result`, method.result] as const,
+        [`${method.name} params`, method.params, noParams] as const,
+        [`${method.name} result`, method.result, undefined] as const,
       ])
-      .filter(([, schema]) => Object.keys(schema).length === 1 && schema.type === 'object')
+      .filter(([, schema, allowed]) => {
+        if (schema.type !== 'object' || JSON.stringify(schema) === allowed) return false;
+        const { properties } = schema as { properties?: object };
+        return (
+          Object.keys(schema).length === 1 || Object.keys(properties ?? { any: 0 }).length === 0
+        );
+      })
       .map(([label]) => label);
 
     expect(bare).toEqual([]);

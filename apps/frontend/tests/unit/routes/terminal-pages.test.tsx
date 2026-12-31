@@ -7,14 +7,14 @@
  * `TerminalView.test.tsx`).
  */
 
-import { afterAll, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
 
 import { flushAsyncRender, render, screen, waitFor, within } from '../../support/harness/render';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
-import { restoreRouter, routerWithLinkStub } from '../../support/mocks/router';
+import { routerWithLinkStub } from '../../support/mocks/router';
 
 function TerminalViewStub({
   sessionId,
@@ -78,9 +78,6 @@ const TerminalIndexPage = (TerminalRoute as unknown as { options: { component: C
 const TerminalSessionRouteComponent = (
   TerminalSessionRoute as unknown as { options: { component: ComponentType } }
 ).options.component;
-
-// The router fake is process-wide: hand the real one back for later files.
-afterAll(restoreRouter);
 
 describe('/terminal route', () => {
   const fetchScenario = installFetchScenario();

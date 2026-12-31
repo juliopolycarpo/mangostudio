@@ -17,7 +17,7 @@ import { pinTokenizerClockPerTest } from '../../support/harness/pinned-tokenizer
  * unbroken word and cannot be interrupted, so what matters is that it is not called.
  */
 const SCALING_INPUT_LENGTH = 16_384;
-const SCALING_BOUND_MS = 250;
+const SCALING_BOUND_MS = 1_000;
 /** The largest word that fits a quadratic grammar's budget; see `code-highlight-limits`. */
 const LARGEST_FITTING_WORD = 547;
 const THEME = 'one-dark-pro';

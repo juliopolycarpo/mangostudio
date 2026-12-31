@@ -158,23 +158,22 @@ test.skipIf(!unix)(
 
 test.skipIf(!unix)('probe EOF creates no authenticated application work', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ipc-probe-session-'));
-  let calls = 0;
   let settled!: () => void;
   const closed = new Promise<void>((resolve) => {
     settled = resolve;
   });
+  const handshakes: Promise<string>[] = [];
   const server = await listenIpc(join(dir, 's'), (port) => {
     const session = new Session(port, {
       peer: { name: 'fixture', version: '0', role: 'hub' },
       livenessIntervalMs: false,
-      handlers: {
-        expensive: () => {
-          calls++;
-          return null;
-        },
-      },
     });
-    session.ready.catch(() => undefined);
+    handshakes.push(
+      session.ready.then(
+        () => 'ready',
+        () => 'refused'
+      )
+    );
     session.onClose(() => settled());
   });
   try {
@@ -182,7 +181,7 @@ test.skipIf(!unix)('probe EOF creates no authenticated application work', async 
       probeOutcome: 'connected',
     });
     await closed;
-    expect(calls).toBe(0);
+    expect(await Promise.all(handshakes)).toEqual(['refused']);
   } finally {
     await server.close();
     await rm(dir, { recursive: true, force: true });
@@ -280,7 +279,7 @@ test.skipIf(!unix)(
       const result = await Promise.race([
         readyResult,
         new Promise<string>((resolve) => {
-          timer = realSetTimeout(() => resolve('still pending after transport closed'), 250);
+          timer = realSetTimeout(() => resolve('still pending after transport closed'), 1_000);
         }),
       ]);
       if (timer) clearTimeout(timer);

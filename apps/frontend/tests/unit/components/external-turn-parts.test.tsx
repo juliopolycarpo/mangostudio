@@ -19,7 +19,7 @@ import { routerWithLinkStub } from '../../support/mocks/router';
 import { ToolIdentitiesProbe } from '../../support/mocks/tool-identities';
 
 // The install and update remedies link into the environments surface, so the parts render a router
-// `Link`. Stubbed here, not in a preload: a module mock in a shared graph leaks into other files.
+// `Link`. Stubbed here, not in a preload: only this file needs it.
 void mock.module('@tanstack/react-router', await routerWithLinkStub());
 
 const answerExternalApproval =

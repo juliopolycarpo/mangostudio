@@ -1,5 +1,5 @@
 /**
- * Behavior of every production `Type.Composite` shape, pinned as a table.
+ * Behavior of eight production shapes composed from other schemas, pinned as a table.
  *
  * Composition is the schema operator most exposed to a TypeBox major: the
  * required set, the optional set, and `additionalProperties` of a composed
@@ -447,12 +447,12 @@ describe.each(CASES)('$name', (testCase) => {
   });
 });
 
-describe('Type.Composite unknown-key inheritance', () => {
+describe('unknown keys of a composed shape', () => {
   it('does not inherit a member additionalProperties: false', () => {
     // Pinned because it is surprising, not because it is desired.
     // `RuntimePairingTokenSchema` and the inline object composed with it both
     // declare `{ additionalProperties: false }`, yet the composed response
-    // accepts unknown keys — the operator folds properties and required, and
+    // accepts unknown keys — composition folds properties and required, and
     // drops everything else unless the call site restates it, the way
     // `RealtimeErrorMessageSchema` does.
     //
