@@ -532,6 +532,7 @@ describe('POST /respond/stream — subagent delegation', () => {
 
   it('runs 1000+ delegation cycles with 0% empty tool results', async () => {
     let delegationIndex = 0;
+    let validatedToolResults = 0;
 
     await mockVerifiedChatOwnership();
     await mockMultiAgentAppSettings({ traceVisibility: 'off', maxSubagentCalls: 10 });
@@ -574,6 +575,7 @@ describe('POST /respond/stream — subagent delegation', () => {
           throw new Error(`Empty subagent summary detected: ${raw.slice(0, 200)}`);
         }
         expect(parsed.tools).toBeUndefined();
+        validatedToolResults += 1;
         yield { type: 'assistant_text_delta', text: 'OK' };
         yield { type: 'turn_completed', providerState: null };
         return;
@@ -607,8 +609,14 @@ describe('POST /respond/stream — subagent delegation', () => {
         })
       );
       expect(response.status).toBe(200);
-      await response.text();
+      // A throw inside the fake provider reaches the client as an event on this 200.
+      const failures = parseSseEvents(await response.text()).filter(
+        (event) => event.type === 'error'
+      );
+      expect(failures, `(delegation cycle ${i}): expected no error event`).toEqual([]);
     }
+
+    expect(validatedToolResults).toBe(1000);
   }, 60_000);
 });
 

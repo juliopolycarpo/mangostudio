@@ -76,6 +76,7 @@ describe('workspace-scoped resolution', () => {
   it('never lets a home location move with the workspace root', () => {
     const rooted = { ...LINUX_ENV, workspaceRoot: '/repos/app' };
 
+    expect(LIBRARY_LOCATION_DEFINITIONS.length).toBeGreaterThan(0);
     for (const location of LIBRARY_LOCATION_DEFINITIONS) {
       expect(location.resolvePath(rooted)).toBe(location.resolvePath(LINUX_ENV));
     }

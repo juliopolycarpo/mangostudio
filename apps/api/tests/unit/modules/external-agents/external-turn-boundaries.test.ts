@@ -235,6 +235,8 @@ describe('external turn boundaries', () => {
     // `additionalProperties: false` on both schemas is the enforcement; this
     // asserts the hub actually sends something the schema accepts, so no tool
     // definition, prompt or MangoStudio setting can ride along.
+    expect(runtime.calls.open).toHaveLength(1);
+    expect(runtime.calls.turn).toHaveLength(1);
     for (const params of runtime.calls.open) {
       expect(Value.Check(ExternalAgentOpenParamsSchema, params)).toBe(true);
     }

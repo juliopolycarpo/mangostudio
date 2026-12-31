@@ -131,8 +131,7 @@ describe('executeMoveFile', () => {
     expect(existsSync(to)).toBe(false);
   });
 
-  it('never follows and moves symbolic links', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('never follows and moves symbolic links', async () => {
     const target = join(tempDir, 'target.txt');
     const from = join(tempDir, 'link.txt');
     const to = join(tempDir, 'moved.txt');

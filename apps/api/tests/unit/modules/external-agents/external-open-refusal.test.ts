@@ -22,6 +22,7 @@ const signedOut = (message = 'signed out') =>
 
 describe('openRefusalFor', () => {
   it("offers each target's own sign-in command for a signed-out open", () => {
+    expect(EXTERNAL_AGENT_TARGET_IDS.length).toBeGreaterThan(0);
     for (const targetId of EXTERNAL_AGENT_TARGET_IDS) {
       expect({ targetId, refusal: openRefusalFor(targetId, signedOut()) }).toEqual({
         targetId,
@@ -99,6 +100,7 @@ describe('openRefusalFor, an agent that is missing or outdated', () => {
     });
 
   it('presents a missing executable as not installed, with the install remedy', () => {
+    expect(EXTERNAL_AGENT_TARGET_IDS.length).toBeGreaterThan(0);
     for (const targetId of EXTERNAL_AGENT_TARGET_IDS) {
       expect({ targetId, refusal: openRefusalFor(targetId, notInstalled()) }).toEqual({
         targetId,

@@ -90,7 +90,9 @@ describe('getDefaultRuleFileDescriptors', () => {
     ];
 
     for (const env of envs) {
-      for (const descriptor of getDefaultRuleFileDescriptors(env)) {
+      const descriptors = getDefaultRuleFileDescriptors(env);
+      expect(descriptors).toHaveLength(2);
+      for (const descriptor of descriptors) {
         const location = getLibraryLocation(descriptor.locationId);
         expect(
           descriptor.path,
@@ -122,14 +124,20 @@ describe('getDefaultRuleFileDescriptors', () => {
   });
 
   it('returns exists: false for missing default files', () => {
-    const descriptors = getDefaultRuleFileDescriptors();
+    // The test directory holds neither file.
+    const descriptors = getDefaultRuleFileDescriptors(pathEnvFor());
 
-    for (const d of descriptors) {
-      if (!d.exists) {
-        expect(d.readable).toBe(false);
-        expect(d.sizeBytes).toBeUndefined();
-      }
-    }
+    expect(
+      descriptors.map(({ kind, exists, readable, sizeBytes }) => ({
+        kind,
+        exists,
+        readable,
+        sizeBytes,
+      }))
+    ).toEqual([
+      { kind: 'agents', exists: false, readable: false, sizeBytes: undefined },
+      { kind: 'claude', exists: false, readable: false, sizeBytes: undefined },
+    ]);
   });
 });
 

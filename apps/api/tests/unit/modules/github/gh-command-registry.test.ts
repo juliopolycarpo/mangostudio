@@ -68,6 +68,7 @@ const argvFor = (id: GhCommandId): readonly string[] =>
 
 describe('gh command registry', () => {
   it('keys every spec by its own id', () => {
+    expect(ids.length).toBeGreaterThan(0);
     for (const id of ids) expect(GH_COMMAND_SPECS[id].id).toBe(id);
   });
 
@@ -76,6 +77,7 @@ describe('gh command registry', () => {
     // keeps a separate list per method. A spec whose prefix drifted out of the
     // read list, or a read marked as a mutation, would be refused over the wire
     // rather than here — this is the copy that fails in a test instead.
+    expect(ids.length).toBeGreaterThan(0);
     for (const id of ids) {
       const expected = RUNTIME_ALLOWLIST[id];
       const argv = argvFor(id);
@@ -86,6 +88,7 @@ describe('gh command registry', () => {
   });
 
   it('never emits a flag the runtime refuses outright', () => {
+    expect(ids.length).toBeGreaterThan(0);
     for (const id of ids) {
       const argv = argvFor(id);
       expect(argv).not.toContain('--web');
@@ -178,8 +181,11 @@ describe('gh command registry', () => {
     });
 
     it('never lets a hostile value become a bare argv token on any command', () => {
+      expect(ids.length).toBeGreaterThan(0);
       for (const id of ids) {
-        for (const token of argvFor(id)) {
+        const argv = argvFor(id);
+        expect(argv.length, id).toBeGreaterThan(0);
+        for (const token of argv) {
           for (const hostile of HOSTILE_TEXT) expect(token).not.toBe(hostile);
         }
       }

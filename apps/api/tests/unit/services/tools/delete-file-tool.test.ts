@@ -154,8 +154,7 @@ describe('executeDeleteFile', () => {
     expect(existsSync(directory)).toBe(true);
   });
 
-  it('never follows and deletes symbolic links', async () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('never follows and deletes symbolic links', async () => {
     const target = join(tempDir, 'target.txt');
     const link = join(tempDir, 'link.txt');
     await Bun.write(target, 'keep me');

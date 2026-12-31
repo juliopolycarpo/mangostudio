@@ -4,7 +4,7 @@
  * Tests that reach the filesystem through the Local runtime should call this
  * once from `beforeAll`: the manager keys connections by
  * `(userId, environmentId)` — so a fresh user per test means a fresh
- * in-process runtime host per test, plus the single-owner attestation churn of
+ * `mangostudio-runtime` process per test, plus the single-owner attestation churn of
  * closing and reopening one each time. That churn is real logic, and it is
  * covered directly in the connection-manager unit tests; what it bought the
  * files that paid it was making every test depend on a connect none of them

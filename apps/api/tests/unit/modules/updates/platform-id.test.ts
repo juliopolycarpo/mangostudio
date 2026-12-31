@@ -8,6 +8,7 @@ import {
 
 describe('parseReleasePlatformId', () => {
   test('accepts every id in the frozen release platform list', () => {
+    expect(RELEASE_PLATFORM_IDS.length).toBeGreaterThan(0);
     for (const id of RELEASE_PLATFORM_IDS) {
       expect(parseReleasePlatformId(id)).toBe(id);
     }

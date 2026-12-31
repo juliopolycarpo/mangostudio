@@ -9,6 +9,7 @@ const SIGNED_OUT = { code: 'acp-auth-required', message: 'authentication require
 
 describe('turnErrorRemedyFor', () => {
   it("offers each target's own sign-in command, the one the pre-send check shows", () => {
+    expect(EXTERNAL_AGENT_TARGET_IDS.length).toBeGreaterThan(0);
     for (const targetId of EXTERNAL_AGENT_TARGET_IDS) {
       expect({ targetId, remedy: turnErrorRemedyFor(targetId, SIGNED_OUT) }).toEqual({
         targetId,

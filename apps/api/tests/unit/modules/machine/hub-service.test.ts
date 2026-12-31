@@ -212,8 +212,7 @@ describe('isAuthSecretPersisted', () => {
    * read it through `O_NOFOLLOW`, so the link raised `ELOOP` and `service
    * install` refused with `secret-not-persisted` on a hub that boots fine.
    */
-  it('finds the secret in a config.toml symlinked into a dotfiles repo', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('finds the secret in a config.toml symlinked into a dotfiles repo', () => {
     const target = join(dir, 'dotfiles', 'config.toml');
     mkdirSync(join(dir, 'dotfiles'), { recursive: true });
     writeFileSync(target, '[auth]\nsecret = "hunter2-and-then-some"\n');
