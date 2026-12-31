@@ -2,7 +2,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { openZipArchive } from './archive';
+import { isSafeArchiveEntry, openZipArchive } from './archive';
 import { distributionBundleMember } from './distribution-artifact';
 import { ARTIFACT_DOWNLOAD_RETRY_POLICY, GitHubRetry, malformedResponse } from './github-retry';
 import { sha256OfFileStream } from './script-guards';
@@ -82,13 +82,7 @@ export function selectRunArtifact(
  */
 export function assertSafeZipEntries(entries: readonly string[]): void {
   for (const entry of entries) {
-    const unsafe =
-      entry === '' ||
-      entry.startsWith('/') ||
-      /^[a-zA-Z]:/.test(entry) ||
-      entry.includes('\\') ||
-      entry.split('/').includes('..');
-    if (unsafe) {
+    if (!isSafeArchiveEntry(entry) || entry.includes('\\')) {
       throw new Error(
         `Artifact ZIP entry: expected a relative path inside the archive | received ${JSON.stringify(entry)}`
       );

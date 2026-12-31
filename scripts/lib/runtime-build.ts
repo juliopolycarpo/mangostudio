@@ -601,25 +601,32 @@ export async function reportRuntimeVersion(
   version: string,
   budgetMs: number
 ): Promise<{ version: string; problem: string | null }> {
-  const startedAt = performance.now();
-  const child = Bun.spawn([path, '--version'], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-    timeout: budgetMs,
-    killSignal: 'SIGKILL',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
+  const child = Bun.spawn([path, '--version'], { stdout: 'pipe', stderr: 'pipe' });
+  const answer = Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  const reported = stdout.trim();
-  if (exitCode === 0) return { version: reported, problem: runtimeVersionProblem(stdout, version) };
-  const received =
-    performance.now() - startedAt >= budgetMs
-      ? `no answer within ${budgetMs} ms`
-      : `${exitCode} ${stderr.trim()}`;
-  return { version: reported, problem: `expected --version to exit 0 | received: ${received}` };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Raced, not only killed: a process the binary started can hold its pipes open.
+  const expired = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      resolve(null);
+    }, budgetMs);
+  });
+  const answered = await Promise.race([answer, expired]);
+  clearTimeout(timer);
+  if (!answered) {
+    const problem = `expected --version to exit 0 | received: no answer within ${budgetMs} ms`;
+    return { version: '', problem };
+  }
+  const [stdout, stderr, exitCode] = answered;
+  const problem =
+    exitCode === 0
+      ? runtimeVersionProblem(stdout, version)
+      : `expected --version to exit 0 | received: ${exitCode} ${stderr.trim()}`;
+  return { version: stdout.trim(), problem };
 }
 
 /**

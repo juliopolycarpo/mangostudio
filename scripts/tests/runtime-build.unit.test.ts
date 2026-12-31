@@ -482,9 +482,14 @@ describe('runtime version check', () => {
       expect((await report('echo broken >&2; exit 3', 20_000)).problem).toBe(
         'expected --version to exit 0 | received: 3 broken'
       );
-      expect((await report('exec sleep 30', 200)).problem).toBe(
-        'expected --version to exit 0 | received: no answer within 200 ms'
-      );
+      // The second one leaves a child behind that keeps the pipes open.
+      for (const silent of ['exec sleep 30', 'sleep 3 & exit 0']) {
+        const startedAt = performance.now();
+        expect((await report(silent, 200)).problem, silent).toBe(
+          'expected --version to exit 0 | received: no answer within 200 ms'
+        );
+        expect(performance.now() - startedAt, silent).toBeLessThan(2_500);
+      }
     }
   );
 
