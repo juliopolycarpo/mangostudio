@@ -79,8 +79,6 @@ const TerminalSessionRouteComponent = (
   TerminalSessionRoute as unknown as { options: { component: ComponentType } }
 ).options.component;
 
-// The router fake is process-wide: hand the real one back for later files.
-
 describe('/terminal route', () => {
   const fetchScenario = installFetchScenario();
 

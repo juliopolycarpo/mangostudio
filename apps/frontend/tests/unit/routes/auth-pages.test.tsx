@@ -40,9 +40,6 @@ const LoginPage = (LoginRoute as unknown as { options: { component: ComponentTyp
 const SignupPage = (SignupRoute as unknown as { options: { component: ComponentType } }).options
   .component;
 
-// The fake is process-wide: hand the real router back so a later file in the
-// same run does not render against this file's stubbed `useNavigate`/`useRouter`.
-
 describe('auth routes', () => {
   const hub = installFetchScenario();
 

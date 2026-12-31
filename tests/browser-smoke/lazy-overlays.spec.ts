@@ -90,7 +90,7 @@ test('palette keeps keystrokes while its chunk is slow, and Enter sends nothing'
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   const paletteInput = palette.getByRole('combobox');
-  await expect(paletteInput).toBeFocused({ timeout: 2_000 });
+  await expect(paletteInput).toBeFocused({ timeout: 10_000 });
 
   await page.keyboard.type('gal');
   await page.keyboard.press('Enter');

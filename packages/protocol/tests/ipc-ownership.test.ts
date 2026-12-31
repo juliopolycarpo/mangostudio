@@ -162,12 +162,18 @@ test.skipIf(!unix)('probe EOF creates no authenticated application work', async 
   const closed = new Promise<void>((resolve) => {
     settled = resolve;
   });
+  const handshakes: Promise<string>[] = [];
   const server = await listenIpc(join(dir, 's'), (port) => {
     const session = new Session(port, {
       peer: { name: 'fixture', version: '0', role: 'hub' },
       livenessIntervalMs: false,
     });
-    session.ready.catch(() => undefined);
+    handshakes.push(
+      session.ready.then(
+        () => 'ready',
+        () => 'refused'
+      )
+    );
     session.onClose(() => settled());
   });
   try {
@@ -175,6 +181,7 @@ test.skipIf(!unix)('probe EOF creates no authenticated application work', async 
       probeOutcome: 'connected',
     });
     await closed;
+    expect(await Promise.all(handshakes)).toEqual(['refused']);
   } finally {
     await server.close();
     await rm(dir, { recursive: true, force: true });

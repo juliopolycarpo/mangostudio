@@ -90,8 +90,8 @@ test('signup lands in first-run setup, resumes on reload, and skipping reaches t
   await expect(page).not.toHaveURL(/\/welcome/, { timeout: 10_000 });
   await expect(page.getByTestId('logout-button')).toBeVisible({ timeout: 10_000 });
 
-  // Skipping is not a send. Checked once the landing's own requests are done.
-  await page.waitForLoadState('networkidle');
+  // Skipping is not a send. Checked once the landing's composer, which would send it, is up.
+  await expect(page.getByTestId('composer')).toBeVisible({ timeout: 10_000 });
   expect(
     generationRequests,
     `expected no generation request | received: ${generationRequests.join(', ')}`

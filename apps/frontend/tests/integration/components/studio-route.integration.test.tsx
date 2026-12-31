@@ -23,10 +23,6 @@ const galleryState = { items: [] as GalleryItem[], status: 'success' as GalleryS
 
 // The module under test is imported afterwards so it binds to the mocks rather
 // than to the originals: `mock.module` is not hoisted and static imports are.
-//
-// `mock.module` mutates a module graph that `bun test` shares across files and
-// survives `mock.restore()`, so this lane runs under `--isolate`. Without it,
-// every later file in the run would get this `Link` too.
 void mock.module(
   '@tanstack/react-router',
   await routerWithLinkStub({ useNavigate: () => navigateMock })
