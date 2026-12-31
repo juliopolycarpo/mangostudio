@@ -4,33 +4,17 @@ import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { Elysia } from 'elysia';
 
-import { getDb } from '../../../src/db/database';
 import { createApiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { createApiKeyVerifier } from '../../../src/plugins/api-key-verification';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { rateLimit } from '../../../src/plugins/rate-limit';
 import { createRateLimitClientIdResolver } from '../../../src/plugins/rate-limit-client-id';
 import { classifyRateLimit, RATE_LIMIT_BUCKETS } from '../../../src/plugins/rate-limit-policy';
-import { insertTestUser } from '../../support/factories';
+import { enableExternalApi, insertTestUser } from '../../support/factories';
 import { FakeApiKeyVerifyApi } from '../../support/fake-api-key-verify-api';
 
 const CALLER = { 'x-forwarded-for': '198.51.100.7' };
 const TINY_API_KEY_BUCKET = { name: RATE_LIMIT_BUCKETS.apiKey.name, max: 3, windowMs: 60_000 };
-
-/** Enables the external API toggle so `apiKeyGuard` lets a verified key through. */
-async function enableExternalApi(userId: string): Promise<void> {
-  const now = Date.now();
-  await getDb()
-    .insertInto('user_app_settings')
-    .values({
-      id: `external-api-settings-${userId}`,
-      userId,
-      settingsJson: JSON.stringify({ externalApiSettings: { enabled: true } }),
-      createdAt: now,
-      updatedAt: now,
-    })
-    .execute();
-}
 
 /**
  * The production wiring order (errorHandler, limiter, guard) with a fake Better

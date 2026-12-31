@@ -10,10 +10,11 @@
 
 import { beforeEach, describe, expect, it } from 'bun:test';
 
-import { DEFAULT_APP_SETTINGS, onboardingFor } from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import { act, waitFor } from '@testing-library/react';
 
 import { useOnboardingProgress } from '../../../../src/features/onboarding/use-onboarding-progress';
+import { settingsWith } from '../../../support/fixtures/onboarding-settings';
 import { renderHook } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
@@ -57,7 +58,7 @@ describe('useOnboardingProgress', () => {
 
   it('composes each update on the value the previous one saved', async () => {
     scenario.respondWithJson('PUT', '/api/settings/app', {
-      body: onboardingSettings({ welcomeAcknowledged: true, skippedSteps: [] }),
+      body: settingsWith({ welcomeAcknowledged: true, skippedSteps: [] }),
     });
 
     const { result } = renderHook(() => useOnboardingProgress());
@@ -101,7 +102,7 @@ describe('useOnboardingProgress', () => {
 
   it('reads persisted progress back out of the settings response', async () => {
     scenario.respondWithJson('GET', '/api/settings/app', {
-      body: onboardingSettings({ welcomeAcknowledged: true, skippedSteps: ['toolchain'] }),
+      body: settingsWith({ welcomeAcknowledged: true, skippedSteps: ['toolchain'] }),
     });
 
     const { result } = renderHook(() => useOnboardingProgress());
@@ -118,7 +119,7 @@ describe('useOnboardingProgress', () => {
       body: { error: 'Settings changed', code: 'CONFLICT' },
     });
     scenario.respondWithJson('GET', '/api/settings/app', {
-      body: onboardingSettings({ completedAt: 1234, welcomeAcknowledged: true }),
+      body: settingsWith({ completedAt: 1234, welcomeAcknowledged: true }),
     });
     await act(async () => {
       await result.current
@@ -131,7 +132,7 @@ describe('useOnboardingProgress', () => {
       1
     );
     scenario.respondWithJson('PUT', '/api/settings/app', {
-      body: onboardingSettings({
+      body: settingsWith({
         completedAt: 1234,
         welcomeAcknowledged: true,
         skippedSteps: ['service'],
@@ -179,7 +180,7 @@ describe('useOnboardingProgress', () => {
       1
     );
     scenario.respondWithJson('GET', '/api/settings/app', {
-      body: onboardingSettings({ completedAt: 1234, welcomeAcknowledged: true }),
+      body: settingsWith({ completedAt: 1234, welcomeAcknowledged: true }),
     });
     await act(async () => {
       await result.current.update((current) => ({ ...current, skippedSteps: ['service'] }));
@@ -212,15 +213,3 @@ describe('useOnboardingProgress', () => {
     await waitFor(() => expect(result.current.saveFailed).toBe(true));
   });
 });
-
-function onboardingSettings(onboarding: Record<string, unknown>) {
-  return {
-    ...DEFAULT_APP_SETTINGS,
-    profileSettings: {
-      default: {
-        ...DEFAULT_APP_SETTINGS.profileSettings.default,
-        onboarding: { ...onboardingFor(DEFAULT_APP_SETTINGS), ...onboarding },
-      },
-    },
-  };
-}

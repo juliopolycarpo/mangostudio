@@ -12,7 +12,6 @@ import {
 import type {
   NativeCommandOptions,
   NativeCommandReceipt,
-  NativeProcess,
 } from '../lib/native-bun-qualification-process';
 import {
   collectNativeTestEvidence,
@@ -29,6 +28,7 @@ import {
   sealNativeArtifact,
   sealNativeSource,
 } from '../lib/native-bun-qualification-source';
+import { emptyNativeCensus } from './support/empty-native-census';
 import { readText } from './support/read-text';
 import { walkRuntimeImports } from './support/runtime-imports';
 import { useScratchDirs } from './support/scratch-dirs';
@@ -160,11 +160,6 @@ async function checkout(
 
 function isTestCall(call: { readonly label: string }): boolean {
   return call.label.startsWith('test-');
-}
-
-async function emptyNativeCensus(): Promise<NativeProcess[]> {
-  await Promise.resolve();
-  return [];
 }
 
 class FakeNativeCommands {

@@ -51,6 +51,7 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../../src/services/runtime-client/runtime-connection-manager';
+import { allowAllToolsForDefaultAgent } from '../../../support/agent-profile-fixtures';
 import {
   insertTestChat,
   insertTestConnector,
@@ -69,6 +70,7 @@ import {
   fixedConsent,
   TEST_RUNTIME_MANIFEST,
 } from '../../../support/runtime-fixture';
+import { writeSkillFile } from '../../../support/skill-files';
 
 const MODEL_ID = 'capability-e2e-model';
 const SECRET_ENV_VALUE = 'super-secret-env-value';
@@ -107,26 +109,7 @@ async function insertServer(slug: string, enabled: number): Promise<string> {
 }
 
 function writeSkill(root: string, slug: string): void {
-  const dir = join(root, slug);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, 'SKILL.md'),
-    `---\nname: ${slug}\ndescription: Capability inspector fixture skill.\n---\n\nBody.\n`,
-    'utf8'
-  );
-}
-
-async function allowAllToolsForDefaultAgent(): Promise<void> {
-  await updateAgentProfile(getDb(), user.id, 'default', {
-    name: 'Default',
-    description: '',
-    role: 'both',
-    systemPrompt: '',
-    toolNames: ['*'],
-    toolsEnabled: true,
-    subagentIds: [],
-    metadata: {},
-  });
+  writeSkillFile(root, slug, `name: ${slug}\ndescription: Capability inspector fixture skill.`);
 }
 
 /**
@@ -235,7 +218,7 @@ beforeEach(async () => {
   const chat = await insertTestChat(user.id);
   chatId = chat.id;
   await insertTestConnector(user.id, { enabledModels: [MODEL_ID] });
-  await allowAllToolsForDefaultAgent();
+  await allowAllToolsForDefaultAgent(user.id);
   // Model routing only needs a live provider object; no turn runs here.
   installProvider(new FakeAgentProvider(() => []));
 });

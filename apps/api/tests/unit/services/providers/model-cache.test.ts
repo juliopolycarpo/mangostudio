@@ -8,6 +8,7 @@ import {
 } from '../../../../src/services/providers/core/model-cache';
 import { ProviderApiKeyMissingError } from '../../../../src/services/providers/core/secret-service';
 import type { ModelInfo } from '../../../../src/services/providers/types';
+import { expectCount } from '../../../support/expect-outcomes';
 
 interface HeldModel {
   modelId: string;
@@ -25,11 +26,6 @@ function createHeldLoader() {
     calls: () => releases.length,
     release: (index: number, models: HeldModel[]) => releases[index]?.(models),
   };
-}
-
-function expectCount(label: string, expected: number, received: number): void {
-  if (expected === received) return;
-  throw new Error(`expected ${label}: ${expected} | received: ${received}`);
 }
 
 describe('withModelCache', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
 import { withModelCache } from '../../../../src/services/providers/core/model-cache';
+import { expectRetained } from '../../../support/expect-outcomes';
 
 describe('withModelCache eviction', () => {
   it('evicts the oldest entry when maxEntries is exceeded', async () => {
@@ -55,12 +56,6 @@ describe('withModelCache eviction', () => {
     expect(fetchCounts.get('user-b')).toBe(1);
   });
 });
-
-/** Fails with `expected <label> retained: true | received: <actual>` when a hot key was evicted. */
-function expectRetained(label: string, received: boolean): void {
-  if (received) return;
-  throw new Error(`expected ${label} retained: true | received: ${received}`);
-}
 
 describe('withModelCache eviction order', () => {
   it('keeps a user refetched after expiry ahead of users fetched once', async () => {

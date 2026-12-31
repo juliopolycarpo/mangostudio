@@ -16,6 +16,7 @@ import userEvent from '@testing-library/user-event';
 
 import { WorkspaceHub, type WorkspaceHubProps } from '../../../src/features/home/WorkspaceHub';
 import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
+import { homeLibraryInstance } from '../../support/fixtures/home-library-instance';
 import { localEnvironment } from '../../support/fixtures/local-environment';
 import { flushAsyncRender } from '../../support/harness/render';
 import { renderWithRouter } from '../../support/harness/render-with-router';
@@ -36,25 +37,13 @@ function folder(id: string, title: string, workdir: string): ChatFolder {
   };
 }
 
-function skillInstance(locationId: string, contentHash: string) {
-  return {
-    locationId,
-    path: `/home/u/${locationId}/frontend-design/SKILL.md`,
-    modifiedAtMs: 1,
-    format: 'markdown-frontmatter' as const,
-    valid: true as const,
-    contentHash,
-    sizeBytes: 10,
-  };
-}
-
 const DIVERGENT_SKILL = {
   ref: { kind: 'skill', slug: 'frontend-design' },
   key: 'skill:frontend-design',
   instances: [
-    skillInstance('claude-home', 'aaa'),
-    skillInstance('codex-home', 'aaa'),
-    skillInstance('cursor-home', 'bbb'),
+    homeLibraryInstance('claude-home', 'aaa'),
+    homeLibraryInstance('codex-home', 'aaa'),
+    homeLibraryInstance('cursor-home', 'bbb'),
   ],
   coverage: [
     {
@@ -286,7 +275,7 @@ describe('WorkspaceHub', () => {
       ...DIVERGENT_SKILL,
       key: 'skill:deploy-notes',
       ref: { kind: 'skill', slug: 'deploy-notes' },
-      instances: [skillInstance('claude-home', 'ccc')],
+      instances: [homeLibraryInstance('claude-home', 'ccc')],
       coverage: [
         {
           targetId: 'claude',

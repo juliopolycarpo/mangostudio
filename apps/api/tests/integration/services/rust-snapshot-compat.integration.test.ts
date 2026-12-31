@@ -49,6 +49,7 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 
 import type { RuntimeClient } from '../../../src/services/runtime-client/runtime-client';
+import { patternBytes } from '../../support/pattern-bytes';
 import { recordedFileAccess } from '../../support/recorded-file-access';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 import {
@@ -369,8 +370,7 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     async () => {
       const directory = await realpath(await mkdtemp(join(root, 'large-')));
       const path = join(directory, 'large.bin');
-      const bytes = Buffer.alloc(20 * 1024 * 1024 + 3);
-      for (let index = 0; index < bytes.length; index += 1) bytes[index] = (index * 131) % 251;
+      const bytes = patternBytes(20 * 1024 * 1024 + 3);
       await writeFile(path, bytes);
 
       const captured = await rust.snapshot.capture({ path });

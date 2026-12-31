@@ -32,6 +32,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import {
   FakeGithubCli,
   type FakeGithubCliOptions,
@@ -211,13 +212,7 @@ function post(
   path: string,
   body: unknown
 ) {
-  return app.handle(
-    new Request(`http://localhost${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  );
+  return app.handle(jsonRequest(path, 'POST', body));
 }
 
 async function expectSchemaValid(response: Response, schema: TSchema): Promise<unknown> {

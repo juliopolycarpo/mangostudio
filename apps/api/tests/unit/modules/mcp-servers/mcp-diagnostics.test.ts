@@ -5,18 +5,10 @@ import type { McpToolDescriptor } from '@mangostudio/shared/mcp';
 import {
   classifyMcpProbeError,
   collectMcpDiagnostics,
-  type McpDiagnosticsDeps,
 } from '../../../../src/modules/mcp-servers/application/mcp-diagnostics';
 import type { McpServerRuntimeConfig } from '../../../../src/services/mcp/types';
 import { makeMcpServerRow } from '../../../support/mcp-server-row';
-
-function makeDeps(overrides: Partial<McpDiagnosticsDeps> = {}): McpDiagnosticsDeps {
-  return {
-    resolveCommandOnPath: () => true,
-    probeServer: () => Promise.resolve({ ok: true, tools: [] }),
-    ...overrides,
-  };
-}
+import { makeMcpDiagnosticsDeps } from '../../../support/mocks/mcp-diagnostics-deps';
 
 const tool = (name: string): McpToolDescriptor => ({ name, description: '', inputSchema: {} });
 
@@ -26,7 +18,7 @@ describe('collectMcpDiagnostics', () => {
     const diag = await collectMcpDiagnostics(
       [makeMcpServerRow({ command: 'missing-bin' })],
       { probe: false, serverRunning: false },
-      makeDeps({
+      makeMcpDiagnosticsDeps({
         resolveCommandOnPath: (command) => command !== 'missing-bin',
         probeServer: () => {
           probed = true;
@@ -44,7 +36,7 @@ describe('collectMcpDiagnostics', () => {
     const diag = await collectMcpDiagnostics(
       [makeMcpServerRow({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
       { probe: false, serverRunning: false },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
     expect(diag.servers[0]?.commandPathStatus).toBe('not_applicable');
@@ -58,7 +50,7 @@ describe('collectMcpDiagnostics', () => {
     const diag = await collectMcpDiagnostics(
       [makeMcpServerRow({ command })],
       { probe: false, serverRunning: false },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
     expect(diag.servers[0]?.commandPathStatus).toBe(status);
@@ -68,7 +60,7 @@ describe('collectMcpDiagnostics', () => {
     const diag = await collectMcpDiagnostics(
       [makeMcpServerRow({ command: 'uvx' })],
       { probe: false, serverRunning: false },
-      makeDeps({ resolveCommandOnPath: () => true })
+      makeMcpDiagnosticsDeps({ resolveCommandOnPath: () => true })
     );
 
     expect(diag.servers[0]?.commandPathStatus).toBe('found');
@@ -79,7 +71,7 @@ describe('collectMcpDiagnostics', () => {
     await collectMcpDiagnostics(
       [makeMcpServerRow({ command: null })],
       { probe: false, serverRunning: false },
-      makeDeps({
+      makeMcpDiagnosticsDeps({
         resolveCommandOnPath: () => {
           resolved = true;
           return true;
@@ -95,7 +87,7 @@ describe('collectMcpDiagnostics', () => {
     const diag = await collectMcpDiagnostics(
       [makeMcpServerRow({ command: '' })],
       { probe: true, serverRunning: false },
-      makeDeps({
+      makeMcpDiagnosticsDeps({
         probeServer: () => {
           probed = true;
           return Promise.resolve({ ok: true, tools: [] });
@@ -112,7 +104,9 @@ describe('collectMcpDiagnostics', () => {
     const diag = await collectMcpDiagnostics(
       [makeMcpServerRow()],
       { probe: true, serverRunning: false },
-      makeDeps({ probeServer: () => Promise.resolve({ ok: true, tools: [tool('a'), tool('b')] }) })
+      makeMcpDiagnosticsDeps({
+        probeServer: () => Promise.resolve({ ok: true, tools: [tool('a'), tool('b')] }),
+      })
     );
 
     expect(diag.servers[0]?.probe).toMatchObject({ ok: true, toolCount: 2 });
@@ -123,7 +117,7 @@ describe('collectMcpDiagnostics', () => {
     const diag = await collectMcpDiagnostics(
       [makeMcpServerRow({ enabled: 0 })],
       { probe: true, serverRunning: false },
-      makeDeps({
+      makeMcpDiagnosticsDeps({
         probeServer: () => {
           probed = true;
           return Promise.resolve({ ok: true, tools: [] });
@@ -140,7 +134,7 @@ describe('collectMcpDiagnostics', () => {
     const diag = await collectMcpDiagnostics(
       [makeMcpServerRow()],
       { probe: true, serverRunning: false },
-      makeDeps({
+      makeMcpDiagnosticsDeps({
         probeServer: () =>
           Promise.resolve({ ok: false, reason: 'spawn-enoent', detail: 'not found' }),
       })
@@ -153,7 +147,7 @@ describe('collectMcpDiagnostics', () => {
     const diag = await collectMcpDiagnostics(
       [makeMcpServerRow()],
       { probe: true, serverRunning: true },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
     expect(diag.serverRunning).toBe(true);
@@ -165,7 +159,7 @@ describe('collectMcpDiagnostics', () => {
     await collectMcpDiagnostics(
       [makeMcpServerRow({ userId: 'user-42' })],
       { probe: true, serverRunning: false },
-      makeDeps({
+      makeMcpDiagnosticsDeps({
         probeServer: (userId, config) => {
           captured.push({ userId, config });
           return Promise.resolve({ ok: true, tools: [] });

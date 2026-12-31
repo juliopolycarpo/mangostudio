@@ -8,14 +8,11 @@ import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { EXTERNAL_QUESTION_CHOICE_LABEL_KEY } from '@mangostudio/shared/external-agents/values';
 import { en, ptBR } from '@mangostudio/shared/i18n';
-import type {
-  ExternalActivityPart,
-  ExternalApprovalPart,
-  MessagePart,
-} from '@mangostudio/shared/types';
+import type { ExternalApprovalPart, MessagePart } from '@mangostudio/shared/types';
 import { fireEvent, screen } from '@testing-library/react';
 
 import { deriveTurnStatus } from '../../../src/features/chat/lib/turn-status';
+import { activityPart } from '../../support/fixtures/external-activity-part';
 import { stubClipboard } from '../../support/harness/clipboard';
 import { render, waitFor } from '../../support/harness/render';
 import { routerWithLinkStub } from '../../support/mocks/router';
@@ -55,19 +52,6 @@ function turnPart(overrides: Partial<MessagePart & { type: 'external_turn' }> = 
     persistedBytes: 10,
     ...overrides,
   } as MessagePart;
-}
-
-function activityPart(overrides: Partial<ExternalActivityPart> = {}): ExternalActivityPart {
-  return {
-    type: 'external_activity',
-    targetId: 'codex',
-    callId: 'call-1',
-    name: 'shell',
-    kind: 'command',
-    title: 'bun run build',
-    status: 'completed',
-    ...overrides,
-  };
 }
 
 function approvalPart(overrides: Partial<ExternalApprovalPart> = {}): ExternalApprovalPart {

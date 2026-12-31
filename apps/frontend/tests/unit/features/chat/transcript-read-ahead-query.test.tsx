@@ -14,6 +14,7 @@ import type { Message } from '@mangostudio/shared/chat';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 
+import { summarizeMessageRange } from '../../../support/fixtures/message-range-summary';
 import { act, fireEvent, renderHook, waitFor } from '../../../support/harness/render';
 import { FakeIdleScheduler } from '../../../support/mocks/fake-idle-scheduler';
 import { FakeTranscriptApi } from '../../../support/mocks/fake-transcript-api';
@@ -96,14 +97,8 @@ function expectOlderRequests(expected: number) {
   ).toBe(`older requests: ${expected}`);
 }
 
-function summarize(messages: readonly Message[]): string {
-  const first = messages[0]?.text ?? 'none';
-  const last = messages.at(-1)?.text ?? 'none';
-  return `${first} .. ${last} (${messages.length})`;
-}
-
 function expectTranscript(messages: readonly Message[], expected: string) {
-  const received = summarize(messages);
+  const received = summarizeMessageRange(messages);
   if (received !== expected) {
     throw new Error(`expected transcript: ${expected} | received: ${received}`);
   }

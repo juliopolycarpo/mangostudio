@@ -10,7 +10,7 @@ import {
   createRealtimeBus,
   setRealtimeBusForTests,
 } from '../../../../src/services/realtime/realtime-bus';
-import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { insertTestChatId, insertTestUser } from '../../../support/factories';
 import { removeFixtureDir, useFixtureDirs } from '../../../support/remove-fixture-dir';
 
 // A junction needs no privilege on Windows, where a directory symlink does; the
@@ -39,11 +39,6 @@ afterEach(() => {
 
 const makeFixtureDir = useFixtureDirs('github-realtime-siblings');
 
-async function bindChat(userId: string, workdir: string): Promise<string> {
-  const chat = await insertTestChat(userId, { workdir });
-  return chat.id;
-}
-
 /**
  * One checkout with a package directory, reached through a symlinked parent. The
  * runtime here is the real Local one, so what resolves is the real filesystem.
@@ -61,7 +56,7 @@ async function createFixture() {
   const events: RealtimeInvalidateEvent[] = [];
   bus.subscribe(user.id, (event) => events.push(event));
   setRealtimeBusForTests(bus);
-  const writer = await bindChat(user.id, checkout);
+  const writer = await insertTestChatId(user.id, { workdir: checkout });
   const target = {
     userId: user.id,
     chatId: writer,
@@ -88,10 +83,10 @@ const NO_REPO_FRAME = {
 describe('GitHub write fan-out to sibling chats (#950)', () => {
   it('reaches a sibling bound through a symlinked path to the same workdir', async () => {
     const { alias, user, events, target } = await createFixture();
-    const throughSymlink = await bindChat(user.id, join(alias, 'checkout'));
+    const throughSymlink = await insertTestChatId(user.id, { workdir: join(alias, 'checkout') });
     // A directory that is not there, and one that is a different checkout: neither hears it.
-    await bindChat(user.id, join(alias, 'gone'));
-    await bindChat(user.id, join(alias, 'checkout-two'));
+    await insertTestChatId(user.id, { workdir: join(alias, 'gone') });
+    await insertTestChatId(user.id, { workdir: join(alias, 'checkout-two') });
 
     await publishGithubWriteInvalidation(target, 'create', NO_REPO_FRAME);
 
@@ -100,10 +95,12 @@ describe('GitHub write fan-out to sibling chats (#950)', () => {
 
   it('reaches siblings under the checkout root however they reach it, on a checkout', async () => {
     const { checkout, alias, user, events, target } = await createFixture();
-    const atRoot = await bindChat(user.id, join(alias, 'checkout'));
-    const underRoot = await bindChat(user.id, join(alias, 'checkout', 'packages', 'ui'));
-    const direct = await bindChat(user.id, join(checkout, 'packages'));
-    await bindChat(user.id, join(alias, 'checkout-two'));
+    const atRoot = await insertTestChatId(user.id, { workdir: join(alias, 'checkout') });
+    const underRoot = await insertTestChatId(user.id, {
+      workdir: join(alias, 'checkout', 'packages', 'ui'),
+    });
+    const direct = await insertTestChatId(user.id, { workdir: join(checkout, 'packages') });
+    await insertTestChatId(user.id, { workdir: join(alias, 'checkout-two') });
 
     await publishGithubWriteInvalidation({ ...target, root: checkout }, 'checkout', NO_REPO_FRAME);
 
@@ -112,7 +109,7 @@ describe('GitHub write fan-out to sibling chats (#950)', () => {
 
   it.skipIf(!caseInsensitiveTmpdir)('reaches a sibling bound under another casing', async () => {
     const { parent, user, events, target } = await createFixture();
-    const differentCase = await bindChat(user.id, join(parent, 'CHECKOUT'));
+    const differentCase = await insertTestChatId(user.id, { workdir: join(parent, 'CHECKOUT') });
 
     await publishGithubWriteInvalidation(target, 'create', NO_REPO_FRAME);
 

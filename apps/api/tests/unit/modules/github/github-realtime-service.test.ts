@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
-import type { RealtimeServerMessage } from '@mangostudio/shared/realtime';
-
 import type {
   RepoInvalidationOptions,
   RepoInvalidationTarget,
@@ -10,24 +8,8 @@ import {
   type GithubInvalidationTarget,
   publishGithubWriteInvalidation,
 } from '../../../../src/modules/github/application/github-realtime-service';
-import {
-  type getRealtimeBus,
-  setRealtimeBusForTests,
-} from '../../../../src/services/realtime/realtime-bus';
-
-interface Published {
-  readonly userId: string;
-  readonly message: RealtimeServerMessage;
-}
-
-/** Records what a write publishes, without a socket on the other end. */
-class RecordingRealtimeBus {
-  readonly published: Published[] = [];
-
-  publish(userId: string, message: RealtimeServerMessage): void {
-    this.published.push({ userId, message });
-  }
-}
+import { setRealtimeBusForTests } from '../../../../src/services/realtime/realtime-bus';
+import { installRecordingRealtimeBus } from '../../../support/mocks/recording-realtime-bus';
 
 /** A repository whose key cannot be resolved: no repo-wide frame is published. */
 const UNRESOLVED_REPOSITORY: RepoInvalidationOptions = {
@@ -64,19 +46,13 @@ const TARGET: GithubInvalidationTarget = {
   workdir: '/remote/repo',
 };
 
-function installBus(): RecordingRealtimeBus {
-  const bus = new RecordingRealtimeBus();
-  setRealtimeBusForTests(bus as unknown as ReturnType<typeof getRealtimeBus>);
-  return bus;
-}
-
 afterEach(() => {
   setRealtimeBusForTests(undefined);
 });
 
 describe('GitHub write invalidation', () => {
   it('invalidates only the github slice after opening or readying a pull request', async () => {
-    const bus = installBus();
+    const bus = installRecordingRealtimeBus();
     const siblings = new FakeSiblingIndex(['chat-1']);
 
     await publishGithubWriteInvalidation(TARGET, 'create', { ...siblings.options });
@@ -98,7 +74,7 @@ describe('GitHub write invalidation', () => {
     // `gh pr checkout` fetches a ref and switches branches, so the state, the
     // branch list, the history and every open diff are about a different
     // commit afterwards — not just the GitHub lists.
-    const bus = installBus();
+    const bus = installRecordingRealtimeBus();
     const siblings = new FakeSiblingIndex(['chat-1']);
 
     await publishGithubWriteInvalidation(TARGET, 'checkout', { ...siblings.options });
@@ -113,7 +89,7 @@ describe('GitHub write invalidation', () => {
   it('fans the same scopes out to every chat on the same workdir and machine (#943)', async () => {
     // A second chat open on the repository reads the same GitHub state and the
     // same working tree, so it is exactly as stale as the chat that wrote.
-    const bus = installBus();
+    const bus = installRecordingRealtimeBus();
     const siblings = new FakeSiblingIndex(['chat-2', 'chat-1', 'chat-3', 'chat-3']);
 
     await publishGithubWriteInvalidation(TARGET, 'checkout', { ...siblings.options });
@@ -140,7 +116,7 @@ describe('GitHub write invalidation', () => {
   it('widens the checkout fan-out to chats under a resolved worktree root (#944)', async () => {
     // A chat bound to a package subdirectory of the same checkout shares the
     // same HEAD, index and working tree as one bound to the root.
-    const bus = installBus();
+    const bus = installRecordingRealtimeBus();
     const siblings = new FakeSiblingIndex(['chat-2']);
     const target: GithubInvalidationTarget = { ...TARGET, root: '/remote/repo' };
 
@@ -160,7 +136,7 @@ describe('GitHub write invalidation', () => {
     // The write already happened by publish time; a broken lookup must not
     // reject up into the write response nor swallow the one publish that
     // definitely applies.
-    const bus = installBus();
+    const bus = installRecordingRealtimeBus();
     const listSiblingChatIds = () => Promise.reject(new Error('db unavailable'));
 
     await expect(
@@ -197,7 +173,7 @@ describe('GitHub write repo-wide invalidation (#945)', () => {
   }
 
   it('publishes one repo frame with the write scopes next to the per-chat frame', async () => {
-    const bus = installBus();
+    const bus = installRecordingRealtimeBus();
     const siblings = new FakeSiblingIndex([]);
     const repositories = new FakeRepositoryIndex('repoKeyAbc');
 
@@ -223,7 +199,7 @@ describe('GitHub write repo-wide invalidation (#945)', () => {
   });
 
   it('hands the resolved checkout root to the key lookup so it does not resolve it twice', async () => {
-    installBus();
+    installRecordingRealtimeBus();
     const repositories = new FakeRepositoryIndex('repoKeyAbc');
 
     await publishGithubWriteInvalidation({ ...TARGET, root: '/remote/repo' }, 'checkout', {
@@ -237,7 +213,7 @@ describe('GitHub write repo-wide invalidation (#945)', () => {
   });
 
   it('publishes no repo frame when the repository has no key', async () => {
-    const bus = installBus();
+    const bus = installRecordingRealtimeBus();
 
     await publishGithubWriteInvalidation(TARGET, 'ready', {
       ...new FakeSiblingIndex([]).options,
@@ -249,7 +225,7 @@ describe('GitHub write repo-wide invalidation (#945)', () => {
   });
 
   it('keeps the publish from rejecting when the key lookup throws', async () => {
-    const bus = installBus();
+    const bus = installRecordingRealtimeBus();
 
     await expect(
       publishGithubWriteInvalidation(TARGET, 'ready', {

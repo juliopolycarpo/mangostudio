@@ -25,6 +25,7 @@ import {
   insertTestUser,
 } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { useProviderOverride } from '../../support/providers/fake-agent-provider';
 import { refuseAgentTurn } from '../../support/providers/refuse-agent-turn';
 
@@ -72,14 +73,6 @@ afterEach(() => {
 
 const installProvider = useProviderOverride();
 
-function post(path: string, body: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
 async function expectGatewayTimeout(response: Response): Promise<void> {
   expect(
     response.status,
@@ -96,27 +89,31 @@ async function expectGatewayTimeout(response: Response): Promise<void> {
 describe('generation deadline answers 504', () => {
   it('POST /respond', async () => {
     await expectGatewayTimeout(
-      await app.handle(post('/respond', { chatId, prompt: 'Hello', model: modelId }))
+      await app.handle(jsonRequest('/respond', 'POST', { chatId, prompt: 'Hello', model: modelId }))
     );
   });
 
   it('POST /chats/:id/compact', async () => {
     await insertHistory();
     await expectGatewayTimeout(
-      await app.handle(post(`/chats/${chatId}/compact`, { model: modelId }))
+      await app.handle(jsonRequest(`/chats/${chatId}/compact`, 'POST', { model: modelId }))
     );
   });
 
   it('POST /chats/:id/summarize-to-new-chat', async () => {
     await insertHistory();
     await expectGatewayTimeout(
-      await app.handle(post(`/chats/${chatId}/summarize-to-new-chat`, { model: modelId }))
+      await app.handle(
+        jsonRequest(`/chats/${chatId}/summarize-to-new-chat`, 'POST', { model: modelId })
+      )
     );
   });
 
   it('POST /chats/title-suggestion', async () => {
     await expectGatewayTimeout(
-      await app.handle(post('/chats/title-suggestion', { prompt: 'Name this', model: modelId }))
+      await app.handle(
+        jsonRequest('/chats/title-suggestion', 'POST', { prompt: 'Name this', model: modelId })
+      )
     );
   });
 });
@@ -133,7 +130,7 @@ describe('title suggestion budget', () => {
     });
 
     const response = await app.handle(
-      post('/chats/title-suggestion', { prompt: 'Name this', model: modelId })
+      jsonRequest('/chats/title-suggestion', 'POST', { prompt: 'Name this', model: modelId })
     );
 
     expect(response.status).toBe(200);

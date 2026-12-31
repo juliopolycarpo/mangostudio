@@ -31,12 +31,10 @@ import {
   type PropagationRouteService,
 } from '../../../src/modules/library/http/propagation-routes';
 import { LibraryCache } from '../../../src/modules/library/infrastructure/library-cache';
-import {
-  createLibraryPathEnv,
-  describeLocation,
-} from '../../../src/modules/library/infrastructure/location-probe';
+import { describeLocation } from '../../../src/modules/library/infrastructure/location-probe';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { jsonRequest } from '../../support/harness/json-request';
+import { createFixtureLibraryPathEnv } from '../../support/library-path-env';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 const TEST_USER = {
@@ -77,13 +75,6 @@ function emptyLocation(...paths: string[]): void {
   for (const path of paths) mkdirSync(path, { recursive: true });
 }
 
-function libraryPathEnv() {
-  return createLibraryPathEnv({
-    homeDir: home,
-    env: { SKILLS_DIR: join(home, '.mango', 'skills') },
-  });
-}
-
 function skillLocationSettings(): typeof DEFAULT_APP_SETTINGS {
   return withLibraryLocations(DEFAULT_APP_SETTINGS, DEFAULT_PROFILE_ID, {
     home: Object.fromEntries(SKILL_LOCATIONS.map((id) => [id, true])),
@@ -96,7 +87,7 @@ function previewSkills(
   userId: string = TEST_USER.id,
   failedLocationIds?: readonly LibraryLocationId[]
 ): Promise<PropagationPreview> {
-  const pathEnv = libraryPathEnv();
+  const pathEnv = createFixtureLibraryPathEnv(home);
   const cache = new LibraryCache();
 
   return previewLibraryPropagation(
@@ -136,7 +127,7 @@ function ackDeps(): Partial<DivergenceAckDeps> {
         force: true,
         kinds: [ref.kind],
         cache: new LibraryCache(),
-        pathEnv: libraryPathEnv(),
+        pathEnv: createFixtureLibraryPathEnv(home),
         settings: skillLocationSettings(),
       });
       return scan;

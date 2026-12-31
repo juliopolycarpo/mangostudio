@@ -10,7 +10,7 @@
 
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
-import { DEFAULT_APP_SETTINGS, onboardingFor } from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -18,6 +18,7 @@ import userEvent from '@testing-library/user-event';
 import { readOpenChat, storeOpenChat } from '@/features/chat/lib/open-chat-store';
 
 import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
+import { settingsWith } from '../../../support/fixtures/onboarding-settings';
 import { render } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
@@ -111,18 +112,6 @@ function hangEveryPut(): void {
     if (String(init?.method).toUpperCase() === 'PUT') return new Promise<Response>(() => undefined);
     return respond(input, init);
   });
-}
-
-function settingsWith(onboarding: Record<string, unknown>) {
-  return {
-    ...DEFAULT_APP_SETTINGS,
-    profileSettings: {
-      default: {
-        ...DEFAULT_APP_SETTINGS.profileSettings.default,
-        onboarding: { ...onboardingFor(DEFAULT_APP_SETTINGS), ...onboarding },
-      },
-    },
-  };
 }
 
 beforeEach(() => {

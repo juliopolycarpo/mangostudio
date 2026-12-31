@@ -13,6 +13,7 @@ import { executeReadFile } from '../../../../src/services/tools/builtin/read-fil
 import { executeTool } from '../../../../src/services/tools/registry';
 import type { ToolContext } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { writeAndReadFile } from '../../../support/seed-read-file';
 
 let tempDir: string;
 
@@ -31,16 +32,14 @@ function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
   return { userId: 'u1', chatId: 'c1', parameters };
 }
 
-async function seedAndRead(name: string, content: string): Promise<string> {
-  const filePath = join(tempDir, name);
-  await Bun.write(filePath, content);
-  await executeReadFile({ path: filePath }, makeContext());
-  return filePath;
-}
-
 describe('executeEditFile', () => {
   it('replaces one exact occurrence and reports the resulting digest', async () => {
-    const filePath = await seedAndRead('unique.txt', 'alpha\nbeta\ngamma\n');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'unique.txt',
+      'alpha\nbeta\ngamma\n',
+      makeContext()
+    );
 
     const result = await executeEditFile(
       { path: filePath, oldString: 'beta', newString: 'delta' },
@@ -57,7 +56,7 @@ describe('executeEditFile', () => {
   });
 
   it('replaces every non-overlapping occurrence when requested', async () => {
-    const filePath = await seedAndRead('all.txt', 'red blue red\nred');
+    const filePath = await writeAndReadFile(tempDir, 'all.txt', 'red blue red\nred', makeContext());
 
     const result = await executeEditFile(
       { path: filePath, oldString: 'red', newString: 'green', replaceAll: true },
@@ -70,7 +69,7 @@ describe('executeEditFile', () => {
   });
 
   it('uses non-overlapping replaceAll semantics', async () => {
-    const filePath = await seedAndRead('overlapping.txt', 'aaaaa');
+    const filePath = await writeAndReadFile(tempDir, 'overlapping.txt', 'aaaaa', makeContext());
 
     const result = await executeEditFile(
       { path: filePath, oldString: 'aa', newString: 'x', replaceAll: true },
@@ -82,7 +81,12 @@ describe('executeEditFile', () => {
   });
 
   it('rejects a missing exact match with actionable remediation', async () => {
-    const filePath = await seedAndRead('missing.txt', 'current content');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'missing.txt',
+      'current content',
+      makeContext()
+    );
 
     await expect(
       executeEditFile(
@@ -96,7 +100,12 @@ describe('executeEditFile', () => {
   });
 
   it('reports the occurrence count when the match is ambiguous', async () => {
-    const filePath = await seedAndRead('ambiguous.txt', 'same same same');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'ambiguous.txt',
+      'same same same',
+      makeContext()
+    );
 
     await expect(
       executeEditFile({ path: filePath, oldString: 'same', newString: 'different' }, makeContext())
@@ -107,7 +116,7 @@ describe('executeEditFile', () => {
   });
 
   it('rejects empty and unchanged replacement requests', async () => {
-    const filePath = await seedAndRead('invalid.txt', 'text');
+    const filePath = await writeAndReadFile(tempDir, 'invalid.txt', 'text', makeContext());
 
     await expect(
       executeEditFile({ path: filePath, oldString: '', newString: 'new' }, makeContext())
@@ -127,7 +136,7 @@ describe('executeEditFile', () => {
     ).rejects.toBeInstanceOf(FileNotReadError);
     expect(await Bun.file(unreadPath).text()).toBe('keep unread');
 
-    const stalePath = await seedAndRead('stale.txt', 'observed text');
+    const stalePath = await writeAndReadFile(tempDir, 'stale.txt', 'observed text', makeContext());
     await Bun.write(stalePath, 'changed outside the tool');
     await expect(
       executeEditFile(
@@ -157,7 +166,7 @@ describe('executeEditFile', () => {
   });
 
   it('refuses a replacement that would turn a text file binary', async () => {
-    const filePath = await seedAndRead('nul.txt', 'hello world\n');
+    const filePath = await writeAndReadFile(tempDir, 'nul.txt', 'hello world\n', makeContext());
 
     await expect(
       executeEditFile(
@@ -184,7 +193,12 @@ describe('executeEditFile', () => {
   });
 
   it('matches unicode and CRLF content exactly', async () => {
-    const filePath = await seedAndRead('unicode-crlf.txt', 'Olá 🌍\r\nsegunda linha\r\n');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'unicode-crlf.txt',
+      'Olá 🌍\r\nsegunda linha\r\n',
+      makeContext()
+    );
 
     const result = await executeEditFile(
       {
@@ -200,7 +214,12 @@ describe('executeEditFile', () => {
   });
 
   it('allows sequential edits after one read', async () => {
-    const filePath = await seedAndRead('sequential.txt', 'one two three');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'sequential.txt',
+      'one two three',
+      makeContext()
+    );
 
     await executeEditFile({ path: filePath, oldString: 'one', newString: 'ONE' }, makeContext());
     await executeEditFile(
@@ -235,7 +254,7 @@ describe('executeEditFile', () => {
 
 describe('edit_file argument handling', () => {
   it('preserves model replacement text verbatim', async () => {
-    const filePath = await seedAndRead('verbatim.txt', 'before\n');
+    const filePath = await writeAndReadFile(tempDir, 'verbatim.txt', 'before\n', makeContext());
 
     await executeTool(
       'edit_file',
@@ -247,7 +266,7 @@ describe('edit_file argument handling', () => {
   });
 
   it('rejects malformed replacement arguments before writing', async () => {
-    const filePath = await seedAndRead('raw-invalid.txt', 'keep');
+    const filePath = await writeAndReadFile(tempDir, 'raw-invalid.txt', 'keep', makeContext());
 
     await expect(
       executeTool('edit_file', { path: filePath, oldString: 42, newString: 'nope' }, makeContext())
@@ -263,7 +282,12 @@ describe('edit_file argument handling', () => {
   });
 
   it('reads an explicit null replaceAll as absent', async () => {
-    const filePath = await seedAndRead('raw-null-replace-all.txt', 'keep');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'raw-null-replace-all.txt',
+      'keep',
+      makeContext()
+    );
 
     await executeTool(
       'edit_file',

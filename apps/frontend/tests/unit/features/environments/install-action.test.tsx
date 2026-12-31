@@ -16,6 +16,7 @@ import { InstallAction as InstallButton } from '../../../../src/features/environ
 import { InstallPanel } from '../../../../src/features/environments/components/InstallPanel';
 import { InstallScope } from '../../../../src/features/environments/components/InstallScope';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
+import { jsonResponse } from '../../../support/mocks/json-response';
 import { installRecipe } from './fixtures';
 
 const NVM_RECIPE = installRecipe({
@@ -49,13 +50,6 @@ function InstallAction(props: ComponentProps<typeof InstallButton>) {
       <InstallPanel />
     </InstallScope>
   );
-}
-
-function json(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  });
 }
 
 /**
@@ -162,7 +156,7 @@ describe('InstallAction', () => {
       Promise.resolve(
         String(input).includes('/api/environments/install/prepare')
           ? Response.json({ error: reason, code: 'PROVIDER_ERROR' }, { status: 502 })
-          : json([])
+          : jsonResponse([])
       )
     );
     const recipe = installRecipe({ guard: { allowed: true, reasons: [] } });
@@ -291,13 +285,13 @@ describe('InstallAction', () => {
         prepared += 1;
         const recipe = prepared === 1 ? NVM_RECIPE : NODE_RECIPE;
         return Promise.resolve(
-          json({ preparationId: `prep-${prepared}`, expiresAt: null, recipe })
+          jsonResponse({ preparationId: `prep-${prepared}`, expiresAt: null, recipe })
         );
       }
       if (isStartRequest(url)) {
         // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The fixture expects the request body to contain serialized JSON.
         const { recipeId } = JSON.parse(String(init?.body)) as { recipeId: string };
-        return Promise.resolve(json({ runId: `run-${recipeId}`, attached: false }));
+        return Promise.resolve(jsonResponse({ runId: `run-${recipeId}`, attached: false }));
       }
       if (url.includes('/log')) {
         const line = url.includes('nvm.install') ? 'installing nvm' : 'installing node';
@@ -308,7 +302,7 @@ describe('InstallAction', () => {
           ])
         );
       }
-      return Promise.resolve(json({}));
+      return Promise.resolve(jsonResponse({}));
     });
 
     render(
@@ -351,7 +345,7 @@ describe('InstallAction', () => {
         prepared += 1;
         const recipe = prepared === 1 ? NVM_RECIPE : NODE_RECIPE;
         return Promise.resolve(
-          json({ preparationId: `prep-${prepared}`, expiresAt: null, recipe })
+          jsonResponse({ preparationId: `prep-${prepared}`, expiresAt: null, recipe })
         );
       }
       if (isStartRequest(url)) {
@@ -359,9 +353,11 @@ describe('InstallAction', () => {
         // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The fixture expects the request body to contain serialized JSON.
         const { recipeId } = JSON.parse(String(init?.body)) as { recipeId: string };
         if (started === 2) {
-          return secondStartGate.then(() => json({ runId: `run-${recipeId}`, attached: false }));
+          return secondStartGate.then(() =>
+            jsonResponse({ runId: `run-${recipeId}`, attached: false })
+          );
         }
-        return Promise.resolve(json({ runId: `run-${recipeId}`, attached: false }));
+        return Promise.resolve(jsonResponse({ runId: `run-${recipeId}`, attached: false }));
       }
       if (url.includes('/log')) {
         const line = url.includes('nvm.install') ? 'installing nvm' : 'installing node';
@@ -372,7 +368,7 @@ describe('InstallAction', () => {
           ])
         );
       }
-      return Promise.resolve(json({}));
+      return Promise.resolve(jsonResponse({}));
     });
 
     render(
@@ -402,11 +398,11 @@ describe('InstallAction', () => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.includes('/install/prepare')) {
         return Promise.resolve(
-          json({ preparationId: 'prep-1', expiresAt: null, recipe: NVM_RECIPE })
+          jsonResponse({ preparationId: 'prep-1', expiresAt: null, recipe: NVM_RECIPE })
         );
       }
       if (isStartRequest(url)) {
-        return Promise.resolve(json({ runId: 'run-nvm', attached: false }));
+        return Promise.resolve(jsonResponse({ runId: 'run-nvm', attached: false }));
       }
       if (url.includes('/log')) {
         return Promise.resolve(
@@ -416,7 +412,7 @@ describe('InstallAction', () => {
           ])
         );
       }
-      return Promise.resolve(json({}));
+      return Promise.resolve(jsonResponse({}));
     });
 
     render(
@@ -452,7 +448,7 @@ describe('InstallAction', () => {
   it('quotes an argument containing whitespace in the confirmation', async () => {
     const recipe = installRecipe({ argv: ['bash', '/tmp/mango installer.sh'] });
     fetchMock.mockImplementation(() =>
-      Promise.resolve(json({ preparationId: 'prep-1', expiresAt: null, recipe }))
+      Promise.resolve(jsonResponse({ preparationId: 'prep-1', expiresAt: null, recipe }))
     );
 
     render(
@@ -477,7 +473,7 @@ describe('InstallAction', () => {
     fetchMock.mockImplementation((input: string | URL | Request) => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.includes('/install/prepare')) {
-        return Promise.resolve(json({ preparationId: 'prep-1', expiresAt: null, recipe }));
+        return Promise.resolve(jsonResponse({ preparationId: 'prep-1', expiresAt: null, recipe }));
       }
       if (url.includes('/log')) {
         return Promise.resolve(
@@ -487,7 +483,7 @@ describe('InstallAction', () => {
           ])
         );
       }
-      return Promise.resolve(json({ runId: 'run-1', attached: true }));
+      return Promise.resolve(jsonResponse({ runId: 'run-1', attached: true }));
     });
 
     render(
@@ -534,7 +530,9 @@ describe('InstallAction', () => {
       fetchMock.mockImplementation((input: string | URL | Request) => {
         const url = String(input instanceof Request ? input.url : input);
         if (url.includes('/install/prepare')) {
-          return Promise.resolve(json({ preparationId: 'prep-1', expiresAt: null, recipe }));
+          return Promise.resolve(
+            jsonResponse({ preparationId: 'prep-1', expiresAt: null, recipe })
+          );
         }
         if (url.includes('/log')) {
           const body = new ReadableStream<Uint8Array>({
@@ -550,7 +548,7 @@ describe('InstallAction', () => {
             new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
           );
         }
-        return Promise.resolve(json({ runId: 'run-1', attached: true }));
+        return Promise.resolve(jsonResponse({ runId: 'run-1', attached: true }));
       });
       render(
         <InstallAction recipe={recipe} catalog={[recipe]} input={{ kind: 'none' }} label="Go" />

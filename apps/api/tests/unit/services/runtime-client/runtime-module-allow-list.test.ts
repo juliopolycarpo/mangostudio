@@ -19,8 +19,10 @@
  */
 
 import { describe, expect, it } from 'bun:test';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+
+import { typescriptFilesUnder } from '../../../support/source-files';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../../../../..');
 const API_SRC = join(REPO_ROOT, 'apps/api/src');
@@ -51,15 +53,8 @@ function codeLines(text: string): string[] {
   });
 }
 
-function sourceFilesUnder(directory: string): string[] {
-  return readdirSync(directory, { recursive: true, encoding: 'utf8' })
-    .filter((entry) => entry.endsWith('.ts') || entry.endsWith('.tsx'))
-    .map((entry) => join(directory, entry))
-    .filter((path) => statSync(path).isFile());
-}
-
 describe('the hub source imports no TypeScript runtime', () => {
-  const files = sourceFilesUnder(API_SRC);
+  const files = typescriptFilesUnder(API_SRC);
 
   it('scans a set of files that is neither empty nor accidentally tiny', () => {
     // Guards the walk itself: a broken glob would make the check below pass by
@@ -99,7 +94,7 @@ describe('the hub source imports no TypeScript runtime', () => {
 });
 
 describe('the hub tests import no TypeScript runtime', () => {
-  const files = sourceFilesUnder(API_TESTS);
+  const files = typescriptFilesUnder(API_TESTS);
 
   it('scans a set of files that is neither empty nor accidentally tiny', () => {
     expect(files.length).toBeGreaterThan(50);

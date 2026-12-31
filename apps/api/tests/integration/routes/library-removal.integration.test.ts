@@ -26,12 +26,10 @@ import {
   type RemovalRouteService,
 } from '../../../src/modules/library/http/removal-routes';
 import { LibraryCache } from '../../../src/modules/library/infrastructure/library-cache';
-import {
-  createLibraryPathEnv,
-  describeLocation,
-} from '../../../src/modules/library/infrastructure/location-probe';
+import { describeLocation } from '../../../src/modules/library/infrastructure/location-probe';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { jsonRequest } from '../../support/harness/json-request';
+import { createFixtureLibraryPathEnv } from '../../support/library-path-env';
 import { refuseLibraryRemove } from '../../support/mocks/refusing-library-runtime';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
@@ -66,13 +64,6 @@ function skillAt(locationId: LibraryLocationId, body: string): string {
   return skillDir;
 }
 
-function libraryPathEnv() {
-  return createLibraryPathEnv({
-    homeDir: home,
-    env: { SKILLS_DIR: join(home, '.mango', 'skills') },
-  });
-}
-
 function skillLocationSettings(
   enabledLocationIds: readonly LibraryLocationId[] = SKILL_LOCATIONS
 ): typeof DEFAULT_APP_SETTINGS {
@@ -91,7 +82,7 @@ function previewRemoval(
   /** Defaults to every skill location; pass fewer to switch the rest off. */
   enabledLocationIds: readonly LibraryLocationId[] = SKILL_LOCATIONS
 ): Promise<RemovalPreview> {
-  const pathEnv = libraryPathEnv();
+  const pathEnv = createFixtureLibraryPathEnv(home);
   const cache = new LibraryCache();
 
   return previewLibraryRemoval(
@@ -123,7 +114,7 @@ function previewRemoval(
             'home'
           )
         ),
-      pathEnv: libraryPathEnv,
+      pathEnv: () => createFixtureLibraryPathEnv(home),
     }
   );
 }
@@ -136,7 +127,7 @@ function applyRemoval(
   return applyLibraryRemoval(userId, request, {
     preview: (previewUserId, previewRequest) =>
       previewRemoval(previewRequest.locationIds, previewUserId, undefined, enabledLocationIds),
-    pathEnv: libraryPathEnv,
+    pathEnv: () => createFixtureLibraryPathEnv(home),
     // Only refusals run here; removals that write run against the real runtime
     // in `rust-runtime-library-removal.integration.test.ts`.
     runtimeRemove: refuseLibraryRemove,

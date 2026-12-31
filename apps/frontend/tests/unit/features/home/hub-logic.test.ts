@@ -18,6 +18,7 @@ import {
   UNCOMMITTED_WORK_LIMIT,
   uncommittedWork,
 } from '../../../../src/features/home/lib/uncommitted-work';
+import { homeLibraryInstance } from '../../../support/fixtures/home-library-instance';
 
 function at(hour: number): Date {
   const date = new Date(2026, 7, 24, hour, 30, 0);
@@ -83,27 +84,15 @@ function coverage(targetId: LibraryCoverage['targetId'], locationId?: string): L
     : { targetId, state: 'absent', shadowedLocationIds: [] };
 }
 
-function instance(locationId: string, contentHash: string) {
-  return {
-    locationId,
-    path: `/home/u/${locationId}/frontend-design/SKILL.md`,
-    modifiedAtMs: 1,
-    format: 'markdown-frontmatter' as const,
-    valid: true as const,
-    contentHash,
-    sizeBytes: 10,
-  };
-}
-
 /** Two harnesses on one hash, one on another — a real majority. */
 function divergentSkill(): LibraryResource {
   return {
     ref: { kind: 'skill', slug: 'frontend-design' },
     key: 'skill:frontend-design',
     instances: [
-      instance('claude-home', 'aaa'),
-      instance('codex-home', 'aaa'),
-      instance('cursor-home', 'bbb'),
+      homeLibraryInstance('claude-home', 'aaa'),
+      homeLibraryInstance('codex-home', 'aaa'),
+      homeLibraryInstance('cursor-home', 'bbb'),
     ],
     coverage: [
       coverage('claude', 'claude-home'),
@@ -124,7 +113,7 @@ function singleTargetSkill(slug: string): LibraryResource {
   return {
     ref: { kind: 'skill', slug },
     key: `skill:${slug}`,
-    instances: [instance('claude-home', 'ccc')],
+    instances: [homeLibraryInstance('claude-home', 'ccc')],
     coverage: [
       coverage('claude', 'claude-home'),
       coverage('codex'),
@@ -166,7 +155,10 @@ describe('summarizeLibraryDivergence', () => {
     const divergent = divergentSkill();
     const partial = {
       ...divergent,
-      instances: [instance('codex-home', 'aaa'), instance('cursor-home', 'bbb')],
+      instances: [
+        homeLibraryInstance('codex-home', 'aaa'),
+        homeLibraryInstance('cursor-home', 'bbb'),
+      ],
       coverage: [
         coverage('codex', 'codex-home'),
         {
@@ -191,7 +183,10 @@ describe('summarizeLibraryDivergence', () => {
     const divergent = divergentSkill();
     const partial = {
       ...divergent,
-      instances: [instance('cursor-skills', 'aaa'), instance('cursor-skills-builtin', 'bbb')],
+      instances: [
+        homeLibraryInstance('cursor-skills', 'aaa'),
+        homeLibraryInstance('cursor-skills-builtin', 'bbb'),
+      ],
       coverage: [
         {
           targetId: 'cursor',

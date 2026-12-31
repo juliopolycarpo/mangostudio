@@ -13,15 +13,7 @@ import {
 } from '../../../../src/modules/generation/application/tool-execution-lifecycle';
 import { ToolArgumentError } from '../../../../src/services/tools/arg-parsing';
 import { ToolExecutionTimedOutError } from '../../../../src/services/tools/execution-timeout';
-
-/** The shape an MCP failure reaches the hub in: classified by the runtime. */
-function mcpFailure(failure: 'timeout' | 'server_closed', message: string): RemoteError {
-  return new RemoteError('INTERNAL', message, {
-    kind: 'mcp_call',
-    serverSlug: 'fixture',
-    mcpFailure: failure,
-  });
-}
+import { mcpFailure } from '../../../support/mocks/mcp-failure';
 
 describe('classifyToolExecutionFailure', () => {
   it('maps timeouts from the shared wrapper and self-timing tools to timed_out', () => {

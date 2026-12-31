@@ -15,9 +15,10 @@ import {
 } from '@/lib/shiki';
 import { createCheckedRenderers } from '@/lib/shiki-checked-render';
 
+import { typescriptSource } from '../../support/fixtures/typescript-source';
 import { stubClipboard } from '../../support/harness/clipboard';
 import { pinTokenizerClockPerTest } from '../../support/harness/pinned-tokenizer-clock';
-import { flushAsyncRender, render, waitFor } from '../../support/harness/render';
+import { render, settleFirstDraw, waitFor } from '../../support/harness/render';
 import { FakeIdleScheduler } from '../../support/mocks/fake-idle-scheduler';
 import { SteppingClock } from '../../support/mocks/fake-stepping-clock';
 import {
@@ -63,24 +64,6 @@ afterEach(() => {
   idle?.restore();
   idle = undefined;
 });
-
-/** Multi-line constructs, so a wrong carried state shows as wrong colours. */
-function typescriptSource(label: string, repeats: number): string {
-  return Array.from({ length: repeats }, () =>
-    [
-      `const ${label} = 1;`,
-      'const text = `first',
-      `second \${${label} + 1}`,
-      'third`;',
-      '/* a comment',
-      '   over lines */',
-      `function ${label}(x: number): string {`,
-      `  return \`\${x}\`;`,
-      '}',
-      '',
-    ].join('\n')
-  ).join('\n');
-}
 
 function fence(source: string): string {
   return `\`\`\`typescript\n${source}\n\`\`\``;
@@ -138,11 +121,6 @@ function colouredLines(code: HTMLElement): number {
   return [...code.querySelectorAll('.line')].filter((line) =>
     line.querySelector('span[style*="color"]')
   ).length;
-}
-
-async function settleFirstDraw(): Promise<void> {
-  await flushAsyncRender();
-  await flushAsyncRender();
 }
 
 /** Stops the tokenizer on the listed calls (1-based, one call per line) and lets the others finish. */

@@ -13,6 +13,7 @@ import {
 } from '../../../src/modules/connectors/infrastructure/chatgpt/oauth-client';
 import { SecretStorageUnavailableError } from '../../../src/services/secret-store/store';
 import { makeTokenBundle } from '../../support/chatgpt';
+import { findCheckRow } from '../../support/doctor-check-row';
 import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 
 const NOW = 1_750_000_000_000;
@@ -57,12 +58,6 @@ function makeDeps(overrides: Partial<ChatGptDoctorDeps> = {}): ChatGptDoctorDeps
   };
 }
 
-function find(results: Awaited<ReturnType<typeof collectChatGptDoctorChecks>>, label: string) {
-  const row = results.find((result) => result.label === label);
-  if (!row) throw new Error(`missing check row: ${label}`);
-  return row;
-}
-
 describe('collectChatGptDoctorChecks', () => {
   it('reports a healthy connector without touching the refresh probe', async () => {
     let refreshed = false;
@@ -78,17 +73,17 @@ describe('collectChatGptDoctorChecks', () => {
       })
     );
 
-    expect(find(results, 'ChatGPT secrets').status).toBe('ok');
-    const tokens = find(results, 'ChatGPT tokens');
+    expect(findCheckRow(results, 'ChatGPT secrets').status).toBe('ok');
+    const tokens = findCheckRow(results, 'ChatGPT tokens');
     expect(tokens.status).toBe('ok');
     expect(tokens.detail).toContain('****...');
     expect(tokens.detail).toContain('expires in 1h 0m');
     expect(tokens.detail).not.toContain('user@example.com');
     expect(results.some((result) => result.label === 'ChatGPT refresh')).toBe(false);
     expect(refreshed).toBe(false);
-    expect(find(results, 'ChatGPT port').status).toBe('ok');
-    expect(find(results, 'ChatGPT auth').detail).toContain('HTTP 200');
-    expect(find(results, 'ChatGPT backend').detail).toContain('HTTP 200');
+    expect(findCheckRow(results, 'ChatGPT port').status).toBe('ok');
+    expect(findCheckRow(results, 'ChatGPT auth').detail).toContain('HTTP 200');
+    expect(findCheckRow(results, 'ChatGPT backend').detail).toContain('HTTP 200');
   });
 
   it('fails secret storage when the store is unavailable', async () => {
@@ -101,7 +96,7 @@ describe('collectChatGptDoctorChecks', () => {
       makeDeps({ secretStore: store })
     );
 
-    const storage = find(results, 'ChatGPT secrets');
+    const storage = findCheckRow(results, 'ChatGPT secrets');
     expect(storage.status).toBe('fail');
     expect(storage.detail).toContain('unavailable');
   });
@@ -117,7 +112,7 @@ describe('collectChatGptDoctorChecks', () => {
       })
     );
 
-    const tokens = find(results, 'ChatGPT tokens');
+    const tokens = findCheckRow(results, 'ChatGPT tokens');
     expect(tokens.status).toBe('fail');
     expect(tokens.detail).toContain('chatgpt-main');
     expect(tokens.detail).toContain('unavailable');
@@ -133,7 +128,7 @@ describe('collectChatGptDoctorChecks', () => {
       })
     );
 
-    const tokens = find(results, 'ChatGPT tokens');
+    const tokens = findCheckRow(results, 'ChatGPT tokens');
     expect(tokens.status).toBe('warn');
     expect(tokens.detail).toContain('expired 3m ago');
     expect(tokens.detail).toContain('refreshes on next use');
@@ -147,7 +142,7 @@ describe('collectChatGptDoctorChecks', () => {
       makeDeps()
     );
 
-    const tokens = find(results, 'ChatGPT tokens');
+    const tokens = findCheckRow(results, 'ChatGPT tokens');
     expect(tokens.status).toBe('fail');
     expect(tokens.detail).toContain('sign in with ChatGPT again');
   });
@@ -162,7 +157,7 @@ describe('collectChatGptDoctorChecks', () => {
       })
     );
 
-    const refresh = find(results, 'ChatGPT refresh');
+    const refresh = findCheckRow(results, 'ChatGPT refresh');
     expect(refresh.status).toBe('ok');
     expect(refresh.detail).toContain('refresh token rotated');
   });
@@ -177,7 +172,7 @@ describe('collectChatGptDoctorChecks', () => {
       })
     );
 
-    const refresh = find(results, 'ChatGPT refresh');
+    const refresh = findCheckRow(results, 'ChatGPT refresh');
     expect(refresh.status).toBe('fail');
     expect(refresh.detail).toContain('invalid_grant');
     expect(refresh.detail).toContain('sign in with ChatGPT again');
@@ -194,7 +189,7 @@ describe('collectChatGptDoctorChecks', () => {
       })
     );
 
-    const refresh = find(results, 'ChatGPT refresh');
+    const refresh = findCheckRow(results, 'ChatGPT refresh');
     expect(refresh.status).toBe('fail');
     expect(refresh.detail).toContain('skipped');
   });
@@ -210,7 +205,7 @@ describe('collectChatGptDoctorChecks', () => {
       })
     );
 
-    const refresh = find(results, 'ChatGPT refresh');
+    const refresh = findCheckRow(results, 'ChatGPT refresh');
     expect(refresh.status).toBe('fail');
     expect(refresh.detail).toContain('timed out');
   });
@@ -223,7 +218,7 @@ describe('collectChatGptDoctorChecks', () => {
       makeDeps({ isPortFree: () => Promise.resolve(false) })
     );
 
-    const port = find(results, 'ChatGPT port');
+    const port = findCheckRow(results, 'ChatGPT port');
     expect(port.status).toBe('warn');
     expect(port.detail).toContain('1455 in use');
   });
@@ -244,11 +239,11 @@ describe('collectChatGptDoctorChecks', () => {
       })
     );
 
-    const auth = find(results, 'ChatGPT auth');
+    const auth = findCheckRow(results, 'ChatGPT auth');
     expect(auth.status).toBe('ok');
     expect(auth.detail).toContain('HTTP 403');
 
-    const backend = find(results, 'ChatGPT backend');
+    const backend = findCheckRow(results, 'ChatGPT backend');
     expect(backend.status).toBe('fail');
     expect(backend.detail).toContain('ENOTFOUND');
   });
@@ -267,7 +262,7 @@ describe('collectChatGptDoctorChecks', () => {
       })
     );
 
-    expect(find(results, 'ChatGPT auth').status).toBe('fail');
-    expect(find(results, 'ChatGPT auth').detail).toContain('timed out');
+    expect(findCheckRow(results, 'ChatGPT auth').status).toBe('fail');
+    expect(findCheckRow(results, 'ChatGPT auth').detail).toContain('timed out');
   });
 });

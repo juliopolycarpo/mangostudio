@@ -251,3 +251,27 @@ export async function insertTestConnector(
 
   return connector;
 }
+
+/** Turns the external API on for `userId` by writing app settings directly. */
+export async function enableExternalApi(userId: string): Promise<void> {
+  const now = Date.now();
+  await getDb()
+    .insertInto('user_app_settings')
+    .values({
+      id: `external-api-settings-${userId}`,
+      userId,
+      settingsJson: JSON.stringify({ externalApiSettings: { enabled: true } }),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .execute();
+}
+
+/** Like `insertTestChat`, for a caller that only needs the new chat's id. */
+export async function insertTestChatId(
+  userId: string,
+  overrides: TestChatColumns = {}
+): Promise<string> {
+  const chat = await insertTestChat(userId, overrides);
+  return chat.id;
+}

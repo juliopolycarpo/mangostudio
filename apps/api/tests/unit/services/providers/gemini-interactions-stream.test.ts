@@ -14,7 +14,6 @@ import {
 import type {
   AgentEvent,
   AgentTurnRequest,
-  ProviderRuntimeAttachment,
   ToolDefinition,
 } from '../../../../src/services/providers/types';
 import { collectAgentEvents } from '../../../support/providers/agent-event-collector';
@@ -32,6 +31,7 @@ import {
   textDeltaEvent,
   thoughtSummaryEvent,
 } from '../../../support/providers/fake-gemini-interactions';
+import { runtimeAttachment } from '../../../support/providers/runtime-attachment';
 
 const SEARCH_TOOL: ToolDefinition = {
   name: 'search',
@@ -51,20 +51,6 @@ const ATTACHMENT_CAPABILITIES = {
   pdfInput: true,
   textFileInput: true,
 };
-
-function runtimeAttachment(
-  overrides: Partial<ProviderRuntimeAttachment> = {}
-): ProviderRuntimeAttachment {
-  return {
-    id: 'attachment-a',
-    originalName: 'attachment.png',
-    mimeType: 'image/png',
-    sizeBytes: 2,
-    kind: 'image',
-    bytes: new Uint8Array([1, 2]),
-    ...overrides,
-  };
-}
 
 function baseRequest(overrides: Partial<AgentTurnRequest> = {}): AgentTurnRequest {
   return {

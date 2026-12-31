@@ -1,43 +1,30 @@
 import { describe, expect, it } from 'bun:test';
 
 import { collectMcpDoctorChecks } from '../../../src/cli/mcp-doctor-checks';
-import type { McpDiagnosticsDeps } from '../../../src/modules/mcp-servers/application/mcp-diagnostics';
+import { findCheckRow } from '../../support/doctor-check-row';
 import { makeMcpServerRow } from '../../support/mcp-server-row';
-
-function makeDeps(overrides: Partial<McpDiagnosticsDeps> = {}): McpDiagnosticsDeps {
-  return {
-    resolveCommandOnPath: () => true,
-    probeServer: () => Promise.resolve({ ok: true, tools: [] }),
-    ...overrides,
-  };
-}
-
-function find(results: Awaited<ReturnType<typeof collectMcpDoctorChecks>>, label: string) {
-  const row = results.find((result) => result.label === label);
-  if (!row) throw new Error(`missing row: ${label}`);
-  return row;
-}
+import { makeMcpDiagnosticsDeps } from '../../support/mocks/mcp-diagnostics-deps';
 
 describe('collectMcpDoctorChecks', () => {
   it('renders a base row and a passing PATH check', async () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow()],
       { probe: false, serverRunning: false },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
-    expect(find(results, 'MCP github').detail).toBe('stdio, enabled');
-    expect(find(results, 'MCP github command').status).toBe('ok');
+    expect(findCheckRow(results, 'MCP github').detail).toBe('stdio, enabled');
+    expect(findCheckRow(results, 'MCP github command').status).toBe('ok');
   });
 
   it('fails the PATH check when the command is missing on PATH', async () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow()],
       { probe: false, serverRunning: false },
-      makeDeps({ resolveCommandOnPath: () => false })
+      makeMcpDiagnosticsDeps({ resolveCommandOnPath: () => false })
     );
 
-    const command = find(results, 'MCP github command');
+    const command = findCheckRow(results, 'MCP github command');
     expect(command.status).toBe('fail');
     expect(command.detail).toContain('not found on PATH');
   });
@@ -46,7 +33,7 @@ describe('collectMcpDoctorChecks', () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow()],
       { probe: true, serverRunning: false },
-      makeDeps({
+      makeMcpDiagnosticsDeps({
         probeServer: () =>
           Promise.resolve({
             ok: false,
@@ -56,7 +43,7 @@ describe('collectMcpDoctorChecks', () => {
       })
     );
 
-    const probe = find(results, 'MCP github probe');
+    const probe = findCheckRow(results, 'MCP github probe');
     expect(probe.status).toBe('fail');
     expect(probe.detail).toBe('connection refused');
   });
@@ -65,20 +52,20 @@ describe('collectMcpDoctorChecks', () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow()],
       { probe: true, serverRunning: true },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
-    expect(find(results, 'MCP probe').detail).toContain('MangoStudio server is running');
+    expect(findCheckRow(results, 'MCP probe').detail).toContain('MangoStudio server is running');
   });
 
   it('fails when an enabled stdio server has no command configured', async () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow({ command: null })],
       { probe: false, serverRunning: false },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
-    const command = find(results, 'MCP github command');
+    const command = findCheckRow(results, 'MCP github command');
     expect(command.status).toBe('fail');
     expect(command.detail).toContain('stdio MCP servers require a command');
   });
@@ -87,10 +74,10 @@ describe('collectMcpDoctorChecks', () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow({ command: '', enabled: 0 })],
       { probe: false, serverRunning: false },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
-    const command = find(results, 'MCP github command');
+    const command = findCheckRow(results, 'MCP github command');
     expect(command.status).toBe('warn');
     expect(command.detail).toContain('server disabled');
   });
@@ -99,7 +86,7 @@ describe('collectMcpDoctorChecks', () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow({ transport: 'http', command: null, url: 'https://example.test/mcp' })],
       { probe: false, serverRunning: false },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
     expect(results.some((row) => row.label === 'MCP github command')).toBe(false);
@@ -109,23 +96,23 @@ describe('collectMcpDoctorChecks', () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow({ command: '   ' })],
       { probe: true, serverRunning: false },
-      makeDeps({
+      makeMcpDiagnosticsDeps({
         probeServer: () => Promise.resolve({ ok: true, tools: [] }),
       })
     );
 
     expect(results.some((row) => row.label === 'MCP github probe')).toBe(false);
-    expect(find(results, 'MCP github command').status).toBe('fail');
+    expect(findCheckRow(results, 'MCP github command').status).toBe('fail');
   });
 
   it('marks a disabled server without a probe row', async () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow({ enabled: 0 })],
       { probe: true, serverRunning: false },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
-    expect(find(results, 'MCP github').detail).toBe('stdio, disabled');
+    expect(findCheckRow(results, 'MCP github').detail).toBe('stdio, disabled');
     expect(results.some((row) => row.label === 'MCP github probe')).toBe(false);
   });
 
@@ -133,10 +120,10 @@ describe('collectMcpDoctorChecks', () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow({ enabled: 0 })],
       { probe: false, serverRunning: false },
-      makeDeps({ resolveCommandOnPath: () => false })
+      makeMcpDiagnosticsDeps({ resolveCommandOnPath: () => false })
     );
 
-    const command = find(results, 'MCP github command');
+    const command = findCheckRow(results, 'MCP github command');
     expect(command.status).toBe('warn');
     expect(command.detail).toContain('server disabled');
   });
@@ -145,7 +132,7 @@ describe('collectMcpDoctorChecks', () => {
     const results = await collectMcpDoctorChecks(
       [makeMcpServerRow({ enabled: 0 })],
       { probe: true, serverRunning: true },
-      makeDeps()
+      makeMcpDiagnosticsDeps()
     );
 
     expect(results.some((row) => row.label === 'MCP probe')).toBe(false);

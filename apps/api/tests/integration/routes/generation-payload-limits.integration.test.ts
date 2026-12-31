@@ -10,6 +10,7 @@ import { generateRoutes } from '../../../src/modules/generation/http/generate-ro
 import { respondRoutes } from '../../../src/modules/generation/http/respond-routes';
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 
 const TEST_USER = {
   id: 'generation-payload-limits-user',
@@ -30,20 +31,12 @@ function createApp(...routes: Parameters<typeof createAuthenticatedApiTestApp>[1
   return app;
 }
 
-function jsonPost(path: string, body: object): Request {
-  return new Request(`http://localhost${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
 describe('generation payload size limits', () => {
   it('rejects oversized text generation prompts', async () => {
     const app = createApp(respondRoutes);
 
     const response = await app.handle(
-      jsonPost('/respond', {
+      jsonRequest('/respond', 'POST', {
         chatId: 'chat-payload-limits',
         prompt: 'x'.repeat(GENERATION_PROMPT_MAX_LENGTH + 1),
       })
@@ -56,7 +49,7 @@ describe('generation payload size limits', () => {
     const app = createApp(respondStreamRoutes);
 
     const response = await app.handle(
-      jsonPost('/respond/stream', {
+      jsonRequest('/respond/stream', 'POST', {
         chatId: 'chat-payload-limits',
         prompt: 'Hello',
         attachmentIds: Array.from(
@@ -73,7 +66,7 @@ describe('generation payload size limits', () => {
     const app = createApp(generateRoutes);
 
     const response = await app.handle(
-      jsonPost('/generate', {
+      jsonRequest('/generate', 'POST', {
         chatId: 'chat-payload-limits',
         prompt: 'A small mango studio icon',
         systemPrompt: 'x'.repeat(GENERATION_SYSTEM_PROMPT_MAX_LENGTH + 1),

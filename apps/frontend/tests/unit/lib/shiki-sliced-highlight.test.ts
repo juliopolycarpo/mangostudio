@@ -21,6 +21,7 @@ import {
 } from '@/lib/shiki';
 import { createCheckedRenderers } from '@/lib/shiki-checked-render';
 
+import { typescriptSource } from '../../support/fixtures/typescript-source';
 import { pinTokenizerClockPerTest } from '../../support/harness/pinned-tokenizer-clock';
 import { SteppingClock } from '../../support/mocks/fake-stepping-clock';
 import {
@@ -63,24 +64,6 @@ function recordTokenizedLines(): TokenizedLineRecorder {
   const recorder = new TokenizedLineRecorder();
   observeTokenizedLines(recorder.observe);
   return recorder;
-}
-
-/** Multi-line constructs, so a wrong carried state shows as wrong HTML. */
-function typescriptBlock(label: string, repeats: number): string {
-  return Array.from({ length: repeats }, () =>
-    [
-      `const ${label} = 1;`,
-      'const text = `first',
-      `second \${${label} + 1}`,
-      'third`;',
-      '/* a comment',
-      '   over lines */',
-      `function ${label}(x: number): string {`,
-      `  return \`\${x}\`;`,
-      '}',
-      '',
-    ].join('\n')
-  ).join('\n');
 }
 
 function withFrozenDateNow<T>(run: () => T): T {
@@ -150,7 +133,7 @@ function sliceToTheEnd(
 
 describe('highlightCode with a time budget', () => {
   it('colours whole batches until the budget has passed and draws the rest plain', () => {
-    const code = typescriptBlock('budgeted', 20);
+    const code = typescriptSource('budgeted', 20);
     // 10 ms per read: the deadline read, then 10, 20 (inside 25 ms) and 30 (past it) after batches 1-3.
     setTimeStopClock(new SteppingClock(10).now);
 
@@ -175,7 +158,7 @@ describe('highlightCode with a time budget', () => {
   });
 
   it('keeps every line of the block, coloured or plain', () => {
-    const code = typescriptBlock('keepsEveryLine', 20);
+    const code = typescriptSource('keepsEveryLine', 20);
     setTimeStopClock(new SteppingClock(10).now);
 
     const html = withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
@@ -185,7 +168,7 @@ describe('highlightCode with a time budget', () => {
   });
 
   it('does not slice a block of at most 64 lines, however slow the clock', () => {
-    const code = typescriptBlock('shortBlock', 7).split('\n').slice(0, UNSLICED_LINES).join('\n');
+    const code = typescriptSource('shortBlock', 7).split('\n').slice(0, UNSLICED_LINES).join('\n');
     setTimeStopClock(new SteppingClock(1_000).now);
 
     const html = withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
@@ -195,8 +178,8 @@ describe('highlightCode with a time budget', () => {
   });
 
   it('draws a block over 64 lines in groups with the text of the flat block, and a short one flat', () => {
-    const longCode = typescriptBlock('groupedLong', 20);
-    const shortCode = typescriptBlock('groupedShort', 6)
+    const longCode = typescriptSource('groupedLong', 20);
+    const shortCode = typescriptSource('groupedShort', 6)
       .split('\n')
       .slice(0, UNSLICED_LINES)
       .join('\n');
@@ -213,7 +196,7 @@ describe('highlightCode with a time budget', () => {
   });
 
   it('draws the lines of a first draw that is partly coloured in the same groups', () => {
-    const code = typescriptBlock('groupedPartial', 20);
+    const code = typescriptSource('groupedPartial', 20);
     setTimeStopClock(new SteppingClock(10).now);
 
     const html = withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
@@ -226,7 +209,7 @@ describe('highlightCode with a time budget', () => {
   });
 
   it('colours the whole block in one call when there is no budget', () => {
-    const code = typescriptBlock('noBudget', 20);
+    const code = typescriptSource('noBudget', 20);
 
     const html = withFrozenDateNow(() => highlightCode(code, 'ts', THEME));
 
@@ -235,7 +218,7 @@ describe('highlightCode with a time budget', () => {
   });
 
   it('does not cache a partly coloured block as the answer for its source', () => {
-    const code = typescriptBlock('notCachedPartial', 20);
+    const code = typescriptSource('notCachedPartial', 20);
     setTimeStopClock(new SteppingClock(10).now);
     const first = withFrozenDateNow(() =>
       highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS })
@@ -253,7 +236,7 @@ describe('highlightCode with a time budget', () => {
 
 describe('continueHighlight', () => {
   it('finishes a block in contiguous slices that each stay near the budget', () => {
-    const code = typescriptBlock('contiguous', 40);
+    const code = typescriptSource('contiguous', 40);
     setTimeStopClock(new SteppingClock(10).now);
     withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
     const coloredByFirstDraw = BATCH_LINES * 3;
@@ -285,7 +268,7 @@ describe('continueHighlight', () => {
   });
 
   it('leaves the finished block in the result cache, equal to tokenizing it in one go', () => {
-    const code = typescriptBlock('cachesWhenDone', 20);
+    const code = typescriptSource('cachesWhenDone', 20);
     setTimeStopClock(new SteppingClock(10).now);
     withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
     sliceToTheEnd(code, 'ts');
@@ -299,7 +282,7 @@ describe('continueHighlight', () => {
   });
 
   it('carries the grammar state across slices, so the lines match tokenizing in one go', () => {
-    const code = typescriptBlock('carriesState', 20);
+    const code = typescriptSource('carriesState', 20);
     setTimeStopClock(new SteppingClock(10).now);
     const firstDraw = withFrozenDateNow(() =>
       highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS })
@@ -318,7 +301,7 @@ describe('continueHighlight', () => {
   });
 
   it('tokenizes no more than one budget of lines in a call, however long the block is', () => {
-    const code = typescriptBlock('oneBudgetPerCall', 200);
+    const code = typescriptSource('oneBudgetPerCall', 200);
     // 10 ms per clock read, 25 ms budget: the read after the third batch passes it.
     const readMs = 10;
     setTimeStopClock(new SteppingClock(readMs).now);
@@ -343,7 +326,7 @@ describe('continueHighlight', () => {
   });
 
   it('starts at the line the caller has coloured, and hands a caller behind the session its lines without tokenizing', () => {
-    const code = typescriptBlock('callerBehind', 20);
+    const code = typescriptSource('callerBehind', 20);
     setTimeStopClock(new SteppingClock(10).now);
     // Two draws of the same text (the same fence twice): the second moves the session on.
     withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
@@ -365,7 +348,7 @@ describe('continueHighlight', () => {
   });
 
   it('brings a caller far behind the session its lines in slices of at most the catch-up size', () => {
-    const code = typescriptBlock('farBehind', 200);
+    const code = typescriptSource('farBehind', 200);
     setTimeStopClock(new SteppingClock(10).now);
     withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
     // Another block with this text takes the session to about 1,000 lines.
@@ -381,7 +364,7 @@ describe('continueHighlight', () => {
   });
 
   it('keeps callers with their own progress on one session without a gap or a repeat of tokenizing', () => {
-    const code = typescriptBlock('twoCallers', 40);
+    const code = typescriptSource('twoCallers', 40);
     setTimeStopClock(new SteppingClock(10).now);
     withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
     withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
@@ -420,14 +403,14 @@ describe('continueHighlight', () => {
   });
 
   it('does nothing for a block that is not partly drawn', () => {
-    const code = typescriptBlock('neverDrawn', 3);
+    const code = typescriptSource('neverDrawn', 3);
 
     expect(continueHighlight(code, 'ts', THEME, BUDGET_MS)).toBeNull();
     expect(isHighlightContinuationPending(code, 'ts', THEME)).toBe(false);
   });
 
   it('carries on from where it was after the sessions are released', () => {
-    const code = typescriptBlock('releasedMidWay', 20);
+    const code = typescriptSource('releasedMidWay', 20);
     setTimeStopClock(new SteppingClock(10).now);
     withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
 
@@ -462,7 +445,7 @@ describe('continueHighlight', () => {
 
 describe('continueHighlight and the tokenizer time limit', () => {
   it('keeps the lines it coloured when a later slice stops, and retries once', () => {
-    const code = typescriptBlock('stopsOnce', 20);
+    const code = typescriptSource('stopsOnce', 20);
     setTimeStopClock(new SteppingClock(10).now);
     withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
 
@@ -481,7 +464,7 @@ describe('continueHighlight and the tokenizer time limit', () => {
   });
 
   it('gives up after a second stop and does not tokenize again', () => {
-    const code = typescriptBlock('stopsTwice', 20);
+    const code = typescriptSource('stopsTwice', 20);
     setTimeStopClock(new SteppingClock(10).now);
     withFrozenDateNow(() => highlightCode(code, 'ts', THEME, { budgetMs: BUDGET_MS }));
     for (let stop = 0; stop < 2; stop++) {

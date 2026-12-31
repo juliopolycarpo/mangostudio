@@ -93,3 +93,9 @@ async function flushAsyncRender(): Promise<void> {
 
 export * from '@testing-library/react';
 export { flushAsyncRender, render, renderHook };
+
+/** Two flushes, enough for a highlighted code block to start its first draw. */
+export async function settleFirstDraw(): Promise<void> {
+  await flushAsyncRender();
+  await flushAsyncRender();
+}

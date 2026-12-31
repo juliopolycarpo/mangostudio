@@ -2,7 +2,8 @@ import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
 import { getDb } from '../../../src/db/database';
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
-import { insertTestChat, insertTestUser, type UserFixture } from '../../support/factories';
+import { expectCount } from '../../support/expect-outcomes';
+import { insertTestChatId, insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 
 const TIED_TIMESTAMP = 1_700_000_000_000;
@@ -53,11 +54,6 @@ function tiedRows(prefix: string, count: number, timestamp = TIED_TIMESTAMP) {
   }));
 }
 
-async function newChat(): Promise<string> {
-  const chat = await insertTestChat(TEST_USER.id);
-  return chat.id;
-}
-
 async function fetchPage(chatId: string, cursor?: string | null, limit = PAGE_SIZE) {
   const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
   authRestores.push(restore);
@@ -83,21 +79,16 @@ async function readAll(chatId: string, limit = PAGE_SIZE): Promise<string[]> {
   return ids;
 }
 
-function expectSize(label: string, expected: number, received: number) {
-  if (expected === received) return;
-  throw new Error(`expected ${label}: ${expected} messages | received: ${received}`);
-}
-
 describe('GET /chats/:id/messages tie-safe cursor', () => {
   it('returns every row of a 60-row timestamp tie across two pages', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await insertMessages(chatId, tiedRows('tie', 60));
 
     const first = await fetchPage(chatId);
-    expectSize('first page', 50, first.messages.length);
+    expectCount('first page', 50, first.messages.length, 'messages');
 
     const second = await fetchPage(chatId, first.nextCursor);
-    expectSize('second page', 10, second.messages.length);
+    expectCount('second page', 10, second.messages.length, 'messages');
     expect(second.nextCursor).toBeNull();
 
     const ids = [...first.messages, ...second.messages].map((message) => message.id);
@@ -105,7 +96,7 @@ describe('GET /chats/:id/messages tie-safe cursor', () => {
   });
 
   it('returns tied rows in the order an unpaged read returns them', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await insertMessages(chatId, tiedRows('order', 60));
 
     const unpaged = await fetchPage(chatId, null, 100);
@@ -115,7 +106,7 @@ describe('GET /chats/:id/messages tie-safe cursor', () => {
   });
 
   it('returns rows inserted between pages exactly once', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await insertMessages(chatId, tiedRows('ins', 60));
 
     const first = await fetchPage(chatId);
@@ -123,12 +114,12 @@ describe('GET /chats/:id/messages tie-safe cursor', () => {
     const second = await fetchPage(chatId, first.nextCursor);
 
     const ids = [...first.messages, ...second.messages].map((message) => message.id);
-    expectSize('combined pages', 65, ids.length);
+    expectCount('combined pages', 65, ids.length, 'messages');
     expect(new Set(ids).size).toBe(65);
   });
 
   it('keeps paging when the cursor row and later rows are deleted between pages', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await insertMessages(chatId, tiedRows('del', 60));
 
     const first = await fetchPage(chatId);
@@ -152,7 +143,7 @@ describe('GET /chats/:id/messages cursor validation and shape', () => {
   }
 
   it('keeps paging from a bare numeric cursor issued before the upgrade', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await insertMessages(chatId, [
       { id: 'legacy-1', timestamp: TIED_TIMESTAMP },
       { id: 'legacy-2', timestamp: TIED_TIMESTAMP + 1 },
@@ -171,7 +162,7 @@ describe('GET /chats/:id/messages cursor validation and shape', () => {
   ])(
     'refuses %s as a cursor instead of restarting from the first page',
     async (label, query, quoted) => {
-      const chatId = await newChat();
+      const chatId = await insertTestChatId(TEST_USER.id);
       await insertMessages(chatId, [{ id: `refuse-${label}`, timestamp: TIED_TIMESTAMP }]);
 
       const response = await rawGet(chatId, query);
@@ -187,7 +178,7 @@ describe('GET /chats/:id/messages cursor validation and shape', () => {
   );
 
   it('treats an absent cursor as the first page', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await insertMessages(chatId, [{ id: 'absent-1', timestamp: TIED_TIMESTAMP }]);
 
     const response = await rawGet(chatId, 'limit=50');
@@ -198,7 +189,7 @@ describe('GET /chats/:id/messages cursor validation and shape', () => {
   });
 
   it('pages across negative, fractional and very large timestamps POST /messages can store', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await insertMessages(chatId, [
       { id: 'odd-d', timestamp: 1e21 },
       { id: 'odd-b', timestamp: 1.5 },
@@ -210,7 +201,7 @@ describe('GET /chats/:id/messages cursor validation and shape', () => {
   });
 
   it('does not expose the paging rowid on returned messages', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     await insertMessages(chatId, tiedRows('shape', 2));
 
     const page = await fetchPage(chatId);
@@ -219,7 +210,7 @@ describe('GET /chats/:id/messages cursor validation and shape', () => {
   });
 
   it('keeps distinct-timestamp rows in timestamp order across pages', async () => {
-    const chatId = await newChat();
+    const chatId = await insertTestChatId(TEST_USER.id);
     const offsets = [3, 1, 2, 5, 4];
     await insertMessages(
       chatId,

@@ -28,6 +28,7 @@ import {
   initFixtureRepository,
   runFixtureGit,
 } from '../../support/git-repository';
+import { useChatRouteFixture } from '../../support/harness/chat-route-fixture';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
@@ -75,13 +76,7 @@ async function showSignaturesOfSignedCommits(workdir: string): Promise<void> {
   await runFixtureGit(workdir, ['config', 'log.showSignature', 'true']);
 }
 
-async function createRouteFixture(workdir: string) {
-  const user = await insertTestUser();
-  const chat = await insertTestChat(user.id, { workdir });
-  const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
-  restoreAuth = authenticated.restore;
-  return { app: authenticated.app, chatId: chat.id, user };
-}
+const createRouteFixture = useChatRouteFixture(gitRoutes);
 
 type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 

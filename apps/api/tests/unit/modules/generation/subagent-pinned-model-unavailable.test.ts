@@ -11,12 +11,12 @@ import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 
 import { getDb } from '../../../../src/db/database';
-import { updateAgentProfile } from '../../../../src/modules/agents/application/agent-settings-service';
 import {
   runSubagentTurn,
   type SubagentRuntimeInput,
 } from '../../../../src/modules/generation/application/subagent-runner';
 import { SUBAGENT_MODEL_UNAVAILABLE_CODE } from '../../../../src/modules/generation/application/subagent-turn-types';
+import { pinExploreSubagentModel } from '../../../support/agent-profile-fixtures';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
 import {
   FakeAgentProvider,
@@ -55,21 +55,6 @@ function delegationInput(): SubagentRuntimeInput {
   };
 }
 
-/** Pins (or, with `undefined`, unpins) the model on the built-in Explore agent. */
-async function pinSubagentModel(model: string | undefined): Promise<void> {
-  await updateAgentProfile(getDb(), USER_ID, SUBAGENT_ID, {
-    name: 'Explore',
-    description: 'Bounded research.',
-    role: 'subagent',
-    systemPrompt: 'Explore.',
-    ...(model ? { model } : {}),
-    toolNames: [],
-    toolsEnabled: false,
-    subagentIds: [],
-    metadata: {},
-  });
-}
-
 /** Removes a connector the way `removeConnector` does: row gone, routing cache dropped. */
 async function revokeConnector(connectorId: string): Promise<void> {
   await getDb().deleteFrom('secret_metadata').where('id', '=', connectorId).execute();
@@ -104,7 +89,7 @@ beforeEach(async () => {
   });
   pinnedConnectorId = `${USER_ID}-pinned-connector`;
   await insertTestConnector(USER_ID, { id: pinnedConnectorId, enabledModels: [PINNED_MODEL] });
-  await pinSubagentModel(PINNED_MODEL);
+  await pinExploreSubagentModel(USER_ID, SUBAGENT_ID, PINNED_MODEL);
 });
 
 afterEach(async () => {
@@ -178,7 +163,7 @@ describe('subagent pinned to a model whose connector was revoked', () => {
   });
 
   it('leaves an unpinned subagent on the parent model', async () => {
-    await pinSubagentModel(undefined);
+    await pinExploreSubagentModel(USER_ID, SUBAGENT_ID, undefined);
     await revokeConnector(pinnedConnectorId);
 
     const result = await runSubagentTurn(delegationInput());

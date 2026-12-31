@@ -23,6 +23,7 @@ import { apiKeyRoutes } from '../../../src/modules/api-keys/http/api-key-routes'
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { authRoutes } from '../../../src/routes/auth';
+import { enableExternalApi } from '../../support/factories';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
 
 const apiRoutes = (app: Elysia) =>
@@ -66,20 +67,6 @@ function seedApiKey(userId: string, scope: ApiKeyScope = 'full', name = 'Seeded 
   return getApiKeyApi().createApiKey({
     body: { userId, name, metadata: { scope } },
   });
-}
-
-async function enableExternalApi(userId: string): Promise<void> {
-  const now = Date.now();
-  await getDb()
-    .insertInto('user_app_settings')
-    .values({
-      id: `external-api-settings-${userId}`,
-      userId,
-      settingsJson: JSON.stringify({ externalApiSettings: { enabled: true } }),
-      createdAt: now,
-      updatedAt: now,
-    })
-    .execute();
 }
 
 function cookieHeaders(cookie: string, json = false): Record<string, string> {

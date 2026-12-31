@@ -42,6 +42,7 @@ import {
   insertTestUser,
   type UserFixture,
 } from '../../../support/factories';
+import { patternBytes } from '../../../support/pattern-bytes';
 
 const MIB = 1024 * 1024;
 const ENVIRONMENT_ID = 'remote-box';
@@ -199,13 +200,6 @@ function turnContext(): ToolContext {
     workdir: '/work',
     parameters: {},
   };
-}
-
-/** Non-repeating bytes, so a dropped or reordered chunk changes the digest. */
-function patternBytes(length: number): Buffer {
-  const bytes = Buffer.alloc(length);
-  for (let index = 0; index < length; index += 1) bytes[index] = (index * 131) % 251;
-  return bytes;
 }
 
 /** Records an edited file whose pre-edit content is `bytes`, as a capture would have. */
