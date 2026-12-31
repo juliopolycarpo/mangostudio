@@ -802,10 +802,12 @@ mod windows {
             // `-EncodedCommand` with a piped stderr makes PowerShell write its streams as
             // CLIXML. This silences the progress records (a cold start emits "Preparing
             // modules for first use."); the error records cannot be silenced on 5.1, so
-            // the failure text below is decoded. Same line, so error positions keep their
-            // line numbers.
+            // the failure text below is decoded. The module path is cut to the folder that ships
+            // with Windows, which has every command used here: PowerShell looks through all of it
+            // for the first command of each module, over 20 s with many modules installed. Same
+            // line, so error positions keep their line numbers.
             let encoded = encode_script(&format!(
-                "$ProgressPreference = 'SilentlyContinue'; {script}"
+                "$ProgressPreference = 'SilentlyContinue'; $env:PSModulePath = \"$PSHOME\\Modules\"; {script}"
             ));
             let mut child = Command::new("powershell.exe")
                 // No console window for the manager call: `service` and
@@ -2399,6 +2401,23 @@ mod windows_tests {
         });
     }
 
+    /// Modules of the user and of other products can number in the hundreds, and searching them
+    /// takes longer than an operator's command may.
+    #[test]
+    fn a_script_finds_its_commands_in_the_modules_that_ship_with_windows_alone() {
+        use super::windows::ProcessExec;
+
+        let commands = "'Get-ScheduledTask', 'Get-CimInstance', 'ConvertTo-Json', 'Start-Sleep'";
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'\n$env:PSModulePath -eq \"$PSHOME\\Modules\"\n@({commands} | ForEach-Object {{ Get-Command $_ }}).Count"
+        );
+        let (ok, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT).unwrap();
+        assert!(
+            ok && output.split_whitespace().eq(["True", "4"]),
+            "expected only PowerShell's own module folder and 4 commands in it | received: {ok} {output}"
+        );
+    }
+
     #[test]
     fn only_a_missing_task_is_absent_and_a_failed_query_is_an_error() {
         use super::windows::{ProcessExec, status_script};
@@ -2425,6 +2444,30 @@ mod windows_tests {
                 "expected {setup:?} to fail the query | received: {answered} {output}"
             );
         }
+    }
+
+    /// Without the task there is no telling which processes it runs, so it is left alone.
+    #[test]
+    fn a_task_that_cannot_be_looked_up_is_not_stopped() {
+        use super::scheduled_task::{SlotProcesses, verb_script};
+        use super::windows::ProcessExec;
+
+        let slot = SlotProcesses {
+            slot_dir: r"C:\mangostudio-test-no-such-slot",
+            shim: r"C:\mangostudio-test-no-such-slot\mangostudio-runtime.cmd",
+        };
+        // Like the real cmdlet, the lookup writes an error that `-ErrorAction` can hide.
+        let script = format!(
+            "function Get-ScheduledTask {{ [CmdletBinding()] param($TaskPath, $TaskName) Write-Error 'the scheduler does not answer' }}\n\
+             function Stop-ScheduledTask {{ throw 'stopped a task that was not looked up' }}\n\
+             {}",
+            verb_script(ServiceAction::Stop, Duration::from_secs(5), &slot)
+        );
+        let (ok, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT).unwrap();
+        assert!(
+            !ok && output.contains("the scheduler does not answer"),
+            "expected the lookup's own error before any stop | received: {ok} {output}"
+        );
     }
 
     #[test]

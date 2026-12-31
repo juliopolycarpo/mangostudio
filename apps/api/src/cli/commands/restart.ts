@@ -126,6 +126,13 @@ async function restartHub(d: Required<RestartDeps>): Promise<void> {
 async function startInstalledService(d: Required<RestartDeps>): Promise<void> {
   const status = await d.manager.status();
   if (!status.installed) {
+    // Without a service manager there is nothing to check, and only `serve -d` helps.
+    if (status.platform === 'unsupported') {
+      throw new CliError('No running instance to restart. Start one with "mangostudio serve -d".');
+    }
+    if (status.error) {
+      throw new CliError(`Could not check whether the service is installed: ${status.error}`);
+    }
     throw new CliError(
       'No running instance to restart. Start one with "mangostudio serve -d", or install the service with "mangostudio service install".'
     );

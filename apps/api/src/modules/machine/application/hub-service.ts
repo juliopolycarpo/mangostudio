@@ -233,7 +233,7 @@ export interface RetargetedUnit {
  * the replaced build, or fails once the manager removed that directory. Only a
  * unit whose program is a versioned path of the same layout as `launcherPath`
  * qualifies; one the operator pointed somewhere else does not. Reads the unit,
- * changes nothing.
+ * changes nothing; a unit it cannot read stays as installed after a warning.
  * // Usage: const stale = await staleHubServiceMove(manager, currentLauncherPath())
  */
 export async function staleHubServiceMove(
@@ -242,10 +242,16 @@ export async function staleHubServiceMove(
   probe: StaleUnitProbe = {
     platform: process.platform,
     pathExists: currentHubExecutableProbe().pathExists,
-  }
+  },
+  warn: (message: string) => void = warnOnStderr
 ): Promise<RetargetedUnit | null> {
   if (!launcherPath) return null;
-  const { installed, execPath } = await manager.status();
+  const { installed, execPath, error } = await manager.status();
+  if (!installed && error) {
+    warn(
+      `Could not check whether the service unit still runs a replaced version (${error}); starting it as installed. Run "mangostudio service install" if the old version comes back.`
+    );
+  }
   if (!installed || !execPath) return null;
   const sameFile = (a: string, b: string): boolean =>
     probe.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -253,6 +259,10 @@ export async function staleHubServiceMove(
   const owner = launcherForVersionedPath(execPath, probe);
   if (owner === undefined || !sameFile(owner, launcherPath)) return null;
   return { from: execPath, to: launcherPath };
+}
+
+function warnOnStderr(message: string): void {
+  process.stderr.write(`mangostudio: ${message}\n`);
 }
 
 export interface RestartHubServiceOptions {
@@ -282,7 +292,8 @@ export async function restartHubService(
   launcherPath: string | undefined,
   options: RestartHubServiceOptions = {}
 ): Promise<RetargetedUnit | null> {
-  const stale = await staleHubServiceMove(manager, launcherPath, options.probe);
+  const warn = options.warn ?? warnOnStderr;
+  const stale = await staleHubServiceMove(manager, launcherPath, options.probe, warn);
   if (stale) {
     try {
       await manager.restartRetargeted(stale.to);
@@ -295,7 +306,7 @@ export async function restartHubService(
           : error instanceof Error
             ? error.message
             : String(error);
-      (options.warn ?? ((message) => process.stderr.write(`mangostudio: ${message}\n`)))(
+      warn(
         `Could not move the service unit off ${stale.from} onto ${stale.to} (${reason}); starting it as installed. Run "mangostudio service install" to repair the unit.`
       );
     }
