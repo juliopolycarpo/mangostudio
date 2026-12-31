@@ -21,8 +21,7 @@ import {
   createRealtimeBus,
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
-import { insertTestUser } from '../../support/factories';
-import { insertTestChatId } from '../../support/factories/index';
+import { insertTestChatId, insertTestUser } from '../../support/factories';
 import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { getChatRoute } from '../../support/harness/get-chat-route';

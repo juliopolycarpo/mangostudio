@@ -23,7 +23,7 @@ import { apiKeyRoutes } from '../../../src/modules/api-keys/http/api-key-routes'
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { authRoutes } from '../../../src/routes/auth';
-import { enableExternalApi } from '../../support/factories/index';
+import { enableExternalApi } from '../../support/factories';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
 
 const apiRoutes = (app: Elysia) =>

@@ -3,8 +3,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { getDb } from '../../../src/db/database';
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import { expectCount } from '../../support/expect-outcomes';
-import { insertTestUser, type UserFixture } from '../../support/factories';
-import { insertTestChatId } from '../../support/factories/index';
+import { insertTestChatId, insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 
 const TIED_TIMESTAMP = 1_700_000_000_000;

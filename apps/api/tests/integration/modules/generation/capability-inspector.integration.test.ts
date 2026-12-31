@@ -70,6 +70,7 @@ import {
   fixedConsent,
   TEST_RUNTIME_MANIFEST,
 } from '../../../support/runtime-fixture';
+import { writeSkillFile } from '../../../support/skill-files';
 
 const MODEL_ID = 'capability-e2e-model';
 const SECRET_ENV_VALUE = 'super-secret-env-value';
@@ -108,13 +109,7 @@ async function insertServer(slug: string, enabled: number): Promise<string> {
 }
 
 function writeSkill(root: string, slug: string): void {
-  const dir = join(root, slug);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, 'SKILL.md'),
-    `---\nname: ${slug}\ndescription: Capability inspector fixture skill.\n---\n\nBody.\n`,
-    'utf8'
-  );
+  writeSkillFile(root, slug, `name: ${slug}\ndescription: Capability inspector fixture skill.`);
 }
 
 /**

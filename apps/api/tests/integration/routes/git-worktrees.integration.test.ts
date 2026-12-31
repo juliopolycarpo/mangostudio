@@ -20,7 +20,7 @@ import {
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { createTargetPaths } from '../../../src/services/runtime-client/target-paths';
-import { insertTestChatId } from '../../support/factories/index';
+import { insertTestChatId } from '../../support/factories';
 import { asGitPath } from '../../support/git-path';
 import {
   addFixtureSubmodule,
@@ -30,6 +30,7 @@ import {
 import { useChatRouteFixture } from '../../support/harness/chat-route-fixture';
 import type { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { getChatRoute } from '../../support/harness/get-chat-route';
+import { jsonRequest } from '../../support/harness/json-request';
 import { removeFixtureDir, useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
@@ -59,7 +60,6 @@ async function detectCaseInsensitiveTmpdir(): Promise<boolean> {
 }
 
 const caseInsensitiveTmpdir = await detectCaseInsensitiveTmpdir();
-let restoreAuth: (() => void) | null = null;
 
 type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
@@ -83,18 +83,10 @@ async function sendRemoval(
 }
 
 function sendJson(app: TestApp, method: 'POST' | 'DELETE', body: unknown) {
-  return app.handle(
-    new Request('http://localhost/git/worktrees', {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  );
+  return app.handle(jsonRequest('/git/worktrees', method, body));
 }
 
 afterEach(() => {
-  restoreAuth?.();
-  restoreAuth = null;
   setRealtimeBusForTests(undefined);
 });
 

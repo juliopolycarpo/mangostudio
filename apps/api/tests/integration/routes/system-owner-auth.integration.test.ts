@@ -7,6 +7,7 @@ import { SYSTEM_OWNER_EMAIL, SYSTEM_OWNER_USER_ID } from '../../../src/db/system
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { authRoutes } from '../../../src/routes/auth';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 
 // Under `/api` because Better Auth matches its configured `/api/auth` base path,
 // and with the error handler so the request body reaches it intact.
@@ -15,13 +16,7 @@ const CONTROL_EMAIL = 'system-owner-control@mangostudio.test';
 const PASSWORD = 'a-long-enough-password';
 
 function post(path: string, body: Record<string, string>) {
-  return app.handle(
-    new Request(`http://localhost/api/auth/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  );
+  return app.handle(jsonRequest(`/api/auth/${path}`, 'POST', body));
 }
 
 afterEach(async () => {

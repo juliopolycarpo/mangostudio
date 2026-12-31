@@ -10,8 +10,7 @@ import { errorHandler } from '../../../src/plugins/error-handler';
 import { rateLimit } from '../../../src/plugins/rate-limit';
 import { createRateLimitClientIdResolver } from '../../../src/plugins/rate-limit-client-id';
 import { classifyRateLimit, RATE_LIMIT_BUCKETS } from '../../../src/plugins/rate-limit-policy';
-import { insertTestUser } from '../../support/factories';
-import { enableExternalApi } from '../../support/factories/index';
+import { enableExternalApi, insertTestUser } from '../../support/factories';
 import { FakeApiKeyVerifyApi } from '../../support/fake-api-key-verify-api';
 
 const CALLER = { 'x-forwarded-for': '198.51.100.7' };

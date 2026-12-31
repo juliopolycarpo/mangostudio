@@ -10,8 +10,7 @@ import {
   createRealtimeBus,
   setRealtimeBusForTests,
 } from '../../../../src/services/realtime/realtime-bus';
-import { insertTestUser } from '../../../support/factories';
-import { insertTestChatId } from '../../../support/factories/index';
+import { insertTestChatId, insertTestUser } from '../../../support/factories';
 import { removeFixtureDir, useFixtureDirs } from '../../../support/remove-fixture-dir';
 
 // A junction needs no privilege on Windows, where a directory symlink does; the

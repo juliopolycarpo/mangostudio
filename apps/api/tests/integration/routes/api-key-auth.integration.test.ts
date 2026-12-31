@@ -17,8 +17,7 @@ import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { requireAuth } from '../../../src/plugins/auth-middleware';
 import { authRoutes } from '../../../src/routes/auth';
-import { insertTestUser, type UserFixture } from '../../support/factories';
-import { enableExternalApi } from '../../support/factories/index';
+import { enableExternalApi, insertTestUser, type UserFixture } from '../../support/factories';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
