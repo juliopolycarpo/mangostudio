@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../../lib/config';
@@ -161,9 +161,12 @@ describe('fake build smoke hub events', () => {
         timeout: 10_000,
       }
     );
-    // The fake exits by itself only when it cannot bind; a listening fake is stopped here.
-    const settled = await Promise.race([hub.exited, Bun.sleep(1_500).then(() => 'listening')]);
-    if (settled === 'listening') hub.kill('SIGTERM');
+    // The fake exits by itself only when it cannot bind; a listening fake records `startup`
+    // after its SIGTERM handler exists, and is stopped here.
+    const started = (): boolean =>
+      existsSync(eventsPath) && readFileSync(eventsPath, 'utf8').includes('"event":"startup"');
+    while (hub.exitCode === null && hub.signalCode === null && !started()) await Bun.sleep(10);
+    if (started()) hub.kill('SIGTERM');
     const code = await hub.exited;
     const events = readFileSync(eventsPath, 'utf8')
       .trim()

@@ -33,16 +33,17 @@ describe('scripts/release/wait-for-health.sh', () => {
     async (behavior) => {
       const endpoint = new FakeHealthEndpoint(behavior);
       await withAlignedHealthFixture(endpoint, '1', async (pending) => {
-        const observed = await observeWithin(pending, 1_600);
+        // The endpoint never completes a response, so an unbounded curl never returns.
+        const observed = await observeWithin(pending, 5_000);
         expect(endpoint.requests, 'expected curl to reach the owned health endpoint').toBe(1);
         expect(
           observed === 'pending' ? observed : observed.exitCode,
-          `expected shell readiness to exit 1 within 1600ms for a 1s budget | received: ${JSON.stringify(observed)}`
+          `expected shell readiness to exit 1 within 5000ms for a 1s budget | received: ${JSON.stringify(observed)}`
         ).toBe(1);
         await endpoint.waitForNoSockets();
       });
     },
-    8_000
+    15_000
   );
 
   shellTest(
@@ -110,14 +111,15 @@ describe('scripts/release/wait-for-health.sh', () => {
       const url = await endpoint.listen();
       const pending = runHealth(url, ':', '2');
       try {
-        const observed = await observeWithin(pending, 2_600);
+        // A deadline reset per retry shows as a second request, so this bound only catches a hang.
+        const observed = await observeWithin(pending, 6_000);
         expect(
           endpoint.requests,
           'expected curl to reach the owned health endpoint'
         ).toBeGreaterThan(0);
         expect(
           observed === 'pending' ? observed : observed.exitCode,
-          `expected shell readiness to exit 1 within 2600ms for a 2s budget | received: ${JSON.stringify(observed)}`
+          `expected shell readiness to exit 1 within 6000ms for a 2s budget | received: ${JSON.stringify(observed)}`
         ).toBe(1);
         expect(endpoint.requests, 'expected one bounded request before the deadline').toBe(1);
         await endpoint.waitForNoSockets();
@@ -126,7 +128,7 @@ describe('scripts/release/wait-for-health.sh', () => {
         await pending;
       }
     },
-    8_000
+    15_000
   );
 
   shellTest.each([

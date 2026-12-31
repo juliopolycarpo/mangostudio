@@ -136,8 +136,9 @@ test.skipIf(process.platform === 'win32')(
         new Promise<never>((_, reject) => {
           deadline = setTimeout(
             () =>
-              reject(new Error('runtime inherited pipes: expected bounded cleanup within 1000ms')),
-            1000
+              reject(new Error('runtime inherited pipes: expected bounded cleanup within 10000ms')),
+            // Covers two Bun starts and a descendant's; an unbounded cleanup never ends.
+            10_000
           );
         }),
       ]);

@@ -1050,8 +1050,17 @@ describe('single command receipt', () => {
   test('bounds a hung owned command without retrying', async () => {
     const dir = temporaryDirectory();
     const pidFile = join(dir, 'pid');
-    const census = new FixtureProcessCensus(pidFile);
-    const result = await runNativeCommand({
+    const fixtureCensus = new FixtureProcessCensus(pidFile);
+    const observed = Promise.withResolvers<void>();
+    const census = async (): Promise<NativeProcess[]> => {
+      const rows = await fixtureCensus.read();
+      if (rows.length) observed.resolve();
+      return rows;
+    };
+    // Fired by hand once the command is up, so a slow process start cannot spend the deadline.
+    const deadline = new ControlledCommandDeadline(30.137 * 1_000);
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(deadline.schedule);
+    const pending = runNativeCommand({
       label: 'timeout',
       command: [
         process.execPath,
@@ -1062,17 +1071,27 @@ describe('single command receipt', () => {
       root: dir,
       out: dir,
       env: { ...process.env },
-      timeoutSeconds: 0.3,
+      timeoutSeconds: 30.137,
       pollIntervalMs: 25,
-      snapshot: census.read,
+      snapshot: census,
       guardCompilerHelpers: false,
       stream: new CapturedOutput(),
     });
+    let firedAt: number;
+    try {
+      await observed.promise;
+      firedAt = performance.now();
+      deadline.fire();
+    } finally {
+      timer.mockRestore();
+    }
+    const result = await pending;
     expect(result.timedOut).toBe(true);
     expect(result.exitCode).not.toBe(0);
     expect(result.settlement.rootObserved).toBe(true);
     expect(result.settlement.empty).toBe(true);
-    expect(result.durationMs).toBeLessThan(5_000);
+    // The command never exits by itself, so only the deadline's cleanup can end the run.
+    expect(performance.now() - firedAt).toBeLessThan(10_000);
   });
 
   test.skipIf(process.platform === 'win32').each([
@@ -1086,6 +1105,8 @@ describe('single command receipt', () => {
       const workerFile = join(dir, 'worker');
       const census = new FixtureProcessCensus(pidFile);
       let worker: number | undefined;
+      const deadline = new ControlledCommandDeadline(30.241 * 1_000);
+      const timer = spyOn(globalThis, 'setTimeout').mockImplementation(deadline.schedule);
       try {
         const run = runNativeCommand({
           label: 'timeout-family',
@@ -1093,7 +1114,7 @@ describe('single command receipt', () => {
           root: dir,
           out: dir,
           env: { ...process.env },
-          timeoutSeconds: 1,
+          timeoutSeconds: 30.241,
           pollIntervalMs: 25,
           settleMs: 100,
           snapshot: unavailable ? unavailableSnapshot : census.read,
@@ -1101,6 +1122,9 @@ describe('single command receipt', () => {
           stream: new CapturedOutput(),
         });
         worker = await waitForFixturePid(workerFile);
+        // The root publishes its PID after the worker's: both processes are up once it exists.
+        await waitForFixturePid(pidFile);
+        deadline.fire();
         const result = await run;
         const survived = await aliveAfterGrace(worker);
 
@@ -1110,6 +1134,7 @@ describe('single command receipt', () => {
           `expected worker ${worker} state: terminated | received: ${survived ? 'alive' : 'terminated'}`
         ).toBe(false);
       } finally {
+        timer.mockRestore();
         if (worker !== undefined && isAlive(worker)) signalPid(worker, 'SIGKILL');
       }
     }

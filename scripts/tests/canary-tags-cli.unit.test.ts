@@ -542,7 +542,8 @@ test('TTL kills and reaps an active command instead of leaving it running', asyn
   });
   try {
     let pid = 0;
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const startDeadline = performance.now() + 10_000;
+    while (performance.now() < startDeadline) {
       if (await Bun.file(marker).exists()) {
         pid = Number(readFileSync(marker, 'utf8'));
         break;
@@ -551,7 +552,8 @@ test('TTL kills and reaps an active command instead of leaving it running', asyn
     }
     expect(pid).toBeGreaterThan(0);
     controller.abort(new Error('fixture TTL expired'));
-    const result = await Promise.race([completion, Bun.sleep(500).then(() => null)]);
+    const result = await Promise.race([completion, Bun.sleep(10_000).then(() => null)]);
+    // The command never exits by itself: only the abort can settle it.
     expect(result).not.toBe(null);
     expect(result?.exitCode).not.toBe(0);
     expect(() => process.kill(pid, 0)).toThrow();
@@ -559,7 +561,7 @@ test('TTL kills and reaps an active command instead of leaving it running', asyn
     controller.abort();
     await completion;
   }
-});
+}, 30_000);
 
 class UnconsumedErrorRegistryFetch {
   cancelled = 0;

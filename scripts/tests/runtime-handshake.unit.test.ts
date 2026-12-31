@@ -18,9 +18,8 @@ import { stubProcessPlatform } from './support/process-platform';
  */
 const ANSWERING_TIMEOUT_MS = 10_000;
 /**
- * Short, because these stand-ins never answer and the test waits it out — but
- * not so short that a loaded shard's spawn latency eats the whole budget before
- * the child writes the stderr these tests then assert on.
+ * Short, because these stand-ins never answer and the test waits it out. A test
+ * that asserts on their output starts it with {@link hangingStandIn}.
  */
 const HANGING_TIMEOUT_MS = 1_000;
 
@@ -30,6 +29,31 @@ const HELLO_FRAME = JSON.stringify({
   peer: { name: 'mangostudio-runtime', version: '0.0.0-test', role: 'runtime' },
   capabilities: { platform: 'linux-x64' },
 });
+
+/**
+ * A stand-in that hangs after writing, and the gate that starts the probe's deadline once it has:
+ * a slow Bun start-up then cannot spend the budget before the output under test exists.
+ */
+function hangingStandIn(write: string) {
+  const ready = Promise.withResolvers<void>();
+  return {
+    command: standIn(`${write}process.send('ready');${NEVER_RESOLVES}`),
+    spawn: (command: readonly string[]) => {
+      const child = Bun.spawn({
+        cmd: [...command],
+        stdin: 'pipe',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        ipc: () => ready.resolve(),
+      });
+      // A stand-in that dies first must not leave the probe waiting for its message.
+      void child.exited.then(() => ready.resolve());
+      return child;
+    },
+    timeoutStartsWhen: () => ready.promise,
+    timeoutMs: HANGING_TIMEOUT_MS,
+  };
+}
 
 /** Runs `source` as a stand-in runtime binary under the current Bun. */
 function standIn(source: string): readonly string[] {
@@ -252,10 +276,9 @@ describe('scripts/lib/runtime-handshake', () => {
     });
 
     test('names the timeout when the child writes stderr and then hangs', async () => {
-      const probe = await probeRuntimeHandshake({
-        command: standIn(`await Bun.write(Bun.stderr, 'stuck\\n');${NEVER_RESOLVES}`),
-        timeoutMs: HANGING_TIMEOUT_MS,
-      });
+      const probe = await probeRuntimeHandshake(
+        hangingStandIn(`await Bun.write(Bun.stderr, 'stuck\\n');`)
+      );
 
       expect(probe.hello).toBeNull();
       expect(probe.failure).toBe(
@@ -271,10 +294,9 @@ describe('scripts/lib/runtime-handshake', () => {
     });
 
     test('carries an unterminated partial line verbatim on timeout', async () => {
-      const probe = await probeRuntimeHandshake({
-        command: standIn(`await Bun.write(Bun.stdout, '{"type":"hel');${NEVER_RESOLVES}`),
-        timeoutMs: HANGING_TIMEOUT_MS,
-      });
+      const probe = await probeRuntimeHandshake(
+        hangingStandIn(`await Bun.write(Bun.stdout, '{"type":"hel');`)
+      );
 
       expect(probe.hello).toBeNull();
       expect(probe.partial).toBe('{"type":"hel');

@@ -65,6 +65,8 @@ export interface RuntimeHandshakeProbeOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** Budget for the first stdout record. Overrides the platform default. */
   readonly timeoutMs?: number;
+  /** Resolves when the stdout budget starts counting; omitted, it starts at spawn. */
+  readonly timeoutStartsWhen?: () => Promise<void>;
   /** How long a child that closed stdout gets to exit; defaults to 2s. */
   readonly exitGraceMs?: number;
   /** Native spawn by default; an injectable process for deterministic stream/exit tests. */
@@ -141,6 +143,7 @@ export async function probeRuntimeHandshake(
 
   let read: FirstLineResult;
   try {
+    await options.timeoutStartsWhen?.();
     read = await readFirstLine(child.stdout, timeoutMs);
   } catch (caught) {
     // A thrown read leaves the child running and the stderr pump attached; a
