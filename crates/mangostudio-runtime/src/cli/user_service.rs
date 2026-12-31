@@ -900,10 +900,12 @@ mod windows {
         ))
     }
 
+    /// Only a task that is not there counts as absent: any other failed query fails the script, so
+    /// `uninstall` never reports a task as removed that it could not look up.
     pub(super) fn status_script() -> String {
         let waiting = capture_waiting(&ps_quote(TASK), RUNNER_START_ALLOWANCE);
         format!(
-            "$ErrorActionPreference = 'Stop'\n$task = Get-ScheduledTask -TaskPath '\\' -TaskName {} -ErrorAction SilentlyContinue\nif ($null -eq $task) {{ '{{\"installed\":false}}'; exit 0 }}\n$action = @($task.Actions)[0]\n$principal = [string]$task.Principal.UserId\n$principalSid = $null\ntry {{ if ($principal -match '^S-\\d+(?:-\\d+)+$') {{ $principalSid = $principal }} else {{ $principalSid = ([System.Security.Principal.NTAccount]::new($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} }} catch {{}}\n{waiting}\n@{{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; principal = $principal; principalSid = $principalSid; currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; waiting = $waiting }} | ConvertTo-Json -Compress",
+            "$ErrorActionPreference = 'Stop'\ntry {{ $task = Get-ScheduledTask -TaskPath '\\' -TaskName {} }} catch {{ if ([string]$_.CategoryInfo.Category -ne 'ObjectNotFound') {{ throw }}; '{{\"installed\":false}}'; exit 0 }}\n$action = @($task.Actions)[0]\n$principal = [string]$task.Principal.UserId\n$principalSid = $null\ntry {{ if ($principal -match '^S-\\d+(?:-\\d+)+$') {{ $principalSid = $principal }} else {{ $principalSid = ([System.Security.Principal.NTAccount]::new($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} }} catch {{}}\n{waiting}\n@{{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; principal = $principal; principalSid = $principalSid; currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; waiting = $waiting }} | ConvertTo-Json -Compress",
             ps_quote(TASK)
         )
     }
@@ -2394,6 +2396,79 @@ mod windows_tests {
         })
         .unwrap_or_else(|error| {
             panic!("expected shim {pid} and all captured descendants stopped | received: {error}")
+        });
+    }
+
+    #[test]
+    fn a_failed_task_query_is_not_an_absent_task() {
+        use super::windows::{ProcessExec, status_script};
+
+        let query = |failure: &str| {
+            let script = format!(
+                "function Get-ScheduledTask {{ {failure} }}\n{}",
+                status_script()
+            );
+            ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT).unwrap()
+        };
+        let (found, output) =
+            query("Get-Item -LiteralPath 'Z:\\no\\such\\mango' -ErrorAction Stop");
+        assert!(
+            found && output.contains(r#""installed":false"#),
+            "expected a missing task to be absent | received: {found} {output}"
+        );
+        let (answered, output) = query("throw 'the scheduler does not answer'");
+        assert!(
+            !answered && output.contains("does not answer"),
+            "expected a failed query to fail | received: {answered} {output}"
+        );
+    }
+
+    #[test]
+    fn a_runner_whose_task_was_deleted_is_ended_with_its_shim() {
+        use super::scheduled_task::{SlotProcesses, absent_task_script};
+        use super::windows::{ProcessExec, task_arguments};
+
+        let home = scratch_dir("win-service-deleted-runner with O'Brien spaces");
+        let slot_dir = home.join("runtime").join("remote");
+        std::fs::create_dir_all(&slot_dir).unwrap();
+        let shim = slot_dir.join("mangostudio-runtime.cmd");
+        std::fs::write(&shim, "@ping -n 120 127.0.0.1 >nul\r\n").unwrap();
+        let arguments = task_arguments(&shim, &home, ServiceMode::Serve);
+        let request = ProcessRequest::new("powershell.exe", arguments.split(' '));
+        let mut runner = WindowsFixture::spawn(&request).expect("the owned runner runs");
+        let pid = runner.id();
+        let slot_dir_text = slot_dir.to_string_lossy();
+        let shim_text = shim.to_string_lossy();
+        let slot = SlotProcesses {
+            slot_dir: &slot_dir_text,
+            shim: &shim_text,
+        };
+        // One literal per line: `spawn_boundary`'s brace scanner reads line by line.
+        let script = [
+            FIXTURE_SCRIPT_PREAMBLE.to_owned(),
+            PROCESS_LIFETIME_HELPERS.to_owned(),
+            "$readyBy = (Get-Date).AddSeconds(20)".to_owned(),
+            format!("$ownedRoot = @(Get-CimInstance Win32_Process -Filter \"ProcessId = {pid}\" -ErrorAction Stop)"),
+            "$leaf = @(); $ready = $false".to_owned(),
+            "while ((-not $ready) -and ((Get-Date) -lt $readyBy)) { $leaf = @(Find-ServiceTestChildren $ownedRoot[0]); $ready = @($leaf | Where-Object { $_.Name -eq 'cmd.exe' }).Count -gt 0; Start-Sleep -Milliseconds 100 }".to_owned(),
+            "if (-not $ready) { throw 'the runner never started its shim' }".to_owned(),
+            "$serviceTestCaptured = @(Capture-ServiceTestIdentities (@($ownedRoot) + @($leaf)))".to_owned(),
+            absent_task_script(Duration::from_secs(20), &slot),
+            "Get-ServiceTestReceipt $serviceTestCaptured | ConvertTo-Json -Compress -Depth 5".to_owned(),
+        ]
+        .join("\n");
+        inspect_then_cleanup(&mut runner, |runner| {
+            runner.start()?;
+            let (ok, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT)?;
+            if !ok {
+                return Err(io::Error::other(format!(
+                    "expected the deleted task's runner to be ended | received: {output}"
+                )));
+            }
+            ensure_stopped(&output).map_err(io::Error::other)
+        })
+        .unwrap_or_else(|error| {
+            panic!("expected runner {pid} and its shim stopped | received: {error}")
         });
     }
 

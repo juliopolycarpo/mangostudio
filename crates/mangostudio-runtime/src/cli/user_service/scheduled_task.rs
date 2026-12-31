@@ -209,18 +209,27 @@ pub(super) fn terminate_runner_tree() -> String {
         .replace("PASS_FLOOR_MS", &TREE_PASS_FLOOR_MS.to_string())
 }
 
-/// Ends a runtime of this slot that outlived its task: someone deleted the task by hand while it
-/// ran. There is nothing to stop or unregister, so only the slot's processes are looked for.
+/// Ends a runtime of this slot that outlived its task, which someone deleted by hand while it ran.
+/// Task Scheduler leaves the hidden runner alive then, and the runner starts a runtime again that
+/// was ended, so it goes with it.
+///
+/// The runner is known by its encoded script calling this slot's shim. Comparing whole arguments
+/// would put them in this script too, which then outgrows a Windows command line.
 ///
 /// Usage: `absent_task_script(Duration::from_secs(27), &slot)`.
 pub(super) fn absent_task_script(wait: Duration, slot: &SlotProcesses<'_>) -> String {
     format!(
         "$ErrorActionPreference = 'Stop'\n\
          $deadline = (Get-Date).AddMilliseconds({wait_ms})\n\
-         $runners = @()\n\
+         $shimCall = {shim_call}\n\
+         $runners = @(Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe'\" | Where-Object {{\n\
+           if (($_.ProcessId -eq $PID) -or ([string]$_.CommandLine -notmatch '-EncodedCommand ([A-Za-z0-9+/=]+)')) {{ return $false }}\n\
+           try {{ [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])).Contains($shimCall) }} catch {{ $false }}\n\
+         }})\n\
          {orphans}\n\
          {terminate}",
         wait_ms = wait.as_millis(),
+        shim_call = ps_quote(&format!("& {} ", ps_quote(slot.shim))),
         orphans = capture_slot_orphans(slot),
         terminate = terminate_runner_tree(),
     )
@@ -334,6 +343,11 @@ mod tests {
     #[test]
     fn a_deleted_task_still_has_its_runtime_ended_without_asking_task_scheduler() {
         let script = absent_task_script(Duration::from_secs(5), &slot());
+        let shim_call = r"$shimCall = '& ''C:\Users\O''''Brien\.mango\runtime\remote\mangostudio-runtime.cmd'' '";
+        assert!(
+            script.contains(shim_call),
+            "expected {shim_call:?} | received:\n{script}"
+        );
         let orphans = position(&script, "$orphans = @(Get-CimInstance Win32_Process");
         let kill = position(&script, "Stop-Process -Id $member.ProcessId -Force");
         assert!(
