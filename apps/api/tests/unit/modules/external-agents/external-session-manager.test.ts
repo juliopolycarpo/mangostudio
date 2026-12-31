@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { RemoteError } from '@mangostudio/protocol';
 import type { ToolchainSelection } from '@mangostudio/shared/environments';
 import type { ExternalAgentConfiguration } from '@mangostudio/shared/external-agents';
-import { InsertQueryBuilder, UpdateQueryBuilder } from 'kysely';
+import { DeleteQueryBuilder, InsertQueryBuilder, UpdateQueryBuilder } from 'kysely';
 
 import { getDb } from '../../../../src/db/database';
 import {
@@ -102,6 +102,54 @@ function refuseContinuationInserts() {
       : original.call(this);
   } as typeof original);
   return { restore: () => spy.mockRestore() };
+}
+
+/** Fails every delete from `table`, as a database that has gone read-only would. */
+function refuseDeletesFrom(table: string) {
+  const original = DeleteQueryBuilder.prototype.execute;
+  const spy = spyOn(DeleteQueryBuilder.prototype, 'execute');
+  spy.mockImplementation(function (this: DeleteQueryBuilder<never, never, never>) {
+    return this.compile().sql.startsWith(`delete from "${table}"`)
+      ? Promise.reject(new Error(`attempt to write a readonly database: ${table}`))
+      : original.call(this);
+  } as typeof original);
+  return { restore: () => spy.mockRestore() };
+}
+
+/** The fake runtime's client, with every `external-agent.close` held until `release`. */
+function withHeldClose(runtime: FakeExternalRuntime) {
+  type CloseResult = Awaited<ReturnType<typeof runtime.client.externalAgents.close>>;
+  const held = Promise.withResolvers<CloseResult>();
+  const asked = Promise.withResolvers<void>();
+  const externalAgents = {
+    ...runtime.client.externalAgents,
+    close: (): Promise<CloseResult> => {
+      asked.resolve();
+      return held.promise;
+    },
+  };
+  // A proxy keeps every other member of the fake client, getters included.
+  const client = new Proxy(runtime.client, {
+    get: (target, property) =>
+      property === 'externalAgents' ? externalAgents : Reflect.get(target, property),
+  });
+  return { client, asked: asked.promise, release: () => held.resolve({ ok: true } as CloseResult) };
+}
+
+/** A manager whose first runtime connect is held until `connect` is called. */
+function managerWithHeldConnect(runtime: FakeExternalRuntime, shutdownCloseWaitMs?: number) {
+  const connected = Promise.withResolvers<FakeExternalRuntime['client']>();
+  const asked = Promise.withResolvers<void>();
+  const manager = createExternalSessionManager({
+    resolveRuntimeClient: () => {
+      asked.resolve();
+      return connected.promise;
+    },
+    newSessionId: () => 'session-a',
+    now: () => 1_000,
+    ...(shutdownCloseWaitMs !== undefined && { shutdownCloseWaitMs }),
+  });
+  return { manager, asked: asked.promise, connect: () => connected.resolve(runtime.client) };
 }
 
 /**
@@ -211,6 +259,19 @@ describe('opening against a runtime at its session cap', () => {
 
     await expect(attempt).rejects.toMatchObject({ details: { kind: 'external_agent_capacity' } });
     expect(runtime.calls.open.length).toBeGreaterThan(1);
+  });
+
+  it('does not ask the runtime again once the chat was reaped during the wait', async () => {
+    const runtime = createFakeExternalRuntime({ openFailure: () => capacityRefusal() });
+    const manager = retryingManager(runtime, 2_000);
+    const attempt = manager.ensureSession(baseInput()).catch((error: unknown) => error);
+    while (runtime.calls.open.length === 0) await Bun.sleep(0);
+    const opensBefore = runtime.calls.open.length;
+
+    await manager.reapAll('hub-restarted');
+
+    expect(await attempt).toBeInstanceOf(ExternalSessionReapedError);
+    expect(runtime.calls.open).toHaveLength(opensBefore);
   });
 
   it('does not retry any other refusal', async () => {
@@ -965,6 +1026,108 @@ describe('external session manager', () => {
 
     closeHeld.resolve({ ok: true } as CloseResult);
     await expect(reaped).rejects.toThrow('hold notice failed');
+  });
+
+  it.each(['external_session_continuations', 'external_session_adoption_leases'])(
+    'closes the runtime session and reports the failure when deleting from %s fails',
+    async (table) => {
+      const runtime = createFakeExternalRuntime();
+      const manager = managerFor(runtime, ['session-a']);
+      await manager.ensureSession(baseInput());
+      const refusal = refuseDeletesFrom(table);
+      try {
+        await expect(manager.reapChat(chatId, 'session-lost')).rejects.toThrow(
+          `readonly database: ${table}`
+        );
+      } finally {
+        refusal.restore();
+      }
+
+      expect(
+        runtime.calls.close,
+        `expected one close of session-a | received ${JSON.stringify(runtime.calls.close)}`
+      ).toEqual([{ sessionId: 'session-a' }]);
+    }
+  );
+
+  it('waits at shutdown for a first open, which closes what it started', async () => {
+    const runtime = createFakeExternalRuntime();
+    const { manager, asked, connect } = managerWithHeldConnect(runtime);
+    const opening = manager.ensureSession(baseInput()).then(
+      () => 'registered',
+      (error: unknown) => (error as Error).name
+    );
+    await asked;
+
+    let settled = false;
+    const reaped = manager.reapAll('hub-restarted').then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(
+      settled,
+      `expected reapAll to be waiting for the open (settled: false) | received settled: ${settled}`
+    ).toBe(false);
+
+    connect();
+    await reaped;
+
+    const received = {
+      opening: await opening,
+      closed: runtime.calls.close,
+      live: manager.liveSessionCount(),
+    };
+    expect(received, `received ${JSON.stringify(received)}`).toEqual({
+      opening: 'ExternalSessionReapedError',
+      closed: [{ sessionId: 'session-a' }],
+      live: 0,
+    });
+  });
+
+  it('stops waiting at shutdown for an open that never settles', async () => {
+    const runtime = createFakeExternalRuntime();
+    const { manager, asked } = managerWithHeldConnect(runtime, 20);
+    void manager.ensureSession(baseInput()).catch(() => undefined);
+    await asked;
+
+    const outcome = await Promise.race([
+      manager.reapAll('hub-restarted').then(() => 'settled'),
+      new Promise((resolve) => setTimeout(() => resolve('still waiting after 1s'), 1_000)),
+    ]);
+
+    expect(outcome, `expected reapAll: settled | received: ${String(outcome)}`).toBe('settled');
+  });
+
+  it('opens no replacement session when shutdown lands while the old one is closing', async () => {
+    const runtime = createFakeExternalRuntime();
+    const { client, asked, release } = withHeldClose(runtime);
+    const manager = createExternalSessionManager({
+      resolveRuntimeClient: () => Promise.resolve(client),
+      now: () => 1_000,
+    });
+    await manager.ensureSession(baseInput());
+    const reopening = manager
+      .ensureSession(baseInput({ canonicalWorkspacePath: '/work/other' }))
+      .then(
+        () => 'registered',
+        (error: unknown) => (error as Error).name
+      );
+    await asked;
+
+    const reaped = manager.reapAll('hub-restarted');
+    release();
+    await reaped;
+
+    const received = {
+      reopening: await reopening,
+      opens: runtime.calls.open.length,
+      live: manager.liveSessionCount(),
+    };
+    expect(received, `received ${JSON.stringify(received)}`).toEqual({
+      reopening: 'ExternalSessionReapedError',
+      opens: 1,
+      live: 0,
+    });
   });
 
   it('tells the live turn when the runtime connection drops, and keeps the continuation', async () => {

@@ -30,7 +30,8 @@ use crate::probing::detection::path_env::PathEnv;
 use crate::registry::Registry;
 use crate::subprocess::{
     DefaultProcessSpawner, LaunchCheck, ProcessBudget, ProcessControl, ProcessOutputChunk,
-    ProcessOutputTap, ProcessRequest, ProcessSpawner, ProcessStartError, ProcessStream,
+    ProcessOutputTap, ProcessPool, ProcessRequest, ProcessSpawner, ProcessStartError,
+    ProcessStream,
 };
 use crate::tool_argument::invalid_argument;
 
@@ -421,6 +422,8 @@ impl Service {
         let mut request = ProcessRequest::new(&plan.argv[0], plan.argv[1..].iter().cloned())
             .with_budget(ProcessBudget::new(plan.timeout, 0, 0))
             .with_output_tap(tap);
+        // An install runs for minutes; the short slots are Git's, `gh`'s and the probes'.
+        request.pool = ProcessPool::Shell;
         if let Some(file) = &script_file {
             request.args.push(file.path().into());
         }

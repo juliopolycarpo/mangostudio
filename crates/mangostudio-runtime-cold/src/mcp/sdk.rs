@@ -275,8 +275,7 @@ impl SdkConnector {
             Err(failure) => {
                 // The SDK transport, and with it stdin, is already gone on every error path; the
                 // process tree is not until its owner proves it.
-                let _ = process.close().await;
-                Err(failure)
+                Err(close_after(failure, &process).await)
             }
         }
     }
@@ -363,12 +362,12 @@ async fn finish(
 ) -> Result<Arc<dyn McpClient>, McpFailure> {
     let Some(server) = service.peer_info() else {
         let _ = service.cancel().await;
-        if let Some(process) = process {
-            let _ = process.close().await;
-        }
-        return Err(connect_failure(config)(
-            "the server returned no initialize information".to_owned(),
-        ));
+        let failure =
+            connect_failure(config)("the server returned no initialize information".to_owned());
+        return Err(match process {
+            Some(process) => close_after(failure, &process).await,
+            None => failure,
+        });
     };
     let capabilities = ServerCapabilities {
         tools: server.capabilities.tools.is_some(),
@@ -477,6 +476,37 @@ fn root_cause(error: &(dyn std::error::Error + 'static)) -> String {
     cause.to_string()
 }
 
+/// Adds to a failed connect that its server's process tree may still be running.
+///
+/// # Example
+/// ```ignore
+/// let failure = naming_leftover(failure, Some(42), "did not report empty within 5s");
+/// assert!(failure.leftover_process.is_some());
+/// ```
+fn naming_leftover(mut failure: McpFailure, pid: Option<u32>, cleanup: &str) -> McpFailure {
+    let tree = match pid {
+        Some(pid) => format!("process tree {pid}"),
+        None => "a process tree".to_owned(),
+    };
+    let leftover = format!("{tree} from that start may still be running: {cleanup}");
+    let _ = write!(failure.message, "; {leftover}");
+    failure.with_leftover_process(leftover)
+}
+
+/// Stops the server of a connect that failed with `failure`, and returns that failure, naming the
+/// process tree when it is not proven gone.
+///
+/// # Example
+/// ```ignore
+/// return Err(close_after(failure, &process).await);
+/// ```
+async fn close_after(failure: McpFailure, process: &ProcessOwner) -> McpFailure {
+    match process.close().await {
+        Ok(()) => failure,
+        Err(cleanup) => naming_leftover(failure, None, &cleanup),
+    }
+}
+
 /// The failure a connect reports when its stdio server did not start.
 ///
 /// A [`StartError::Leftover`] keeps the kind of the start error it followed, so a cancelled
@@ -496,14 +526,7 @@ fn start_failure(config: &McpConfig, command: &str, error: StartError) -> McpFai
             pid,
             cleanup,
         } => {
-            let mut failure = start_failure(config, command, *start);
-            let tree = match pid {
-                Some(pid) => format!("process tree {pid}"),
-                None => "a process tree".to_owned(),
-            };
-            let leftover = format!("{tree} from that start may still be running: {cleanup}");
-            let _ = write!(failure.message, "; {leftover}");
-            return failure.with_leftover_process(leftover);
+            return naming_leftover(start_failure(config, command, *start), pid, &cleanup);
         }
         StartError::Cancelled => {
             return McpFailure::cancelled(format!(
@@ -1072,6 +1095,36 @@ mod tests {
                 failure.leftover_process,
                 Some(format!("{tree_text}: {unproven}")),
                 "({rendered}): expected the leftover process recorded for the service log"
+            );
+        }
+    }
+
+    /// A server that started but did not initialize is stopped; when that fails, the connect's own
+    /// failure has to carry the tree, since nobody else reads the close error.
+    #[tokio::test]
+    async fn a_failed_connect_names_the_tree_its_close_left_behind() {
+        for (ended, leftover) in [
+            (Ok(()), None),
+            (
+                Err("did not report empty within 5s".to_owned()),
+                Some(
+                    "a process tree from that start may still be running: \
+                     did not report empty within 5s"
+                        .to_owned(),
+                ),
+            ),
+        ] {
+            let process = ProcessOwner::ended(ended);
+            let failure = close_after(McpFailure::cancelled("cancelled"), &process).await;
+
+            assert_eq!(
+                failure.kind,
+                FailureKind::Cancelled,
+                "expected its own kind"
+            );
+            assert_eq!(
+                failure.leftover_process, leftover,
+                "expected the close failure recorded for the service log"
             );
         }
     }

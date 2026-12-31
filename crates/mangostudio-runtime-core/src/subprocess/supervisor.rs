@@ -101,8 +101,9 @@ pub enum ProcessPool {
     /// Git, `gh`, probes and other bounded work. The deadline includes queueing.
     #[default]
     Short,
-    /// Commands a user wrote. The deadline starts when a slot is free; the queue has its own
-    /// bound, and running out of it is [`ProcessStartError::LimitExceeded`].
+    /// Commands a user wrote and installs, which may run for minutes. The deadline starts when a
+    /// slot is free; the queue has its own bound, and running out of it is
+    /// [`ProcessStartError::LimitExceeded`].
     Shell,
 }
 

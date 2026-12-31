@@ -115,6 +115,15 @@ pub(crate) struct ProcessOwner {
 }
 
 impl ProcessOwner {
+    /// An owner whose tree has already ended with `result`.
+    #[cfg(test)]
+    pub(crate) fn ended(result: Result<(), String>) -> Self {
+        Self {
+            close: CancellationToken::new(),
+            terminal: watch::channel(Some(result)).1,
+        }
+    }
+
     /// Stops the tree and waits until its owner has proven it gone.
     ///
     /// The target first gets [`EOF_GRACE`] to exit on its own (the caller has already dropped
