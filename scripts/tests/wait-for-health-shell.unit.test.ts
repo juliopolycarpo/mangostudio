@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { FakeHealthEndpoint } from './support/fake-health-endpoint';
@@ -32,7 +32,7 @@ describe('scripts/release/wait-for-health.sh', () => {
     'bounds %s curl I/O and closes its connection',
     async (behavior) => {
       const endpoint = new FakeHealthEndpoint(behavior);
-      await withAlignedHealthFixture(endpoint, '1', async (pending) => {
+      await withAlignedHealthFixture(endpoint, '1', async (pending, curlBudgets) => {
         // The endpoint never completes a response, so an unbounded curl never returns.
         const observed = await observeWithin(pending, 5_000);
         expect(endpoint.requests, 'expected curl to reach the owned health endpoint').toBe(1);
@@ -40,6 +40,7 @@ describe('scripts/release/wait-for-health.sh', () => {
           observed === 'pending' ? observed : observed.exitCode,
           `expected shell readiness to exit 1 within 5000ms for a 1s budget | received: ${JSON.stringify(observed)}`
         ).toBe(1);
+        expect(curlBudgets(), 'expected curl --max-time to be the remaining budget').toEqual(['1']);
         await endpoint.waitForNoSockets();
       });
     },
@@ -53,7 +54,7 @@ describe('scripts/release/wait-for-health.sh', () => {
       await withAlignedHealthFixture(
         endpoint,
         '3',
-        async (pending) => {
+        async (pending, curlBudgets) => {
           // Three nominal seconds, one quantization tick, and 500ms scheduler slack.
           const observed = await observeWithin(pending, 4_500);
           expect(endpoint.requests, 'expected delayed503 followed by a real stalled request').toBe(
@@ -63,6 +64,12 @@ describe('scripts/release/wait-for-health.sh', () => {
             observed === 'pending' ? observed : observed.exitCode,
             `expected exit1 within budget + clock tick + scheduler slack | received: ${JSON.stringify(observed)}`
           ).toBe(1);
+          const [first, later] = curlBudgets();
+          expect(first, 'expected the first curl to get the whole budget').toBe('3');
+          // One or two seconds remain, by where the clock ticks during the delayed503.
+          expect(['1', '2'], 'expected the later curl to get only what remains').toContain(
+            String(later)
+          );
           await endpoint.waitForNoSockets();
         },
         {
@@ -109,7 +116,8 @@ describe('scripts/release/wait-for-health.sh', () => {
     async () => {
       const endpoint = new FakeHealthEndpoint('delayed-unavailable');
       const url = await endpoint.listen();
-      const pending = runHealth(url, ':', '2');
+      const budgets = join(makeDir('mango-health-budget-'), 'curl-max-time');
+      const pending = runHealth(url, ':', '2', { curlBudgetLog: budgets });
       try {
         // A deadline reset per retry shows as a second request, so this bound only catches a hang.
         const observed = await observeWithin(pending, 6_000);
@@ -122,6 +130,9 @@ describe('scripts/release/wait-for-health.sh', () => {
           `expected shell readiness to exit 1 within 6000ms for a 2s budget | received: ${JSON.stringify(observed)}`
         ).toBe(1);
         expect(endpoint.requests, 'expected one bounded request before the deadline').toBe(1);
+        expect(recordedBudgets(budgets), 'expected curl --max-time to be the budget').toEqual([
+          '2',
+        ]);
         await endpoint.waitForNoSockets();
       } finally {
         await endpoint.stop();
@@ -251,13 +262,15 @@ interface HealthShellOptions {
   readonly overrideRetries?: string;
   readonly bashEnvironment?: string;
   readonly commandOwner?: FixtureCommands;
+  /** Records the `--max-time` of every curl the helper starts. */
+  readonly curlBudgetLog?: string;
   readonly responseMarker?: string;
 }
 
 async function withAlignedHealthFixture(
   endpoint: FakeHealthEndpoint,
   retries: string,
-  verify: (pending: ReturnType<typeof runHealth>) => Promise<void>,
+  verify: (pending: ReturnType<typeof runHealth>, curlBudgets: () => string[]) => Promise<void>,
   {
     alignmentBudgetMs = 4_000,
     bashEnvironment,
@@ -270,8 +283,10 @@ async function withAlignedHealthFixture(
 ): Promise<void> {
   const fixture = makeDir('mango-health-clock-');
   const alignedClockMarker = join(fixture, 'clock-aligned');
+  const curlBudgetLog = join(fixture, 'curl-max-time');
   const url = await endpoint.listen();
   const pending = runHealth(url, ':', retries, {
+    curlBudgetLog,
     alignClock: true,
     bashEnvironment,
     commandOwner,
@@ -290,7 +305,7 @@ async function withAlignedHealthFixture(
     const startDeadline = performance.now() + 2_000;
     while (endpoint.requests === 0 && performance.now() < startDeadline) await Bun.sleep(5);
     expect(endpoint.requests, 'expected the first health request within 2000ms').toBe(1);
-    await verify(pending);
+    await verify(pending, () => recordedBudgets(curlBudgetLog));
   } finally {
     try {
       await endpoint.stop();
@@ -298,6 +313,10 @@ async function withAlignedHealthFixture(
       await pending;
     }
   }
+}
+
+function recordedBudgets(log: string): string[] {
+  return readFileSync(log, 'utf8').trim().split('\n');
 }
 
 function runHealth(
@@ -312,6 +331,7 @@ function runHealth(
     bashEnvironment,
     commandOwner = commands,
     responseMarker,
+    curlBudgetLog,
   }: HealthShellOptions = {}
 ) {
   const clockStart = initialSeconds === undefined ? '' : `SECONDS=${initialSeconds}; `;
@@ -319,11 +339,15 @@ function runHealth(
     ? 'clock=$SECONDS; while [ "$SECONDS" -eq "$clock" ]; do sleep 0.01; done; '
     : '';
   const markAlignedClock = alignedClockMarker ? ': > "$5"; ' : '';
+  // The helper calls `curl -fsS --max-time <seconds> <url>`, so `$3` is its budget.
+  const recordCurl = curlBudgetLog
+    ? 'curl() { echo "$3" >>"$MANGO_TEST_CURL_BUDGETS"; command curl "$@"; }; '
+    : '';
   return commandOwner.run(
     [
       'bash',
       '-c',
-      `set -euo pipefail; source "$1"; ${clockStart}${alignment}${markAlignedClock}wait_for_health "$2" "$3" "$4"`,
+      `set -euo pipefail; source "$1"; ${recordCurl}${clockStart}${alignment}${markAlignedClock}wait_for_health "$2" "$3" "$4"`,
       '--',
       helper,
       new URL(url).port,
@@ -337,6 +361,7 @@ function runHealth(
       ...(bashEnvironment ? { BASH_ENV: bashEnvironment } : {}),
       HEALTH_RETRIES: overrideRetries,
       MANGO_TEST_HEALTH_READY_MARKER: responseMarker,
+      MANGO_TEST_CURL_BUDGETS: curlBudgetLog,
       NO_PROXY: 'localhost,127.0.0.1',
     }
   );

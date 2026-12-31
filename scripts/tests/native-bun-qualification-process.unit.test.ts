@@ -1079,11 +1079,13 @@ describe('single command receipt', () => {
     });
     let firedAt: number;
     try {
-      await observed.promise;
-      firedAt = performance.now();
-      deadline.fire();
+      // Throws if the command never starts. Then wait for the census that sees it, or the run's end.
+      await waitForFixturePid(pidFile);
+      await Promise.race([observed.promise, pending]);
     } finally {
       timer.mockRestore();
+      firedAt = performance.now();
+      deadline.fire();
     }
     const result = await pending;
     expect(result.timedOut).toBe(true);
@@ -1091,7 +1093,7 @@ describe('single command receipt', () => {
     expect(result.settlement.rootObserved).toBe(true);
     expect(result.settlement.empty).toBe(true);
     // The command never exits by itself, so only the deadline's cleanup can end the run.
-    expect(performance.now() - firedAt).toBeLessThan(10_000);
+    expect(performance.now() - firedAt).toBeLessThan(5_000);
   });
 
   test.skipIf(process.platform === 'win32').each([

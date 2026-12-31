@@ -31,28 +31,23 @@ const HELLO_FRAME = JSON.stringify({
 });
 
 /**
- * A stand-in that hangs after writing, and the gate that starts the probe's deadline once it has:
- * a slow Bun start-up then cannot spend the budget before the output under test exists.
+ * Probe options for a stand-in that hangs after writing, resolved once it has written: a slow Bun
+ * start-up then cannot spend the probe's budget before the output under test exists.
  */
-function hangingStandIn(write: string) {
+async function hangingStandIn(write: string) {
   const ready = Promise.withResolvers<void>();
-  return {
-    command: standIn(`${write}process.send('ready');${NEVER_RESOLVES}`),
-    spawn: (command: readonly string[]) => {
-      const child = Bun.spawn({
-        cmd: [...command],
-        stdin: 'pipe',
-        stdout: 'pipe',
-        stderr: 'pipe',
-        ipc: () => ready.resolve(),
-      });
-      // A stand-in that dies first must not leave the probe waiting for its message.
-      void child.exited.then(() => ready.resolve());
-      return child;
-    },
-    timeoutStartsWhen: () => ready.promise,
-    timeoutMs: HANGING_TIMEOUT_MS,
-  };
+  const command = standIn(`${write}process.send('ready');${NEVER_RESOLVES}`);
+  const child = Bun.spawn({
+    cmd: [...command],
+    stdin: 'pipe',
+    stdout: 'pipe',
+    stderr: 'pipe',
+    ipc: () => ready.resolve(),
+  });
+  // A stand-in that dies first must not leave the test waiting for its message.
+  void child.exited.then(() => ready.resolve());
+  await ready.promise;
+  return { command, spawn: () => child, timeoutMs: HANGING_TIMEOUT_MS };
 }
 
 /** Runs `source` as a stand-in runtime binary under the current Bun. */
@@ -277,7 +272,7 @@ describe('scripts/lib/runtime-handshake', () => {
 
     test('names the timeout when the child writes stderr and then hangs', async () => {
       const probe = await probeRuntimeHandshake(
-        hangingStandIn(`await Bun.write(Bun.stderr, 'stuck\\n');`)
+        await hangingStandIn(`await Bun.write(Bun.stderr, 'stuck\\n');`)
       );
 
       expect(probe.hello).toBeNull();
@@ -295,7 +290,7 @@ describe('scripts/lib/runtime-handshake', () => {
 
     test('carries an unterminated partial line verbatim on timeout', async () => {
       const probe = await probeRuntimeHandshake(
-        hangingStandIn(`await Bun.write(Bun.stdout, '{"type":"hel');`)
+        await hangingStandIn(`await Bun.write(Bun.stdout, '{"type":"hel');`)
       );
 
       expect(probe.hello).toBeNull();
