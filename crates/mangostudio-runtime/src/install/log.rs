@@ -5,6 +5,7 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use crate::runtime_home::owner_only::{
     close_to_other_accounts, create_private_dir_all, private_file_options,
@@ -39,6 +40,49 @@ pub(crate) trait InstallLog: Send + Sync {
     fn append(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
 }
 
+/// How many install logs a folder keeps, the current one included. Each holds at most 1 MiB.
+const KEPT_LOGS: usize = 50;
+
+/// Removes the oldest install logs beside `current`, so that `kept` remain with it.
+///
+/// Only files named as install logs count: on a remote the folder also holds the runtime's own
+/// logs. A log that cannot be read or removed stays, since an install must not fail over it.
+fn remove_older_logs(current: &Path, kept: usize) {
+    let Some(Ok(entries)) = current.parent().map(std::fs::read_dir) else {
+        return;
+    };
+    let mut older: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| is_install_log_name(&entry.file_name().to_string_lossy()))
+        .map(|entry| (entry.metadata(), entry.path()))
+        .filter(|(_, path)| path != current)
+        .filter_map(|(metadata, path)| {
+            let metadata = metadata.ok().filter(std::fs::Metadata::is_file)?;
+            Some((metadata.modified().ok()?, path))
+        })
+        .collect();
+    older.sort_unstable_by(|left, right| right.cmp(left));
+    for (_, path) in older.into_iter().skip(kept.saturating_sub(1)) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Whether a file name is one the hub gives an install log: `<runId>.log`, or
+/// `install-<runId>.log` on a remote machine. A run ID is what the hub's `generateId` makes:
+/// the time in milliseconds, a dash and 16 hexadecimal digits.
+fn is_install_log_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".log") else {
+        return false;
+    };
+    let run_id = stem.strip_prefix("install-").unwrap_or(stem);
+    run_id.split_once('-').is_some_and(|(time, random)| {
+        !time.is_empty()
+            && time.bytes().all(|byte| byte.is_ascii_digit())
+            && random.len() == 16
+            && random.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
 /// The production [`InstallLog`]: real files, called only on the blocking pool.
 pub(crate) struct FileInstallLog;
 
@@ -53,8 +97,9 @@ impl InstallLog for FileInstallLog {
         private_file_options()
             .write(true)
             .truncate(true)
-            .open(path)
-            .map(drop)
+            .open(path)?;
+        remove_older_logs(path, KEPT_LOGS);
+        Ok(())
     }
 
     fn append(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -69,7 +114,9 @@ impl InstallLog for FileInstallLog {
 mod tests {
     use std::path::Path;
 
-    use super::{FileInstallLog, InstallLog, resolve_log_path};
+    use std::time::{Duration, SystemTime};
+
+    use super::{FileInstallLog, InstallLog, KEPT_LOGS, remove_older_logs, resolve_log_path};
     use crate::test_support::ScratchDir;
 
     #[test]
@@ -127,6 +174,75 @@ mod tests {
             std::fs::read(&path).unwrap(),
             b"one\ntwo\n",
             "expected a truncated log holding the appended bytes in order"
+        );
+    }
+
+    fn run_log(index: usize) -> String {
+        format!("install-1798675902723-{index:016x}.log")
+    }
+
+    /// Writes a log that is `age` hours old.
+    fn write_aged(path: &Path, age: usize) {
+        let file = std::fs::File::create(path).unwrap();
+        let modified = SystemTime::now() - Duration::from_secs(age as u64 * 3600);
+        file.set_modified(modified).unwrap();
+    }
+
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn the_oldest_install_logs_go_and_every_other_file_stays() {
+        let scratch = ScratchDir::created("install-file-log-kept");
+        for age in 1..=4 {
+            write_aged(&scratch.join(run_log(age)), age);
+        }
+        let hub_named = "1798675902723-9228ec2be2281e0c.log";
+        write_aged(&scratch.join(hub_named), 90);
+        let others = [
+            "install-1798675902723.log",
+            "install-notes.log",
+            "runtime.log",
+            "service.log",
+        ];
+        for name in others {
+            write_aged(&scratch.join(name), 99);
+        }
+        let current = scratch.join(run_log(0));
+        // The oldest of all by its time, as after a clock change: the run's own log still stays.
+        write_aged(&current, 200);
+
+        remove_older_logs(&current, 3);
+
+        let mut expected: Vec<String> = [run_log(0), run_log(1), run_log(2)].into();
+        expected.extend(others.map(str::to_owned));
+        expected.sort();
+        let left = names_in(&scratch.join("."));
+        assert_eq!(
+            left, expected,
+            "expected the current log, the two newest others and every other file | received {left:?}"
+        );
+    }
+
+    #[test]
+    fn preparing_a_log_prunes_its_folder() {
+        let scratch = ScratchDir::created("install-file-log-prune");
+        for age in 1..=KEPT_LOGS + 2 {
+            write_aged(&scratch.join(run_log(age)), age);
+        }
+
+        FileInstallLog.prepare(&scratch.join(run_log(0))).unwrap();
+
+        let left = names_in(&scratch.join(".")).len();
+        assert_eq!(
+            left, KEPT_LOGS,
+            "expected {KEPT_LOGS} logs | received {left}"
         );
     }
 

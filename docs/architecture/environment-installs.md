@@ -230,7 +230,8 @@ Each run has:
 
 Audit metadata is stored in `environment_install_runs` on the hub. Bounded logs are written by the
 machine that ran the installer: `~/.mango/logs/installs/<runId>.log` on the hub's own machine, and
-under the runtime's own home elsewhere.
+under the runtime's own home elsewhere. Each machine keeps its newest 50 and removes older ones when
+another install starts.
 
 ## Shell Profiles and Recovery
 
