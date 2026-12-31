@@ -56,17 +56,21 @@ describe('model-unavailable refusals reaching HTTP', () => {
   });
 
   test('every one answers through the shared mapper', () => {
+    expect(HTTP_CATCHERS.length).toBeGreaterThan(0);
     for (const file of HTTP_CATCHERS) {
       expect(file.text).toContain('modelUnavailableResponse');
     }
   });
 
   test('none of them hand-rolls a status or a code for it', () => {
+    expect(HTTP_CATCHERS.length).toBeGreaterThan(0);
     for (const file of HTTP_CATCHERS) {
       // The block between `instanceof NoModelAvailableError` and its closing
       // brace must delegate. A hand-written `set.status = 503` there is a
       // refusal that reaches the client without its details.
-      for (const block of catchBlocksFor(file.text)) {
+      const blocks = catchBlocksFor(file.text);
+      expect(blocks.length, file.path).toBeGreaterThan(0);
+      for (const block of blocks) {
         expect(block).toContain('modelUnavailableResponse');
         expect(block).not.toContain('ERROR_CODES.PROVIDER_ERROR');
       }

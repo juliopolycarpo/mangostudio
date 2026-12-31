@@ -58,6 +58,7 @@ describe('install recipes', () => {
 
   it('keeps ids unique, and every recipe carries a timeout and writes', () => {
     expect(new Set(INSTALL_RECIPES.map((recipe) => recipe.id)).size).toBe(INSTALL_RECIPES.length);
+    expect(INSTALL_RECIPES.length).toBeGreaterThan(0);
     for (const recipe of INSTALL_RECIPES) {
       expect(recipe.timeoutMs).toBeGreaterThan(0);
       expect(recipe.writes.length).toBeGreaterThan(0);
@@ -66,6 +67,7 @@ describe('install recipes', () => {
   });
 
   it('either runs unattended or names why it cannot', () => {
+    expect(INSTALL_RECIPES.length).toBeGreaterThan(0);
     for (const recipe of INSTALL_RECIPES) {
       if (recipe.argv) {
         expect(recipe.unrunnableReason).toBeUndefined();
@@ -76,6 +78,7 @@ describe('install recipes', () => {
   });
 
   it('marks every win32 recipe that invokes winget with the "already current" exit code', () => {
+    expect(INSTALL_RECIPES.length).toBeGreaterThan(0);
     for (const recipe of INSTALL_RECIPES) {
       if (!recipe.platforms.includes('win32') || !invokesWinget(recipe)) continue;
       expect(recipe.acceptedExitCodes).toContain(WINGET_NO_APPLICABLE_UPGRADE);
@@ -83,8 +86,12 @@ describe('install recipes', () => {
   });
 
   it('never declares a download for a platform the recipe does not support', () => {
-    for (const recipe of INSTALL_RECIPES) {
-      if (!recipe.download) continue;
+    const downloading = INSTALL_RECIPES.flatMap(({ download, platforms }) =>
+      download ? [{ download, platforms }] : []
+    );
+    expect(downloading.length).toBeGreaterThan(0);
+
+    for (const recipe of downloading) {
       for (const platform of Object.keys(recipe.download) as InstallPlatform[]) {
         expect(recipe.platforms).toContain(platform);
       }
@@ -92,8 +99,12 @@ describe('install recipes', () => {
   });
 
   it('only pairs a powershell interpreter with the win32 entry', () => {
-    for (const recipe of INSTALL_RECIPES) {
-      if (!recipe.download) continue;
+    const downloading = INSTALL_RECIPES.flatMap(({ download, platforms }) =>
+      download ? [{ download, platforms }] : []
+    );
+    expect(downloading.length).toBeGreaterThan(0);
+
+    for (const recipe of downloading) {
       for (const [platform, download] of Object.entries(recipe.download)) {
         if (platform === 'win32') expect(download?.interpreter).toBe('powershell');
         else expect(download?.interpreter).not.toBe('powershell');
@@ -255,13 +266,16 @@ describe('install recipes', () => {
     // showing pre-install state until the next lazy read. The non-empty tuple
     // type already rejects `[]`, so this stands guard on the type being
     // loosened rather than on any value the catalog can hold today.
+    expect(INSTALL_RECIPES.length).toBeGreaterThan(0);
     for (const recipe of INSTALL_RECIPES) {
       expect(recipe.probe.length).toBeGreaterThan(0);
     }
   });
 
   it('names a probe target that the detection services can actually answer', () => {
+    expect(INSTALL_RECIPES.length).toBeGreaterThan(0);
     for (const recipe of INSTALL_RECIPES) {
+      expect(recipe.probe.length, recipe.id).toBeGreaterThan(0);
       for (const target of recipe.probe) {
         if (target.kind === 'runtime') expect(RUNTIME_IDS).toContain(target.runtimeId);
         else if (target.kind === 'version-manager') {
@@ -624,8 +638,11 @@ describe('install recipes', () => {
     it.each(INSTALL_RECIPES.filter((recipe) => recipe.action === 'uninstall'))(
       '$id lists its own paths on every platform',
       ({ writes, platforms }) => {
+        expect(platforms.length).toBeGreaterThan(0);
         for (const platform of platforms) {
-          for (const write of writesForPlatform(writes, platform)) {
+          const paths = writesForPlatform(writes, platform);
+          expect(paths.length, platform).toBeGreaterThan(0);
+          for (const write of paths) {
             expect(write, platform).toMatch(platform === 'win32' ? /^%/ : /^\$HOME\//);
           }
         }

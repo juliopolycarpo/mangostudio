@@ -1267,6 +1267,7 @@ describe('doctor sections beyond the core, keys', () => {
       const rowsOfGroup = async (): Promise<CheckResult[]> => {
         const rows: CheckResult[] = [];
         for (const testCase of group.cases) rows.push(...(await testCase.rows()));
+        expect(rows.length, `(${group.name}): expected doctor rows to check`).toBeGreaterThan(0);
         return rows;
       };
 

@@ -68,6 +68,7 @@ describe('loadHistory', () => {
     const db = getDb();
     const history = await loadHistory(CHAT_ID, {}, db);
 
+    expect(history).toHaveLength(3);
     for (const turn of history) {
       expect(typeof turn.id).toBe('string');
       expect(turn.id.length).toBeGreaterThan(0);
