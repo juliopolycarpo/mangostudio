@@ -43,6 +43,7 @@ import {
   type TerminalWriteTrace,
   traceTerminalWrites,
 } from '../../support/terminal-write-trace';
+import { waitUntil } from '../../support/wait-until';
 
 const ENVIRONMENT_ID = 'workshop';
 
@@ -985,11 +986,12 @@ describe('terminal socket relay', () => {
     const viewer = await openViewer(service, user.id, session.id);
     await viewer.nextMessage(() => true).catch(() => undefined); // let attach settle if it sent nothing
 
+    const written = runtime.waitForCall('write');
     viewer.socket.send(
       encodeTerminalClientMessage({ type: 'data', data: new TextEncoder().encode('printf hi\n') })
     );
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await written;
     expect(runtime.calls.write).toHaveLength(1);
     expect(Buffer.from(runtime.calls.write[0]?.data ?? '', 'base64').toString()).toBe(
       'printf hi\n'
@@ -1020,7 +1022,10 @@ describe('terminal socket relay', () => {
       const viewer = await attachedViewer(runtime);
 
       viewer.socket.send(typed('ls\n'));
-      await Bun.sleep(100);
+      await waitUntil(() => runtime.calls.write.length >= 2, 'the refused write to be retried');
+      // An error frame for the write would reach the viewer before this pong.
+      viewer.socket.send(encodeTerminalClientMessage({ type: 'ping' }));
+      await viewer.nextMessage((message) => message.type === 'pong');
 
       expect(
         runtime.calls.write.map((call) => Buffer.from(call.data, 'base64').toString())
@@ -1041,7 +1046,7 @@ describe('terminal socket relay', () => {
         type: 'error',
         error: { code: 'consent_unconfirmed', retryable: true },
       });
-      await Bun.sleep(50);
+      await waitUntil(() => runtime.calls.write.length >= 3, 'the write of "b" after "a"');
       // The retry of "a" held "b" back; the session stays open.
       expect(
         runtime.calls.write.map((call) => Buffer.from(call.data, 'base64').toString())
@@ -1402,7 +1407,6 @@ describe('terminal socket relay', () => {
       await firstAttach;
 
       try {
-        const firstClose = runtime.waitForCall('close');
         if (rejectAttach) {
           gate.reject(new Error('injected login attach failure'));
         } else {
@@ -1410,11 +1414,7 @@ describe('terminal socket relay', () => {
         }
         const closed = await first.closed;
         if (rejectAttach) expect(closed.code).toBe(TERMINAL_SOCKET_CLOSE_CODES.GONE);
-        const closeOutcome = await Promise.race([
-          firstClose.then(() => 'close sent'),
-          Bun.sleep(350).then(() => 'close missing'),
-        ]);
-        expect(closeOutcome).toBe('close sent');
+        await waitUntil(() => runtime.calls.close.length > 0, 'terminal.close for the attach');
         expect(service.getForAttach(user.id, session.id)).toBeNull();
 
         const contender = connect(url);
@@ -1568,7 +1568,7 @@ describe('terminal socket relay', () => {
       type('\x03');
       release();
 
-      await Bun.sleep(50);
+      await waitUntil(() => written().length >= 3, 'all three writes after the release');
       expect(written()).toEqual(['a', 'b', '\x03']);
     });
   });

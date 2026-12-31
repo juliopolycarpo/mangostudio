@@ -23,6 +23,7 @@ import type { StreamEvent } from '../../../../src/modules/generation/application
 import type { WriteTurnCheckpointOptions } from '../../../../src/modules/generation/application/turn-checkpoint';
 import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
+import { waitUntil } from '../../../support/wait-until';
 
 const mockModule = moduleMockerFor(import.meta.dir);
 
@@ -72,7 +73,7 @@ async function* ScriptedToolProgress(
 /**
  * Named fake for one MCP call that asks the user something mid-call: it announces
  * the question, then waits for the answer the way the real call does, giving up
- * after a short wait instead of the server's 60 s.
+ * after `waitUntil`'s 10 s instead of the server's 60 s.
  */
 class AskingMcpToolProgress {
   readonly answer = Promise.withResolvers<'answered'>();
@@ -95,10 +96,15 @@ class AskingMcpToolProgress {
           },
         },
       };
-      this.outcome = await Promise.race([
-        this.answer.promise,
-        Bun.sleep(500).then(() => 'timed out unanswered' as const),
-      ]);
+      // Long enough for a loaded machine, short enough to report before the test times out.
+      let answered = false;
+      void this.answer.promise.then(() => {
+        answered = true;
+      });
+      this.outcome = await waitUntil(() => answered, 'an answer to the MCP question').then(
+        () => 'answered' as const,
+        () => 'timed out unanswered' as const
+      );
     }
   }
 }

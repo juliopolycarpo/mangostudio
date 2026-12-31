@@ -63,8 +63,7 @@ describe('writeFileAtomic', () => {
     expect(readdirSync(dir)).toEqual(['config.toml']);
   });
 
-  it('applies a restrictive mode to secret-bearing files', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('applies a restrictive mode to secret-bearing files', () => {
     const target = join(dir, '.env');
 
     writeFileAtomic(target, 'SECRET="x"\n', { mode: SECRET_FILE_MODE });
@@ -72,8 +71,7 @@ describe('writeFileAtomic', () => {
     expect(statSync(target).mode & 0o777).toBe(SECRET_FILE_MODE);
   });
 
-  it('narrows a world-readable destination to the requested secret mode', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('narrows a world-readable destination to the requested secret mode', () => {
     // A pre-existing world-readable file must end up owner-only after a secret write.
     const target = join(dir, '.env');
     writeFileSync(target, 'OLD="x"\n');
@@ -120,19 +118,21 @@ describe('writeRegularFileAtomic', () => {
     expect(mtimeMs).toBe(statSync(target).mtimeMs);
   });
 
-  it('preserves the destination permission bits across an overwrite', async () => {
-    if (isWindows) return;
-    const target = join(dir, 'note.txt');
-    // Group write is stripped by both the default 022 umask and a restrictive 077
-    // one, so the assertion fails if the writer stops reapplying the mode.
-    writeFileSync(target, 'first');
-    chmodSync(target, 0o664);
+  it.skipIf(isWindows)(
+    'preserves the destination permission bits across an overwrite',
+    async () => {
+      const target = join(dir, 'note.txt');
+      // Group write is stripped by both the default 022 umask and a restrictive 077
+      // one, so the assertion fails if the writer stops reapplying the mode.
+      writeFileSync(target, 'first');
+      chmodSync(target, 0o664);
 
-    await writeRegularFileAtomic(target, 'second');
+      await writeRegularFileAtomic(target, 'second');
 
-    expect(readFileSync(target, 'utf8')).toBe('second');
-    expect(statSync(target).mode & 0o777).toBe(0o664);
-  });
+      expect(readFileSync(target, 'utf8')).toBe('second');
+      expect(statSync(target).mode & 0o777).toBe(0o664);
+    }
+  );
 
   it('rejects a non-regular destination and leaves no temp file', async () => {
     const target = join(dir, 'a-directory');
@@ -229,8 +229,7 @@ function expectReadFailure(run: () => unknown, reason: RegularFileReadFailure): 
  * destination with a regular file, silently detaching a dotfiles-managed path.
  */
 describe('writeFileAtomic through symlinks', () => {
-  it('writes through a symlink and leaves the link pointing where it did', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('writes through a symlink and leaves the link pointing where it did', () => {
     const target = join(dir, 'dotfiles', 'config.toml');
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, 'old\n');
@@ -244,39 +243,39 @@ describe('writeFileAtomic through symlinks', () => {
     expect(readlinkSync(link)).toBe(target);
   });
 
-  it('stages beside the target, not beside the link', () => {
-    if (isWindows) return;
-    const targetDir = join(dir, 'dotfiles');
-    mkdirSync(targetDir);
-    const target = join(targetDir, 'config.toml');
-    writeFileSync(target, 'old\n');
-    const linkDir = join(dir, 'home');
-    mkdirSync(linkDir);
-    const link = join(linkDir, 'config.toml');
-    symlinkSync(target, link);
+  it.skipIf(isWindows || process.getuid?.() === 0)(
+    'stages beside the target, not beside the link',
+    () => {
+      const targetDir = join(dir, 'dotfiles');
+      mkdirSync(targetDir);
+      const target = join(targetDir, 'config.toml');
+      writeFileSync(target, 'old\n');
+      const linkDir = join(dir, 'home');
+      mkdirSync(linkDir);
+      const link = join(linkDir, 'config.toml');
+      symlinkSync(target, link);
 
-    // A writer that stages next to the link cannot create its temp file here.
-    // Staging beside the target also avoids EXDEV when the directories are on
-    // different filesystems.
-    // Privileged processes ignore directory write bits, so this assertion would
-    // not catch a regression that stages beside the link when running as root.
-    if (process.getuid?.() === 0) return;
-    const originalMode = statSync(linkDir).mode & 0o7777;
-    chmodSync(linkDir, 0o555);
-    try {
-      writeFileAtomic(link, 'new\n');
-    } finally {
-      chmodSync(linkDir, originalMode);
+      // A writer that stages next to the link cannot create its temp file here.
+      // Staging beside the target also avoids EXDEV when the directories are on
+      // different filesystems.
+      // Privileged processes ignore directory write bits, so this assertion would
+      // not catch a regression that stages beside the link when running as root.
+      const originalMode = statSync(linkDir).mode & 0o7777;
+      chmodSync(linkDir, 0o555);
+      try {
+        writeFileAtomic(link, 'new\n');
+      } finally {
+        chmodSync(linkDir, originalMode);
+      }
+
+      expect(readFileSync(target, 'utf8')).toBe('new\n');
+      // Neither directory keeps a temp file, and the link directory never held one.
+      expect(readdirSync(targetDir)).toEqual(['config.toml']);
+      expect(readdirSync(linkDir)).toEqual(['config.toml']);
     }
+  );
 
-    expect(readFileSync(target, 'utf8')).toBe('new\n');
-    // Neither directory keeps a temp file, and the link directory never held one.
-    expect(readdirSync(targetDir)).toEqual(['config.toml']);
-    expect(readdirSync(linkDir)).toEqual(['config.toml']);
-  });
-
-  it('creates the target of a dangling symlink instead of throwing', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('creates the target of a dangling symlink instead of throwing', () => {
     // A fresh dotfiles checkout, which is exactly when a user first saves.
     const target = join(dir, 'dotfiles', 'config.toml');
     mkdirSync(dirname(target), { recursive: true });
@@ -289,10 +288,9 @@ describe('writeFileAtomic through symlinks', () => {
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
   });
 
-  it.each(['existing', 'dangling'])(
+  it.skipIf(isWindows).each(['existing', 'dangling'])(
     'writes through a relative symlink with a parent step to its %s physical target',
     (kind) => {
-      if (isWindows) return;
       const physical = join(dir, 'physical');
       mkdirSync(join(physical, 'nested'), { recursive: true });
       symlinkSync(join(physical, 'nested'), join(dir, 'redirect'), 'dir');
@@ -317,31 +315,32 @@ describe('writeFileAtomic through symlinks', () => {
     }
   );
 
-  it('refuses to overwrite a physical file through an unreadable parent traversal', () => {
-    if (isWindows) return;
-    const home = join(dir, 'home');
-    mkdirSync(home);
-    const outside = join(dir, 'outside');
-    mkdirSync(join(outside, 'nested'), { recursive: true });
-    symlinkSync(join(outside, 'nested'), join(home, 'deep'), 'dir');
-    const physical = join(outside, 'secret.txt');
-    const lexical = join(home, 'secret.txt');
-    writeFileSync(physical, 'outside sentinel');
-    writeFileSync(lexical, 'lexical sentinel');
-    const link = join(home, '.env');
-    symlinkSync('missing/../deep/../secret.txt', link);
+  it.skipIf(isWindows)(
+    'refuses to overwrite a physical file through an unreadable parent traversal',
+    () => {
+      const home = join(dir, 'home');
+      mkdirSync(home);
+      const outside = join(dir, 'outside');
+      mkdirSync(join(outside, 'nested'), { recursive: true });
+      symlinkSync(join(outside, 'nested'), join(home, 'deep'), 'dir');
+      const physical = join(outside, 'secret.txt');
+      const lexical = join(home, 'secret.txt');
+      writeFileSync(physical, 'outside sentinel');
+      writeFileSync(lexical, 'lexical sentinel');
+      const link = join(home, '.env');
+      symlinkSync('missing/../deep/../secret.txt', link);
 
-    expect(() => readFileSync(link, 'utf8')).toThrow('ENOENT');
-    try {
-      expect(() => writeFileAtomic(link, 'new secret')).toThrow('ENOENT');
-    } finally {
-      expect(readFileSync(physical, 'utf8')).toBe('outside sentinel');
-      expect(readFileSync(lexical, 'utf8')).toBe('lexical sentinel');
+      expect(() => readFileSync(link, 'utf8')).toThrow('ENOENT');
+      try {
+        expect(() => writeFileAtomic(link, 'new secret')).toThrow('ENOENT');
+      } finally {
+        expect(readFileSync(physical, 'utf8')).toBe('outside sentinel');
+        expect(readFileSync(lexical, 'utf8')).toBe('lexical sentinel');
+      }
     }
-  });
+  );
 
-  it('preserves a regular file when a symlink target ends in a slash', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('preserves a regular file when a symlink target ends in a slash', () => {
     const target = join(dir, 'secret.txt');
     writeFileSync(target, 'old secret');
     const link = join(dir, '.env');
@@ -355,8 +354,7 @@ describe('writeFileAtomic through symlinks', () => {
     }
   });
 
-  it('follows a chain of symlinks to the real file', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('follows a chain of symlinks to the real file', () => {
     const target = join(dir, 'real.toml');
     writeFileSync(target, 'old\n');
     const middle = join(dir, 'middle.toml');
@@ -370,8 +368,7 @@ describe('writeFileAtomic through symlinks', () => {
     expect(lstatSync(outer).isSymbolicLink()).toBe(true);
   });
 
-  it('follows an existing symlink chain at the depth cap', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('follows an existing symlink chain at the depth cap', () => {
     const target = join(dir, 'real.toml');
     writeFileSync(target, 'old\n');
     const outer = createSymlinkChain(target, MAX_SYMLINK_HOPS);
@@ -381,8 +378,7 @@ describe('writeFileAtomic through symlinks', () => {
     expect(readFileSync(target, 'utf8')).toBe('new\n');
   });
 
-  it('rejects an existing symlink chain beyond the depth cap', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('rejects an existing symlink chain beyond the depth cap', () => {
     const target = join(dir, 'real.toml');
     writeFileSync(target, 'old\n');
     const outer = createSymlinkChain(target, MAX_SYMLINK_HOPS + 1);
@@ -398,8 +394,7 @@ describe('writeFileAtomic through symlinks', () => {
     expect(readFileSync(target, 'utf8')).toBe('old\n');
   });
 
-  it('throws on a symlink cycle rather than hanging', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('throws on a symlink cycle rather than hanging', () => {
     const first = join(dir, 'a');
     const second = join(dir, 'b');
     symlinkSync(second, first);
@@ -408,8 +403,7 @@ describe('writeFileAtomic through symlinks', () => {
     expect(() => writeFileAtomic(first, 'content')).toThrow();
   });
 
-  it('refuses a symlink whose target is not a regular file, naming both', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('refuses a symlink whose target is not a regular file, naming both', () => {
     const target = join(dir, 'a-directory');
     mkdirSync(target);
     const link = join(dir, 'config.toml');
@@ -427,8 +421,7 @@ describe('writeFileAtomic through symlinks', () => {
     expect(message).toContain('not a regular file');
   });
 
-  it('refuses a symlink whose target is a FIFO, naming both', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('refuses a symlink whose target is a FIFO, naming both', () => {
     const target = join(dir, 'config.pipe');
     const result = spawnSync('mkfifo', [target]);
     expect(result.status).toBe(0);
@@ -447,8 +440,7 @@ describe('writeFileAtomic through symlinks', () => {
     expect(message).toContain('not a regular file');
   });
 
-  it('refuses a read-only target instead of replacing it', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('refuses a read-only target instead of replacing it', () => {
     const target = join(dir, 'dotfiles', 'config.toml');
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, 'protected\n');
@@ -460,8 +452,7 @@ describe('writeFileAtomic through symlinks', () => {
     expect(readFileSync(target, 'utf8')).toBe('protected\n');
   });
 
-  it('refuses a read-only regular destination with no symlink involved', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('refuses a read-only regular destination with no symlink involved', () => {
     const target = join(dir, 'config.toml');
     writeFileSync(target, 'protected\n');
     chmodSync(target, 0o444);
@@ -470,8 +461,7 @@ describe('writeFileAtomic through symlinks', () => {
     expect(readFileSync(target, 'utf8')).toBe('protected\n');
   });
 
-  it('inherits the destination permission bits when no mode is requested', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('inherits the destination permission bits when no mode is requested', () => {
     const target = join(dir, 'config.toml');
     // A umask-derived default never yields group write, so 0o664 proves inheritance.
     writeFileSync(target, 'old\n');
@@ -482,8 +472,7 @@ describe('writeFileAtomic through symlinks', () => {
     expect(statSync(target).mode & 0o777).toBe(0o664);
   });
 
-  it('keeps copy-on-write semantics for a hard-linked destination', () => {
-    if (isWindows) return;
+  it.skipIf(isWindows)('keeps copy-on-write semantics for a hard-linked destination', () => {
     const target = join(dir, 'config.toml');
     writeFileSync(target, 'shared\n');
     const hardLink = join(dir, 'other.toml');
@@ -555,9 +544,7 @@ describe('atomic writer policy divergence', () => {
   ] as const;
 
   for (const scenario of scenarios) {
-    it(`agrees or diverges as recorded for a ${scenario.name}`, async () => {
-      if (isWindows) return;
-
+    it.skipIf(isWindows)(`agrees or diverges as recorded for a ${scenario.name}`, async () => {
       const syncPath = scenario.setUp();
       let syncSucceeded = true;
       try {
@@ -581,18 +568,20 @@ describe('atomic writer policy divergence', () => {
     });
   }
 
-  it('keeps the async writer rejecting symlinks with its typed error', async () => {
-    if (isWindows) return;
-    const target = join(dir, 'target.txt');
-    writeFileSync(target, 'old\n');
-    const link = join(dir, 'link.txt');
-    symlinkSync(target, link);
+  it.skipIf(isWindows)(
+    'keeps the async writer rejecting symlinks with its typed error',
+    async () => {
+      const target = join(dir, 'target.txt');
+      writeFileSync(target, 'old\n');
+      const link = join(dir, 'link.txt');
+      symlinkSync(target, link);
 
-    await expect(writeRegularFileAtomic(link, 'new\n')).rejects.toBeInstanceOf(
-      RegularFileWriteError
-    );
-    expect(readFileSync(target, 'utf8')).toBe('old\n');
-  });
+      await expect(writeRegularFileAtomic(link, 'new\n')).rejects.toBeInstanceOf(
+        RegularFileWriteError
+      );
+      expect(readFileSync(target, 'utf8')).toBe('old\n');
+    }
+  );
 });
 
 function createSymlinkChain(target: string, hops: number): string {
