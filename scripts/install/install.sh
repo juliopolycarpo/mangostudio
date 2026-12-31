@@ -116,15 +116,24 @@ detect_platform() {
   printf '%s-%s%s\n' "$os" "$arch" "$suffix"
 }
 
+# A connection that stalls never ends a curl on its own, so --retry never gets
+# its turn. These bounds end it: 30 s to connect, and CURL_STALL_SECONDS without
+# data. They set no total time, and the floor of 1 byte/s leaves a slow download
+# that keeps moving alone.
+CURL_STALL_SECONDS=60
+curl_bounded() {
+  curl --connect-timeout 30 --speed-limit 1 --speed-time "$CURL_STALL_SECONDS" "$@"
+}
+
 curl_download() {
   local url="$1"
   local output="$2"
-  curl --retry 3 --retry-delay 2 -fL "$url" -o "$output"
+  curl_bounded --retry 3 --retry-delay 2 -fL "$url" -o "$output"
 }
 
 resolve_latest_version() {
   local effective_url tag
-  effective_url="$(curl --retry 3 --retry-delay 2 -fsSLI -o /dev/null -w '%{url_effective}' "${GITHUB_BASE}/releases/latest")" \
+  effective_url="$(curl_bounded --retry 3 --retry-delay 2 -fsSLI -o /dev/null -w '%{url_effective}' "${GITHUB_BASE}/releases/latest")" \
     || fail "failed to fetch latest release from ${GITHUB_BASE}/releases/latest"
   tag="${effective_url##*/}"
   normalize_version "$tag"
@@ -245,10 +254,10 @@ load_github_api_token() {
 # cannot leak it.
 github_api_curl() {
   if [ -z "$GITHUB_API_TOKEN" ]; then
-    curl "$@"
+    curl_bounded "$@"
     return
   fi
-  printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_API_TOKEN" | curl --config - "$@"
+  printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_API_TOKEN" | curl_bounded --config - "$@"
 }
 
 # One response header (case-insensitive name) from a `curl -D` dump. Redirects
@@ -863,7 +872,8 @@ try_lock_fd() {
   return 2
 }
 
-# Take the lock of <version>, waiting for another holder. Returns 1 (after
+# Take the lock of <version>, for an install, a switch or a prune, waiting for
+# another holder. Returns 1 (after
 # saying why) only when the holder outlasts INSTALL_LOCK_TIMEOUT. A host that
 # cannot lock is warned about and let through: that is how installs ran before
 # this lock existed, and failing there would turn a hardening into an outage.
@@ -1005,8 +1015,10 @@ smoke_or_fail() {
   printf '0\n' >"${scratch}/status"
   # stderr goes through a pipe, never to disk: the reader keeps the first ten
   # lines and drains the rest, so a hub that floods stderr cannot fill /tmp.
+  # The hub gets no copy of the version lock (fd 200): one that hangs would
+  # keep it after this script was killed.
   stderr_text="$(
-    { "${dir}/mangostudio" --version 2>&1 >"${scratch}/stdout" ||
+    { "${dir}/mangostudio" --version 2>&1 >"${scratch}/stdout" 200>&- ||
       printf '%s\n' "$?" >"${scratch}/status"; } | { head -n 10; cat >/dev/null; }
   )"
   status="$(cat "${scratch}/status")"
@@ -1164,7 +1176,15 @@ do_install() {
 
 do_use() {
   local requested="$1" version_dir="${INSTALL_ROOT}/${1}"
-  [ -d "$version_dir" ] || fail "version ${requested} is not installed at ${version_dir}"
+  local missing="version ${1} is not installed at ${version_dir}"
+  # Asked twice: here so that a mistyped version creates no root and no lock
+  # file, and again under the lock, because a prune may have removed it since.
+  [ -d "$version_dir" ] || fail "$missing"
+
+  # Held until the record names the version: a prune would otherwise remove it
+  # before anything points at it, and leave `current` dangling.
+  acquire_version_lock "$INSTALL_ROOT" "$requested" || exit 1
+  [ -d "$version_dir" ] || fail "$missing"
 
   smoke_or_fail "$version_dir" "$requested" 0
 
@@ -1174,6 +1194,7 @@ do_use() {
   swap_current "$INSTALL_ROOT" "$requested"
   link_binary "$BIN_DIR" "${INSTALL_ROOT}/current/mangostudio"
   record_origin "$INSTALL_ROOT" "$ORIGIN_KIND" "$requested" "$old_version" '' ''
+  release_version_lock
 
   log "Now using MangoStudio ${requested}"
   print_next_steps

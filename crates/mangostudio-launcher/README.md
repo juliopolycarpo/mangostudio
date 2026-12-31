@@ -68,8 +68,8 @@ When an install is needed:
   taken (a read-only directory, a file system without locking), the launcher
   starts a build whose binaries match the record, and otherwise fails naming
   the lock file. The install scripts (`install.sh`, `install.ps1`) take the
-  same lock around their version-directory swap and before a `--prune` removes
-  a version. A prune therefore creates `.launcher-<version>.lock` for each
+  same lock around their version-directory swap, while `--use` or `--rollback`
+  switches versions, and before a `--prune` removes a version. A prune therefore creates `.launcher-<version>.lock` for each
   version it removes and leaves the empty file in the install root; it is not
   deleted, because unlinking a lock file while another process holds it would
   let two installers lock different files of the same name.

@@ -117,8 +117,22 @@ function Get-VersionFromLocalArchive([string]$Archive, [string]$Platform) {
   return Normalize-Version $match.Groups[1].Value
 }
 
+# Time limits for a web cmdlet, to splat onto it. Without them a server that
+# stops answering holds the installer for good. Neither limits the whole
+# transfer, so a slow download that keeps moving finishes. -TimeoutSec is the
+# wait for the response to start. PowerShell 7.4 added the longest silence
+# inside the body; Windows PowerShell 5.1 already gives up on one after 300 s.
+function Get-WebTimeouts([string]$Cmdlet) {
+  $limits = @{ TimeoutSec = 60 }
+  if ((Get-Command $Cmdlet).Parameters.ContainsKey('OperationTimeoutSeconds')) {
+    $limits.OperationTimeoutSeconds = 60
+  }
+  return $limits
+}
+
 function Save-Url([string]$Url, [string]$Path) {
-  Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing
+  $limits = Get-WebTimeouts 'Invoke-WebRequest'
+  Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing @limits
 }
 
 function Find-Checksum([string]$ManifestPath, [string]$AssetName) {
@@ -238,7 +252,8 @@ function Get-GitHubApiToken {
 function Invoke-GitHubApi([string]$Url, [string]$Token) {
   $request = @{ Uri = $Url; UseBasicParsing = $true }
   if ($Token) { $request.Headers = @{ Authorization = "Bearer $Token" } }
-  Invoke-RestMethod @request
+  $limits = Get-WebTimeouts 'Invoke-RestMethod'
+  Invoke-RestMethod @request @limits
 }
 
 function Get-CanaryTag {
@@ -1200,16 +1215,28 @@ function Install-FromCanary([string]$InstallRoot, [string]$BinDir, [string]$Orig
 function Invoke-Use([string]$InstallRoot, [string]$BinDir, [string]$OriginKind, [string]$Requested) {
   $requested = Normalize-Version $Requested
   $versionDir = Join-Path $InstallRoot $requested
-  if (-not (Test-Path $versionDir)) { Fail "version $requested is not installed at $versionDir" }
+  $missing = "version $requested is not installed at $versionDir"
+  # Asked twice: here so that a mistyped version creates no root and no lock
+  # file, and again under the lock, because a prune may have removed it since.
+  if (-not (Test-Path $versionDir)) { Fail $missing }
 
-  Test-SmokeOrFail $versionDir $requested $false
+  # Held until the record names the version: a prune would otherwise remove it
+  # before anything points at it, and leave `current` dangling.
+  $versionLock = Enter-VersionLock $InstallRoot $requested
+  try {
+    if (-not (Test-Path $versionDir)) { Fail $missing }
 
-  $oldVersion = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
+    Test-SmokeOrFail $versionDir $requested $false
 
-  Set-CurrentJunction $InstallRoot $requested
-  Write-Shim $InstallRoot $requested $BinDir | Out-Null
-  Save-OriginRecord -InstallRoot $InstallRoot -OriginKind $OriginKind -NewVersion $requested `
-    -OldVersion $oldVersion -SourceKind '' -SourceSha '' -BinDir $BinDir
+    $oldVersion = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
+
+    Set-CurrentJunction $InstallRoot $requested
+    Write-Shim $InstallRoot $requested $BinDir | Out-Null
+    Save-OriginRecord -InstallRoot $InstallRoot -OriginKind $OriginKind -NewVersion $requested `
+      -OldVersion $oldVersion -SourceKind '' -SourceSha '' -BinDir $BinDir
+  } finally {
+    Exit-VersionLock $versionLock
+  }
   Add-UserPath $BinDir | Out-Null
 
   Write-Host "Now using MangoStudio $requested"

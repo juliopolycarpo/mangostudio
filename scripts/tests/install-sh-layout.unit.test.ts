@@ -1487,6 +1487,88 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
     expect(existsSync(join(root, '0.0.9'))).toBe(false);
   }, 30000);
 
+  /** A root at 0.3.0 with 0.2.0 to roll back to, plus 0.1.0, which a prune may remove. */
+  function installedWithSpareVersion(spareHub: string) {
+    const l = layout();
+    for (const version of ['0.2.0', '0.3.0']) {
+      const name = `mangostudio-${version}-${PLATFORM}.tar.gz`;
+      const result = run(['--local', buildReleaseArchive(l.workDir, name, version)], l.env);
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    }
+    const spare = join(l.root, '0.1.0');
+    mkdirSync(spare);
+    writeFileSync(join(spare, 'mangostudio'), spareHub);
+    chmodSync(join(spare, 'mangostudio'), 0o755);
+    return { ...l, spare };
+  }
+
+  // --use runs the hub before it moves the pointer. A prune in that window removed the version
+  // being switched to, and left `current` dangling behind an exit 0.
+  test('--prune during a slow --use keeps the version --use is switching to', async () => {
+    const probe = `#!/bin/sh
+: > "$FIXTURE_PROBE_STARTED"
+# Also ends when a failed test has removed the folder, so no probe is left behind.
+while [ -f "$FIXTURE_PROBE_STARTED" ] && [ ! -f "$FIXTURE_PROBE_RELEASE" ]; do sleep 0.1; done
+echo 0.1.0
+`;
+    const { workDir, root, env, spare } = installedWithSpareVersion(probe);
+    const started = join(workDir, 'probe-started');
+    const release = join(workDir, 'probe-release');
+    const use = runInBackground(['--use', '0.1.0'], {
+      ...env,
+      FIXTURE_PROBE_STARTED: shellPath(started),
+      FIXTURE_PROBE_RELEASE: shellPath(release),
+    });
+    try {
+      const deadline = Date.now() + 10000;
+      while (!existsSync(started) && Date.now() < deadline) await Bun.sleep(50);
+      expect(existsSync(started), 'expected --use to reach the version probe').toBe(true);
+
+      const prune = run(['--prune'], { ...env, MANGOSTUDIO_INSTALL_LOCK_TIMEOUT: '0.3' });
+
+      expect(prune.exitCode, JSON.stringify(prune)).toBe(0);
+      expect(
+        existsSync(spare),
+        `expected ${spare} kept during --use | received: removed (${prune.stdout})`
+      ).toBe(true);
+    } finally {
+      writeFileSync(release, '');
+    }
+
+    expect(await use.exited, await new Response(use.stderr).text()).toBe(0);
+    expect(readlinkSync(join(root, 'current'))).toBe('0.1.0');
+    expect(existsSync(join(root, 'current', 'mangostudio'))).toBe(true);
+  }, 30000);
+
+  test('the version probe does not inherit the lock, so a hung one cannot keep it', () => {
+    // bash, because other shells only accept one-digit descriptors.
+    const probe = `#!/usr/bin/env bash
+if ( : >&200 ) 2>/dev/null; then echo inherited; else echo 0.1.0; fi
+`;
+    const { env } = installedWithSpareVersion(probe);
+
+    const result = run(['--use', '0.1.0'], env);
+
+    expect(result.stderr).not.toContain('received: inherited');
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+  });
+
+  test('--use looks for the version only once it holds the lock', async () => {
+    const { root, env, spare } = installedWithSpareVersion('#!/bin/sh\necho 0.1.0\n');
+    const lock = await holdLauncherLock(root, '0.1.0');
+    const use = runInBackground(['--use', '0.1.0'], env);
+    try {
+      await waitForOutput(use, 'Waiting for another installer', 10000);
+      rmSync(spare, { recursive: true });
+    } finally {
+      await lock.release();
+    }
+
+    expect(await use.exited).toBe(1);
+    expect(await new Response(use.stderr).text()).toContain('version 0.1.0 is not installed');
+    expect(readlinkSync(join(root, 'current'))).toBe('0.3.0');
+  }, 30000);
+
   test('the lock file is named like the launcher names it, in the shell and PowerShell installers', () => {
     const launcher = readFileSync(
       join(import.meta.dir, '..', '..', 'crates', 'mangostudio-launcher', 'src', 'main.rs'),
@@ -2407,4 +2489,111 @@ describe('install.sh under bash 3.2 (docker)', () => {
       expect(newTrap.exitCode).toBe(0);
     }
   );
+});
+
+// A connection that stays open without sending never ends a curl on its own, so --retry never
+// gets its turn.
+describe('install.sh network limits', () => {
+  const LIMITS = '--connect-timeout 30 --speed-limit 1 --speed-time 60';
+
+  test('every request gives up on a connection that stalls', () => {
+    const log = join(tempDir('mango-install-curl-'), 'curl.log');
+
+    const result = sourceAndCall(
+      'log=$1; curl() { printf "%s\\n" "$*" >> "$log"; case "$*" in *http_code*) printf 500 ;; *) printf v1.2.3 ;; esac; }; ' +
+        'curl_download https://example.invalid/asset "$1.out"; resolve_latest_version; ' +
+        '(resolve_canary_tag) || true; GITHUB_TOKEN=fixture-token; (resolve_canary_tag </dev/null) || true',
+      [log]
+    );
+
+    const calls = readFileSync(log, 'utf8').trim().split('\n');
+    expect(calls.length, JSON.stringify(result)).toBe(4);
+    expect(
+      calls.filter((call) => !call.includes(LIMITS)),
+      `expected "${LIMITS}" on every curl`
+    ).toEqual([]);
+  });
+
+  /** Download `url` with the installer's own curl_download, under a shortened stall window. */
+  async function download(url: string, stallSeconds: number) {
+    const out = join(tempDir('mango-install-download-'), 'asset');
+    const curl = Bun.spawn({
+      cmd: [
+        BASH,
+        '-c',
+        `${IS_WINDOWS ? FIXTURE_LINUX_UNAME : ''}\nsource "$1"; CURL_STALL_SECONDS=${stallSeconds}; curl_download "$2" "$3"`,
+        'download-fixture',
+        shellPath(INSTALL_SH),
+        url,
+        shellPath(out),
+      ],
+      env: shellEnvironment({ NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }),
+      stdout: 'pipe',
+      stderr: 'pipe',
+      detached: true,
+    });
+    const exitCode = await Promise.race([curl.exited, Bun.sleep(40000).then(() => null)]);
+    // The whole group: a curl outliving its shell would hold the pipes open.
+    if (exitCode === null) process.kill(IS_WINDOWS ? curl.pid : -curl.pid, 'SIGKILL');
+    return { exitCode, out, stderr: await new Response(curl.stderr).text() };
+  }
+
+  /** A server answering each request with `body`, counting the requests. */
+  function serveBody(body: () => ReadableStream) {
+    let requests = 0;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      idleTimeout: 0,
+      fetch: () => {
+        requests += 1;
+        return new Response(body());
+      },
+    });
+    return {
+      url: `http://127.0.0.1:${server.port}/asset`,
+      requests: () => requests,
+      stop: () => server.stop(true),
+    };
+  }
+
+  test('a transfer that stalls is abandoned and retried', async () => {
+    const server = serveBody(
+      () => new ReadableStream({ start: (controller) => controller.enqueue('partial') })
+    );
+    try {
+      const result = await download(server.url, 1);
+
+      expect(
+        result.exitCode,
+        `expected curl exit 28 (timed out) | received: ${result.exitCode ?? 'still running'} ${result.stderr}`
+      ).toBe(28);
+      expect(server.requests(), 'expected the first request and three retries').toBe(4);
+    } finally {
+      await server.stop();
+    }
+  }, 60000);
+
+  test('a slow transfer that keeps moving finishes', async () => {
+    // 8 bytes a second, for longer than the stall window.
+    const server = serveBody(() => {
+      let sent = 0;
+      return new ReadableStream({
+        async pull(controller) {
+          await Bun.sleep(500);
+          controller.enqueue('mang');
+          if (++sent === 12) controller.close();
+        },
+      });
+    });
+    try {
+      const result = await download(server.url, 2);
+
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(readFileSync(result.out, 'utf8')).toBe('mang'.repeat(12));
+      expect(server.requests()).toBe(1);
+    } finally {
+      await server.stop();
+    }
+  }, 60000);
 });
