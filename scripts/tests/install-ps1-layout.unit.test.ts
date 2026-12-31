@@ -2733,3 +2733,33 @@ describe('install.ps1 version lock', () => {
     180000
   );
 });
+
+describe('install.ps1 -Use', () => {
+  // The named fake of the version probe runs a prune, standing in for one that starts while the
+  // hub is slow to answer. Add-UserPath is faked so the case leaves the real PATH alone.
+  for (const powershell of POWERSHELLS) {
+    test(`a prune during the version probe keeps the version -Use is switching to (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.3.0', { previousVersion: '0.2.0' });
+      addVersion(l, '0.2.0');
+      addVersion(l, '0.1.0');
+      const [root, bin] = [psQuote(l.root), psQuote(l.bin)];
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          'function Add-UserPath([string]$BinDir) { return $false }',
+          `function Test-SmokeOrFail([string]$Dir, [string]$Expected, [bool]$RemoveOnFailure) { Invoke-Prune ${root} ${bin} 0.3 }`,
+          `Invoke-Use ${root} ${bin} 'installer' '0.1.0'`,
+          `Exit-VersionLock (Enter-VersionLock ${root} '0.1.0' 0); Write-Host 'lock=released'`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain('Could not remove 0.1.0');
+      expect(existsSync(join(l.rootLinux, '0.1.0', 'mangostudio.exe')), result.stdout).toBe(true);
+      expect(result.stdout, result.stderr).toContain('lock=released');
+      expect(originRecord(l.rootLinux).version).toBe('0.1.0');
+    }, 60000);
+  }
+});

@@ -1200,16 +1200,28 @@ function Install-FromCanary([string]$InstallRoot, [string]$BinDir, [string]$Orig
 function Invoke-Use([string]$InstallRoot, [string]$BinDir, [string]$OriginKind, [string]$Requested) {
   $requested = Normalize-Version $Requested
   $versionDir = Join-Path $InstallRoot $requested
-  if (-not (Test-Path $versionDir)) { Fail "version $requested is not installed at $versionDir" }
+  $missing = "version $requested is not installed at $versionDir"
+  # Asked twice: here so that a mistyped version creates no root and no lock
+  # file, and again under the lock, because a prune may have removed it since.
+  if (-not (Test-Path $versionDir)) { Fail $missing }
 
-  Test-SmokeOrFail $versionDir $requested $false
+  # Held until the record names the version: a prune would otherwise remove it
+  # before anything points at it, and leave `current` dangling.
+  $versionLock = Enter-VersionLock $InstallRoot $requested
+  try {
+    if (-not (Test-Path $versionDir)) { Fail $missing }
 
-  $oldVersion = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
+    Test-SmokeOrFail $versionDir $requested $false
 
-  Set-CurrentJunction $InstallRoot $requested
-  Write-Shim $InstallRoot $requested $BinDir | Out-Null
-  Save-OriginRecord -InstallRoot $InstallRoot -OriginKind $OriginKind -NewVersion $requested `
-    -OldVersion $oldVersion -SourceKind '' -SourceSha '' -BinDir $BinDir
+    $oldVersion = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
+
+    Set-CurrentJunction $InstallRoot $requested
+    Write-Shim $InstallRoot $requested $BinDir | Out-Null
+    Save-OriginRecord -InstallRoot $InstallRoot -OriginKind $OriginKind -NewVersion $requested `
+      -OldVersion $oldVersion -SourceKind '' -SourceSha '' -BinDir $BinDir
+  } finally {
+    Exit-VersionLock $versionLock
+  }
   Add-UserPath $BinDir | Out-Null
 
   Write-Host "Now using MangoStudio $requested"

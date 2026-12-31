@@ -1164,7 +1164,15 @@ do_install() {
 
 do_use() {
   local requested="$1" version_dir="${INSTALL_ROOT}/${1}"
-  [ -d "$version_dir" ] || fail "version ${requested} is not installed at ${version_dir}"
+  local missing="version ${1} is not installed at ${version_dir}"
+  # Asked twice: here so that a mistyped version creates no root and no lock
+  # file, and again under the lock, because a prune may have removed it since.
+  [ -d "$version_dir" ] || fail "$missing"
+
+  # Held until the record names the version: a prune would otherwise remove it
+  # before anything points at it, and leave `current` dangling.
+  acquire_version_lock "$INSTALL_ROOT" "$requested" || exit 1
+  [ -d "$version_dir" ] || fail "$missing"
 
   smoke_or_fail "$version_dir" "$requested" 0
 
@@ -1174,6 +1182,7 @@ do_use() {
   swap_current "$INSTALL_ROOT" "$requested"
   link_binary "$BIN_DIR" "${INSTALL_ROOT}/current/mangostudio"
   record_origin "$INSTALL_ROOT" "$ORIGIN_KIND" "$requested" "$old_version" '' ''
+  release_version_lock
 
   log "Now using MangoStudio ${requested}"
   print_next_steps

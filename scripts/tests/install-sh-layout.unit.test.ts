@@ -1487,6 +1487,74 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
     expect(existsSync(join(root, '0.0.9'))).toBe(false);
   }, 30000);
 
+  /** A root at 0.3.0 with 0.2.0 to roll back to, plus 0.1.0, which a prune may remove. */
+  function installedWithSpareVersion(spareHub: string) {
+    const l = layout();
+    for (const version of ['0.2.0', '0.3.0']) {
+      const name = `mangostudio-${version}-${PLATFORM}.tar.gz`;
+      const result = run(['--local', buildReleaseArchive(l.workDir, name, version)], l.env);
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    }
+    const spare = join(l.root, '0.1.0');
+    mkdirSync(spare);
+    writeFileSync(join(spare, 'mangostudio'), spareHub);
+    chmodSync(join(spare, 'mangostudio'), 0o755);
+    return { ...l, spare };
+  }
+
+  // --use runs the hub before it moves the pointer. A prune in that window removed the version
+  // being switched to, and left `current` dangling behind an exit 0.
+  test('--prune during a slow --use keeps the version --use is switching to', async () => {
+    const probe = `#!/bin/sh
+: > "$FIXTURE_PROBE_STARTED"
+while [ ! -f "$FIXTURE_PROBE_RELEASE" ]; do sleep 0.1; done
+echo 0.1.0
+`;
+    const { workDir, root, env, spare } = installedWithSpareVersion(probe);
+    const started = join(workDir, 'probe-started');
+    const release = join(workDir, 'probe-release');
+    const use = runInBackground(['--use', '0.1.0'], {
+      ...env,
+      FIXTURE_PROBE_STARTED: shellPath(started),
+      FIXTURE_PROBE_RELEASE: shellPath(release),
+    });
+    try {
+      const deadline = Date.now() + 10000;
+      while (!existsSync(started) && Date.now() < deadline) await Bun.sleep(50);
+      expect(existsSync(started), 'expected --use to reach the version probe').toBe(true);
+
+      const prune = run(['--prune'], { ...env, MANGOSTUDIO_INSTALL_LOCK_TIMEOUT: '0.3' });
+
+      expect(prune.exitCode, JSON.stringify(prune)).toBe(0);
+      expect(
+        existsSync(spare),
+        `expected ${spare} kept during --use | received: removed (${prune.stdout})`
+      ).toBe(true);
+    } finally {
+      writeFileSync(release, '');
+    }
+
+    expect(await use.exited, await new Response(use.stderr).text()).toBe(0);
+    expect(readlinkSync(join(root, 'current'))).toBe('0.1.0');
+    expect(existsSync(join(root, 'current', 'mangostudio'))).toBe(true);
+  }, 30000);
+
+  test('--use looks for the version only once it holds the lock', async () => {
+    const { root, env, spare } = installedWithSpareVersion('#!/bin/sh\necho 0.1.0\n');
+    const lock = await holdLauncherLock(root, '0.1.0');
+    const use = runInBackground(['--use', '0.1.0'], env);
+    try {
+      await waitForOutput(use, 'Waiting for another installer', 10000);
+      rmSync(spare, { recursive: true });
+    } finally {
+      await lock.release();
+    }
+
+    expect(await use.exited).toBe(1);
+    expect(await new Response(use.stderr).text()).toContain('version 0.1.0 is not installed');
+    expect(readlinkSync(join(root, 'current'))).toBe('0.3.0');
+  }, 30000);
+
   test('the lock file is named like the launcher names it, in the shell and PowerShell installers', () => {
     const launcher = readFileSync(
       join(import.meta.dir, '..', '..', 'crates', 'mangostudio-launcher', 'src', 'main.rs'),
