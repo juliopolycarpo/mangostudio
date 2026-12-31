@@ -986,12 +986,14 @@ describe('terminal socket relay', () => {
     const viewer = await openViewer(service, user.id, session.id);
     await viewer.nextMessage(() => true).catch(() => undefined); // let attach settle if it sent nothing
 
-    const written = runtime.waitForCall('write');
     viewer.socket.send(
       encodeTerminalClientMessage({ type: 'data', data: new TextEncoder().encode('printf hi\n') })
     );
+    await waitUntil(() => runtime.calls.write.length > 0, 'the client write');
+    // Frames are handled in order, so a second write would be there before this pong.
+    viewer.socket.send(encodeTerminalClientMessage({ type: 'ping' }));
+    await viewer.nextMessage((message) => message.type === 'pong');
 
-    await written;
     expect(runtime.calls.write).toHaveLength(1);
     expect(Buffer.from(runtime.calls.write[0]?.data ?? '', 'base64').toString()).toBe(
       'printf hi\n'

@@ -78,9 +78,12 @@ describe('install recipes', () => {
   });
 
   it('marks every win32 recipe that invokes winget with the "already current" exit code', () => {
-    expect(INSTALL_RECIPES.length).toBeGreaterThan(0);
-    for (const recipe of INSTALL_RECIPES) {
-      if (!recipe.platforms.includes('win32') || !invokesWinget(recipe)) continue;
+    const wingetRecipes = INSTALL_RECIPES.filter(
+      (recipe) => recipe.platforms.includes('win32') && invokesWinget(recipe)
+    );
+    expect(wingetRecipes.length).toBeGreaterThan(0);
+
+    for (const recipe of wingetRecipes) {
       expect(recipe.acceptedExitCodes).toContain(WINGET_NO_APPLICABLE_UPGRADE);
     }
   });
