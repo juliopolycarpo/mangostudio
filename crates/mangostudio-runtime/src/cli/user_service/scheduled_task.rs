@@ -28,13 +28,14 @@ pub(super) const TASK: &str = "MangoStudio Runtime";
 /// `$runnersMissed` is set when the task was running but no runner matched.
 /// When the slot fallback finds nothing either, nothing identifies the
 /// runtime to end, and [`verb_script`] fails after the stop instead of
-/// reporting a success it cannot check.
+/// reporting a success it cannot check. A failed lookup of the task ends the
+/// script under `$ErrorActionPreference = 'Stop'`, before anything is stopped.
 fn capture_runners(name: &str) -> String {
     format!(
-        "$task = Get-ScheduledTask -TaskPath '\\' -TaskName {name} -ErrorAction SilentlyContinue\n\
-         $runnerArguments = if ($null -eq $task) {{ '' }} else {{ [string]@($task.Actions)[0].Arguments }}\n\
+        "$task = Get-ScheduledTask -TaskPath '\\' -TaskName {name}\n\
+         $runnerArguments = [string]@($task.Actions)[0].Arguments\n\
          $runners = @(if ($runnerArguments) {{ Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe'\" | Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains($runnerArguments) }} }})\n\
-         $runnersMissed = ($null -ne $task) -and ([string]$task.State -eq 'Running') -and ($runners.Count -eq 0)"
+         $runnersMissed = ([string]$task.State -eq 'Running') -and ($runners.Count -eq 0)"
     )
 }
 
@@ -412,7 +413,7 @@ mod tests {
             let script = verb_script(action, Duration::from_secs(5), &slot());
             let missed = position(
                 &script,
-                "$runnersMissed = ($null -ne $task) -and ([string]$task.State -eq 'Running') -and ($runners.Count -eq 0)",
+                "$runnersMissed = ([string]$task.State -eq 'Running') -and ($runners.Count -eq 0)",
             );
             let stop = position(&script, "Stop-ScheduledTask");
             let refusal = position(

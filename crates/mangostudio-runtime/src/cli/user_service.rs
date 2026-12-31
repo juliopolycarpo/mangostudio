@@ -2446,6 +2446,30 @@ mod windows_tests {
         }
     }
 
+    /// Without the task there is no telling which processes it runs, so it is left alone.
+    #[test]
+    fn a_task_that_cannot_be_looked_up_is_not_stopped() {
+        use super::scheduled_task::{SlotProcesses, verb_script};
+        use super::windows::ProcessExec;
+
+        let slot = SlotProcesses {
+            slot_dir: r"C:\mangostudio-test-no-such-slot",
+            shim: r"C:\mangostudio-test-no-such-slot\mangostudio-runtime.cmd",
+        };
+        // Like the real cmdlet, the lookup writes an error that `-ErrorAction` can hide.
+        let script = format!(
+            "function Get-ScheduledTask {{ [CmdletBinding()] param($TaskPath, $TaskName) Write-Error 'the scheduler does not answer' }}\n\
+             function Stop-ScheduledTask {{ throw 'stopped a task that was not looked up' }}\n\
+             {}",
+            verb_script(ServiceAction::Stop, Duration::from_secs(5), &slot)
+        );
+        let (ok, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT).unwrap();
+        assert!(
+            !ok && output.contains("the scheduler does not answer"),
+            "expected the lookup's own error before any stop | received: {ok} {output}"
+        );
+    }
+
     #[test]
     fn a_runner_whose_task_was_deleted_is_ended_with_its_shim() {
         use super::scheduled_task::{SlotProcesses, absent_task_script};
