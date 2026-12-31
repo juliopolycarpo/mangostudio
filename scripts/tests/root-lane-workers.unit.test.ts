@@ -23,7 +23,6 @@ import {
   WORKERS_ENV,
 } from '../lib/test-workers';
 import { main, type RunnerDeps } from '../run-test-workers';
-import { importClosure } from './support/import-closure';
 import { useScratchDirs } from './support/scratch-dirs';
 import {
   crashingWorker,
@@ -33,6 +32,7 @@ import {
   silentWorker,
 } from './support/test-worker-fakes';
 import { hermeticTurboEnv } from './support/turbo-run';
+import { relativeImportClosure } from './support/workflow-path-filters';
 
 const makeDir = useScratchDirs();
 
@@ -381,7 +381,10 @@ describe('what Turbo hashes for the plain root lane', () => {
     expect(task.resolvedTaskDefinition.cache, `expected ${WORKERS_TASK} to be cached`).toBe(true);
 
     const hashed = Object.keys(task.inputs);
-    const loaded = importClosure(['scripts/with-test-home.ts', 'scripts/run-test-workers.ts']);
+    const loaded = relativeImportClosure([
+      'scripts/with-test-home.ts',
+      'scripts/run-test-workers.ts',
+    ]);
     expect(
       loaded.length,
       'expected the runner closure to hold the launcher and the runner'
