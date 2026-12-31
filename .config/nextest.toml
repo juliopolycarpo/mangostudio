@@ -26,7 +26,7 @@ package(mangostudio-runtime) & (
   | test(=cli::native_operation::user_service::windows_tests::the_runner_tree_is_terminated_after_the_runner_itself_is_gone)
   | test(=cli::native_operation::user_service::windows_tests::the_slot_fallback_ends_a_shim_run_that_no_task_started)
   | test(=cli::native_operation::user_service::windows_tests::a_runner_whose_task_was_deleted_is_ended_with_its_shim)
-  | test(=cli::native_operation::user_service::windows_tests::a_failed_task_query_is_not_an_absent_task)
+  | test(=cli::native_operation::user_service::windows_tests::only_a_missing_task_is_absent_and_a_failed_query_is_an_error)
   | test(=cli::native_operation::user_service::windows_tests::a_child_started_after_the_first_snapshot_is_terminated_too)
   | test(=cli::native_operation::user_service::windows_tests::a_tree_is_terminated_when_the_deadline_is_spent_before_the_kill_lands)
   | test(=cli::native_operation::user_service::windows_tests::a_survivor_of_a_kill_that_never_lands_is_named_after_the_grace)

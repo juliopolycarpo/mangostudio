@@ -224,7 +224,7 @@ pub(super) fn absent_task_script(wait: Duration, slot: &SlotProcesses<'_>) -> St
          $shimCall = {shim_call}\n\
          $runners = @(Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe'\" | Where-Object {{\n\
            if (($_.ProcessId -eq $PID) -or ([string]$_.CommandLine -notmatch '-EncodedCommand ([A-Za-z0-9+/=]+)')) {{ return $false }}\n\
-           try {{ [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])).Contains($shimCall) }} catch {{ $false }}\n\
+           try {{ [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])).IndexOf($shimCall, [StringComparison]::OrdinalIgnoreCase) -ge 0 }} catch {{ $false }}\n\
          }})\n\
          {orphans}\n\
          {terminate}",

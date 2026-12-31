@@ -905,7 +905,7 @@ mod windows {
     pub(super) fn status_script() -> String {
         let waiting = capture_waiting(&ps_quote(TASK), RUNNER_START_ALLOWANCE);
         format!(
-            "$ErrorActionPreference = 'Stop'\ntry {{ $task = Get-ScheduledTask -TaskPath '\\' -TaskName {} }} catch {{ if ([string]$_.CategoryInfo.Category -ne 'ObjectNotFound') {{ throw }}; '{{\"installed\":false}}'; exit 0 }}\n$action = @($task.Actions)[0]\n$principal = [string]$task.Principal.UserId\n$principalSid = $null\ntry {{ if ($principal -match '^S-\\d+(?:-\\d+)+$') {{ $principalSid = $principal }} else {{ $principalSid = ([System.Security.Principal.NTAccount]::new($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} }} catch {{}}\n{waiting}\n@{{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; principal = $principal; principalSid = $principalSid; currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; waiting = $waiting }} | ConvertTo-Json -Compress",
+            "$ErrorActionPreference = 'Stop'\ntry {{ $task = Get-ScheduledTask -TaskPath '\\' -TaskName {} }} catch {{ if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') {{ throw }}; '{{\"installed\":false}}'; exit 0 }}\n$action = @($task.Actions)[0]\n$principal = [string]$task.Principal.UserId\n$principalSid = $null\ntry {{ if ($principal -match '^S-\\d+(?:-\\d+)+$') {{ $principalSid = $principal }} else {{ $principalSid = ([System.Security.Principal.NTAccount]::new($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} }} catch {{}}\n{waiting}\n@{{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; principal = $principal; principalSid = $principalSid; currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; waiting = $waiting }} | ConvertTo-Json -Compress",
             ps_quote(TASK)
         )
     }
@@ -2400,27 +2400,31 @@ mod windows_tests {
     }
 
     #[test]
-    fn a_failed_task_query_is_not_an_absent_task() {
+    fn only_a_missing_task_is_absent_and_a_failed_query_is_an_error() {
         use super::windows::{ProcessExec, status_script};
 
-        let query = |failure: &str| {
-            let script = format!(
-                "function Get-ScheduledTask {{ {failure} }}\n{}",
-                status_script()
-            );
-            ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT).unwrap()
+        let query = |name: &str, setup: &str| {
+            let script = status_script().replace(super::scheduled_task::TASK, name);
+            ProcessExec
+                .run(&format!("{setup}\n{script}"), FIXTURE_SCRIPT_TIMEOUT)
+                .unwrap()
         };
-        let (found, output) =
-            query("Get-Item -LiteralPath 'Z:\\no\\such\\mango' -ErrorAction Stop");
+        let (found, output) = query("MangoStudio Test Task That Does Not Exist", "");
         assert!(
             found && output.contains(r#""installed":false"#),
             "expected a missing task to be absent | received: {found} {output}"
         );
-        let (answered, output) = query("throw 'the scheduler does not answer'");
-        assert!(
-            !answered && output.contains("does not answer"),
-            "expected a failed query to fail | received: {answered} {output}"
-        );
+        for setup in [
+            "function Get-ScheduledTask { throw 'the scheduler does not answer' }",
+            // An unknown command is `ObjectNotFound` too, like a missing task.
+            "function Get-ScheduledTask { Get-NoSuchMangoCommand }",
+        ] {
+            let (answered, output) = query("unused", setup);
+            assert!(
+                !answered && !output.contains("installed"),
+                "expected {setup:?} to fail the query | received: {answered} {output}"
+            );
+        }
     }
 
     #[test]
@@ -2438,7 +2442,8 @@ mod windows_tests {
         let mut runner = WindowsFixture::spawn(&request).expect("the owned runner runs");
         let pid = runner.id();
         let slot_dir_text = slot_dir.to_string_lossy();
-        let shim_text = shim.to_string_lossy();
+        // Paths ignore case on Windows, and `MANGO_HOME` is used as typed.
+        let shim_text = shim.to_string_lossy().to_uppercase();
         let slot = SlotProcesses {
             slot_dir: &slot_dir_text,
             shim: &shim_text,
