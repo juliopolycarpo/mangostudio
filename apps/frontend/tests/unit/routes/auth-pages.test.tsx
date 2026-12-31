@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { en } from '@mangostudio/shared/i18n';
@@ -7,7 +7,7 @@ import type { ComponentType } from 'react';
 
 import { render, screen, waitFor } from '../../support/harness/render';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
-import { restoreRouter, routerWithLinkStub } from '../../support/mocks/router';
+import { routerWithLinkStub } from '../../support/mocks/router';
 import { setTestSession, setTestSignIn, setTestSignUp } from '../../support/setup/auth-client-stub';
 
 const { mockHistoryPush, mockNavigate, mockSignInEmail, mockSignUpEmail, searchState } = {
@@ -42,7 +42,6 @@ const SignupPage = (SignupRoute as unknown as { options: { component: ComponentT
 
 // The fake is process-wide: hand the real router back so a later file in the
 // same run does not render against this file's stubbed `useNavigate`/`useRouter`.
-afterAll(restoreRouter);
 
 describe('auth routes', () => {
   const hub = installFetchScenario();

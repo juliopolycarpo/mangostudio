@@ -73,11 +73,10 @@ test('github rail panel renders and obeys its visibility setting', async ({ page
   //
   // Navigated in-app rather than with `goto`. Every full load re-bootstraps the
   // shell — session, settings, chats, environments, agents — and the API's
-  // `general` bucket is 100 requests a minute *per IP*, which on CI is one IP
-  // for the whole suite. This spec was the sixth to sign up and pushed the
-  // suite over it, and the spec that ran next died on "too many requests"
-  // looking like its own feature had broken. Client-side navigation costs a
-  // route's queries instead of an application's.
+  // `general` bucket is 600 requests a minute *per IP*, which on CI is one IP
+  // for the whole suite. A suite that goes over it fails in whichever spec runs
+  // next, with "too many requests" looking like that feature had broken.
+  // Client-side navigation costs a route's queries instead of an application's.
   //
   // `GeneralSettingsRoute` renders straight from `app.settings.workspaceSettings`,
   // which serves the hook's defaults until the read resolves — so the checkbox

@@ -1456,7 +1456,7 @@ describe('currentUserName', () => {
     expect(currentUserName({})).toBe(userInfo().username);
   });
 
-  it('falls back to the environment only when there is no passwd entry to read', () => {
+  it('prefers the passwd entry over a login-shell variable', () => {
     expect(currentUserName({ USER: 'shell-user' })).toBe(userInfo().username);
   });
 });

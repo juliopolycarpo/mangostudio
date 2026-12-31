@@ -56,7 +56,7 @@ nightly workspace with its own lockfile.
 `listenIpc` and `listen_ipc` preserve a public socket path on close, so a test that listens leaves a
 file behind unless it removes it. Take addresses from `tests/support/socket-address.ts`
 (`useSocketTestHome`): they live in a per-run temp directory, are removed after every case even when it
-fails, and the suite fails naming any socket file of this process left behind. In Rust use
+fails, and the suite fails naming any file left in that directory. In Rust use
 `TestAddress` in `tests/it/transport_ipc.rs`. Never build a test address with `ipcPath` directly.
 
 ## Resolving from the workspace, publishing from a build
