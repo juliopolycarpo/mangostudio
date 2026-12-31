@@ -1,5 +1,7 @@
 import ts from '@typescript/typescript6';
 
+import { unwrapExpression } from './import-specifiers';
+
 /**
  * Why this guard exists: a handler that assigns `set.status = 404` and returns
  * a bare `ApiErrorResponse` carries the status in a mutable bag the types never
@@ -25,24 +27,10 @@ function parse(source: string, file: string): ts.SourceFile {
   return ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 }
 
-/** `expression` without wrappers that do not change its value. */
-function unwrap(expression: ts.Expression): ts.Expression {
-  let node = expression;
-  while (
-    ts.isParenthesizedExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isSatisfiesExpression(node) ||
-    ts.isNonNullExpression(node)
-  ) {
-    node = node.expression;
-  }
-  return node;
-}
-
 /** Whether `target` is `set.status`, `context.set.status` or `ctx.set.status`. */
 function isSetStatusTarget(target: ts.Expression): boolean {
   if (!ts.isPropertyAccessExpression(target) || target.name.text !== 'status') return false;
-  const owner = unwrap(target.expression);
+  const owner = unwrapExpression(target.expression);
   if (ts.isIdentifier(owner)) return owner.text === 'set';
   return ts.isPropertyAccessExpression(owner) && owner.name.text === 'set';
 }
@@ -68,7 +56,7 @@ export function findBareErrorStatuses(source: string, file: string): BareErrorSt
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
       isSetStatusTarget(node.left)
     ) {
-      const assigned = unwrap(node.right);
+      const assigned = unwrapExpression(node.right);
       const isSuccessLiteral = ts.isNumericLiteral(assigned) && Number(assigned.text) < 400;
       if (!isSuccessLiteral) {
         const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));

@@ -268,6 +268,8 @@ describe('actions-lint bootstrap', () => {
       'C:evil',
       '\\evil',
       '\\\\server\\share\\evil',
+      '',
+      'nul\0byte',
     ]) {
       expect(() => assertSafeArchiveEntries([path])).toThrow(
         `unsafe entry path: ${path}. Expected a relative path`
@@ -281,6 +283,26 @@ describe('actions-lint bootstrap', () => {
       /unsafe entry path/
     );
     expect(io.operations).toEqual(['list']);
+  });
+
+  test('names why an install could not be published', async () => {
+    const cacheDir = tempCacheDir();
+    const installDir = join(cacheDir, 'actionlint', '1.0.0', 'linux-x64');
+    mkdirSync(installDir, { recursive: true });
+    writeFileSync(join(installDir, 'leftover'), '');
+
+    const failure: unknown = await installTool(
+      fakeEntry(),
+      'linux-x64',
+      cacheDir,
+      new FakeBootstrapIo()
+    ).then(
+      () => 'installed',
+      (error: unknown) => error
+    );
+
+    expect(String(failure)).toContain(`Remove ${installDir} if it is an incomplete install.`);
+    expect(String(failure)).toMatch(/ENOTEMPTY|EEXIST|EPERM/);
   });
 
   test('rejects unsafe ZIP members before extraction', async () => {

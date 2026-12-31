@@ -7,6 +7,8 @@ import ts from '@typescript/typescript6';
  * @example
  * unwrapExpression(callExpression.arguments[0]); // ('pkg' as string)! -> 'pkg'
  */
+export function unwrapExpression(node: ts.Expression): ts.Expression;
+export function unwrapExpression(node: ts.Node | undefined): ts.Node | undefined;
 export function unwrapExpression(node: ts.Node | undefined): ts.Node | undefined {
   while (
     node &&

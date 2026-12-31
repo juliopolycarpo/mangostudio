@@ -30,6 +30,22 @@ export interface ArchiveReader {
 }
 
 /**
+ * Whether an entry name stays inside the extraction directory on both POSIX and
+ * Windows: not empty, no NUL, no leading separator or drive prefix, no `..`.
+ *
+ * @example
+ * isSafeArchiveEntry('nested/../../evil'); // false
+ */
+export function isSafeArchiveEntry(entry: string): boolean {
+  return (
+    entry.length > 0 &&
+    !entry.includes('\0') &&
+    !/^(?:[\\/]|[A-Za-z]:)/.test(entry) &&
+    !entry.split(/[\\/]/).includes('..')
+  );
+}
+
+/**
  * Open a gzipped or stored tar for listing and extraction, reading the file
  * once. Compression is detected from the bytes, not the name, so a stored
  * distribution bundle and a gzipped one open the same way.

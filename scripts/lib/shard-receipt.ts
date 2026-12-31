@@ -30,9 +30,6 @@ export type ShardReceipt = Omit<
 export interface ReceiptRequirements {
   /** Artifact consumers compare the producer with the expected job directory. */
   readonly expectedShard?: ShardIdentity;
-  /** Producers require measured fields; legacy consumers may leave them unavailable. */
-  readonly requireDuration?: boolean;
-  readonly requireAttempts?: boolean;
 }
 
 export type ParsedShardReceipt =
@@ -106,7 +103,7 @@ export const validateShardReceipt = (
       `shard-meta.json has an invalid durationSeconds (found ${found(value.durationSeconds)}; expected a nonnegative finite number)`
     );
   }
-  if ((current || requirements.requireDuration) && value.durationSeconds === undefined) {
+  if (current && value.durationSeconds === undefined) {
     return invalid('shard-meta.json has no durationSeconds (expected a nonnegative finite number)');
   }
   if (
@@ -120,7 +117,7 @@ export const validateShardReceipt = (
       `shard-meta.json has an invalid attempts count (found ${found(value.attempts)}; expected ${current ? '1 or 2' : 'a positive integer'})`
     );
   }
-  if ((current || requirements.requireAttempts) && value.attempts === undefined) {
+  if (current && value.attempts === undefined) {
     return invalid('shard-meta.json has no attempts count (expected a positive integer)');
   }
   if (value.failuresSeen !== undefined && typeof value.failuresSeen !== 'boolean') {
@@ -171,7 +168,7 @@ export const parseShardReceipt = (
  * // Usage: serializeShardReceipt({ schemaVersion: 1, shard: 3, exitCode: 0, durationSeconds: 41, attempts: 1, failuresSeen: false })
  */
 export const serializeShardReceipt = (receipt: CurrentShardReceipt): string => {
-  const parsed = validateShardReceipt(receipt, { requireDuration: true, requireAttempts: true });
+  const parsed = validateShardReceipt(receipt);
   if (parsed.kind === 'invalid') throw new Error(parsed.why);
   return `${JSON.stringify({ ...receipt, exitCode: parsed.receipt.exitCode })}\n`;
 };
