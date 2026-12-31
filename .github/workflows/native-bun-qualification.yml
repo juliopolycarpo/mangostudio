@@ -19,6 +19,7 @@ on:
       # Modules the qualification entry imports outside its own family. The
       # workflow policy test derives this set from the imports and fails on a
       # missing one.
+      - scripts/lib/child-end.ts
       - scripts/lib/junit-report.ts
       - scripts/lib/log-lines.ts
       - scripts/lib/native-command-output.ts
