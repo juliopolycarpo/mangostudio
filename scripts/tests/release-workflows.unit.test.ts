@@ -287,7 +287,13 @@ describe('release workflow binary gate', () => {
       expect(extractJobBlock(workflow, job), job).toMatch(/^ {4}environment: release$/m);
     }
 
-    for (const { job, block } of extractJobBlocks(workflow)) {
+    const jobs = extractJobBlocks(workflow);
+    expect(
+      jobs.map(({ job }) => job),
+      'expected the scan to find the publishing jobs'
+    ).toEqual(expect.arrayContaining([...publishing]));
+
+    for (const { job, block } of jobs) {
       if (publishing.has(job)) continue;
       expect(block, job).not.toMatch(/^ {4}environment: release$/m);
     }
@@ -301,7 +307,7 @@ describe('release workflow binary gate', () => {
     // `secrets.GITHUB_TOKEN` is built in and always available, so it is not a
     // channel credential; the workflow uses `github.token` for it anyway.
     const githubTokenRef = `${secretPrefix}GITHUB_TOKEN`;
-    for (const { job, block } of extractJobBlocks(workflow)) {
+    for (const { job, block } of jobs) {
       const usesChannelSecret = block
         .split('\n')
         .some((line) => line.includes(secretPrefix) && !line.includes(githubTokenRef));
@@ -877,12 +883,16 @@ describe('release workflow binary gate', () => {
   // Repository-wide: re-Deflating an already-compressed archive costs CI time for no size win.
   // Any workflow that uploads one must store it. Plain payloads are not constrained here.
   test('archive upload payloads skip artifact re-compression', () => {
-    for (const path of workflowFiles()) {
-      for (const step of uploadArtifactSteps(readText(path))) {
-        if (uploadPaths(step).some((payload) => ARCHIVE_PAYLOAD.test(payload))) {
-          expect(step, path).toMatch(STORED_UPLOAD);
-        }
-      }
+    const archiveUploads = workflowFiles().flatMap((path) =>
+      uploadArtifactSteps(readText(path))
+        .filter((step) => uploadPaths(step).some((payload) => ARCHIVE_PAYLOAD.test(payload)))
+        .map((step) => ({ path, step }))
+    );
+    expect(archiveUploads.length, 'expected archive upload steps in the workflows').toBeGreaterThan(
+      0
+    );
+    for (const { path, step } of archiveUploads) {
+      expect(step, path).toMatch(STORED_UPLOAD);
     }
   });
 

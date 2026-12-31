@@ -100,8 +100,14 @@ describe('API lane scripts start bun test through the temporary-home launcher', 
   }
 
   test('no other apps/api script starts a bare bun test', () => {
-    for (const [name, script] of Object.entries(scripts)) {
-      if (!/\bbun test\b/.test(script)) continue;
+    const bunTestScripts = Object.entries(scripts).filter(([, script]) =>
+      /\bbun test\b/.test(script)
+    );
+    expect(
+      bunTestScripts.map(([name]) => name),
+      'expected the scan to find the test:unit script'
+    ).toContain('test:unit');
+    for (const [name, script] of bunTestScripts) {
       expect(
         launcherCommand(script),
         `apps/api script ${name} runs bun test with the real home | expected: through ${LAUNCHER} | received: ${script}`

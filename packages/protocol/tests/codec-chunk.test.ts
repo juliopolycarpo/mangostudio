@@ -85,6 +85,7 @@ describe('encodeChunks', () => {
   it('numbers the run 0 to count-1 with one count throughout', () => {
     const messages = encodeChunks(bulkFrame(5000), { maxMessageBytes: MIN_MAX_MESSAGE_BYTES });
 
+    expect(messages.length, 'expected the frame to split into several chunks').toBeGreaterThan(1);
     messages.forEach((item, index) => {
       const view = new DataView(item.buffer);
       expect(view.getUint32(1)).toBe(index);

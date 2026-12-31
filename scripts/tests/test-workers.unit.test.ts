@@ -790,6 +790,7 @@ describe('a worker that does not finish cleanly fails the lane, naming its index
       withWorker(2, crashingWorker(1), withWorker(3, silentWorker, healthyWorker(lane, disk)))
     );
     const verdict = await judgeFakeLane(lane, 4, start, disk);
+    expect(verdict.failures.length, 'expected failures from the broken workers').toBeGreaterThan(0);
     for (const failure of verdict.failures) {
       expect(failure, `failure without expected/received: ${failure}`).toMatch(
         /\| expected: .+ \| received: .+/

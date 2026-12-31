@@ -150,6 +150,7 @@ describe('weightedShard on the api-integration lane', () => {
     const reportDir = makeDir('mangostudio-weighted-shard-');
     const serial = (apiScripts['test:integration'] ?? '').split(' -- ')[1]?.split(/\s+/) ?? [];
     const workers = planWorkers(laneSpec(lane, serial, undefined, 'linux'), 2, reportDir, census);
+    expect(workers.length, 'expected the runner to plan both workers').toBe(2);
     for (const worker of workers) {
       const planned = weightedShard(spec, shardCommand(worker.index, 2), census);
       expect(planned.files).toEqual(worker.files);

@@ -281,7 +281,9 @@ describe('runtime input digest covers every file the runtime crates read', () =>
 
   test('the scan finds the product reads known today, so a broken pattern cannot pass vacuously', () => {
     const paths = new Set(scanReads().map((read) => read.path));
-    for (const known of RUNTIME_INPUT_FILES.filter((path) => path.startsWith('apps/'))) {
+    const productInputs = RUNTIME_INPUT_FILES.filter((path) => path.startsWith('apps/'));
+    expect(productInputs.length, 'expected declared inputs under apps/').toBeGreaterThan(0);
+    for (const known of productInputs) {
       expect(
         paths,
         `expected the scan to find ${known} | received: ${[...paths].join(', ')}`

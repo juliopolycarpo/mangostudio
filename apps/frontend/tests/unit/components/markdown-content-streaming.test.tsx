@@ -198,7 +198,11 @@ describe('MarkdownContentRenderer sanitization while a message streams', () => {
       for (const element of root.querySelectorAll('*')) {
         expect(element.getAttributeNames().filter((name) => name.startsWith('on'))).toEqual([]);
       }
-      for (const anchor of root.querySelectorAll('a')) {
+      const anchors = root.querySelectorAll('a');
+      expect(anchors.length, 'expected the https://a.example link to be rendered').toBeGreaterThan(
+        0
+      );
+      for (const anchor of anchors) {
         expect(anchor.getAttribute('href')).not.toMatch(/^\s*javascript:/i);
       }
       expect(root.innerHTML).toBe(fromScratchHtml(attack));

@@ -78,11 +78,14 @@ function checkoutLineCount(text: string): number {
 
 describe('workflow hygiene', () => {
   test('bounds every job with an explicit timeout', () => {
-    for (const file of workflowFiles()) {
-      for (const { job, block } of extractJobBlocks(readText(file))) {
-        if (CALLS_REUSABLE_WORKFLOW.test(block)) continue;
-        expect(block, `${file} → ${job}`).toMatch(JOB_TIMEOUT);
-      }
+    const inlineJobs = workflowFiles().flatMap((file) =>
+      extractJobBlocks(readText(file))
+        .filter(({ block }) => !CALLS_REUSABLE_WORKFLOW.test(block))
+        .map(({ job, block }) => ({ file, job, block }))
+    );
+    expect(inlineJobs.length, 'expected workflow jobs with their own steps').toBeGreaterThan(0);
+    for (const { file, job, block } of inlineJobs) {
+      expect(block, `${file} → ${job}`).toMatch(JOB_TIMEOUT);
     }
   });
 
@@ -101,11 +104,14 @@ describe('workflow hygiene', () => {
   });
 
   test('same-repository reusable workflow calls resolve from the workflow revision', () => {
-    for (const file of workflowFiles()) {
-      for (const { job, block } of extractJobBlocks(readText(file))) {
-        if (!CALLS_REUSABLE_WORKFLOW.test(block)) continue;
-        expect(block, `${file} → ${job}`).toMatch(/^ {4}uses: ['"]?\$\/\.github\/workflows\//m);
-      }
+    const callers = workflowFiles().flatMap((file) =>
+      extractJobBlocks(readText(file))
+        .filter(({ block }) => CALLS_REUSABLE_WORKFLOW.test(block))
+        .map(({ job, block }) => ({ file, job, block }))
+    );
+    expect(callers.length, 'expected jobs that call a reusable workflow').toBeGreaterThan(0);
+    for (const { file, job, block } of callers) {
+      expect(block, `${file} → ${job}`).toMatch(/^ {4}uses: ['"]?\$\/\.github\/workflows\//m);
     }
   });
 

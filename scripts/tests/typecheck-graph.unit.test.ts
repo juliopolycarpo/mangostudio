@@ -161,7 +161,9 @@ describe('typecheck task graph', () => {
       const tasks = await turboDryRun(ROOT_DIR, CHECK_RUNS.full.args, commands.run);
       const executable = new Set(executableTaskIds(tasks));
 
-      for (const task of tasks.filter((entry) => entry.task === 'typecheck')) {
+      const typechecks = tasks.filter((entry) => entry.task === 'typecheck');
+      expect(typechecks.length, 'expected typecheck tasks in the full run').toBeGreaterThan(0);
+      for (const task of typechecks) {
         const waitsFor = task.dependencies.filter((id) => executable.has(id));
         expect(
           waitsFor,
@@ -188,6 +190,7 @@ describe('typecheck task graph', () => {
         const expected = ['package.json', 'tsconfig.json'].filter((file) =>
           existsSync(join(ROOT_DIR, task.directory, file))
         );
+        expect(expected, `expected ${task.directory} to hold a manifest`).toContain('package.json');
         for (const file of expected) {
           expect(
             hashed,

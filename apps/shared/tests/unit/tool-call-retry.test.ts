@@ -174,6 +174,7 @@ describe('resolveToolCallRetryEligibility', () => {
 
   it('covers every retry safety value in the table', () => {
     const seen = new Set(ROWS.map((row) => row.retrySafety).filter(Boolean));
+    expect(TOOL_RETRY_SAFETY_VALUES, 'values derived from the schema').toContain('safe_read');
     for (const value of TOOL_RETRY_SAFETY_VALUES) {
       expect(seen.has(value), `retry safety ${value} has no row`).toBe(true);
     }

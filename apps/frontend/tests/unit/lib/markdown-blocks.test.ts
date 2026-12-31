@@ -501,7 +501,9 @@ describe('IncrementalMarkdown', () => {
             expect(attribute.startsWith('on')).toBe(false);
           }
         }
-        for (const anchor of scratch.querySelectorAll('a')) {
+        const anchors = scratch.querySelectorAll('a');
+        expect(anchors.length, 'expected the https://ok.example link').toBeGreaterThan(0);
+        for (const anchor of anchors) {
           // An allowlist, not a denylist: a script-capable scheme this test did not think of
           // (`data:`, `vbscript:`) must fail it too.
           expect(anchor.getAttribute('href') ?? '').toMatch(

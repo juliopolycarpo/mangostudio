@@ -81,7 +81,12 @@ describe('nightly distribution health workflow', () => {
         );
       }
     }
-    for (const { job, block } of extractJobBlocks(workflow)) {
+    const jobs = extractJobBlocks(workflow);
+    expect(
+      jobs.map(({ job }) => job),
+      'expected the scan to find the lane jobs'
+    ).toContain('npm-install');
+    for (const { job, block } of jobs) {
       if (job === 'resolve') continue;
       expect(block, `${job} re-reads the registry`).not.toContain('registry.npmjs.org');
       expect(block, `${job} re-reads dist-tags`).not.toContain('dist-tags');
