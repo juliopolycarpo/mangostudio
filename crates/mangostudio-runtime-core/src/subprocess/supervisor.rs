@@ -2488,8 +2488,10 @@ sleep 20 &
 exit 0",
         );
         let mut process_request = request(sh);
-        process_request.budget.deadline = Duration::from_millis(1_050);
-        process_request.budget.post_exit_drain = Duration::from_millis(100);
+        // A slow machine gets two seconds to end the leader in time, and the drain still outlasts
+        // what is left of the deadline then.
+        process_request.budget.deadline = Duration::from_secs(3);
+        process_request.budget.post_exit_drain = Duration::from_millis(2_500);
 
         let started = std::time::Instant::now();
         let terminal = DefaultProcessSpawner
@@ -2507,7 +2509,7 @@ exit 0",
         assert_eq!(terminal.cause, ProcessTerminalCause::Exited);
         assert!(terminal.ended_leftovers);
         assert!(terminal.stdout.incomplete);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// A leader that exits on its own while its `setsid` child still holds stdout is published

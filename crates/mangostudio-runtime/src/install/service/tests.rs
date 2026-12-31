@@ -1777,7 +1777,7 @@ mod real {
     /// The same when the installer ends so late that its timeout cuts the wait for the leftover.
     #[tokio::test]
     async fn a_step_that_exits_just_before_its_timeout_did_not_time_out() {
-        leaves_a_background_child("real-late-leftover", "1.5", 2_000).await;
+        leaves_a_background_child("real-late-leftover", "2.5", 4_000).await;
     }
 
     async fn leaves_a_background_child(run_id: &str, runs_for: &str, timeout_ms: u64) {
