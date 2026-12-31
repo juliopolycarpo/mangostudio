@@ -37,7 +37,7 @@ const { ChatPage } = await import('../../../src/features/chat/ChatPage');
 const { lazyWorkdirPickerDialog } =
   await import('../../../src/features/workspace/LazyWorkdirPickerDialog');
 const { DEFAULT_CONTEXT_SETTINGS } = await import('../../../src/hooks/use-global-settings');
-const { act, render } = await import('../../support/harness/render');
+const { act, flushAsyncRender, render } = await import('../../support/harness/render');
 
 const FS_LISTING = {
   path: '/srv/projects',
@@ -108,20 +108,18 @@ describe('ChatPage folder picker', () => {
   });
 
   it('draws the picker once its chunk arrives, when it is open', async () => {
-    // Rendered and settled inside `act`: the chunk arrives and the dialog's
-    // directory listing resolves after the synchronous render, and updates
-    // outside `act` print a warning on a green test. The chunk is awaited by
-    // name: when this case runs first, evaluating it can outlast the 50 ms.
+    // Rendered inside `act`, with the chunk awaited by name, because updates
+    // outside `act` print a warning on a green test.
     await act(async () => {
       renderChatPage({ isWorkdirPickerOpen: true, workdir: '/srv/projects' });
       await import('../../../src/features/workspace/WorkdirPickerDialog');
-      await new Promise((resolve) => setTimeout(resolve, 50));
     });
 
     expect(
-      screen.getByRole('dialog'),
+      await screen.findByRole('dialog'),
       'expected the folder picker dialog to appear after the lazy chunk loads'
     ).toBeDefined();
+    await flushAsyncRender();
   });
 
   it.each([
@@ -142,17 +140,19 @@ describe('ChatPage folder picker', () => {
           },
         });
         await import('../../../src/features/workspace/WorkdirPickerDialog');
-        await new Promise((resolve) => setTimeout(resolve, 50));
       });
+      await screen.findByRole('dialog');
 
-      const requestedPaths = fetchScenario.fetchMock.mock.calls
-        // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The mock records the request target using JavaScript string conversion.
-        .map(([input]) => new URL(String(input), 'http://localhost'))
-        .filter((url) => url.pathname === '/api/workspace/fs')
-        .map((url) => url.searchParams.get('path'));
-      expect(requestedPaths, `(${environmentId}): folders the picker listed first`).toEqual(
-        listedPaths
-      );
+      const requestedPaths = () =>
+        fetchScenario.fetchMock.mock.calls
+          // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The mock records the request target using JavaScript string conversion.
+          .map(([input]) => new URL(String(input), 'http://localhost'))
+          .filter((url) => url.pathname === '/api/workspace/fs')
+          .map((url) => url.searchParams.get('path'));
+      const listedFirst = `(${environmentId}): folders the picker listed first`;
+      await waitFor(() => expect(requestedPaths(), listedFirst).toEqual(listedPaths));
+      await flushAsyncRender();
+      expect(requestedPaths(), listedFirst).toEqual(listedPaths);
       expect(
         {
           recent: screen.queryByText('local-recent') !== null,

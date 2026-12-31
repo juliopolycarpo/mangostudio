@@ -158,14 +158,16 @@ describe('MCP server hooks', () => {
 
     await act(async () => {
       await result.current.mutateAsync({ json: '{}', previewToken: 'token', decisions: [] });
-      await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
-    const toolReads = fetchScenario.fetchMock.mock.calls
-      .map(([input]) => (input instanceof Request ? input.url : String(input)))
-      .filter((url) => url.endsWith('/tools'))
-      .map((url) => new URL(url, 'http://localhost').pathname);
-    expect(toolReads).toEqual(['/api/mcp/servers/new/tools']);
+    const toolReads = () =>
+      fetchScenario.fetchMock.mock.calls
+        .map(([input]) => (input instanceof Request ? input.url : String(input)))
+        .filter((url) => url.endsWith('/tools'))
+        .map((url) => new URL(url, 'http://localhost').pathname);
+    await waitFor(() => expect(toolReads()).toEqual(['/api/mcp/servers/new/tools']));
+    await flushAsyncRender();
+    expect(toolReads()).toEqual(['/api/mcp/servers/new/tools']);
   });
 
   /**
@@ -231,10 +233,9 @@ describe('MCP server hooks', () => {
       });
       // A save while the import still connects gets no connection of its own.
       await result.current.update.mutateAsync({ id: 'slow-7', body: { enabled: true } });
-      await new Promise((resolve) => setTimeout(resolve, 20));
     });
     // A browser opens six connections per host.
-    expect(reads.mostOpen()).toBe(4);
+    await waitFor(() => expect(reads.mostOpen()).toBe(4));
 
     await waitFor(() => {
       reads.releaseOpen();
@@ -258,8 +259,7 @@ describe('MCP server hooks', () => {
         ]),
       })
     );
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
-    expect(reads.mostOpen()).toBe(4);
+    await waitFor(() => expect(reads.mostOpen()).toBe(4));
 
     await waitFor(() => {
       reads.releaseOpen();

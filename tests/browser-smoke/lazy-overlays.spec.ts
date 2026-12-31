@@ -69,10 +69,13 @@ test('palette keeps keystrokes while its chunk is slow, and Enter sends nothing'
 }) => {
   test.setTimeout(90_000);
 
-  // Hold the palette's chunk back so the whole typing happens before it lands.
-  const chunkDelayMs = 2_500;
+  // The palette's chunk is held until the typing is done.
+  let releaseChunk: () => void = () => undefined;
+  const chunkGate = new Promise<void>((resolve) => {
+    releaseChunk = resolve;
+  });
   await page.route(/\/assets\/chunk-ConnectedPalette-/, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, chunkDelayMs));
+    await chunkGate;
     await route.continue();
   });
 
@@ -97,6 +100,7 @@ test('palette keeps keystrokes while its chunk is slow, and Enter sends nothing'
   await expect(paletteInput).toHaveValue('gal');
   await expect(composerInput).toHaveValue('draft');
 
+  releaseChunk();
   // After it lands, the results are ranked by what was typed and focus stayed.
   await expect(palette.getByRole('option', { name: /Gallery/ })).toBeVisible({ timeout: 15_000 });
   await expect(paletteInput).toHaveValue('gal');

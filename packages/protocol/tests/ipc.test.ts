@@ -199,18 +199,16 @@ describe('local socket transport', () => {
     const { accepted, accept } = acceptOne();
     const server = await listenIpc(path, accept);
     try {
-      const client = await connectIpc(path, { timeoutMs: 30 });
+      const client = await connectIpc(path, { timeoutMs: 500 });
       const host = await accepted;
-      const frames: Frame[] = [];
-      client.onFrame((frame) => frames.push(frame));
+      const received = new Promise<Frame>((resolve) => client.onFrame(resolve));
 
       // Well past the deadline: a timer left running would have destroyed the
       // socket under a connection that had already succeeded.
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await new Promise((resolve) => setTimeout(resolve, 600));
       host.send({ type: 'ping' });
-      await tick();
 
-      expect(frames).toEqual([{ type: 'ping' }]);
+      expect(await received).toEqual({ type: 'ping' });
       client.close(CLOSE_CODES.RELEASED);
     } finally {
       await server.close();

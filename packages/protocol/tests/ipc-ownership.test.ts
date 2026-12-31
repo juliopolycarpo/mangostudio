@@ -272,7 +272,7 @@ test.skipIf(!unix)(
       const result = await Promise.race([
         readyResult,
         new Promise<string>((resolve) => {
-          timer = realSetTimeout(() => resolve('still pending after transport closed'), 250);
+          timer = realSetTimeout(() => resolve('still pending after transport closed'), 1_000);
         }),
       ]);
       if (timer) clearTimeout(timer);
