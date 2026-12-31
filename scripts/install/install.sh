@@ -1242,12 +1242,16 @@ do_prune() {
     is_installed_version "$dir" || is_prune_pending "$dir" || continue
     name="$(basename "$dir")"
     if is_current_or_previous "$INSTALL_ROOT" "$name"; then continue; fi
+    # A version kept here stays prunePending: an earlier prune may have removed
+    # its hub, and then only the record names the directory.
     if [ "$can_tell_running" = 0 ]; then
       log "Kept ${name} (cannot tell whether it is running without lsof)"
+      if is_prune_pending "$dir"; then remaining+=("$name"); fi
       continue
     fi
     if is_running_version "$dir" "$running"; then
       log "Kept ${name}, which is still running"
+      if is_prune_pending "$dir"; then remaining+=("$name"); fi
       continue
     fi
 

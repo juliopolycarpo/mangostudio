@@ -134,10 +134,15 @@ async function timedRequest(
   });
 }
 
-function positiveInteger(name: string, raw: string | undefined, fallback: number): number {
+function integerAtLeast(
+  name: string,
+  raw: string | undefined,
+  fallback: number,
+  minimum = 0
+): number {
   const value = Number(raw ?? fallback);
-  if (!Number.isInteger(value) || value < 0) {
-    fatal(`\`${name}\` must be a non-negative integer | received: ${raw}`);
+  if (!Number.isInteger(value) || value < minimum) {
+    fatal(`\`${name}\` must be an integer >= ${minimum} | received: ${raw}`);
   }
   return value;
 }
@@ -150,10 +155,10 @@ if (flags['--help']) printHelp();
 
 const candidates = await resolveCandidates(positional);
 
-const runs = positiveInteger('--runs', values['--runs'], 15);
-const warmup = positiveInteger('--warmup', values['--warmup'], 2);
-const dirs = positiveInteger('--dirs', values['--dirs'], 200);
-const filesPerDir = positiveInteger('--files-per-dir', values['--files-per-dir'], 100);
+const runs = integerAtLeast('--runs', values['--runs'], 15, 1);
+const warmup = integerAtLeast('--warmup', values['--warmup'], 2);
+const dirs = integerAtLeast('--dirs', values['--dirs'], 200);
+const filesPerDir = integerAtLeast('--files-per-dir', values['--files-per-dir'], 100);
 const quiet = flags['--json'] ?? false;
 const onlyCase = values['--case'];
 if (onlyCase && !CALLS.some((call) => MODES.some((mode) => onlyCase === `${call}-${mode}`))) {

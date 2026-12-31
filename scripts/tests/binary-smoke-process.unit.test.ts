@@ -84,7 +84,13 @@ describe('artifact process lifetime', () => {
     const home = resolve('isolated-home');
     const env = artifactSmokeEnvironment(
       {
-        PATH: [resolve('system-bin'), resolve(checkout, 'node_modules/.bin')].join(delimiter),
+        PATH: [
+          resolve('system-bin'),
+          resolve(checkout, 'node_modules/.bin'),
+          resolve(checkout, 'scripts'),
+          // A sibling whose name merely starts like the checkout's.
+          resolve(`${checkout}-tools`, 'bin'),
+        ].join(delimiter),
         SystemRoot: 'os',
         BETTER_AUTH_SECRET: 'private',
         MANGOSTUDIO_RUNTIME_BINARY: 'checkout-runtime',
@@ -93,7 +99,9 @@ describe('artifact process lifetime', () => {
       home,
       checkout
     );
-    expect(env.PATH).toBe(resolve('system-bin'));
+    expect(env.PATH).toBe(
+      [resolve('system-bin'), resolve(`${checkout}-tools`, 'bin')].join(delimiter)
+    );
     expect(env.BETTER_AUTH_SECRET).toBeUndefined();
     expect(env.MANGOSTUDIO_RUNTIME_BINARY).toBeUndefined();
     expect(env.NODE_ENV).toBeUndefined();

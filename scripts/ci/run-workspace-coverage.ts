@@ -198,11 +198,14 @@ export const runWorkspaceCoverage = async (
       `  ${lane.id}: exit ${lane.exitCode} in ${(lane.durationMs / 1000).toFixed(1)}s\n`
     );
   }
-  process.stderr.write(
-    mergedSlices === 0
-      ? `  no LCOV slice was produced; nothing merged into ${options.stagedLcovPath}\n`
-      : `  merged ${mergedSlices} LCOV slice(s) into ${options.stagedLcovPath}\n`
-  );
+  // A failed merge already said why above; slices may well exist then.
+  if (mergeError === undefined) {
+    process.stderr.write(
+      mergedSlices === 0
+        ? `  no LCOV slice was produced; nothing merged into ${options.stagedLcovPath}\n`
+        : `  merged ${mergedSlices} LCOV slice(s) into ${options.stagedLcovPath}\n`
+    );
+  }
 
   // A lane failure outranks a merge failure: it is the more specific fact, and
   // the merge is downstream of it. A zero-slice run is not a failure at all, so

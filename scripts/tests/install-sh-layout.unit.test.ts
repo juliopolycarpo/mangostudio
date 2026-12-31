@@ -669,6 +669,35 @@ describe('install.sh layout', () => {
     });
   }
 
+  for (const [kept, running] of [
+    ['running', 'printf \'%s\\n\' "$(cd "$1/0.0.9" && pwd -P)/mangostudio-runtime"'],
+    ['unknown without lsof', 'return 1'],
+  ] as const) {
+    test(`a prune keeps a pending version that is ${kept} in the record`, () => {
+      const { workDir, root, bin, env } = layout();
+      const archive = buildReleaseArchive(workDir, `mangostudio-0.1.0-${PLATFORM}.tar.gz`, '0.1.0');
+      expect(run(['--local', archive], env).exitCode).toBe(0);
+      mkdirSync(join(root, '0.0.9'));
+      writeFileSync(join(root, '0.0.9', 'mangostudio-runtime'), 'left over');
+      writeFileSync(
+        join(root, 'install-origin.json'),
+        readFileSync(join(root, 'install-origin.json'), 'utf8').replace(
+          /\n\}\s*$/,
+          ',\n  "prunePending": ["0.0.9"]\n}\n'
+        )
+      );
+
+      const result = sourceAndCall(
+        `INSTALL_ROOT="$1"; BIN_DIR="$2"; running_install_executables() { local root="$INSTALL_ROOT"; set -- "$root"; ${running}; }; do_prune`,
+        [root, bin]
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).toContain('Kept 0.0.9');
+      expect(originRecord(root).prunePending).toEqual(['0.0.9']);
+    });
+  }
+
   test('--prune sweeps leftover .install-*/.staging-*/.rollback-* scratch directories', () => {
     // Left behind by an install/upgrade that failed before the swap
     // (extract_archive) or was interrupted mid-flight. None of them match

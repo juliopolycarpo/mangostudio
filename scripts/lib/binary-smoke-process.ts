@@ -1,6 +1,7 @@
 import { delimiter, resolve } from 'node:path';
 
 import { hostReleasePlatform } from './host-release-platform';
+import { isInside } from './path-containment';
 import { pickPlatformBudgetMs } from './platform-budget';
 import type { ReleasePlatformId } from './release-targets';
 
@@ -105,7 +106,7 @@ export function artifactSmokeEnvironment(
     .filter(
       (entry) =>
         entry &&
-        !resolve(entry).startsWith(root) &&
+        !isInside(root, resolve(entry)) &&
         !entry.replaceAll('\\', '/').includes('/node_modules/')
     )
     .join(delimiter);

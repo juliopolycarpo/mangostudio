@@ -72,6 +72,34 @@ describe('startBenchHub', () => {
       }
     }
   );
+
+  test.skipIf(process.platform !== 'linux')(
+    'kills a hub that ignores SIGTERM, not only its wrapper',
+    async () => {
+      const hubDir = checkoutWithFakeHub();
+      writeFileSync(
+        join(hubDir, 'apps/api/src/index.ts'),
+        FAKE_HUB.replace('server.stop(true); process.exit(0);', '')
+      );
+      const hub = await startBenchHub({
+        hubDir,
+        homeParent: join(hubDir, 'homes'),
+        stopTimeoutMs: 200,
+        wrap: (argv) => ['sh', '-c', '"$@"; exit $?', 'sh', ...argv],
+      });
+      try {
+        await hub.stop();
+
+        await expect(fetch(hub.base, { signal: AbortSignal.timeout(2000) })).rejects.toThrow();
+      } finally {
+        try {
+          process.kill(hub.pid, 'SIGKILL');
+        } catch {
+          // Stopped, as it should be.
+        }
+      }
+    }
+  );
 });
 
 describe('BenchHubClient', () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { join } from 'node:path';
 
 import {
@@ -175,6 +175,22 @@ describe('runWorkspaceCoverage', () => {
     expect(result.mergeError).toContain("lane 'unit' exited");
     expect(result.mergeError).toContain('wrote no slice at coverage/unit/lcov.info');
     expect(await stagedText(dir)).toBe('');
+  });
+
+  it('does not also claim no slice was produced after a failed merge', async () => {
+    const { options } = await workspaceWith([
+      { id: 'unit', source: 'none', exitCode: 2 },
+      { id: 'integration', source: 'b.ts', exitCode: 0 },
+    ]);
+    const written = spyOn(process.stderr, 'write');
+    try {
+      await runWorkspaceCoverage(options);
+      const printed = written.mock.calls.map(([chunk]) => String(chunk)).join('');
+      expect(printed).toContain(`Merging ${STAGED} failed`);
+      expect(printed).not.toContain('no LCOV slice was produced');
+    } finally {
+      written.mockRestore();
+    }
   });
 
   it('names every failed lane that left no slice', async () => {
