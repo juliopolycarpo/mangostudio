@@ -2,8 +2,12 @@ import { describe, expect, it } from 'bun:test';
 
 import { RestartRetargetedError } from '@mangostudio/shared/machine/service';
 
+import { isOperatorError } from '../../../../src/cli/errors';
 import type { ServerState } from '../../../../src/lib/server-state';
-import { endHubWithTask } from '../../../../src/modules/machine/application/windows-hub-service';
+import {
+  defaultWindowsHubServiceDeps,
+  endHubWithTask,
+} from '../../../../src/modules/machine/application/windows-hub-service';
 import { FakeProcessController } from '../../../support/mocks/fake-process-controller';
 import { FakeServiceManager } from '../../../support/mocks/fake-service-manager';
 
@@ -72,6 +76,25 @@ function leftoverHub(
   });
   return { notices, service, task, controller, events, now: () => now };
 }
+
+describe('defaultWindowsHubServiceDeps', () => {
+  // A bare error would end the command in a stack trace, with PowerShell's XML as its message.
+  it('reports a missing service as an operator error in plain text', async () => {
+    const deps = defaultWindowsHubServiceDeps(() =>
+      Promise.resolve({
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          '#< CLIXML\r\n<Objs><S S="Error">No task named MangoStudio Hub._x000D__x000A_</S></Objs>',
+      })
+    );
+    const error: unknown = await deps.taskRunners().catch((cause: unknown) => cause);
+    expect(isOperatorError(error)).toBe(true);
+    expect((error as Error).message).toBe(
+      'Could not list the processes of the service (exit 1): No task named MangoStudio Hub.'
+    );
+  });
+});
 
 describe('endHubWithTask', () => {
   const ACTIONS = [

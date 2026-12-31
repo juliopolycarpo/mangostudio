@@ -7,6 +7,7 @@
  */
 
 import {
+  decodeClixml,
   powershellArgv,
   RestartRetargetedError,
   type UserServiceDefinition,
@@ -43,8 +44,9 @@ export function defaultWindowsHubServiceDeps(
   const pids = async (script: string): Promise<number[]> => {
     const result = await exec(powershellArgv(script));
     if (result.exitCode !== 0) {
-      throw new Error(
-        `Could not list the service's processes (exit ${result.exitCode}): ${result.stderr.trim()}`
+      throw new RuntimeServiceManagementError(
+        'runtime_service_unsupported',
+        `Could not list the processes of the service (exit ${result.exitCode}): ${decodeClixml(result.stderr).trim()}`
       );
     }
     return (result.stdout.match(/\d+/g) ?? []).map(Number);

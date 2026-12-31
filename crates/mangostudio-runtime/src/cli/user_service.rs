@@ -759,7 +759,8 @@ pub(super) fn run(
 #[cfg(windows)]
 mod windows {
     use super::scheduled_task::{
-        KILL_GRACE, SlotProcesses, TASK, TREE_PASS_ALLOWANCE, verb_script,
+        KILL_GRACE, RUNNER_START_ALLOWANCE, SlotProcesses, TASK, TREE_PASS_ALLOWANCE,
+        capture_waiting, verb_script,
     };
     use super::*;
     use crate::powershell::ps_quote;
@@ -902,9 +903,10 @@ mod windows {
         ))
     }
 
-    fn status_script() -> String {
+    pub(super) fn status_script() -> String {
+        let waiting = capture_waiting(&ps_quote(TASK), RUNNER_START_ALLOWANCE);
         format!(
-            "$ErrorActionPreference = 'Stop'\n$task = Get-ScheduledTask -TaskPath '\\' -TaskName {} -ErrorAction SilentlyContinue\nif ($null -eq $task) {{ '{{\"installed\":false}}'; exit 0 }}\n$action = @($task.Actions)[0]\n$principal = [string]$task.Principal.UserId\n$principalSid = $null\ntry {{ if ($principal -match '^S-\\d+(?:-\\d+)+$') {{ $principalSid = $principal }} else {{ $principalSid = ([System.Security.Principal.NTAccount]::new($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} }} catch {{}}\n@{{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; principal = $principal; principalSid = $principalSid; currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value }} | ConvertTo-Json -Compress",
+            "$ErrorActionPreference = 'Stop'\n$task = Get-ScheduledTask -TaskPath '\\' -TaskName {} -ErrorAction SilentlyContinue\nif ($null -eq $task) {{ '{{\"installed\":false}}'; exit 0 }}\n$action = @($task.Actions)[0]\n$principal = [string]$task.Principal.UserId\n$principalSid = $null\ntry {{ if ($principal -match '^S-\\d+(?:-\\d+)+$') {{ $principalSid = $principal }} else {{ $principalSid = ([System.Security.Principal.NTAccount]::new($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value }} }} catch {{}}\n{waiting}\n@{{ installed = $true; state = [string]$task.State; enabled = [bool]$task.Settings.Enabled; execute = [string]$action.Execute; arguments = [string]$action.Arguments; principal = $principal; principalSid = $principalSid; currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; waiting = $waiting }} | ConvertTo-Json -Compress",
             ps_quote(TASK)
         )
     }
@@ -1058,7 +1060,7 @@ mod windows {
                 } else {
                     None
                 };
-                let mut status = json!({"schemaVersion":1,"platform":"win32","unitName":TASK,"installed":installed,"enabled":installed && task["enabled"] == true,"running":installed && task["state"] == "Running","execUsesCurrent":exec_uses_current,"currentBinaryPresent":current_binary_present,"ownerMatchesCurrentUser":owner_matches,"manager":{"label":TASK,"taskPath":"\\"}});
+                let mut status = json!({"schemaVersion":1,"platform":"win32","unitName":TASK,"installed":installed,"enabled":installed && task["enabled"] == true,"running":installed && task["state"] == "Running" && task["waiting"] != true,"execUsesCurrent":exec_uses_current,"currentBinaryPresent":current_binary_present,"ownerMatchesCurrentUser":owner_matches,"manager":{"label":TASK,"taskPath":"\\"}});
                 // `RuntimeServiceStatusSchema` types `activeState` as a
                 // string; an absent task reports no state at all.
                 if let Some(state) = task["state"].as_str() {
@@ -1100,7 +1102,12 @@ mod windows {
                 )?;
             }
             ServiceAction::Start => {
-                inspect_task_owner(home, exec)?;
+                let status = inspect_task_owner(home, exec)?;
+                if status["running"] == false && status["manager"]["activeState"] == "Running" {
+                    // The runner waits to start a failed runtime again, and Task Scheduler ignores
+                    // the start of a task that is already running.
+                    return operate(ServiceAction::Restart, None, false, home, exec);
+                }
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     return Err(io::Error::new(
@@ -1315,6 +1322,44 @@ mod windows_tests {
         }
     }
 
+    /// Task Scheduler keeps calling a task running while its runner waits to start a failed
+    /// runtime again, and ignores a start.
+    #[test]
+    fn a_waiting_runner_is_not_running_and_a_start_bounces_it() {
+        let home = scratch_dir("win-service-waiting");
+        for (waiting, stops) in [(true, true), (false, false)] {
+            let exec = FakeTaskExec {
+                calls: Mutex::new(Vec::new()),
+                timeouts: Mutex::new(Vec::new()),
+                output: json!({
+                    "installed": true,
+                    "state": "Running",
+                    "waiting": waiting,
+                    "enabled": true,
+                    "execute": "powershell.exe",
+                    "arguments": "stale",
+                    "principal": "julio",
+                    "principalSid": "S-1-5-21-1",
+                    "currentSid": "S-1-5-21-1",
+                })
+                .to_string(),
+            };
+            let status = operate(ServiceAction::Status, None, false, &home, &exec).unwrap();
+            assert_eq!(status["running"], !waiting, "waiting: {waiting}");
+            assert_eq!(status["manager"]["activeState"], "Running");
+
+            operate(ServiceAction::Start, None, false, &home, &exec).unwrap();
+            let calls = exec.calls.lock().unwrap();
+            let last = calls.last().unwrap();
+            assert!(last.contains("Start-ScheduledTask"), "received: {last}");
+            assert_eq!(
+                last.contains("Stop-ScheduledTask"),
+                stops,
+                "expected a stop before the start: {stops} | received: {last}"
+            );
+        }
+    }
+
     #[test]
     fn restart_waits_for_installer_claim_and_then_stops_before_starting() {
         let home = scratch_dir("win-service-restart");
@@ -1368,7 +1413,8 @@ mod windows_tests {
         let connect_task = |state: &str| {
             json!({
                 "installed": true,
-                "state": state,
+                "state": if state == "Waiting" { "Running" } else { state },
+                "waiting": state == "Waiting",
                 "enabled": true,
                 "execute": "powershell.exe",
                 "arguments": super::windows::task_arguments(&shim, &home, ServiceMode::Connect),
@@ -1383,6 +1429,8 @@ mod windows_tests {
             // What a stop that could not end the old runtime leaves behind.
             ("Ready", ServiceMode::Connect, vec!["stop", "register"]),
             ("Ready", ServiceMode::Serve, vec!["stop", "register"]),
+            // The runner waits to start a failed runtime again.
+            ("Waiting", ServiceMode::Connect, vec!["stop", "register"]),
         ] {
             let exec = FakeTaskExec {
                 calls: Mutex::new(Vec::new()),
@@ -1711,6 +1759,63 @@ mod windows_tests {
         .unwrap_or_else(|error| {
             panic!("expected runner {pid} and all captured descendants stopped | received: {error}")
         });
+    }
+
+    /// A runner that sleeps between two tries waits; one with the shim under it does not, nor does
+    /// one that has only just started. Task Scheduler is stubbed, the processes are real.
+    #[test]
+    fn a_runner_waits_once_it_is_settled_and_has_no_shim_under_it() {
+        use super::scheduled_task::capture_waiting;
+        use super::windows::ProcessExec;
+
+        const JUST_STARTED: Duration = Duration::from_secs(600);
+        for (marker, command, allowance, waiting) in [
+            (
+                "ping -n 118",
+                "& cmd.exe /d /c 'ping -n 118 127.0.0.1 >nul'",
+                Duration::ZERO,
+                "False",
+            ),
+            (
+                "Start-Sleep -Seconds 117",
+                "Start-Sleep -Seconds 117",
+                Duration::ZERO,
+                "True",
+            ),
+            (
+                "Start-Sleep -Seconds 116",
+                "Start-Sleep -Seconds 116",
+                JUST_STARTED,
+                "False",
+            ),
+        ] {
+            let request = ProcessRequest::new(
+                "powershell.exe",
+                ["-NoProfile", "-NonInteractive", "-Command", command],
+            );
+            let mut runner = WindowsFixture::spawn(&request).expect("the stand-in runner starts");
+            let script = [
+                format!("function Get-ScheduledTask {{ [pscustomobject]@{{ State = 'Running'; Actions = @([pscustomobject]@{{ Arguments = '{marker}' }}) }} }}"),
+                "$until = (Get-Date).AddSeconds(20)".to_owned(),
+                "do {".to_owned(),
+                capture_waiting("'stub'", allowance),
+                format!("$settled = ($runners.Count -eq 1) -and ([string]$waiting -eq '{waiting}')"),
+                "} while ((-not $settled) -and ((Get-Date) -lt $until))".to_owned(),
+                "\"$($runners.Count) $waiting\"".to_owned(),
+            ]
+            .join("\n");
+            inspect_then_cleanup(&mut runner, |runner| {
+                runner.start()?;
+                let (_, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT)?;
+                if output.trim() == format!("1 {waiting}") {
+                    return Ok(());
+                }
+                Err(io::Error::other(format!(
+                    "expected one runner, waiting: {waiting} | received: {output}"
+                )))
+            })
+            .unwrap_or_else(|error| panic!("{command}: {error}"));
+        }
     }
 
     /// The runner the late-kill fixtures share with the tree test above: a `powershell.exe`
