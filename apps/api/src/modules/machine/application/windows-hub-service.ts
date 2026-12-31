@@ -60,7 +60,7 @@ export function defaultWindowsHubServiceDeps(
     readState,
     notice: (message) => process.stderr.write(`mangostudio: ${message}\n`),
     taskRunners: () => pids(TASK_RUNNERS_SCRIPT),
-    waitingRunners: () => pids(WAITING_RUNNERS_SCRIPT),
+    waitingRunners: () => pids(renderWaitingRunnersScript(RUNNER_START_ALLOWANCE_S)),
     hubsUnder: (runners) => pids(renderHubsUnderScript(runners)),
   };
 }
@@ -78,16 +78,22 @@ const TASK_RUNNERS_QUERY = [
 
 const TASK_RUNNERS_SCRIPT = `${TASK_RUNNERS_QUERY} | ForEach-Object { $_.ProcessId }`;
 
+/** How old a runner is before it can count as waiting: until then it may not have launched the hub yet. */
+const RUNNER_START_ALLOWANCE_S = 20;
+
 /**
  * A runner launches the hub, or a package manager's launcher for it, as its own child; its console
- * host is no hub. A runner younger than 20 s may not have got that far yet, so it counts as starting.
+ * host is no hub. Exported for the test that runs it against real processes.
+ * // Usage: powershellArgv(renderWaitingRunnersScript(20))
  */
-const WAITING_RUNNERS_SCRIPT = [
-  `${TASK_RUNNERS_QUERY} | Where-Object { $_.CreationDate -lt (Get-Date).AddSeconds(-20) } | ForEach-Object {`,
-  '  $runner = $_.ProcessId',
-  `  if (@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $runner AND Name <> 'conhost.exe'").Count -eq 0) { $runner }`,
-  '}',
-].join('\n');
+export function renderWaitingRunnersScript(startAllowanceSeconds: number): string {
+  return [
+    `${TASK_RUNNERS_QUERY} | Where-Object { $_.CreationDate -lt (Get-Date).AddSeconds(-${startAllowanceSeconds}) } | ForEach-Object {`,
+    '  $runner = $_.ProcessId',
+    `  if (@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $runner AND Name <> 'conhost.exe'").Count -eq 0) { $runner }`,
+    '}',
+  ].join('\n');
+}
 
 /**
  * The last `serve` in each line below the runners, which is the hub: a package manager's launcher
