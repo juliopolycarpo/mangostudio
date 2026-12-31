@@ -4058,7 +4058,8 @@
                   },
                   "additionalProperties": false
                 }
-              }
+              },
+              "additionalProperties": false
             },
             "maxItems": 4
           }
