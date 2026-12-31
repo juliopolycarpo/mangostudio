@@ -19,6 +19,7 @@ import { executeWriteFile } from '../../../../src/services/tools/builtin/write-f
 import { executeTool } from '../../../../src/services/tools/registry';
 import type { ToolContext } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { writeAndReadFile } from '../../../support/seed-read-file';
 import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 let tempDir: string;
@@ -39,20 +40,22 @@ function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
   return { userId: 'u1', chatId: 'c1', workdir: tempDir, parameters };
 }
 
-async function seedAndRead(relativePath: string, content: string): Promise<string> {
-  const filePath = join(tempDir, relativePath);
-  await Bun.write(filePath, content);
-  await executeReadFile({ path: filePath, maxLines: 5000 }, makeContext());
-  return filePath;
-}
-
 describe('executeApplyPatch', () => {
   it('applies add, multi-hunk update, and delete operations together', async () => {
-    const updatedPath = await seedAndRead(
+    const updatedPath = await writeAndReadFile(
+      tempDir,
       'src/existing.ts',
-      'function one() {\n  return 1;\n}\n\nfunction two() {\n  return 2;\n}\n'
+      'function one() {\n  return 1;\n}\n\nfunction two() {\n  return 2;\n}\n',
+      makeContext(),
+      5000
     );
-    const deletedPath = await seedAndRead('src/dead.ts', 'remove me\n');
+    const deletedPath = await writeAndReadFile(
+      tempDir,
+      'src/dead.ts',
+      'remove me\n',
+      makeContext(),
+      5000
+    );
 
     const result = await executeApplyPatch(
       {
@@ -84,7 +87,13 @@ describe('executeApplyPatch', () => {
   });
 
   it('stales the line numbering an update shifted for later line-addressed edits', async () => {
-    const filePath = await seedAndRead('lines.txt', 'a\nb\nc\nd\n');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'lines.txt',
+      'a\nb\nc\nd\n',
+      makeContext(),
+      5000
+    );
 
     await executeApplyPatch(
       {
@@ -128,7 +137,7 @@ describe('executeApplyPatch', () => {
   });
 
   it('updates and moves a file without overwriting the destination', async () => {
-    const sourcePath = await seedAndRead('old.txt', 'before\n');
+    const sourcePath = await writeAndReadFile(tempDir, 'old.txt', 'before\n', makeContext(), 5000);
 
     const result = await executeApplyPatch(
       {
@@ -161,7 +170,13 @@ describe('executeApplyPatch', () => {
   });
 
   it('supports a move-only update without rewriting content', async () => {
-    const sourcePath = await seedAndRead('old.txt', 'unchanged\n');
+    const sourcePath = await writeAndReadFile(
+      tempDir,
+      'old.txt',
+      'unchanged\n',
+      makeContext(),
+      5000
+    );
 
     await executeApplyPatch(
       {
@@ -178,7 +193,13 @@ describe('executeApplyPatch', () => {
   });
 
   it('falls back to matching context without trailing whitespace', async () => {
-    const filePath = await seedAndRead('spaces.ts', 'const value = 1;   \n');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'spaces.ts',
+      'const value = 1;   \n',
+      makeContext(),
+      5000
+    );
 
     await executeApplyPatch(
       {
@@ -195,9 +216,12 @@ describe('executeApplyPatch', () => {
   });
 
   it('uses context markers to disambiguate repeated text', async () => {
-    const filePath = await seedAndRead(
+    const filePath = await writeAndReadFile(
+      tempDir,
       'markers.ts',
-      'function first() {\n  return false;\n}\nfunction second() {\n  return false;\n}\n'
+      'function first() {\n  return false;\n}\nfunction second() {\n  return false;\n}\n',
+      makeContext(),
+      5000
     );
 
     await executeApplyPatch(
@@ -218,7 +242,13 @@ describe('executeApplyPatch', () => {
   });
 
   it('rejects ambiguous context without changing the file', async () => {
-    const filePath = await seedAndRead('ambiguous.txt', 'same\nmiddle\nsame\n');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'ambiguous.txt',
+      'same\nmiddle\nsame\n',
+      makeContext(),
+      5000
+    );
 
     await expect(
       executeApplyPatch(
@@ -238,7 +268,13 @@ describe('executeApplyPatch', () => {
   });
 
   it('names an unlocatable hunk and leaves earlier in-memory hunks unapplied', async () => {
-    const filePath = await seedAndRead('missing.txt', 'first\nsecond\n');
+    const filePath = await writeAndReadFile(
+      tempDir,
+      'missing.txt',
+      'first\nsecond\n',
+      makeContext(),
+      5000
+    );
 
     await expect(
       executeApplyPatch(
@@ -277,7 +313,7 @@ describe('executeApplyPatch', () => {
     ).rejects.toBeInstanceOf(FileNotReadError);
     expect(await Bun.file(unreadPath).text()).toBe('unread\n');
 
-    const stalePath = await seedAndRead('stale.txt', 'before\n');
+    const stalePath = await writeAndReadFile(tempDir, 'stale.txt', 'before\n', makeContext(), 5000);
     await Bun.write(stalePath, 'outside\n');
     await expect(
       executeApplyPatch(
@@ -293,7 +329,13 @@ describe('executeApplyPatch', () => {
   });
 
   it('writes nothing when any operation fails during planning', async () => {
-    const updatePath = await seedAndRead('update.txt', 'before\n');
+    const updatePath = await writeAndReadFile(
+      tempDir,
+      'update.txt',
+      'before\n',
+      makeContext(),
+      5000
+    );
     await Bun.write(join(tempDir, 'taken.txt'), 'keep\n');
 
     await expect(
@@ -385,7 +427,7 @@ describe('executeApplyPatch', () => {
   });
 
   it('enforces path policy for every source and move destination', async () => {
-    await seedAndRead('source.txt', 'before\n');
+    await writeAndReadFile(tempDir, 'source.txt', 'before\n', makeContext(), 5000);
 
     await expect(
       executeApplyPatch(

@@ -32,6 +32,7 @@ import {
 import { createOAuthTokenService } from '../../../../src/modules/connectors/infrastructure/oauth/token-service';
 import type { SecretValidationOutcome } from '../../../../src/services/secret-store/metadata';
 import { makeJwt } from '../../../support/chatgpt';
+import { jsonResponse } from '../../../support/mocks/json-response';
 import { createMockSecretStore } from '../../../support/mocks/mock-secret-store';
 
 const AUTH_BASE_URL = 'https://fake-acme-auth.test';
@@ -95,13 +96,6 @@ function makeAcmeTokenResponse(overrides: Record<string, unknown> = {}): Record<
     expires_in: 3600,
     ...overrides,
   };
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
 }
 
 describe('oauth core with a second provider profile', () => {

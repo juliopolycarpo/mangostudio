@@ -1,15 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
 import { registerTools } from '../../../../src/services/tools/register-tools';
-import { getAllTools, getTool } from '../../../../src/services/tools/registry';
+import { getTool } from '../../../../src/services/tools/registry';
+import { registeredToolNames } from '../../../support/registered-tool-names';
 import { expectedToolNames } from '../../../support/registration-expectations';
 import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
-
-function registeredToolNames(): string[] {
-  return getAllTools()
-    .map((tool) => tool.definition.name)
-    .sort();
-}
 
 describe('registerTools', () => {
   useIsolatedToolRegistry();

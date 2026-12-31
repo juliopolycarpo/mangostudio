@@ -36,10 +36,12 @@ import {
   initFixtureRepository,
   runFixtureGit,
 } from '../../support/git-repository';
+import { useChatRouteFixture } from '../../support/harness/chat-route-fixture';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { getChatRoute } from '../../support/harness/get-chat-route';
 import { jsonRequest } from '../../support/harness/json-request';
 import { interleaveGit } from '../../support/interleaved-git';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
@@ -76,13 +78,7 @@ async function createTempRepo(): Promise<string> {
   return path;
 }
 
-async function createRouteFixture(workdir: string) {
-  const user = await insertTestUser();
-  const chat = await insertTestChat(user.id, { workdir });
-  const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
-  restoreAuth = authenticated.restore;
-  return { app: authenticated.app, chatId: chat.id, user };
-}
+const createRouteFixture = useChatRouteFixture(gitRoutes);
 
 function sendJson(
   app: ReturnType<typeof createAuthenticatedApiTestApp>['app'],
@@ -109,17 +105,12 @@ function deleteJson(
   return sendJson(app, 'DELETE', path, body);
 }
 
-function getStashes(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], chatId: string) {
-  const url = new URL('http://localhost/git/stashes');
-  url.searchParams.set('chatId', chatId);
-  return app.handle(new Request(url.toString()));
-}
-
 async function listStashes(
   app: ReturnType<typeof createAuthenticatedApiTestApp>['app'],
   chatId: string
 ) {
-  return ((await (await getStashes(app, chatId)).json()) as StashListResponse).stashes;
+  return ((await (await getChatRoute(app, '/git/stashes', chatId)).json()) as StashListResponse)
+    .stashes;
 }
 
 /** The commit of the top stash entry, which every stash action names. */
@@ -132,12 +123,6 @@ async function stashFromTerminal(workdir: string, message: string): Promise<stri
   await writeFile(join(workdir, 'tracked.txt'), `${message}\n`);
   await runFixtureGit(workdir, ['stash', 'push', '-m', message]);
   return await topStash(workdir);
-}
-
-function getBranches(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], chatId: string) {
-  const url = new URL('http://localhost/git/branches');
-  url.searchParams.set('chatId', chatId);
-  return app.handle(new Request(url.toString()));
 }
 
 /**
@@ -733,7 +718,7 @@ describe('Git write routes', () => {
     expect(saved.status).toBe(200);
     expect(savedPayload).toMatchObject({ state: 'repo', status: { clean: true } });
 
-    const listed = await getStashes(app, chatId);
+    const listed = await getChatRoute(app, '/git/stashes', chatId);
     const listedPayload = (await listed.json()) as StashListResponse;
     expect(listed.status).toBe(200);
     expect(Value.Check(StashListResponseSchema, listedPayload)).toBe(true);
@@ -754,7 +739,9 @@ describe('Git write routes', () => {
         untracked: [{ path: 'untracked.txt', status: 'untracked' }],
       },
     });
-    const stashesAfterPop = (await (await getStashes(app, chatId)).json()) as StashListResponse;
+    const stashesAfterPop = (await (
+      await getChatRoute(app, '/git/stashes', chatId)
+    ).json()) as StashListResponse;
     expect(stashesAfterPop.stashes).toEqual([]);
   });
 
@@ -809,7 +796,9 @@ describe('Git write routes', () => {
       state: 'repo',
       status: { unstaged: [{ path: 'tracked.txt', status: 'modified' }] },
     });
-    const afterApply = (await (await getStashes(app, chatId)).json()) as StashListResponse;
+    const afterApply = (await (
+      await getChatRoute(app, '/git/stashes', chatId)
+    ).json()) as StashListResponse;
     expect(afterApply.stashes).toEqual([
       { hash, index: 0, branch: expect.any(String), message: 'reusable work' },
     ]);
@@ -986,7 +975,7 @@ describe('Git write routes', () => {
       force: tip,
     });
     expect(forced.status).toBe(200);
-    const remaining = (await (await getBranches(app, chatId)).json()) as {
+    const remaining = (await (await getChatRoute(app, '/git/branches', chatId)).json()) as {
       branches: Array<{ name: string }>;
     };
     expect(remaining.branches.map((branch) => branch.name)).toEqual(['main']);
@@ -1145,7 +1134,7 @@ describe('Git write routes', () => {
 
     client.abort();
     // The runtime reads its requests in order, so by this answer it has seen any cancel.
-    await getBranches(app, chatId);
+    await getChatRoute(app, '/git/branches', chatId);
     await writeFile(join(workdir, '.git', 'gate-open'), '');
     await switched;
 
@@ -1196,7 +1185,7 @@ describe('Git write routes', () => {
         name: 'feat/x',
         newName: 'feat/y',
       }),
-      getStashes(authenticated.app, foreignChat.id),
+      getChatRoute(authenticated.app, '/git/stashes', foreignChat.id),
     ]);
 
     for (const response of responses) {
@@ -1222,7 +1211,7 @@ describe('Git write routes', () => {
         name: 'feat/x',
         newName: 'feat/y',
       }),
-      getStashes(app, 'chat-1'),
+      getChatRoute(app, '/git/stashes', 'chat-1'),
     ]);
 
     for (const response of responses) expect(response.status).toBe(401);
@@ -1370,7 +1359,7 @@ describe('Git write routes', () => {
       await runFixtureGit(workdir, ['tag', 'origin/next']);
       const { app, chatId } = await createRouteFixture(workdir);
 
-      const listed = (await (await getBranches(app, chatId)).json()) as {
+      const listed = (await (await getChatRoute(app, '/git/branches', chatId)).json()) as {
         branches: Array<{ name: string }>;
         remotes: unknown[];
       };

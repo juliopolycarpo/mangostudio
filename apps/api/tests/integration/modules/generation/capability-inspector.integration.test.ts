@@ -51,6 +51,7 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../../src/services/runtime-client/runtime-connection-manager';
+import { allowAllToolsForDefaultAgent } from '../../../support/agent-profile-fixtures';
 import {
   insertTestChat,
   insertTestConnector,
@@ -114,19 +115,6 @@ function writeSkill(root: string, slug: string): void {
     `---\nname: ${slug}\ndescription: Capability inspector fixture skill.\n---\n\nBody.\n`,
     'utf8'
   );
-}
-
-async function allowAllToolsForDefaultAgent(): Promise<void> {
-  await updateAgentProfile(getDb(), user.id, 'default', {
-    name: 'Default',
-    description: '',
-    role: 'both',
-    systemPrompt: '',
-    toolNames: ['*'],
-    toolsEnabled: true,
-    subagentIds: [],
-    metadata: {},
-  });
 }
 
 /**
@@ -235,7 +223,7 @@ beforeEach(async () => {
   const chat = await insertTestChat(user.id);
   chatId = chat.id;
   await insertTestConnector(user.id, { enabledModels: [MODEL_ID] });
-  await allowAllToolsForDefaultAgent();
+  await allowAllToolsForDefaultAgent(user.id);
   // Model routing only needs a live provider object; no turn runs here.
   installProvider(new FakeAgentProvider(() => []));
 });

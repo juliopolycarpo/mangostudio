@@ -1,24 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
 import { resolveGitCommonDir } from '../../../../src/modules/git/domain/git-common-dir';
-import type { WorktreePathSemantics } from '../../../../src/modules/git/domain/worktree-selection';
-import { createTargetPaths } from '../../../../src/services/runtime-client/target-paths';
+import { worktreePathsFor } from '../../../support/worktree-path-semantics';
 
-/**
- * The real `TargetPaths` for each platform, not a stub — see
- * `worktree-selection.test.ts` for why: the reason this takes path semantics
- * at all is that the hub and the runtime can be different platforms, and a
- * stub would test the hub's own `node:path` again.
- */
-function pathsFor(pathStyle: 'posix' | 'win32'): WorktreePathSemantics {
-  return createTargetPaths({
-    pathStyle,
-    homeDir: pathStyle === 'win32' ? 'C:\\Users\\dev' : '/home/dev',
-  } as Parameters<typeof createTargetPaths>[0]);
-}
-
-const posixPaths = pathsFor('posix');
-const windowsPaths = pathsFor('win32');
+const posixPaths = worktreePathsFor('posix');
+const windowsPaths = worktreePathsFor('win32');
 
 describe('resolveGitCommonDir', () => {
   it('resolves the relative answer the main worktree gives against its root', () => {

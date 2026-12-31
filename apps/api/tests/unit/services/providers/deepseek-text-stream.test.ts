@@ -4,10 +4,8 @@ import {
   generateDeepSeekText,
   streamDeepSeekText,
 } from '../../../../src/services/providers/deepseek/text-stream';
-import type {
-  StreamingChunk,
-  TextGenerationRequest,
-} from '../../../../src/services/providers/types';
+import type { TextGenerationRequest } from '../../../../src/services/providers/types';
+import { collectStream } from '../../../support/providers/collect-stream';
 import {
   chainChunks,
   createFakeChatCompletionsClient,
@@ -57,19 +55,13 @@ function createFailingClient(message: string): FakeClient {
   return client as unknown as FakeClient;
 }
 
-async function collect(stream: AsyncIterable<StreamingChunk>): Promise<StreamingChunk[]> {
-  const chunks: StreamingChunk[] = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
-}
-
 describe('streamDeepSeekText', () => {
   it('streams reasoning as thinking and content as text, then a done chunk', async () => {
     const { client } = createRecordingClient(() =>
       chainChunks(reasoningDeltaChunk('Let me think'), textDeltaChunk('Hi!'), stopChunk())
     );
 
-    expect(await collect(streamDeepSeekText(client, baseReq))).toEqual([
+    expect(await collectStream(streamDeepSeekText(client, baseReq))).toEqual([
       { type: 'thinking', text: 'Let me think', done: false },
       { type: 'text', text: 'Hi!', done: false },
       { type: 'text', text: '', done: true },
@@ -83,7 +75,7 @@ describe('streamDeepSeekText', () => {
       generationConfig: { thinkingEnabled: true, reasoningEffort: 'xhigh' },
     };
 
-    await collect(streamDeepSeekText(client, req));
+    await collectStream(streamDeepSeekText(client, req));
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
@@ -98,7 +90,7 @@ describe('streamDeepSeekText', () => {
   });
 
   it('ends with one error chunk carrying the API failure instead of throwing', async () => {
-    const chunks = await collect(
+    const chunks = await collectStream(
       streamDeepSeekText(createFailingClient('401 invalid api key'), baseReq)
     );
 
@@ -106,7 +98,7 @@ describe('streamDeepSeekText', () => {
   });
 
   it('reports the deadline, not the abort, when the response runs out of time', async () => {
-    const chunks = await collect(
+    const chunks = await collectStream(
       streamDeepSeekText(createHangingClient(), baseReq, { timeoutMs: 10 })
     );
 
@@ -116,7 +108,7 @@ describe('streamDeepSeekText', () => {
   });
 
   it('takes the deadline a caller names on the request', async () => {
-    const chunks = await collect(
+    const chunks = await collectStream(
       streamDeepSeekText(createHangingClient(), { ...baseReq, timeoutMs: 10 })
     );
 
@@ -133,7 +125,7 @@ describe('streamDeepSeekText', () => {
     });
     queueMicrotask(() => controller.abort());
 
-    expect(await collect(stream)).toEqual([{ type: 'text', text: '', done: true }]);
+    expect(await collectStream(stream)).toEqual([{ type: 'text', text: '', done: true }]);
   });
 });
 

@@ -18,6 +18,7 @@ import { registerTools } from '../../../../src/services/tools/register-tools';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
 import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
+import { firstToolCallExecution } from '../../../support/tool-call-execution';
 import { waitUntil } from '../../../support/wait-until';
 
 const USER_ID = 'user-generate-image-timeout';
@@ -94,11 +95,6 @@ function useFakeProvider<T extends HangingImageProvider>(fake: T): T {
   return fake;
 }
 
-function toolCallExecution(parts: MessagePart[]) {
-  const call = parts.find((part) => part.type === 'tool_call');
-  return call?.type === 'tool_call' ? call.execution : undefined;
-}
-
 function startImageCall(options: { count: number; signal?: AbortSignal }) {
   const allParts: MessagePart[] = [];
   const call = (async () => {
@@ -139,7 +135,7 @@ describe('executeImageGenerationCall — timeoutSeconds', () => {
 
     const events = await call;
 
-    expect(toolCallExecution(allParts)).toMatchObject({
+    expect(firstToolCallExecution(allParts)).toMatchObject({
       status: 'timed_out',
       reasonCode: 'timeout',
     });
@@ -171,7 +167,7 @@ describe('executeImageGenerationCall — timeoutSeconds', () => {
     controller.abort('client_disconnect');
     await call;
 
-    expect(toolCallExecution(allParts)).toMatchObject({
+    expect(firstToolCallExecution(allParts)).toMatchObject({
       status: 'cancelled',
       reasonCode: 'user_cancelled',
     });

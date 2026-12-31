@@ -8,6 +8,7 @@ import {
   type SkillDiagnosticsSource,
 } from '../../../../src/modules/skills/application/skill-diagnostics';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { writeSkillFile } from '../../../support/skill-files';
 
 let root: string;
 let mangoDir: string;
@@ -26,12 +27,6 @@ beforeEach(() => {
 afterEach(() => {
   removeFixtureDirSync({ role: 'skill-diagnostics', path: root });
 });
-
-function writeSkill(dir: string, slug: string, frontmatter: string): void {
-  const skillDir = join(dir, slug);
-  mkdirSync(skillDir, { recursive: true });
-  writeFileSync(join(skillDir, 'SKILL.md'), `---\n${frontmatter}\n---\n\nBody.\n`, 'utf8');
-}
 
 function sources(
   overrides: Partial<Record<'agents' | 'claude', boolean>> = {}
@@ -53,7 +48,7 @@ function run(input: { sources: SkillDiagnosticsSource[]; disabledKeys?: Readonly
 
 describe('collectSkillsDiagnostics', () => {
   it('reports source health and counts a valid skill as active', () => {
-    writeSkill(mangoDir, 'alpha', 'name: alpha\ndescription: Alpha skill');
+    writeSkillFile(mangoDir, 'alpha', 'name: alpha\ndescription: Alpha skill');
 
     const diag = run({ sources: sources() });
 
@@ -65,7 +60,7 @@ describe('collectSkillsDiagnostics', () => {
   });
 
   it('flags a frontmatter typo as invalid with the reason', () => {
-    writeSkill(mangoDir, 'broken', 'name: wrong-name\ndescription: Mismatched name');
+    writeSkillFile(mangoDir, 'broken', 'name: wrong-name\ndescription: Mismatched name');
 
     const diag = run({ sources: sources() });
 
@@ -75,8 +70,8 @@ describe('collectSkillsDiagnostics', () => {
   });
 
   it('marks a lower-precedence copy as shadowed by the winning source', () => {
-    writeSkill(mangoDir, 'shared', 'name: shared\ndescription: Mango copy');
-    writeSkill(agentsDir, 'shared', 'name: shared\ndescription: Agents copy');
+    writeSkillFile(mangoDir, 'shared', 'name: shared\ndescription: Mango copy');
+    writeSkillFile(agentsDir, 'shared', 'name: shared\ndescription: Agents copy');
 
     const diag = run({ sources: sources({ agents: true }) });
 
@@ -87,7 +82,7 @@ describe('collectSkillsDiagnostics', () => {
   });
 
   it('reports a disabled skill as disabled', () => {
-    writeSkill(mangoDir, 'muted', 'name: muted\ndescription: Turned off');
+    writeSkillFile(mangoDir, 'muted', 'name: muted\ndescription: Turned off');
 
     const diag = run({ sources: sources(), disabledKeys: new Set(['mango:muted']) });
 
@@ -95,7 +90,7 @@ describe('collectSkillsDiagnostics', () => {
   });
 
   it('counts a disabled source but keeps its skills out of the in-play list', () => {
-    writeSkill(claudeDir, 'gamma', 'name: gamma\ndescription: Claude skill');
+    writeSkillFile(claudeDir, 'gamma', 'name: gamma\ndescription: Claude skill');
 
     const diag = run({ sources: sources({ claude: false }) });
 
@@ -110,7 +105,7 @@ describe('collectSkillsDiagnostics', () => {
       ['stored', join(mangoDir, '.store')],
       ['elsewhere', join(root, 'elsewhere')],
     ]) {
-      writeSkill(parent, slug, `name: ${slug}\ndescription: Linked skill`);
+      writeSkillFile(parent, slug, `name: ${slug}\ndescription: Linked skill`);
       // A junction needs no privilege on Windows; other platforms ignore the type.
       symlinkSync(join(parent, slug), join(mangoDir, slug), 'junction');
     }
@@ -124,7 +119,7 @@ describe('collectSkillsDiagnostics', () => {
   });
 
   it('skips links the skill list skips: to nothing or with a dot name', () => {
-    writeSkill(join(root, 'elsewhere'), 'hidden', 'name: hidden\ndescription: Hidden');
+    writeSkillFile(join(root, 'elsewhere'), 'hidden', 'name: hidden\ndescription: Hidden');
     mkdirSync(mangoDir);
     symlinkSync(join(root, 'elsewhere', 'hidden'), join(mangoDir, '.hidden'), 'junction');
     symlinkSync(join(root, 'gone'), join(mangoDir, 'dangling'), 'junction');

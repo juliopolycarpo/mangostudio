@@ -11,11 +11,11 @@ import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 
 import { getDb } from '../../../../src/db/database';
-import { updateAgentProfile } from '../../../../src/modules/agents/application/agent-settings-service';
 import {
   runSubagentTurn,
   type SubagentRuntimeInput,
 } from '../../../../src/modules/generation/application/subagent-runner';
+import { pinExploreSubagentModel } from '../../../support/agent-profile-fixtures';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
 import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import {
@@ -57,21 +57,6 @@ function delegationInput(): SubagentRuntimeInput {
   };
 }
 
-/** Pins (or, with `undefined`, unpins) the model on the built-in Explore agent. */
-async function pinSubagentModel(model: string | undefined): Promise<void> {
-  await updateAgentProfile(getDb(), USER_ID, SUBAGENT_ID, {
-    name: 'Explore',
-    description: 'Bounded research.',
-    role: 'subagent',
-    systemPrompt: 'Explore.',
-    ...(model ? { model } : {}),
-    toolNames: [],
-    toolsEnabled: false,
-    subagentIds: [],
-    metadata: {},
-  });
-}
-
 const overrideProvider = useProviderOverride();
 
 /** Registers the fake in place of the real adapter. */
@@ -101,7 +86,7 @@ describe.each(KEY_REJECTING_PROVIDER_TYPES)(
         provider: providerType,
         enabledModels: [PINNED_MODEL],
       });
-      await pinSubagentModel(PINNED_MODEL);
+      await pinExploreSubagentModel(USER_ID, SUBAGENT_ID, PINNED_MODEL);
     }
 
     it.each(REJECTION_STATUSES)(
@@ -162,7 +147,7 @@ describe('subagent on a 403 that is not about the key', () => {
       provider: 'openai',
       enabledModels: [PINNED_MODEL],
     });
-    await pinSubagentModel(PINNED_MODEL);
+    await pinExploreSubagentModel(USER_ID, SUBAGENT_ID, PINNED_MODEL);
 
     const result = await runSubagentTurn(delegationInput());
 
@@ -196,7 +181,7 @@ describe('subagent whose provider fails in its own words', () => {
       provider: 'openai',
       enabledModels: [PINNED_MODEL],
     });
-    await pinSubagentModel(PINNED_MODEL);
+    await pinExploreSubagentModel(USER_ID, SUBAGENT_ID, PINNED_MODEL);
 
     const result = await runSubagentTurn(delegationInput());
 
@@ -238,7 +223,7 @@ describe('subagent when the connector lookup fails', () => {
       provider: 'anthropic',
       enabledModels: [PINNED_MODEL],
     });
-    await pinSubagentModel(PINNED_MODEL);
+    await pinExploreSubagentModel(USER_ID, SUBAGENT_ID, PINNED_MODEL);
 
     const result = await runSubagentTurn({
       ...delegationInput(),
@@ -271,7 +256,7 @@ describe('subagent that inherits the parent model', () => {
       provider: 'anthropic',
       enabledModels: ['another-model'],
     });
-    await pinSubagentModel(undefined);
+    await pinExploreSubagentModel(USER_ID, SUBAGENT_ID, undefined);
 
     const result = await runSubagentTurn(delegationInput());
 

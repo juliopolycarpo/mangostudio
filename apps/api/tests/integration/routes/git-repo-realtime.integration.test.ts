@@ -21,9 +21,11 @@ import {
   createRealtimeBus,
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
-import { insertTestChat, insertTestUser } from '../../support/factories';
+import { insertTestUser } from '../../support/factories';
+import { insertTestChatId } from '../../support/factories/index';
 import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { getChatRoute } from '../../support/harness/get-chat-route';
 import { jsonRequest } from '../../support/harness/json-request';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
@@ -46,23 +48,12 @@ async function createRepoWithRemote(parent: string, name: string): Promise<strin
   return root;
 }
 
-async function addChat(userId: string, workdir: string): Promise<string> {
-  const chat = await insertTestChat(userId, { workdir });
-  return chat.id;
-}
-
-function getState(app: TestApp, chatId: string) {
-  const url = new URL('http://localhost/git/state');
-  url.searchParams.set('chatId', chatId);
-  return app.handle(new Request(url.toString()));
-}
-
 function postJson(app: TestApp, path: string, body: unknown) {
   return app.handle(jsonRequest(path, 'POST', body));
 }
 
 async function repoKeyOf(app: TestApp, chatId: string): Promise<string> {
-  const response = await getState(app, chatId);
+  const response = await getChatRoute(app, '/git/state', chatId);
   expect(response.status).toBe(200);
   const state = (await response.json()) as GitRepoState;
   expect(Value.Check(GitRepoStateSchema, state)).toBe(true);
@@ -111,11 +102,11 @@ async function createFixture() {
   const authenticated = createAuthenticatedApiTestApp(owner, gitRoutes);
   restoreAuth = authenticated.restore;
   const chats = {
-    root: await addChat(owner.id, root),
-    subdirectory: await addChat(owner.id, join(root, 'packages', 'api')),
-    linkedWorktree: await addChat(owner.id, linked),
-    throughSymlink: await addChat(owner.id, symlinked),
-    otherRepo: await addChat(owner.id, other),
+    root: await insertTestChatId(owner.id, { workdir: root }),
+    subdirectory: await insertTestChatId(owner.id, { workdir: join(root, 'packages', 'api') }),
+    linkedWorktree: await insertTestChatId(owner.id, { workdir: linked }),
+    throughSymlink: await insertTestChatId(owner.id, { workdir: symlinked }),
+    otherRepo: await insertTestChatId(owner.id, { workdir: other }),
   };
   return { app: authenticated.app, owner, chats, root };
 }

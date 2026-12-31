@@ -15,7 +15,6 @@ import {
   type ResourceFormat,
   type ResourceKind,
 } from '@mangostudio/shared/library';
-import { getLibraryLocation } from '@mangostudio/shared/library/host';
 import type { RuntimeLibrarySharing } from '@mangostudio/shared/runtime-contract';
 
 import type { AdapterCatalog } from '../../../../src/modules/library/application/adapters/registry';
@@ -25,24 +24,8 @@ import {
   previewLibraryPropagation,
 } from '../../../../src/modules/library/application/propagation-preview';
 import { LibraryRequestError } from '../../../../src/modules/library/domain/library-request-error';
+import { makeGhLibraryInstance } from '../../../support/library-instance';
 import { libraryLocationStatus } from '../../../support/library-location-status';
-
-function instance(
-  locationId: LibraryLocationId,
-  contentHash: string,
-  overrides: Partial<LibraryInstance> = {}
-): LibraryInstance {
-  return {
-    locationId,
-    path: `/home/test/${locationId}/gh`,
-    modifiedAtMs: 1,
-    format: getLibraryLocation(locationId)?.format ?? 'markdown-frontmatter',
-    valid: true,
-    contentHash,
-    sizeBytes: 12,
-    ...overrides,
-  } as LibraryInstance;
-}
 
 function resource(
   key: string,
@@ -171,8 +154,8 @@ function firstEntry(result: { entries: PropagationPreviewEntry[] }): Propagation
 }
 
 const ghSkill = resource('skill:gh', 'skill', 'gh', [
-  instance('mango-skills', 'hash-a'),
-  instance('claude-skills', 'hash-b'),
+  makeGhLibraryInstance('mango-skills', 'hash-a'),
+  makeGhLibraryInstance('claude-skills', 'hash-b'),
 ]);
 
 describe('previewLibraryPropagation — operation classification', () => {
@@ -180,8 +163,8 @@ describe('previewLibraryPropagation — operation classification', () => {
     const result = await preview(['skill:gh'], ['mango-skills', 'claude-skills', 'agents-skills'], {
       resources: [
         resource('skill:gh', 'skill', 'gh', [
-          instance('mango-skills', 'hash-a'),
-          instance('claude-skills', 'hash-b'),
+          makeGhLibraryInstance('mango-skills', 'hash-a'),
+          makeGhLibraryInstance('claude-skills', 'hash-b'),
         ]),
       ],
     });
@@ -218,8 +201,8 @@ describe('previewLibraryPropagation — operation classification', () => {
       await preview(['skill:gh'], ['agents-skills'], {
         resources: [
           resource('skill:gh', 'skill', 'gh', [
-            instance('mango-skills', 'same'),
-            instance('claude-skills', 'same'),
+            makeGhLibraryInstance('mango-skills', 'same'),
+            makeGhLibraryInstance('claude-skills', 'same'),
           ]),
         ],
       })
@@ -243,8 +226,8 @@ describe('previewLibraryPropagation — operation classification', () => {
       await preview(['skill:gh'], ['agents-skills'], {
         resources: [
           resource('skill:gh', 'skill', 'gh', [
-            instance('mango-skills', 'same', { modifiedAtMs: 10 }),
-            instance('claude-skills', 'same', { modifiedAtMs: 4_000 }),
+            makeGhLibraryInstance('mango-skills', 'same', { modifiedAtMs: 10 }),
+            makeGhLibraryInstance('claude-skills', 'same', { modifiedAtMs: 4_000 }),
           ]),
         ],
       })
@@ -268,7 +251,9 @@ describe('previewLibraryPropagation — operation classification', () => {
 describe('previewLibraryPropagation — blocked destinations', () => {
   it('blocks a writable destination whose scan failed while keeping other destinations usable', async () => {
     const result = await preview(['skill:gh'], ['claude-skills', 'agents-skills'], {
-      resources: [resource('skill:gh', 'skill', 'gh', [instance('mango-skills', 'hash-a')])],
+      resources: [
+        resource('skill:gh', 'skill', 'gh', [makeGhLibraryInstance('mango-skills', 'hash-a')]),
+      ],
       failedLocationIds: ['claude-skills'],
     });
 
@@ -319,7 +304,7 @@ describe('previewLibraryPropagation — blocked destinations', () => {
       await blockedReasonFor('claude-skills', {
         resources: [
           resource('skill:gh', 'skill', 'gh', [
-            instance('mango-skills', 'hash-a'),
+            makeGhLibraryInstance('mango-skills', 'hash-a'),
             {
               locationId: 'claude-skills',
               path: '/home/test/claude-skills/gh',
@@ -358,7 +343,7 @@ describe('previewLibraryPropagation — blocked destinations', () => {
       await preview(['instruction:project'], ['claude-instructions'], {
         resources: [
           resource('instruction:project', 'instruction', 'project', [
-            instance('cursor-rules', 'hash-a'),
+            makeGhLibraryInstance('cursor-rules', 'hash-a'),
           ]),
         ],
       })
@@ -371,7 +356,9 @@ describe('previewLibraryPropagation — blocked destinations', () => {
     // Regression: a disabled target used to fail the whole preview with a 422.
     const entry = firstEntry(
       await preview(['skill:gh'], ['agents-skills', 'cursor-skills'], {
-        resources: [resource('skill:gh', 'skill', 'gh', [instance('mango-skills', 'hash-a')])],
+        resources: [
+          resource('skill:gh', 'skill', 'gh', [makeGhLibraryInstance('mango-skills', 'hash-a')]),
+        ],
         enabledLocationIds: ['agents-skills'],
       })
     );
@@ -441,7 +428,9 @@ describe('previewLibraryPropagation — format adaptation', () => {
 
   const globalInstruction = (extra: LibraryInstance[] = []) =>
     resource('instruction:global', 'instruction', 'global', [
-      instance('claude-instructions', 'hash-a', { format: 'markdown-plain' as ResourceFormat }),
+      makeGhLibraryInstance('claude-instructions', 'hash-a', {
+        format: 'markdown-plain' as ResourceFormat,
+      }),
       ...extra,
     ]);
 
@@ -468,7 +457,7 @@ describe('previewLibraryPropagation — format adaptation', () => {
       await preview(['instruction:global'], ['cursor-rules'], {
         resources: [
           globalInstruction([
-            instance('cursor-rules', 'hash-b', { format: 'mdc' as ResourceFormat }),
+            makeGhLibraryInstance('cursor-rules', 'hash-b', { format: 'mdc' as ResourceFormat }),
           ]),
         ],
         adapters: mdcAdapters,
@@ -508,33 +497,33 @@ describe('previewLibraryPropagation — staleness binding', () => {
     });
 
   it('produces a stable token and hash for unchanged state', async () => {
-    const first = await previewGh([instance('mango-skills', 'hash-a')]);
-    const second = await previewGh([instance('mango-skills', 'hash-a')]);
+    const first = await previewGh([makeGhLibraryInstance('mango-skills', 'hash-a')]);
+    const second = await previewGh([makeGhLibraryInstance('mango-skills', 'hash-a')]);
 
     expect(second.stateHash).toBe(first.stateHash);
     expect(second.previewToken).toBe(first.previewToken);
   });
 
   it('changes the state hash when a source file changes', async () => {
-    const before = await previewGh([instance('mango-skills', 'hash-a')]);
-    const after = await previewGh([instance('mango-skills', 'hash-z')]);
+    const before = await previewGh([makeGhLibraryInstance('mango-skills', 'hash-a')]);
+    const after = await previewGh([makeGhLibraryInstance('mango-skills', 'hash-z')]);
 
     expect(after.stateHash).not.toBe(before.stateHash);
   });
 
   it('changes the state hash when the destination changes', async () => {
-    const before = await previewGh([instance('mango-skills', 'hash-a')]);
+    const before = await previewGh([makeGhLibraryInstance('mango-skills', 'hash-a')]);
     const after = await previewGh([
-      instance('mango-skills', 'hash-a'),
-      instance('claude-skills', 'hash-c'),
+      makeGhLibraryInstance('mango-skills', 'hash-a'),
+      makeGhLibraryInstance('claude-skills', 'hash-c'),
     ]);
 
     expect(after.stateHash).not.toBe(before.stateHash);
   });
 
   it('changes the state hash when a destination stops being writable', async () => {
-    const before = await previewGh([instance('mango-skills', 'hash-a')]);
-    const after = await previewGh([instance('mango-skills', 'hash-a')], {
+    const before = await previewGh([makeGhLibraryInstance('mango-skills', 'hash-a')]);
+    const after = await previewGh([makeGhLibraryInstance('mango-skills', 'hash-a')], {
       'claude-skills': libraryLocationStatus('claude-skills', { writable: false }),
     });
 
@@ -597,8 +586,12 @@ describe('previewLibraryPropagation — request validation', () => {
   a picker that omits a machine looks like one that does not have it.
 */
 describe('previewLibraryPropagation across machines', () => {
-  const ghOnLocal = resource('skill:gh', 'skill', 'gh', [instance('mango-skills', 'hash-local')]);
-  const ghOnRemote = resource('skill:gh', 'skill', 'gh', [instance('mango-skills', 'hash-remote')]);
+  const ghOnLocal = resource('skill:gh', 'skill', 'gh', [
+    makeGhLibraryInstance('mango-skills', 'hash-local'),
+  ]);
+  const ghOnRemote = resource('skill:gh', 'skill', 'gh', [
+    makeGhLibraryInstance('mango-skills', 'hash-remote'),
+  ]);
 
   it('offers every machine as a destination for the same location', async () => {
     const result = await preview(['skill:gh'], ['mango-skills', 'claude-skills'], {
@@ -642,7 +635,9 @@ describe('previewLibraryPropagation across machines', () => {
       environments: {
         'wsl-ubuntu': {
           resources: [
-            resource('skill:gh', 'skill', 'gh', [instance('claude-skills', 'hash-local')]),
+            resource('skill:gh', 'skill', 'gh', [
+              makeGhLibraryInstance('claude-skills', 'hash-local'),
+            ]),
           ],
         },
       },
@@ -816,7 +811,7 @@ describe('previewLibraryPropagation across machines', () => {
 
   it('compares directory hashes normally once both runtimes report the same domain', async () => {
     const matchingRemote = resource('skill:gh', 'skill', 'gh', [
-      instance('mango-skills', 'hash-local'),
+      makeGhLibraryInstance('mango-skills', 'hash-local'),
     ]);
     const result = await preview(['skill:gh'], ['mango-skills'], {
       resources: [ghOnLocal],
@@ -855,10 +850,10 @@ describe('previewLibraryPropagation across machines', () => {
 
   it('still compares file-backed resources across mixed directory-hash domains', async () => {
     const localInstruction = resource('instruction:global', 'instruction', 'global', [
-      instance('mango-instructions', 'file-hash-a'),
+      makeGhLibraryInstance('mango-instructions', 'file-hash-a'),
     ]);
     const remoteInstruction = resource('instruction:global', 'instruction', 'global', [
-      instance('mango-instructions', 'file-hash-b'),
+      makeGhLibraryInstance('mango-instructions', 'file-hash-b'),
     ]);
     const result = await preview(['instruction:global'], ['mango-instructions'], {
       resources: [localInstruction],
@@ -880,7 +875,7 @@ describe('previewLibraryPropagation across machines', () => {
 
 describe('previewLibraryPropagation with copies that are one file', () => {
   const targets: LibraryLocationId[] = ['mango-skills', 'agents-skills', 'claude-skills'];
-  const own = instance('mango-skills', 'new');
+  const own = makeGhLibraryInstance('mango-skills', 'new');
 
   it('names a location that a new copy would also appear in', async () => {
     const entry = firstEntry(
@@ -899,7 +894,9 @@ describe('previewLibraryPropagation with copies that are one file', () => {
   it('refuses to overwrite, but not to create, where the runtime cannot say what is shared', async () => {
     const entry = firstEntry(
       await preview(['skill:gh'], targets, {
-        resources: [resource('skill:gh', 'skill', 'gh', [own, instance('agents-skills', 'old')])],
+        resources: [
+          resource('skill:gh', 'skill', 'gh', [own, makeGhLibraryInstance('agents-skills', 'old')]),
+        ],
         sharing: null,
       })
     );

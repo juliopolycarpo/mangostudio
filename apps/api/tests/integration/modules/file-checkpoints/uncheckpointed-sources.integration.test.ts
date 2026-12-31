@@ -29,6 +29,7 @@ import {
 import { registerTools } from '../../../../src/services/tools/register-tools';
 import type { EffectiveToolSettings } from '../../../../src/services/tools/types';
 import { bashPath } from '../../../support/bash-path';
+import { readUncheckpointedSources } from '../../../support/checkpoint-rows';
 import { type ChatFixture, insertTestChat, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { makeFakeMcpHandle } from '../../../support/fixtures/mcp/fake-handle';
@@ -163,16 +164,6 @@ function revert() {
   return revertMessageFileCheckpoints(getDb(), chat.id, messageId);
 }
 
-async function storedSources(): Promise<string[]> {
-  const rows = await getDb()
-    .selectFrom('message_uncheckpointed_sources')
-    .select('source')
-    .where('chatId', '=', chat.id)
-    .where('messageId', '=', messageId)
-    .execute();
-  return rows.map((row) => row.source);
-}
-
 describe('revert reporting of writes it never checkpointed', () => {
   it('reports nothing extra for a turn that only ran builtin mutators', async () => {
     const path = join(tempDir, 'only-builtin.txt');
@@ -226,7 +217,7 @@ describe('revert reporting of writes it never checkpointed', () => {
 
     // Two shell calls and two MCP calls, one row each: recording is idempotent,
     // so a chatty turn cannot grow the table without bound.
-    expect((await storedSources()).sort()).toEqual(['mcp', 'shell']);
+    expect((await readUncheckpointedSources(chat.id, messageId)).sort()).toEqual(['mcp', 'shell']);
     expect(await revert()).toEqual({
       revertedFiles: 1,
       uncheckpointedSources: ['shell', 'mcp'],

@@ -20,14 +20,16 @@ import {
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { createTargetPaths } from '../../../src/services/runtime-client/target-paths';
-import { insertTestChat, insertTestUser } from '../../support/factories';
+import { insertTestChatId } from '../../support/factories/index';
 import { asGitPath } from '../../support/git-path';
 import {
   addFixtureSubmodule,
   initFixtureRepository,
   runFixtureGit,
 } from '../../support/git-repository';
-import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { useChatRouteFixture } from '../../support/harness/chat-route-fixture';
+import type { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { getChatRoute } from '../../support/harness/get-chat-route';
 import { removeFixtureDir, useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
@@ -69,19 +71,7 @@ async function createTempRepo(): Promise<{ root: string; parent: string }> {
   return { root, parent };
 }
 
-async function createChatFixture(workdir: string) {
-  const user = await insertTestUser();
-  const chat = await insertTestChat(user.id, { workdir });
-  const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
-  restoreAuth = authenticated.restore;
-  return { app: authenticated.app, chatId: chat.id, user };
-}
-
-/** A second chat for the same user, pointed at another directory of the same repository. */
-async function addChat(userId: string, workdir: string): Promise<string> {
-  const chat = await insertTestChat(userId, { workdir });
-  return chat.id;
-}
+const createChatFixture = useChatRouteFixture(gitRoutes);
 
 /** Removes `path` as the panel does: naming the commit its list shows for it. */
 async function sendRemoval(
@@ -102,12 +92,6 @@ function sendJson(app: TestApp, method: 'POST' | 'DELETE', body: unknown) {
   );
 }
 
-function listWorktrees(app: TestApp, chatId: string) {
-  const url = new URL('http://localhost/git/worktrees');
-  url.searchParams.set('chatId', chatId);
-  return app.handle(new Request(url.toString()));
-}
-
 afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
@@ -123,7 +107,7 @@ describe('Git worktree routes', () => {
     await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', linked]);
     const { app, chatId } = await createChatFixture(root);
 
-    const response = await listWorktrees(app, chatId);
+    const response = await getChatRoute(app, '/git/worktrees', chatId);
     const payload = (await response.json()) as GitWorktreeListResponse;
 
     expect(response.status).toBe(200);
@@ -224,13 +208,13 @@ describe('Git worktree routes', () => {
       const nested = join(linked, 'packages');
       await mkdir(nested);
       const { app, chatId, user } = await createChatFixture(nested);
-      const mainChatId = await addChat(user.id, root);
+      const mainChatId = await insertTestChatId(user.id, { workdir: root });
 
       const fromLinked = (await (
-        await listWorktrees(app, chatId)
+        await getChatRoute(app, '/git/worktrees', chatId)
       ).json()) as GitWorktreeListResponse;
       const fromMain = (await (
-        await listWorktrees(app, mainChatId)
+        await getChatRoute(app, '/git/worktrees', mainChatId)
       ).json()) as GitWorktreeListResponse;
 
       expect(Value.Check(GitWorktreeListResponseSchema, fromLinked)).toBe(true);
@@ -424,7 +408,7 @@ describe('Git worktree routes', () => {
     const target = join(parent, 'feature');
     await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', target]);
     const { app, chatId, user } = await createChatFixture(root);
-    await addChat(user.id, target);
+    await insertTestChatId(user.id, { workdir: target });
 
     const response = await sendRemoval(app, { chatId, path: target });
 
@@ -434,7 +418,9 @@ describe('Git worktree routes', () => {
       error: expect.stringContaining('Another chat'),
     });
     // Refused before Git ran: the worktree is still registered and on disk.
-    const listed = (await (await listWorktrees(app, chatId)).json()) as GitWorktreeListResponse;
+    const listed = (await (
+      await getChatRoute(app, '/git/worktrees', chatId)
+    ).json()) as GitWorktreeListResponse;
     expect(listed.worktrees.map((worktree) => worktree.path)).toContain(asGitPath(target));
   });
 
@@ -447,7 +433,7 @@ describe('Git worktree routes', () => {
       const { app, chatId, user } = await createChatFixture(root);
 
       for (const spelling of [join(target, 'packages', 'ui'), `${target}/`, `${target}/./`]) {
-        const siblingChatId = await addChat(user.id, spelling);
+        const siblingChatId = await insertTestChatId(user.id, { workdir: spelling });
 
         const response = await sendRemoval(app, { chatId, path: target });
 
@@ -477,7 +463,7 @@ describe('Git worktree routes', () => {
       const { app, chatId, user } = await createChatFixture(root);
 
       for (const spelling of [join(alias, 'feature'), join(alias, 'feature', 'packages')]) {
-        const siblingChatId = await addChat(user.id, spelling);
+        const siblingChatId = await insertTestChatId(user.id, { workdir: spelling });
 
         const response = await sendRemoval(app, { chatId, path: target });
 
@@ -505,7 +491,7 @@ describe('Git worktree routes', () => {
       const target = join(parent, 'feature');
       await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', target]);
       const { app, chatId, user } = await createChatFixture(root);
-      await addChat(user.id, join(parent, 'FEATURE'));
+      await insertTestChatId(user.id, { workdir: join(parent, 'FEATURE') });
 
       const response = await sendRemoval(app, { chatId, path: target });
 
@@ -530,9 +516,11 @@ describe('Git worktree routes', () => {
       const alias = join(parent, 'alias');
       await symlink(parent, alias, symlinkType);
       const { app, chatId, user } = await createChatFixture(root);
-      await addChat(user.id, join(alias, 'bound'));
+      await insertTestChatId(user.id, { workdir: join(alias, 'bound') });
 
-      const listed = (await (await listWorktrees(app, chatId)).json()) as GitWorktreeListResponse;
+      const listed = (await (
+        await getChatRoute(app, '/git/worktrees', chatId)
+      ).json()) as GitWorktreeListResponse;
       const refusal = await sendRemoval(app, { chatId, path: bound });
       const removal = await sendRemoval(app, { chatId, path: free });
 
@@ -562,8 +550,8 @@ describe('Git worktree routes', () => {
       await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', target]);
       const { app, chatId, user } = await createChatFixture(root);
       // The main worktree, and a directory that merely shares the name's prefix.
-      await addChat(user.id, root);
-      await addChat(user.id, join(parent, 'feature-2'));
+      await insertTestChatId(user.id, { workdir: root });
+      await insertTestChatId(user.id, { workdir: join(parent, 'feature-2') });
 
       const response = await sendRemoval(app, { chatId, path: target });
       const payload = (await response.json()) as GitWorktreeListResponse;
@@ -691,7 +679,7 @@ describe('Git worktree routes', () => {
       const linked = join(parent, 'feature');
       await runFixtureGit(root, ['worktree', 'add', '-b', 'feat/panel', linked]);
       const { app, chatId, user } = await createChatFixture(root);
-      const linkedChatId = await addChat(user.id, linked);
+      const linkedChatId = await insertTestChatId(user.id, { workdir: linked });
 
       const [fromMain, fromLinked] = await Promise.all([
         sendJson(app, 'POST', {
@@ -712,7 +700,9 @@ describe('Git worktree routes', () => {
       expect(fromLinked.status).toBe(200);
       // Both registrations survive: the second add read a registry the first had
       // finished writing rather than one it was halfway through.
-      const listed = (await (await listWorktrees(app, chatId)).json()) as GitWorktreeListResponse;
+      const listed = (await (
+        await getChatRoute(app, '/git/worktrees', chatId)
+      ).json()) as GitWorktreeListResponse;
       expect(listed.worktrees.map((worktree) => worktree.path).sort()).toEqual(
         [root, linked, join(parent, 'from-main'), join(parent, 'from-linked')].map(asGitPath).sort()
       );

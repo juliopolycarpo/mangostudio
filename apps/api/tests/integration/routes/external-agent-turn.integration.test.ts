@@ -19,6 +19,7 @@ import { requiresWorkspaceTrust } from '../../../src/modules/external-agents/app
 import { createExternalAgentTurnRoutes } from '../../../src/modules/external-agents/http/external-agent-turn-routes';
 import { insertTestExternalChat, insertTestMessage, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import {
   installRecordingRealtimeBus,
   restoreRealtimeBus,
@@ -153,14 +154,6 @@ function mount(
   return app;
 }
 
-function post(path: string, body: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
 beforeEach(async () => {
   const created = await insertTestUser();
   user = { id: created.id, name: 'External Turn User', email: `${created.id}@mangostudio.test` };
@@ -177,7 +170,7 @@ describe('external agent approval route', () => {
     const app = mount(controller);
 
     const response = await app.handle(
-      post(`/chats/${chatId}/external-agent/respond`, {
+      jsonRequest(`/chats/${chatId}/external-agent/respond`, 'POST', {
         requestId: 'req-1',
         optionId: 'approve',
       })
@@ -193,7 +186,10 @@ describe('external agent approval route', () => {
       stubController({ status: 'rejected', reason: 'unknown-option' }).controller
     );
     const optionResponse = await unknownOption.handle(
-      post(`/chats/${chatId}/external-agent/respond`, { requestId: 'req-1', optionId: 'nope' })
+      jsonRequest(`/chats/${chatId}/external-agent/respond`, 'POST', {
+        requestId: 'req-1',
+        optionId: 'nope',
+      })
     );
     expect(optionResponse.status).toBe(400);
     // The wire body is the rejection alone, unchanged by the per-status schemas.
@@ -204,7 +200,10 @@ describe('external agent approval route', () => {
       stubController({ status: 'rejected', reason: 'not-found' }).controller
     );
     const requestResponse = await unknownRequest.handle(
-      post(`/chats/${chatId}/external-agent/respond`, { requestId: 'gone', optionId: 'approve' })
+      jsonRequest(`/chats/${chatId}/external-agent/respond`, 'POST', {
+        requestId: 'gone',
+        optionId: 'approve',
+      })
     );
     expect(requestResponse.status).toBe(404);
     expect(await requestResponse.json()).toEqual({ status: 'rejected', reason: 'not-found' });
@@ -213,7 +212,10 @@ describe('external agent approval route', () => {
   it('maps an expired or already-resolved approval to 409', async () => {
     const app = mount(stubController({ status: 'rejected', reason: 'expired' }).controller);
     const response = await app.handle(
-      post(`/chats/${chatId}/external-agent/respond`, { requestId: 'req-1', optionId: 'approve' })
+      jsonRequest(`/chats/${chatId}/external-agent/respond`, 'POST', {
+        requestId: 'req-1',
+        optionId: 'approve',
+      })
     );
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ status: 'rejected', reason: 'expired' });
@@ -226,7 +228,7 @@ describe('external agent steer route', () => {
     const app = mount(controller);
 
     const response = await app.handle(
-      post(`/chats/${chatId}/external-agent/steer`, {
+      jsonRequest(`/chats/${chatId}/external-agent/steer`, 'POST', {
         clientMessageId: 'steer-1',
         text: 'actually use the existing helper',
       })
@@ -254,7 +256,7 @@ describe('external agent steer route', () => {
       const refused = { accepted: false, reasonCode, recorded: true } as const;
       const app = mount(stubSteerController(refused).controller);
       const response = await app.handle(
-        post(`/chats/${chatId}/external-agent/steer`, {
+        jsonRequest(`/chats/${chatId}/external-agent/steer`, 'POST', {
           clientMessageId: `steer-${reasonCode}`,
           text: 'hello',
         })
@@ -268,7 +270,7 @@ describe('external agent steer route', () => {
   it('answers an unknown delivery with 200 and its own body, not a conflict', async () => {
     const app = mount(stubSteerController({ accepted: false, deliveryUnknown: true }).controller);
     const response = await app.handle(
-      post(`/chats/${chatId}/external-agent/steer`, {
+      jsonRequest(`/chats/${chatId}/external-agent/steer`, 'POST', {
         clientMessageId: 'steer-unknown',
         text: 'hello',
       })
@@ -281,7 +283,10 @@ describe('external agent steer route', () => {
   it('rejects an empty steer body', async () => {
     const app = mount(stubSteerController({ accepted: true }).controller);
     const response = await app.handle(
-      post(`/chats/${chatId}/external-agent/steer`, { clientMessageId: 'steer-1', text: '' })
+      jsonRequest(`/chats/${chatId}/external-agent/steer`, 'POST', {
+        clientMessageId: 'steer-1',
+        text: '',
+      })
     );
     expect(response.status).toBe(422);
   });
@@ -297,7 +302,7 @@ describe('fork with runner', () => {
     );
 
     const response = await app.handle(
-      post(`/chats/${chatId}/fork-with-runner`, {
+      jsonRequest(`/chats/${chatId}/fork-with-runner`, 'POST', {
         runner: { kind: 'mangostudio', agentId: 'default' },
       })
     );
@@ -317,7 +322,7 @@ describe('fork with runner', () => {
       stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
     );
     const response = await app.handle(
-      post(`/chats/${chatId}/fork-with-runner`, {
+      jsonRequest(`/chats/${chatId}/fork-with-runner`, 'POST', {
         runner: { kind: 'mangostudio', agentId: 'default' },
       })
     );
@@ -359,7 +364,7 @@ describe('fork with runner', () => {
 
     const response = await app.handle(
       // `AgentIdSchema` rejects this, so the request never reaches the insert.
-      post(`/chats/${chatId}/fork-with-runner`, {
+      jsonRequest(`/chats/${chatId}/fork-with-runner`, 'POST', {
         runner: { kind: 'mangostudio', agentId: 'not a valid agent id' },
       })
     );
@@ -382,7 +387,7 @@ describe('fork with runner', () => {
       stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
     );
     const response = await app.handle(
-      post(`/chats/${foreignChatId}/fork-with-runner`, {
+      jsonRequest(`/chats/${foreignChatId}/fork-with-runner`, 'POST', {
         runner: { kind: 'external', targetId: 'cursor' },
       })
     );
@@ -411,7 +416,7 @@ describe('trusting a workspace for an external agent', () => {
     const app = mount(anyController());
 
     const response = await app.handle(
-      post(`/chats/${cursorChatId}/external-agent/trust-workspace`, trustBody())
+      jsonRequest(`/chats/${cursorChatId}/external-agent/trust-workspace`, 'POST', trustBody())
     );
 
     expect(response.status).toBe(200);
@@ -440,7 +445,7 @@ describe('trusting a workspace for an external agent', () => {
       },
     });
     const response = await app.handle(
-      post(`/chats/${cursorChatId}/external-agent/trust-workspace`, trustBody())
+      jsonRequest(`/chats/${cursorChatId}/external-agent/trust-workspace`, 'POST', trustBody())
     );
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ code: ERROR_CODES.CONFLICT });
@@ -458,7 +463,9 @@ describe('trusting a workspace for an external agent', () => {
     expect(await requiresWorkspaceTrust(scope, getDb())).toBe(true);
 
     const app = mount(anyController());
-    await app.handle(post(`/chats/${cursorChatId}/external-agent/trust-workspace`, trustBody()));
+    await app.handle(
+      jsonRequest(`/chats/${cursorChatId}/external-agent/trust-workspace`, 'POST', trustBody())
+    );
 
     expect(await requiresWorkspaceTrust(scope, getDb())).toBe(false);
     // The grant is one directory on one machine, never a blanket.
@@ -490,7 +497,11 @@ describe('trusting a workspace for an external agent', () => {
     const app = mount(anyController());
 
     const response = await app.handle(
-      post(`/chats/${codexChatId}/external-agent/trust-workspace`, trustBody('codex'))
+      jsonRequest(
+        `/chats/${codexChatId}/external-agent/trust-workspace`,
+        'POST',
+        trustBody('codex')
+      )
     );
 
     expect(response.status).toBe(200);
@@ -514,7 +525,7 @@ describe('trusting a workspace for an external agent', () => {
 
     for (const body of stale) {
       const response = await app.handle(
-        post(`/chats/${cursorChatId}/external-agent/trust-workspace`, body)
+        jsonRequest(`/chats/${cursorChatId}/external-agent/trust-workspace`, 'POST', body)
       );
       expect(response.status).toBe(409);
     }
@@ -528,7 +539,7 @@ describe('trusting a workspace for an external agent', () => {
     const app = mount(anyController());
 
     const response = await app.handle(
-      post(`/chats/${cursorChatId}/external-agent/trust-workspace`, trustBody())
+      jsonRequest(`/chats/${cursorChatId}/external-agent/trust-workspace`, 'POST', trustBody())
     );
     expect(response.status).toBe(400);
   });
@@ -545,7 +556,7 @@ describe('trusting a workspace for an external agent', () => {
 
     const app = mount(anyController());
     const response = await app.handle(
-      post(`/chats/${foreignChatId}/external-agent/trust-workspace`, trustBody())
+      jsonRequest(`/chats/${foreignChatId}/external-agent/trust-workspace`, 'POST', trustBody())
     );
     expect(response.status).toBe(404);
   });
@@ -557,7 +568,7 @@ describe('trusting a workspace for an external agent', () => {
     });
 
     const response = await app.handle(
-      post(`/chats/${cursorChatId}/external-agent/trust-workspace`, trustBody())
+      jsonRequest(`/chats/${cursorChatId}/external-agent/trust-workspace`, 'POST', trustBody())
     );
 
     expect(response.status).toBe(503);
@@ -575,7 +586,7 @@ describe('trusting a workspace for an external agent', () => {
     });
 
     const response = await app.handle(
-      post(`/chats/${cursorChatId}/external-agent/trust-workspace`, trustBody())
+      jsonRequest(`/chats/${cursorChatId}/external-agent/trust-workspace`, 'POST', trustBody())
     );
     const text = await response.text();
 
@@ -608,7 +619,7 @@ describe('external agent review route', () => {
     });
 
     const response = await app.handle(
-      post(`/chats/${chatId}/external-agent/review`, {
+      jsonRequest(`/chats/${chatId}/external-agent/review`, 'POST', {
         ...REVIEW_BODY,
         displayPrompt: 'Review my changes',
       })
@@ -636,7 +647,7 @@ describe('external agent review route', () => {
       streamExternalTurn: stream.streamExternalTurn,
     });
 
-    await app.handle(post(`/chats/${chatId}/external-agent/review`, REVIEW_BODY));
+    await app.handle(jsonRequest(`/chats/${chatId}/external-agent/review`, 'POST', REVIEW_BODY));
 
     expect(stream.calls[0]?.prompt).toBe('Review my uncommitted changes.');
   });
@@ -654,7 +665,9 @@ describe('external agent review route', () => {
       streamExternalTurn: stream.streamExternalTurn,
     });
 
-    const response = await app.handle(post(`/chats/${chatId}/external-agent/review`, REVIEW_BODY));
+    const response = await app.handle(
+      jsonRequest(`/chats/${chatId}/external-agent/review`, 'POST', REVIEW_BODY)
+    );
 
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
@@ -672,7 +685,7 @@ describe('external agent review route', () => {
     });
 
     const response = await app.handle(
-      post(`/chats/${chatId}/external-agent/review`, {
+      jsonRequest(`/chats/${chatId}/external-agent/review`, 'POST', {
         target: { type: 'baseBranch', branch: 'main' },
       })
     );
@@ -689,7 +702,7 @@ describe('external agent review route', () => {
     });
 
     const response = await app.handle(
-      post('/chats/chat-that-is-not-theirs/external-agent/review', REVIEW_BODY)
+      jsonRequest('/chats/chat-that-is-not-theirs/external-agent/review', 'POST', REVIEW_BODY)
     );
 
     expect(response.status).toBe(404);

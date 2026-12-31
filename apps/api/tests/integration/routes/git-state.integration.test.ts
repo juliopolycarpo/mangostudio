@@ -22,6 +22,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { getChatRoute } from '../../support/harness/get-chat-route';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
@@ -31,12 +32,6 @@ function createTempDir(): Promise<string> {
   // `git rev-parse --show-toplevel` resolves symlinks, and the system temp dir
   // is one on macOS, so compare against the real path the routes will report.
   return realpath(makeFixtureDir());
-}
-
-function getState(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], chatId: string) {
-  const url = new URL('http://localhost/git/state');
-  url.searchParams.set('chatId', chatId);
-  return app.handle(new Request(url.toString()));
 }
 
 afterEach(() => {
@@ -59,7 +54,7 @@ describe('git routes', () => {
     bus.subscribe(user.id, (event) => events.push(event));
     setRealtimeBusForTests(bus);
 
-    const before = await getState(app, chat.id);
+    const before = await getChatRoute(app, '/git/state', chat.id);
     const beforePayload = (await before.json()) as GitRepoState;
     expect(before.status).toBe(200);
     expect(Value.Check(GitRepoStateSchema, beforePayload)).toBe(true);
@@ -84,7 +79,7 @@ describe('git routes', () => {
       },
     ]);
 
-    const after = await getState(app, chat.id);
+    const after = await getChatRoute(app, '/git/state', chat.id);
     const afterPayload = (await after.json()) as GitRepoState;
     expect(after.status).toBe(200);
     expect(Value.Check(GitRepoStateSchema, afterPayload)).toBe(true);
@@ -107,7 +102,7 @@ describe('git routes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
 
-    const response = await getState(app, chat.id);
+    const response = await getChatRoute(app, '/git/state', chat.id);
     const payload = (await response.json()) as GitRepoState;
     expect(response.status).toBe(200);
     expect(Value.Check(GitRepoStateSchema, payload)).toBe(true);
@@ -125,7 +120,7 @@ describe('git routes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(requestingUser, gitRoutes);
     restoreAuth = restore;
 
-    const response = await getState(app, foreignChat.id);
+    const response = await getChatRoute(app, '/git/state', foreignChat.id);
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({
       error: 'Chat belongs to another user',
@@ -139,7 +134,7 @@ describe('git routes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
 
-    const response = await getState(app, chat.id);
+    const response = await getChatRoute(app, '/git/state', chat.id);
     const payload = await response.json();
     expect(response.status).toBe(200);
     expect(Value.Check(GitRepoStateSchema, payload)).toBe(true);
