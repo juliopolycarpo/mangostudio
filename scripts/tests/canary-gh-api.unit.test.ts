@@ -132,7 +132,7 @@ describe('createCanaryGhApi.list', () => {
   });
 
   test.each([
-    ['an empty page collection', [], 'expected nonempty paginated array'],
+    ['an empty page collection', [], 'expected a nonempty array of pages'],
     ['a page without the collection', [{ total_count: 0 }], 'expected page.jobs array'],
     [
       'a page without a count',
@@ -145,12 +145,20 @@ describe('createCanaryGhApi.list', () => {
         { total_count: 1, jobs: [{ id: 1 }] },
         { total_count: 2, jobs: [] },
       ],
-      'expected stable total_count 1 | received 2',
+      'expected total_count 1 on every page | received 2',
     ],
     [
       'fewer entries than the count',
       [{ total_count: 2, jobs: [{ id: 1 }] }],
-      'expected complete jobs collection (2 entries) | received 1',
+      'expected 2 entries | received 1',
+    ],
+    [
+      'an entry that moved to the next page during the read',
+      [
+        { total_count: 2, jobs: [{ id: 1 }] },
+        { total_count: 2, jobs: [{ id: 1 }] },
+      ],
+      'expected every entry once | received entry ID 1 twice',
     ],
   ])('rejects %s naming the request', (_name, pages, expected) => {
     const { api, runner } = fixture();

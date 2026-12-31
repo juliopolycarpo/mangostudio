@@ -161,8 +161,8 @@ test.each([200, 401, 403, 429, 500, 503])(
 );
 
 test.each([
-  { pages: [], message: 'expected nonempty array of pages' },
-  { pages: [{}], message: 'expected complete array collection' },
+  { pages: [], message: 'expected a nonempty array of pages' },
+  { pages: [{}], message: 'expected an array on every page' },
   { pages: [[null]], message: 'Invalid release listing entry: expected object; received null' },
   {
     pages: [[{ id: 1, draft: true }]],
@@ -197,7 +197,7 @@ test.each([
       [{ id: 1, tag_name: 'other', draft: false }],
       [{ id: 1, tag_name: 'v1.0.0', draft: true }],
     ],
-    message: 'Duplicate GitHub paginated entry ID',
+    message: 'expected every entry once | received entry ID 1 twice',
   },
 ])(
   'malformed or repeated release pages cannot establish absence: %j',
@@ -323,7 +323,9 @@ test('reads every release asset page and rejects duplicate IDs', async () => {
   runner.pages(path, [[{ id: 1 }], [{ id: 2 }]]);
   expect(await client.listAssets(1)).toEqual([{ id: 1 }, { id: 2 }]);
   runner.pages(path, [[{ id: 1 }], [{ id: 1 }]]);
-  await expect(client.listAssets(1)).rejects.toThrow('Duplicate GitHub paginated entry ID: 1');
+  await expect(client.listAssets(1)).rejects.toThrow(
+    'expected every entry once | received entry ID 1 twice'
+  );
 });
 test.each([[], {}, [{}], [null], [[{ id: 0 }]]].map((pages) => ({ pages })))(
   'rejects invalid array pages %j',
@@ -376,7 +378,7 @@ test('pagination CLI and JSON failures do not become empty lists', async () => {
     stdout: Buffer.from('broken'),
     stderr: '',
   });
-  await expect(client.list(`${BASE}/test`)).rejects.toThrow('expected JSON page collection');
+  await expect(client.list(`${BASE}/test`)).rejects.toThrow('expected a JSON page collection');
 });
 test.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
   'rejects invalid release/asset ID %i before IO',
@@ -468,7 +470,7 @@ test('refuses cyclic and unbounded tag chains', async () => {
       object: { type: 'tag', sha: String(depth + 1).repeat(40) },
     });
   }
-  await expect(client.resolveTag('deep')).rejects.toThrow('depth exceeds8');
+  await expect(client.resolveTag('deep')).rejects.toThrow('depth exceeds 8');
 });
 test('writes through the owned runner and rejects failure without echoing secret output', () => {
   const { runner, client } = fixture();
@@ -648,7 +650,7 @@ test('a counted listing that stays incomplete fails closed after three reads', a
   const runner = new SequencedPagesRunner([incompleteCountedPage]);
   const client = new CanaryGitHub('owner/repo', runner, sleeper.sleep);
   await expect(client.list(`${BASE}/test`, 'jobs')).rejects.toThrow(
-    'Incomplete GitHub pages: expected 2 entries; received 1'
+    'expected 2 entries | received 1'
   );
   expect(runner.calls).toBe(3);
   expect(sleeper.delays).toEqual([5_000, 10_000]);
@@ -759,7 +761,7 @@ test('malformed JSON names the request and shows the truncated body received', a
     .getJson(`${BASE}/test`)
     .catch((error: Error) => error.message);
   expect(failureMessage).toContain(
-    `Invalid GET ${BASE}/test; expected valid JSON for HTTP200 | received <html>xxx`
+    `Invalid GET ${BASE}/test; expected valid JSON for HTTP 200 | received <html>xxx`
   );
   expect(failureMessage).toContain('(413 chars)');
 });
