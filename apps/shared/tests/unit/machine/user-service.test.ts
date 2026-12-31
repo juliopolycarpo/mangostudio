@@ -773,6 +773,13 @@ describe('createUserServiceManager on win32', () => {
     expect(script.split('\n')[0]).toStartWith("$ProgressPreference = 'SilentlyContinue'; ");
   });
 
+  it('searches only the modules that ship with Windows in every script it runs', async () => {
+    const host = new FakeServiceHost({ platform: 'win32' });
+    await createUserServiceManager(IDENTITY, host.deps()).start();
+    const script = decodePowerShellArgv(host.argv[0] ?? []) ?? '';
+    expect(script.split('\n')[0]).toContain('$env:PSModulePath = "$PSHOME\\Modules"; ');
+  });
+
   it('quotes the script own error text, not a CLIXML envelope, when a task command fails', async () => {
     const host = new FakeServiceHost({
       platform: 'win32',

@@ -592,8 +592,10 @@ function renderScheduledTaskSetArgumentsScript(taskName: string, taskArguments: 
  *
  * `-EncodedCommand` with a piped stderr makes PowerShell write its streams as CLIXML. The
  * preamble silences the progress records (a cold start emits "Preparing modules for first
- * use."); the error records cannot be silenced on 5.1, so `run` decodes them. It shares the
- * script's first line, so error positions keep their line numbers.
+ * use."); the error records cannot be silenced on 5.1, so `run` decodes them. It also cuts the
+ * module path to the folder that ships with Windows, which has every command the scripts use:
+ * PowerShell looks through all of it for the first command of each module, over 20 s with many
+ * modules installed. It shares the script's first line, so error positions keep their line numbers.
  * // Usage: await deps.exec(powershellArgv('Get-Date'))
  */
 export function powershellArgv(script: string): string[] {
@@ -604,7 +606,9 @@ export function powershellArgv(script: string): string[] {
     '-ExecutionPolicy',
     'Bypass',
     '-EncodedCommand',
-    encodePowerShell(`$ProgressPreference = 'SilentlyContinue'; ${script}`),
+    encodePowerShell(
+      `$ProgressPreference = 'SilentlyContinue'; $env:PSModulePath = "$PSHOME\\Modules"; ${script}`
+    ),
   ];
 }
 

@@ -802,10 +802,12 @@ mod windows {
             // `-EncodedCommand` with a piped stderr makes PowerShell write its streams as
             // CLIXML. This silences the progress records (a cold start emits "Preparing
             // modules for first use."); the error records cannot be silenced on 5.1, so
-            // the failure text below is decoded. Same line, so error positions keep their
-            // line numbers.
+            // the failure text below is decoded. The module path is cut to the folder that ships
+            // with Windows, which has every command used here: PowerShell looks through all of it
+            // for the first command of each module, over 20 s with many modules installed. Same
+            // line, so error positions keep their line numbers.
             let encoded = encode_script(&format!(
-                "$ProgressPreference = 'SilentlyContinue'; {script}"
+                "$ProgressPreference = 'SilentlyContinue'; $env:PSModulePath = \"$PSHOME\\Modules\"; {script}"
             ));
             let mut child = Command::new("powershell.exe")
                 // No console window for the manager call: `service` and
@@ -2397,6 +2399,23 @@ mod windows_tests {
         .unwrap_or_else(|error| {
             panic!("expected shim {pid} and all captured descendants stopped | received: {error}")
         });
+    }
+
+    /// Modules of the user and of other products can number in the hundreds, and searching them
+    /// takes longer than an operator's command may.
+    #[test]
+    fn a_script_finds_its_commands_in_the_modules_that_ship_with_windows_alone() {
+        use super::windows::ProcessExec;
+
+        let commands = "'Get-ScheduledTask', 'Get-CimInstance', 'ConvertTo-Json', 'Start-Sleep'";
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'\n$env:PSModulePath -eq \"$PSHOME\\Modules\"\n@({commands} | ForEach-Object {{ Get-Command $_ }}).Count"
+        );
+        let (ok, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT).unwrap();
+        assert!(
+            ok && output.split_whitespace().eq(["True", "4"]),
+            "expected only PowerShell's own module folder and 4 commands in it | received: {ok} {output}"
+        );
     }
 
     #[test]
