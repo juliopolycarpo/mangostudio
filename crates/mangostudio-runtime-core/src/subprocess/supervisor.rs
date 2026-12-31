@@ -237,7 +237,8 @@ pub struct ProcessBudget {
     pub max_stdout_bytes: usize,
     /// Retained stderr bytes; excess is drained and marked truncated.
     pub max_stderr_bytes: usize,
-    /// Maximum post-exit wait for inherited stdout/stderr writers.
+    /// Maximum post-exit wait for inherited stdout/stderr writers. Shorter than `deadline`, it also
+    /// keeps a child that exited in time from counting as timed out because of them.
     pub post_exit_drain: Duration,
 }
 
@@ -1002,7 +1003,10 @@ async fn supervise_child(
     )
     .await;
     let mut cause = stops.cause;
-    if drain_reached_deadline && cause == ProcessTerminalCause::Exited {
+    // With a drain of its own, a caller asked for the direct child's outcome: that one ended in
+    // time, however late, and whatever still held its pipes shows as incomplete output.
+    let drain_is_the_deadline = budget.post_exit_drain >= budget.deadline;
+    if drain_reached_deadline && drain_is_the_deadline && cause == ProcessTerminalCause::Exited {
         cause = ProcessTerminalCause::TimedOut;
     }
     stopped_capture.apply(&mut stdout, &mut stderr);
@@ -2497,7 +2501,9 @@ exit 0",
             .wait()
             .await;
 
-        assert_eq!(terminal.cause, ProcessTerminalCause::TimedOut);
+        // It ended in time by itself; only its leftover was cut off.
+        assert_eq!(terminal.cause, ProcessTerminalCause::Exited);
+        assert!(terminal.ended_leftovers);
         assert!(terminal.stdout.incomplete);
         assert!(started.elapsed() < Duration::from_secs(2));
     }

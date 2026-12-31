@@ -1771,19 +1771,32 @@ mod real {
     /// kept, and the leftover in its group is killed.
     #[tokio::test]
     async fn an_exited_real_step_with_a_background_child_on_its_pipes_succeeds() {
-        let dir = ScratchDir::created("install-real-leftover");
+        leaves_a_background_child("real-leftover", "0", 20_000).await;
+    }
+
+    /// The same when the installer ends so late that its timeout cuts the wait for the leftover.
+    #[tokio::test]
+    async fn a_step_that_exits_just_before_its_timeout_did_not_time_out() {
+        leaves_a_background_child("real-late-leftover", "1.5", 2_000).await;
+    }
+
+    async fn leaves_a_background_child(run_id: &str, runs_for: &str, timeout_ms: u64) {
+        let dir = ScratchDir::created(&format!("install-{run_id}"));
         let pid_file = dir.join("grandchild.pid");
         let program = script(
             &dir,
             "daemonize.sh",
-            &format!("sleep 60 & echo $! > {}; echo done", pid_file.display()),
+            &format!(
+                "sleep 60 & echo $! > {}; sleep {runs_for}; echo done",
+                pid_file.display()
+            ),
         );
         let events = RecordingEvents::open();
         let runs = Arc::new(InstallRuns::default());
 
         let result = service(&runs)
             .run(
-                params("real-leftover", &program, &dir.join("install.log"), 20_000),
+                params(run_id, &program, &dir.join("install.log"), timeout_ms),
                 Arc::clone(&events) as Arc<dyn InstallEvents>,
                 CancellationToken::new(),
                 effect_claim(),

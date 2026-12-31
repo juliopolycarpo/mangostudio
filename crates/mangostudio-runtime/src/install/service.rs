@@ -426,7 +426,9 @@ impl Service {
         let (tap, chunks) = ProcessOutputTap::channel(OUTPUT_TAP_CHUNKS);
         let mut request = ProcessRequest::new(&plan.argv[0], plan.argv[1..].iter().cloned())
             .with_budget(
-                ProcessBudget::new(plan.timeout, 0, 0).with_post_exit_drain(POST_EXIT_DRAIN),
+                // Always shorter than the timeout, or a short recipe would wait it out.
+                ProcessBudget::new(plan.timeout, 0, 0)
+                    .with_post_exit_drain(POST_EXIT_DRAIN.min(plan.timeout / 2)),
             )
             .with_output_tap(tap);
         // An install runs for minutes; the short slots are Git's, `gh`'s and the probes'.
