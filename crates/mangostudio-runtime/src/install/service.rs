@@ -54,6 +54,11 @@ const CONSENT_POLL: Duration = Duration::from_millis(100);
 /// Unread output chunks one run may hold before the pipe reader waits for the owner.
 const OUTPUT_TAP_CHUNKS: usize = 64;
 
+/// How long a background process that a step left behind may go on, with its output still read,
+/// once the step has exited. It holds the pipes open, and waiting for it until the step's timeout
+/// would report a finished install as timed out.
+const POST_EXIT_DRAIN: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
+
 /// Publishes `install.output` frames for one run.
 pub(crate) trait InstallEvents: Send + Sync {
     /// `Ok(false)` means the session can no longer carry frames; `Err` refuses only this frame.
@@ -420,7 +425,11 @@ impl Service {
         };
         let (tap, chunks) = ProcessOutputTap::channel(OUTPUT_TAP_CHUNKS);
         let mut request = ProcessRequest::new(&plan.argv[0], plan.argv[1..].iter().cloned())
-            .with_budget(ProcessBudget::new(plan.timeout, 0, 0))
+            .with_budget(
+                // Always shorter than the timeout, or a short recipe would wait it out.
+                ProcessBudget::new(plan.timeout, 0, 0)
+                    .with_post_exit_drain(POST_EXIT_DRAIN.min(plan.timeout / 2)),
+            )
             .with_output_tap(tap);
         // An install runs for minutes; the short slots are Git's, `gh`'s and the probes'.
         request.pool = ProcessPool::Shell;
@@ -518,6 +527,12 @@ impl Service {
                 "system",
                 "The install step reached its timeout and its process tree was stopped; the \
                  machine may be partially changed.",
+            );
+        } else if status == RunStatus::Succeeded && terminal.ended_leftovers {
+            stream.line(
+                "system",
+                "The installer finished but left background processes running, which were \
+                 stopped; check that the tool works.",
             );
         }
         RunOutcome {

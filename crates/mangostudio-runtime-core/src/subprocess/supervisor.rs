@@ -237,7 +237,8 @@ pub struct ProcessBudget {
     pub max_stdout_bytes: usize,
     /// Retained stderr bytes; excess is drained and marked truncated.
     pub max_stderr_bytes: usize,
-    /// Maximum post-exit wait for inherited stdout/stderr writers.
+    /// Maximum post-exit wait for inherited stdout/stderr writers. Shorter than `deadline`, it also
+    /// keeps a child that exited in time from counting as timed out because of them.
     pub post_exit_drain: Duration,
 }
 
@@ -1002,7 +1003,10 @@ async fn supervise_child(
     )
     .await;
     let mut cause = stops.cause;
-    if drain_reached_deadline && cause == ProcessTerminalCause::Exited {
+    // With a drain of its own, a caller asked for the direct child's outcome: that one ended in
+    // time, however late, and whatever still held its pipes shows as incomplete output.
+    let drain_is_the_deadline = budget.post_exit_drain >= budget.deadline;
+    if drain_reached_deadline && drain_is_the_deadline && cause == ProcessTerminalCause::Exited {
         cause = ProcessTerminalCause::TimedOut;
     }
     stopped_capture.apply(&mut stdout, &mut stderr);
@@ -1010,7 +1014,9 @@ async fn supervise_child(
     // that target without holding a captured pipe. A bounded drain concludes first; force any
     // remaining target-group members at the deadline, then always acknowledge final cleanup so
     // the guardian can reap itself after it has reported the target status.
-    if drain_reached_deadline {
+    // A child that ended in time skips the force: finalizing ends its leftovers as well, and only
+    // finds them to report while they still run.
+    if drain_reached_deadline && cause != ProcessTerminalCause::Exited {
         let _ = child.force();
     }
     // A child this supervisor stopped (a cancel, a force, an interrupt, or the deadline, which
@@ -1391,8 +1397,7 @@ mod request_defaults {
     }
 }
 
-/// Cap edges for [`read_capped`], which the launched-child tests only reach indirectly.
-/// Unlike the supervisor tests below, these need no process and run on every platform.
+/// Which stop request wins, and which later ones are still dispatched.
 #[cfg(test)]
 mod stop_requests {
     use super::{ProcessTerminalCause, StopRequest, StopState};
@@ -1539,6 +1544,8 @@ mod worker_unwind {
     }
 }
 
+/// Cap edges for [`read_capped`], which the launched-child tests only reach indirectly.
+/// Unlike the supervisor tests below, these need no process and run on every platform.
 #[cfg(test)]
 mod capped_reads {
     use std::time::Duration;
@@ -2481,8 +2488,10 @@ sleep 20 &
 exit 0",
         );
         let mut process_request = request(sh);
-        process_request.budget.deadline = Duration::from_millis(1_050);
-        process_request.budget.post_exit_drain = Duration::from_millis(100);
+        // A slow machine gets two seconds to end the leader in time, and the drain still outlasts
+        // what is left of the deadline then.
+        process_request.budget.deadline = Duration::from_secs(3);
+        process_request.budget.post_exit_drain = Duration::from_millis(2_500);
 
         let started = std::time::Instant::now();
         let terminal = DefaultProcessSpawner
@@ -2496,9 +2505,11 @@ exit 0",
             .wait()
             .await;
 
-        assert_eq!(terminal.cause, ProcessTerminalCause::TimedOut);
+        // It ended in time by itself; only its leftover was cut off.
+        assert_eq!(terminal.cause, ProcessTerminalCause::Exited);
+        assert!(terminal.ended_leftovers);
         assert!(terminal.stdout.incomplete);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// A leader that exits on its own while its `setsid` child still holds stdout is published

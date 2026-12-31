@@ -286,14 +286,6 @@ pub struct SetupOutcome {
     pub replaced_unusable: Option<SlotFileError>,
 }
 
-impl SetupOutcome {
-    /// Success is always exit code `0`.
-    #[must_use]
-    pub fn exit_code(self) -> u8 {
-        0
-    }
-}
-
 /// Runs one non-interactive setup call: merges `request`'s preset with its
 /// `--allow` overrides and writes the result (plus a `setup.state` record
 /// stamped `configured`, `wall_clock.now()`, and `request`'s authority) to
@@ -326,7 +318,6 @@ impl SetupOutcome {
 /// )
 /// .unwrap();
 /// assert_eq!(outcome.profile, ManifestProfile::Readonly);
-/// assert_eq!(outcome.exit_code(), 0);
 ///
 /// // The write is visible to a real ConsentSource immediately.
 /// let source = ConsentSource::new(RuntimeSlot::Host, home.clone());
@@ -502,7 +493,6 @@ mod tests {
         assert_eq!(outcome.profile, ManifestProfile::Readonly);
         assert!(outcome.allow.fs_read);
         assert!(!outcome.allow.shell);
-        assert_eq!(outcome.exit_code(), 0);
 
         let stored = read_runtime_slot_config(RuntimeSlot::Host, &home)
             .stored

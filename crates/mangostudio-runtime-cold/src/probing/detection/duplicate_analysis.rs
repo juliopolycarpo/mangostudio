@@ -52,8 +52,21 @@ fn format_version_floor(major: u32, minor: u32, patch: Option<u32>) -> String {
     }
 }
 
-/// Health is the worst severity carried by any finding; an absent
-/// severity counts as `warn`.
+/// The health findings alone call for: `warn` unless every one is `info`. An
+/// absent severity counts as `warn`.
+pub(crate) fn health_from_findings(findings: &[RuntimeFinding]) -> RuntimeHealth {
+    if findings
+        .iter()
+        .any(|finding| finding.severity != Some(RuntimeFindingSeverity::Info))
+    {
+        RuntimeHealth::Warn
+    } else {
+        RuntimeHealth::Ok
+    }
+}
+
+/// With no installation, `missing` or `error`; otherwise
+/// [`health_from_findings`].
 fn health_for(
     installations_len: usize,
     failures_len: usize,
@@ -66,14 +79,7 @@ fn health_for(
             RuntimeHealth::Missing
         };
     }
-    if findings
-        .iter()
-        .any(|finding| finding.severity != Some(RuntimeFindingSeverity::Info))
-    {
-        RuntimeHealth::Warn
-    } else {
-        RuntimeHealth::Ok
-    }
+    health_from_findings(findings)
 }
 
 /// Lowers `installed-but-not-on-path` to detail when `auto` runs that installation anyway: the

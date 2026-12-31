@@ -35,7 +35,7 @@ use super::detection::binary_scan::{
     BinaryScanDeps, BinaryScanOptions, RuntimeDefinition, RuntimeScanResult, scan_runtime,
 };
 use super::detection::duplicate_analysis::{
-    RuntimeAnalysisOptions, analyze_runtime_scan, settle_off_path_finding,
+    RuntimeAnalysisOptions, analyze_runtime_scan, health_from_findings, settle_off_path_finding,
 };
 use super::detection::fnm::{FnmDetectionOptions, detect_fnm};
 use super::detection::node_release_schedule::NODE_RELEASE_SCHEDULE;
@@ -182,9 +182,8 @@ fn build_binary_scan_options(budget: &Option<ProbeBudget>) -> BinaryScanOptions 
 
 // --- probing.runtimes -----------------------------------------------
 
-/// The five runtimes `probing.runtimes` can scan, in declaration order. This
-/// is a strict subset of [`RuntimeId`]'s ten wire values: `nvm` and the
-/// four agent-CLI ids are valid `ids` per the catalog schema (they share
+/// The runtimes `probing.runtimes` can scan, in declaration order. This is a
+/// strict subset of [`RuntimeId`]'s wire values: `nvm` and the agent-CLI ids are valid `ids` per the catalog schema (they share
 /// one wire enum with `probing.agent-clis`) but name no [`RuntimeDefinition`]
 /// here, so [`select_runtime_definitions`] refuses a request for one of them:
 /// this method's own wire schema accepts it but its actual definition table
@@ -566,8 +565,8 @@ async fn resolve_agent_executable_in(
     let AgentCliDefinition::Cli(cli) = definition else {
         return None;
     };
-    let status = describe_external_agent(cli, &Arc::new(path_env), cancel, false, &None).await;
-    let installation = launchable_installation(status.runtime)?;
+    let runtime = scan_agent_runtime(cli, &Arc::new(path_env), cancel, false, &None).await;
+    let installation = launchable_installation(runtime)?;
     if cli.runtime.shares_binary_name(&installation.raw_path) {
         // Preserve the name the probe ran for launchers that dispatch on argv[0].
         mangostudio_runtime_core::blocking::run_blocking(move || {
@@ -761,8 +760,8 @@ fn append_location_findings(findings: &mut Vec<RuntimeFinding>, locations: &[Loc
 /// Mirrors `healthForAgent`: `cli-not-installed` always wins (reported as
 /// `missing`, regardless of what the plain runtime scan's own health
 /// said); a scan that already reported `error` (a candidate existed but
-/// failed to run) keeps reporting `error`; otherwise, any finding at all
-/// downgrades to `warn`.
+/// failed to run) keeps reporting `error`; otherwise
+/// [`health_from_findings`] decides, so `info` findings leave it `ok`.
 fn health_for_agent(base_health: RuntimeHealth, findings: &[RuntimeFinding]) -> RuntimeHealth {
     if findings
         .iter()
@@ -773,11 +772,7 @@ fn health_for_agent(base_health: RuntimeHealth, findings: &[RuntimeFinding]) -> 
     if base_health == RuntimeHealth::Error {
         return RuntimeHealth::Error;
     }
-    if findings.is_empty() {
-        RuntimeHealth::Ok
-    } else {
-        RuntimeHealth::Warn
-    }
+    health_from_findings(findings)
 }
 
 /// Mirrors `describeSelfAgent`: MangoStudio never scans itself — it
@@ -837,11 +832,7 @@ async fn describe_self_agent(
         managed_by: None,
         path_source: None,
     };
-    let health = if findings.is_empty() {
-        RuntimeHealth::Ok
-    } else {
-        RuntimeHealth::Warn
-    };
+    let health = health_from_findings(&findings);
 
     AgentCliStatus {
         runtime: RuntimeStatus {
@@ -863,12 +854,38 @@ async fn describe_self_agent(
     }
 }
 
-/// Mirrors `describeExternalAgent`: a real runtime scan plus its own
+/// Finds one vendor CLI's installations on this machine: what both its status report and the
+/// launch of a session start from.
+async fn scan_agent_runtime(
+    cli: ExternalAgentCliDefinition,
+    path_env: &Arc<PathEnv>,
+    cancel: &CancellationToken,
+    installable: bool,
+    budget: &Option<ProbeBudget>,
+) -> RuntimeStatus {
+    let deps: Arc<dyn BinaryScanDeps> = Arc::new(host::RealBinaryScanDeps::new(
+        Arc::clone(path_env),
+        cancel.clone(),
+    ));
+    let options = build_binary_scan_options(budget);
+    let scan = scan_runtime(&cli.runtime, deps, options).await;
+    analyze_runtime_scan(
+        &cli.runtime,
+        &scan,
+        &RuntimeAnalysisOptions {
+            installable,
+            probed_at_ms: now_ms(),
+            minimum_version: None,
+            consumer_requirements: None,
+        },
+    )
+}
+
+/// Mirrors `describeExternalAgent`: the runtime scan plus its own
 /// health/finding remapping, the CLI's config-home existence and sign-in
-/// signal (probed only when the CLI itself is confirmed installed — an
-/// absent CLI has no config to be missing and nothing to be signed out
-/// of, matching `cliInstalled &&` gating both checks in the reference),
-/// and its own `locations` array.
+/// signal, and its own `locations` array. Findings about the config home
+/// and the sign-in are raised only for an installed CLI: an absent one has
+/// no config to be missing and nothing to be signed out of.
 async fn describe_external_agent(
     cli: ExternalAgentCliDefinition,
     path_env: &Arc<PathEnv>,
@@ -876,23 +893,7 @@ async fn describe_external_agent(
     installable: bool,
     budget: &Option<ProbeBudget>,
 ) -> AgentCliStatus {
-    let deps: Arc<dyn BinaryScanDeps> = Arc::new(host::RealBinaryScanDeps::new(
-        Arc::clone(path_env),
-        cancel.clone(),
-    ));
-    let options = build_binary_scan_options(budget);
-    let scan = scan_runtime(&cli.runtime, deps, options).await;
-    let probed_at_ms = now_ms();
-    let runtime_status = analyze_runtime_scan(
-        &cli.runtime,
-        &scan,
-        &RuntimeAnalysisOptions {
-            installable,
-            probed_at_ms,
-            minimum_version: None,
-            consumer_requirements: None,
-        },
-    );
+    let runtime_status = scan_agent_runtime(cli, path_env, cancel, installable, budget).await;
 
     let target_id = cli.target_id;
     let config_home = resolve_config_home(target_id, path_env);
@@ -952,7 +953,7 @@ async fn describe_external_agent(
     }
 }
 
-/// Builds the `probing.agent-clis` result: every requested (or all four) [`AgentCliDefinition`] is
+/// Builds the `probing.agent-clis` result: every requested (or every) [`AgentCliDefinition`] is
 /// described concurrently — `mangostudio` through [`describe_self_agent`],
 /// every vendor CLI through [`describe_external_agent`].
 async fn handle_probe_agent_clis(
@@ -998,10 +999,30 @@ async fn handle_probe_agent_clis(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn info_findings_leave_an_agent_healthy() {
+        let mut finding = RuntimeFinding::new(RuntimeFindingCode::InstalledButNotOnPath, &[]);
+        finding.severity = Some(RuntimeFindingSeverity::Info);
+        let health = health_for_agent(RuntimeHealth::Ok, std::slice::from_ref(&finding));
+        assert_eq!(
+            health,
+            RuntimeHealth::Ok,
+            "expected health for an info finding: ok | received: {health:?}"
+        );
+
+        finding.severity = None;
+        let health = health_for_agent(RuntimeHealth::Ok, &[finding]);
+        assert_eq!(
+            health,
+            RuntimeHealth::Warn,
+            "expected health for a finding with no severity: warn | received: {health:?}"
+        );
+    }
+
     use std::path::Path;
 
     use super::*;
-    use crate::probing::detection::types::finding_params;
+    use crate::probing::detection::types::{RuntimeFindingSeverity, finding_params};
     use crate::test_support::scratch_dir;
     use mangostudio_runtime_core::serve::runtime_contract;
 

@@ -304,7 +304,7 @@ pub fn location_by_id(id: &str) -> Option<&'static LocationDefinition> {
 /// hardcoded mirror of `registry.ts`: the same list comes from flattening
 /// `TargetDefinition.reads` (in `skill`,
 /// `subagent`, `command`, `instruction`, `setting`, `hook` order) and
-/// deduplicating. Hardcoded rather than re-derived because these four
+/// deduplicating. Hardcoded rather than re-derived because these
 /// lists — not a general `reads` map — are the whole fact this crate needs,
 /// and they only change when `registry.ts`'s own table does, at which
 /// point this list needs updating right alongside it regardless of how it
