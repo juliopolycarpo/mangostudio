@@ -73,9 +73,11 @@ export async function startBenchHub(options: BenchHubOptions): Promise<BenchHub>
   const release = guardIsolatedHub(child, home, 'bench hub');
   const base = `http://127.0.0.1:${port}`;
   if (!(await answersHealth(base, child))) {
+    // Read first: the kill below would be named as the reason.
+    const received = childEnd(child) ?? 'still starting';
     await killHubGroup(child);
     fatal(
-      `hub did not become healthy within ${HEALTH_TIMEOUT_MS / 1000} s | received: ${childEnd(child) ?? 'still starting'}; see ${logPath}`
+      `hub did not become healthy within ${HEALTH_TIMEOUT_MS / 1000} s | received: ${received}; see ${logPath}`
     );
   }
   // Measure and stop the hub, not the wrapper it runs under.

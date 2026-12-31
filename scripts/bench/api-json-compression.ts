@@ -469,7 +469,7 @@ async function main(): Promise<void> {
     homeParent: resolve(parsed.values['--home-parent'] ?? join(REPO_ROOT, '.mango/bench')),
     runtimeBinary: parsed.values['--runtime-binary'] ?? process.env.MANGOSTUDIO_RUNTIME_BINARY,
   });
-  // Failures in here are thrown, not `fatal`: process.exit would leave the hub running.
+  // Failures in here are thrown, not `fatal`: process.exit would leave the hub's home behind.
   try {
     const loopback = new BenchHubClient(hub.base);
     await loopback.call('POST', '/api/auth/sign-up/email', {
