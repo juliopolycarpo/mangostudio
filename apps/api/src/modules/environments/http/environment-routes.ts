@@ -17,7 +17,7 @@ import { LibraryTargetIdSchema } from '@mangostudio/shared/library';
 import { Elysia, status, t } from 'elysia';
 
 import { requireAuth } from '../../../plugins/auth-middleware';
-import { type EnvironmentService, environmentService } from '../application/environment-service';
+import { environmentService } from '../application/environment-service';
 import { installService } from '../application/install-service';
 import {
   type EnvironmentProbingService,
@@ -201,7 +201,7 @@ export function createEnvironmentRoutes(
         ...detection,
         distributions: markConfiguredDistributions(
           detection.distributions,
-          await configuredWslDistros(environmentService, user?.id ?? '')
+          await configuredWslDistros(user?.id ?? '')
         ),
       };
     })
@@ -217,11 +217,8 @@ export function createEnvironmentRoutes(
 }
 
 /** Distribution name → environment id, for the distros already configured. */
-async function configuredWslDistros(
-  service: EnvironmentService,
-  userId: string
-): Promise<Map<string, string>> {
-  const environments = await service.list(userId);
+async function configuredWslDistros(userId: string): Promise<Map<string, string>> {
+  const environments = await environmentService.list(userId);
   const configured = new Map<string, string>();
   for (const environment of environments) {
     if (environment.transportKind !== 'wsl') continue;
