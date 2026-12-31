@@ -44,7 +44,11 @@ describe.skipIf(process.platform !== 'win32')('renderWaitingRunnersScript', () =
         while (!Bun.deepEquals(found, expected) && Date.now() < deadline);
         expect(found).toEqual(expected);
       } finally {
-        runner.kill();
+        // With its child: a `ping.exe` left behind would outlive the test.
+        await Bun.spawn(['taskkill.exe', '/PID', String(runner.pid), '/T', '/F'], {
+          stdout: 'ignore',
+          stderr: 'ignore',
+        }).exited;
         await runner.exited;
       }
     },
