@@ -342,7 +342,8 @@ current version, the previous one, and any version a process still runs from: wi
 directory. Such a version goes with a later upgrade, or on Windows when the hub
 next starts. The prune waits at most 5 seconds for a lock, and one that fails is
 reported without failing the upgrade. An install you run yourself, `--use` and
-`--rollback` do not prune. A prune takes the same
+`--rollback` do not prune, but they hold the same lock while they switch, so a prune
+cannot remove the version they switch to. A prune takes the same
 lock before it removes a version, which creates that version's lock file if it
 was missing and leaves it behind: the empty `.launcher-<version>.lock` files of
 pruned versions stay in the dist root. They are harmless and are not deleted,

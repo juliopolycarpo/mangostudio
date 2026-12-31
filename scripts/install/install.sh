@@ -872,7 +872,8 @@ try_lock_fd() {
   return 2
 }
 
-# Take the lock of <version>, waiting for another holder. Returns 1 (after
+# Take the lock of <version>, for an install, a switch or a prune, waiting for
+# another holder. Returns 1 (after
 # saying why) only when the holder outlasts INSTALL_LOCK_TIMEOUT. A host that
 # cannot lock is warned about and let through: that is how installs ran before
 # this lock existed, and failing there would turn a hardening into an outage.
@@ -1014,8 +1015,10 @@ smoke_or_fail() {
   printf '0\n' >"${scratch}/status"
   # stderr goes through a pipe, never to disk: the reader keeps the first ten
   # lines and drains the rest, so a hub that floods stderr cannot fill /tmp.
+  # The hub gets no copy of the version lock (fd 200): one that hangs would
+  # keep it after this script was killed.
   stderr_text="$(
-    { "${dir}/mangostudio" --version 2>&1 >"${scratch}/stdout" ||
+    { "${dir}/mangostudio" --version 2>&1 >"${scratch}/stdout" 200>&- ||
       printf '%s\n' "$?" >"${scratch}/status"; } | { head -n 10; cat >/dev/null; }
   )"
   status="$(cat "${scratch}/status")"

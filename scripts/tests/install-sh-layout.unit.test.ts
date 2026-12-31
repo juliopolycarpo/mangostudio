@@ -1540,6 +1540,19 @@ echo 0.1.0
     expect(existsSync(join(root, 'current', 'mangostudio'))).toBe(true);
   }, 30000);
 
+  test('the version probe does not inherit the lock, so a hung one cannot keep it', () => {
+    // bash, because other shells only accept one-digit descriptors.
+    const probe = `#!/usr/bin/env bash
+if ( : >&200 ) 2>/dev/null; then echo inherited; else echo 0.1.0; fi
+`;
+    const { env } = installedWithSpareVersion(probe);
+
+    const result = run(['--use', '0.1.0'], env);
+
+    expect(result.stderr).not.toContain('received: inherited');
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+  });
+
   test('--use looks for the version only once it holds the lock', async () => {
     const { root, env, spare } = installedWithSpareVersion('#!/bin/sh\necho 0.1.0\n');
     const lock = await holdLauncherLock(root, '0.1.0');
