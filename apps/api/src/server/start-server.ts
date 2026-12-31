@@ -62,6 +62,7 @@ import {
   getRuntimeConnectionManager,
   shutdownRuntimeConnections,
 } from '../services/runtime-client/runtime-connection-manager';
+import { closeRuntimes, closeSessions } from './close-sessions';
 import { getDevFrontendDir } from './dev-frontend-dir';
 import { EMBEDDED_FRONTEND_DIR, getEmbeddedFrontend } from './embedded-frontend';
 import { registerFrontend } from './frontend-static';
@@ -70,7 +71,7 @@ import { pruneServerLogs } from './hub-log-rotation';
 import { runMigrations } from './migrations';
 import type { PeriodicSweep } from './periodic-sweep';
 import { subscribeRuntimeScopeReaps } from './runtime-scope-reaps';
-import { registerShutdownHandler, requestShutdown } from './shutdown-request';
+import { registerShutdownHandler, requestShutdown, SHUTDOWN_BUDGET_MS } from './shutdown-request';
 import { startStaleTurnReconcileSweep } from './stale-turn-reconcile-sweep';
 
 export interface ServerHandle {
@@ -278,11 +279,15 @@ function logRunning(host: string, port: number, devFrontend: boolean): void {
   }
 }
 
+/** What a stop keeps of its budget for the state file and the database, after everything else. */
+const FINAL_CLEANUP_MS = 1_000;
+
 /**
  * End the running replies, flush observability, close MCP sessions and runtime
  * children, drop the state file, and close the database.
  */
 async function gracefulStop(): Promise<void> {
+  const startedAt = performance.now();
   // A failed step must not skip the ones after it: each runs, its error is kept, and the first
   // error (all of them, when several) rejects the stop once every step has had its turn.
   const failures: unknown[] = [];
@@ -314,20 +319,22 @@ async function gracefulStop(): Promise<void> {
   const updateChecksStop = stopUpdateChecks;
   stopUpdateChecks = null;
   await attempt(() => updateChecksStop?.());
-  // Before the runtime connections close, so each session gets a real close
-  // rather than a dropped socket, and no vendor process outlives the hub.
-  await attempt(() => externalSessionManager.reapAll('hub-restarted'));
+  // Before the runtime connections close, so each vendor, MCP and terminal
+  // session gets a real close rather than a dropped socket, and no vendor
+  // process outlives the hub.
+  failures.push(
+    ...(await closeSessions([
+      () => externalSessionManager.reapAll('hub-restarted'),
+      closeAllMcpClients,
+      () => terminalSessionService.closeAll(),
+    ]))
+  );
   await attempt(flushObservabilitySnapshot);
-  await attempt(closeAllMcpClients);
-  // Also before the runtime connections close, for the same reason: a live
-  // terminal session gets a real `terminal.close` instead of the connection
-  // simply dropping out from under it.
-  await attempt(() => terminalSessionService.closeAll());
-  try {
-    await shutdownRuntimeConnections();
-  } catch (error) {
-    console.warn('[api] Runtime connection teardown failed during shutdown:', error);
-  }
+  const elapsedMs = performance.now() - startedAt;
+  await closeRuntimes(
+    shutdownRuntimeConnections,
+    Math.max(0, SHUTDOWN_BUDGET_MS - FINAL_CLEANUP_MS - elapsedMs)
+  );
   // After the connections close, so a scope withdrawn while they closed is still reaped.
   const scopeReapsStop = stopRuntimeScopeReaps;
   stopRuntimeScopeReaps = null;

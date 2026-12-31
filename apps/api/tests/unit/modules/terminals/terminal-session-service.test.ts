@@ -234,7 +234,8 @@ describe('terminalSessionService.open', () => {
     await service.closeAll();
 
     expect(client.calls.close).toEqual([{ sessionId: session.id }]);
-    expect(client.requestOptions.close[0]?.timeoutMs).toBeGreaterThan(0);
+    // The whole stop has 15 s, and running replies may take 7 of them first.
+    expect(client.requestOptions.close[0]?.timeoutMs).toBe(5_000);
   });
 
   for (const scenario of ['disconnect', 'revocation', 'shutdown'] as const) {

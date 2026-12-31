@@ -180,7 +180,7 @@ on systemd, `KeepAlive` on a non-zero exit with a 30-second throttle on launchd,
 and the task's own PowerShell wrapper on Windows, which starts the hub again 30
 seconds after a failed exit (Task Scheduler does not retry a task whose program
 failed). So `Running` in `service status` stays true on Windows while a hub that
-fails waits for its next start. Run `service install` again to give a service from
+fails waits for its next start; `service start` then starts it at once. Run `service install` again to give a service from
 an older version this behavior. A hub ended by force, by `killserver` or by a `stop` it
 did not answer, comes back too, and the command says so.
 

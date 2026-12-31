@@ -176,6 +176,9 @@ const TERMINAL_LIST_TIMEOUT_MS = 5_000;
 const TERMINAL_OPEN_TIMEOUT_MS = 30_000;
 const TERMINAL_CLOSE_TIMEOUT_MS = 10_000;
 
+/** The same wait while the hub is stopping, which has 15 s for everything (`SHUTDOWN_BUDGET_MS`). */
+const TERMINAL_SHUTDOWN_CLOSE_TIMEOUT_MS = 5_000;
+
 async function defaultResolveChat(chatId: string, userId: string): Promise<TerminalChatResolution> {
   const chat = await getOwnedChat(chatId, userId, getDb());
   if (!chat) return { ok: false };
@@ -790,7 +793,10 @@ export function createTerminalSessionService(
       await Promise.all(
         entries.map((entry) =>
           entry.client.terminal
-            .close({ sessionId: entry.session.id }, { timeoutMs: TERMINAL_CLOSE_TIMEOUT_MS })
+            .close(
+              { sessionId: entry.session.id },
+              { timeoutMs: TERMINAL_SHUTDOWN_CLOSE_TIMEOUT_MS }
+            )
             .catch(() => undefined)
         )
       );

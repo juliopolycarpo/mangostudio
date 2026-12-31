@@ -35,6 +35,8 @@ function leftoverHub(
     recordedMeanwhile?: ServerState;
     listingFails?: boolean;
     runnersFail?: boolean;
+    /** The runner waits to start a failed hub again. */
+    waiting?: boolean;
   } = {}
 ) {
   const task = new FakeServiceManager();
@@ -61,6 +63,10 @@ function leftoverHub(
       options.runnersFail
         ? Promise.reject(new Error('no WMI'))
         : Promise.resolve(options.unrecorded ? [RUNNER_PID] : []),
+    waitingRunners: () =>
+      options.runnersFail
+        ? Promise.reject(new Error('no WMI'))
+        : Promise.resolve(options.waiting ? [RUNNER_PID] : []),
     hubsUnder: (runners) => {
       events.push(`look under ${runners.join()} ${when()}`);
       state = options.recordedMeanwhile ?? state;
@@ -113,6 +119,25 @@ describe('endHubWithTask', () => {
       await act(service);
       expect(events).toEqual([`ask ${HUB_PID} before the task`]);
       expect(controller.isAlive(HUB_PID)).toBe(false);
+    });
+  }
+
+  // The task counts as running while its runner waits, and a running task ignores a start.
+  it('start restarts a task whose runner waits to try a failed hub again', async () => {
+    const { service, task } = leftoverHub({ state: null, waiting: true });
+    await service.start();
+    expect(task.calls).toEqual(['restart']);
+  });
+
+  for (const [name, options] of [
+    ['has its hub', {}],
+    ['cannot be looked up', { runnersFail: true }],
+  ] as const) {
+    it(`start only starts a task whose runner ${name}`, async () => {
+      const { service, task, events } = leftoverHub(options);
+      await service.start();
+      expect(task.calls).toEqual(['start']);
+      expect(events).toEqual([]);
     });
   }
 

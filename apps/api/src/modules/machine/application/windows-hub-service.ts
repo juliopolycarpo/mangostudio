@@ -33,6 +33,8 @@ export interface WindowsHubServiceDeps extends HubTerminationDeps {
   readonly readState: typeof readState;
   /** Pids of the PowerShell processes that run the task now. */
   readonly taskRunners: () => Promise<number[]>;
+  /** Pids of those among them that wait to start a failed hub again: no hub runs under them. */
+  readonly waitingRunners: () => Promise<number[]>;
   /** Pids of the hubs those runners started, also after the runners have ended. */
   readonly hubsUnder: (runners: readonly number[]) => Promise<number[]>;
 }
@@ -58,6 +60,7 @@ export function defaultWindowsHubServiceDeps(
     readState,
     notice: (message) => process.stderr.write(`mangostudio: ${message}\n`),
     taskRunners: () => pids(TASK_RUNNERS_SCRIPT),
+    waitingRunners: () => pids(WAITING_RUNNERS_SCRIPT),
     hubsUnder: (runners) => pids(renderHubsUnderScript(runners)),
   };
 }
@@ -66,11 +69,24 @@ export function defaultWindowsHubServiceDeps(
  * A runner's command line carries the task's own arguments, which no other process has. Fails when
  * the task does not exist, so that nothing is asked to leave for a service that cannot come back.
  */
-const TASK_RUNNERS_SCRIPT = [
+const TASK_RUNNERS_QUERY = [
   "$ErrorActionPreference = 'Stop'",
   `$task = Get-ScheduledTask -TaskName '${HUB_SERVICE_IDENTITY.taskName}'`,
   '$arguments = [string]@($task.Actions)[0].Arguments',
-  `Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $arguments -and $_.CommandLine -and $_.CommandLine.Contains($arguments) } | ForEach-Object { $_.ProcessId }`,
+  `Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $arguments -and $_.CommandLine -and $_.CommandLine.Contains($arguments) }`,
+].join('\n');
+
+const TASK_RUNNERS_SCRIPT = `${TASK_RUNNERS_QUERY} | ForEach-Object { $_.ProcessId }`;
+
+/**
+ * A runner launches the hub, or a package manager's launcher for it, as its own child; its console
+ * host is no hub. A runner younger than 20 s may not have got that far yet, so it counts as starting.
+ */
+const WAITING_RUNNERS_SCRIPT = [
+  `${TASK_RUNNERS_QUERY} | Where-Object { $_.CreationDate -lt (Get-Date).AddSeconds(-20) } | ForEach-Object {`,
+  '  $runner = $_.ProcessId',
+  `  if (@(Get-CimInstance Win32_Process -Filter "ParentProcessId = $runner AND Name <> 'conhost.exe'").Count -eq 0) { $runner }`,
+  '}',
 ].join('\n');
 
 /**
@@ -94,7 +110,7 @@ function renderHubsUnderScript(runners: readonly number[]): string {
 
 /**
  * Makes `stop`, `uninstall`, both restarts and an install over a running service end the hub that
- * the service was running.
+ * the service was running, and `start` try a failed hub again at once.
  *
  * The hub is asked to leave first, while its task still runs: on Windows 11, stopping the task kills
  * it with its work unfinished. The caller is the CLI: under this service, the page refuses to
@@ -142,6 +158,12 @@ export function endHubWithTask(
   return {
     ...task,
     install,
+    // A runner that waits for its next try keeps the task running, and a running task ignores a
+    // start. Without a list of processes there is nothing to go by, and the task answers itself.
+    start: async () => {
+      const waiting = await deps.waitingRunners().catch(() => []);
+      await (waiting.length > 0 ? withoutOldHubs(() => task.restart()) : task.start());
+    },
     stop: () => withoutOldHubs(() => task.stop()),
     uninstall: () => withoutOldHubs(() => task.uninstall()),
     restart: () => withoutOldHubs(() => task.restart()),
