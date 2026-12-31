@@ -117,8 +117,22 @@ function Get-VersionFromLocalArchive([string]$Archive, [string]$Platform) {
   return Normalize-Version $match.Groups[1].Value
 }
 
+# Time limits for a web cmdlet, to splat onto it. Without them a server that
+# stops answering holds the installer for good. Neither limits the whole
+# transfer, so a slow download that keeps moving finishes. -TimeoutSec is the
+# wait for the response to start. PowerShell 7.4 added the longest silence
+# inside the body; Windows PowerShell 5.1 already gives up on one after 300 s.
+function Get-WebTimeouts([string]$Cmdlet) {
+  $limits = @{ TimeoutSec = 60 }
+  if ((Get-Command $Cmdlet).Parameters.ContainsKey('OperationTimeoutSeconds')) {
+    $limits.OperationTimeoutSeconds = 60
+  }
+  return $limits
+}
+
 function Save-Url([string]$Url, [string]$Path) {
-  Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing
+  $limits = Get-WebTimeouts 'Invoke-WebRequest'
+  Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing @limits
 }
 
 function Find-Checksum([string]$ManifestPath, [string]$AssetName) {
@@ -238,7 +252,8 @@ function Get-GitHubApiToken {
 function Invoke-GitHubApi([string]$Url, [string]$Token) {
   $request = @{ Uri = $Url; UseBasicParsing = $true }
   if ($Token) { $request.Headers = @{ Authorization = "Bearer $Token" } }
-  Invoke-RestMethod @request
+  $limits = Get-WebTimeouts 'Invoke-RestMethod'
+  Invoke-RestMethod @request @limits
 }
 
 function Get-CanaryTag {

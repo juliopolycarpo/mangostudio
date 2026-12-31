@@ -2763,3 +2763,31 @@ describe('install.ps1 -Use', () => {
     }, 60000);
   }
 });
+
+// Without these a server that stops answering holds the installer for good.
+describe('install.ps1 network limits', () => {
+  for (const powershell of POWERSHELLS) {
+    test(`downloads and API requests give up on a server that stops answering (${powershell})`, () => {
+      const l = layout();
+      // Named fakes of both cmdlets, with the real one's timeout parameters.
+      const fake = (name: string) =>
+        `function ${name} { param($Uri, $OutFile, [switch]$UseBasicParsing, $Headers, $TimeoutSec, $OperationTimeoutSeconds) Write-Host "${name} connect=$TimeoutSec stall=$OperationTimeoutSeconds" }`;
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          fake('Invoke-WebRequest'),
+          fake('Invoke-RestMethod'),
+          "Save-Url 'https://example.invalid/asset' 'unused'",
+          "Invoke-GitHubApi 'https://example.invalid/api' ''",
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.stdout.replace(/\r/g, '').trim().split('\n'), result.stderr).toEqual([
+        'Invoke-WebRequest connect=60 stall=60',
+        'Invoke-RestMethod connect=60 stall=60',
+      ]);
+    }, 30000);
+  }
+});

@@ -2476,3 +2476,110 @@ describe('install.sh under bash 3.2 (docker)', () => {
     }
   );
 });
+
+// A connection that stays open without sending never ends a curl on its own, so --retry never
+// gets its turn.
+describe('install.sh network limits', () => {
+  const LIMITS = '--connect-timeout 30 --speed-limit 1 --speed-time 60';
+
+  test('every request gives up on a connection that stalls', () => {
+    const log = join(tempDir('mango-install-curl-'), 'curl.log');
+
+    const result = sourceAndCall(
+      'log=$1; curl() { printf "%s\\n" "$*" >> "$log"; case "$*" in *http_code*) printf 500 ;; *) printf v1.2.3 ;; esac; }; ' +
+        'curl_download https://example.invalid/asset "$1.out"; resolve_latest_version; ' +
+        '(resolve_canary_tag) || true; GITHUB_TOKEN=fixture-token; (resolve_canary_tag </dev/null) || true',
+      [log]
+    );
+
+    const calls = readFileSync(log, 'utf8').trim().split('\n');
+    expect(calls.length, JSON.stringify(result)).toBe(4);
+    expect(
+      calls.filter((call) => !call.includes(LIMITS)),
+      `expected "${LIMITS}" on every curl`
+    ).toEqual([]);
+  });
+
+  /** Download `url` with the installer's own curl_download, under a shortened stall window. */
+  async function download(url: string, stallSeconds: number) {
+    const out = join(tempDir('mango-install-download-'), 'asset');
+    const curl = Bun.spawn({
+      cmd: [
+        BASH,
+        '-c',
+        `${IS_WINDOWS ? FIXTURE_LINUX_UNAME : ''}\nsource "$1"; CURL_STALL_SECONDS=${stallSeconds}; curl_download "$2" "$3"`,
+        'download-fixture',
+        shellPath(INSTALL_SH),
+        url,
+        shellPath(out),
+      ],
+      env: shellEnvironment({ NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }),
+      stdout: 'pipe',
+      stderr: 'pipe',
+      detached: true,
+    });
+    const exitCode = await Promise.race([curl.exited, Bun.sleep(40000).then(() => null)]);
+    // The whole group: a curl outliving its shell would hold the pipes open.
+    if (exitCode === null) process.kill(IS_WINDOWS ? curl.pid : -curl.pid, 'SIGKILL');
+    return { exitCode, out, stderr: await new Response(curl.stderr).text() };
+  }
+
+  /** A server answering each request with `body`, counting the requests. */
+  function serveBody(body: () => ReadableStream) {
+    let requests = 0;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      idleTimeout: 0,
+      fetch: () => {
+        requests += 1;
+        return new Response(body());
+      },
+    });
+    return {
+      url: `http://127.0.0.1:${server.port}/asset`,
+      requests: () => requests,
+      stop: () => server.stop(true),
+    };
+  }
+
+  test('a transfer that stalls is abandoned and retried', async () => {
+    const server = serveBody(
+      () => new ReadableStream({ start: (controller) => controller.enqueue('partial') })
+    );
+    try {
+      const result = await download(server.url, 1);
+
+      expect(
+        result.exitCode,
+        `expected curl exit 28 (timed out) | received: ${result.exitCode ?? 'still running'} ${result.stderr}`
+      ).toBe(28);
+      expect(server.requests(), 'expected the first request and three retries').toBe(4);
+    } finally {
+      await server.stop();
+    }
+  }, 60000);
+
+  test('a slow transfer that keeps moving finishes', async () => {
+    // 8 bytes a second, for longer than the stall window.
+    const server = serveBody(() => {
+      let sent = 0;
+      return new ReadableStream({
+        async pull(controller) {
+          await Bun.sleep(500);
+          controller.enqueue('mang');
+          if (++sent === 12) controller.close();
+        },
+      });
+    });
+    try {
+      const result = await download(server.url, 2);
+
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(readFileSync(result.out, 'utf8')).toBe('mang'.repeat(12));
+      expect(server.requests()).toBe(1);
+    } finally {
+      await server.stop();
+    }
+  }, 60000);
+});

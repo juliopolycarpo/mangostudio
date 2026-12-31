@@ -116,15 +116,24 @@ detect_platform() {
   printf '%s-%s%s\n' "$os" "$arch" "$suffix"
 }
 
+# A connection that stalls never ends a curl on its own, so --retry never gets
+# its turn. These bounds end it: 30 s to connect, and CURL_STALL_SECONDS without
+# data. They set no total time, and the floor of 1 byte/s leaves a slow download
+# that keeps moving alone.
+CURL_STALL_SECONDS=60
+curl_bounded() {
+  curl --connect-timeout 30 --speed-limit 1 --speed-time "$CURL_STALL_SECONDS" "$@"
+}
+
 curl_download() {
   local url="$1"
   local output="$2"
-  curl --retry 3 --retry-delay 2 -fL "$url" -o "$output"
+  curl_bounded --retry 3 --retry-delay 2 -fL "$url" -o "$output"
 }
 
 resolve_latest_version() {
   local effective_url tag
-  effective_url="$(curl --retry 3 --retry-delay 2 -fsSLI -o /dev/null -w '%{url_effective}' "${GITHUB_BASE}/releases/latest")" \
+  effective_url="$(curl_bounded --retry 3 --retry-delay 2 -fsSLI -o /dev/null -w '%{url_effective}' "${GITHUB_BASE}/releases/latest")" \
     || fail "failed to fetch latest release from ${GITHUB_BASE}/releases/latest"
   tag="${effective_url##*/}"
   normalize_version "$tag"
@@ -245,10 +254,10 @@ load_github_api_token() {
 # cannot leak it.
 github_api_curl() {
   if [ -z "$GITHUB_API_TOKEN" ]; then
-    curl "$@"
+    curl_bounded "$@"
     return
   fi
-  printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_API_TOKEN" | curl --config - "$@"
+  printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_API_TOKEN" | curl_bounded --config - "$@"
 }
 
 # One response header (case-insensitive name) from a `curl -D` dump. Redirects
