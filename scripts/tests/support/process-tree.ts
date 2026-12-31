@@ -9,6 +9,14 @@
 //   runner       the fake root runner: `runCommand`s one fake child, like
 //                `scripts/check.ts` runs `turbo`
 //   runner-exit  a runner that calls `process.exit` while its child is live
+//   runner-announcing
+//                `runner` over a child that ignores stops, which also writes a
+//                marker once it has handled SIGTERM
+//   production-command
+//                stands in for one phase of a production CLI: logs it, and runs
+//                `child` when it is the phase the test holds
+//   interactive  not a role of its own: `runner <dir> interactive` runs `child`
+//                with the runner's stdin
 //   child        the fake direct child (the `cargo` of the story): spawns one
 //                grandchild, writes `ready.json` once the grandchild is up, then
 //                waits to be stopped

@@ -1429,11 +1429,9 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
     );
   }
 
-  // A lock freed mid-wait must be taken within a poll interval, not up to a second later.
-  // The poll interval the script settled on is asserted directly. Released right after the
-  // wait notice, the old one-second poll returns ~1000 ms later, so off Windows a 700 ms bound
-  // shows it too. On Windows each pass starts two MSYS processes, which alone took 1003 ms and
-  // 1403 ms on loaded runners: no bound there separates the two polls, so it only catches a hang.
+  // A lock freed mid-wait must be taken within a poll interval, not up to a second later. Every
+  // `sleep` the script makes is recorded, so the interval holds on any machine; the elapsed bound
+  // only catches a hang, since process starts alone can take seconds on a loaded runner.
   test('acquire_version_lock takes a lock freed mid-wait within a fraction of a second', async () => {
     const root = tempDir('mango-lock-poll-');
     const lock = await holdLauncherLock(root, '0.1.0');
@@ -1441,7 +1439,7 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
       cmd: [
         BASH,
         '-c',
-        `${IS_WINDOWS ? FIXTURE_LINUX_UNAME : ''}\nsource "$1"; acquire_version_lock "$2" 0.1.0 && echo "acquired poll=$INSTALL_LOCK_POLL_MS" >&2`,
+        `${IS_WINDOWS ? FIXTURE_LINUX_UNAME : ''}\nsource "$1"; sleeps="$2/sleeps.log"; sleep() { echo "$1" >>"$sleeps"; command sleep "$1"; }; acquire_version_lock "$2" 0.1.0 && echo "acquired poll=$INSTALL_LOCK_POLL_MS" >&2`,
         'lock-poll-fixture',
         shellPath(INSTALL_SH),
         shellPath(root),
@@ -1464,11 +1462,15 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
         stderr,
         `(acquire_version_lock): expected a 200 ms poll, "acquired poll=200" | received: ${JSON.stringify(stderr)}`
       ).toContain('acquired poll=200');
-      const boundMs = IS_WINDOWS ? 5000 : 700;
+      const sleeps = readFileSync(join(root, 'sleeps.log'), 'utf8').trim().split('\n');
+      expect(
+        new Set(sleeps),
+        `(acquire_version_lock): expected every sleep to be 0.2 s | received: ${JSON.stringify(sleeps)}`
+      ).toEqual(new Set(['0.2']));
       expect(
         elapsed,
-        `expected acquire_version_lock to return within ${boundMs} ms of the lock being released | received: ${Math.round(elapsed)} ms`
-      ).toBeLessThan(boundMs);
+        `expected acquire_version_lock to return within 5000 ms of the lock being released | received: ${Math.round(elapsed)} ms`
+      ).toBeLessThan(5000);
     } finally {
       waiter.kill('SIGKILL');
     }

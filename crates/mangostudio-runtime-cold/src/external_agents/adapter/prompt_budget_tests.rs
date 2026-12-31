@@ -8,10 +8,13 @@ use base64::Engine as _;
 use mango_external_agents::{CancelToken, Limits};
 use mango_protocol::codec::ndjson::{DEFAULT_MAX_FRAME_BYTES, encode_frame_bytes};
 use mango_protocol::frame::{Frame, Request};
+use mangostudio_runtime_core::consent::source::ConsentSource;
+use mangostudio_runtime_core::runtime_home::RuntimeSlot;
 use serde_json::json;
 
 use crate::external_agents::failure::{CleanupOutcome, SessionUsability};
 use crate::external_agents::port::{AgentSession, CancelReason, CloseCause, Dispatch};
+use crate::external_agents::service::production_supervisor;
 use crate::external_agents::wire;
 use fixtures::{Peer, Rig};
 
@@ -31,10 +34,10 @@ fn prompt_budget_shared_fixture_matches_sdk_and_incoming_limits() {
         product.attachments,
         mango_external_agents::session::TURN_MAX_ATTACHMENTS
     );
-    assert!(include_str!("../supervisor.rs").contains(&format!(
-        "const DEFAULT_SESSION_CAP: usize = {};",
-        product.sessions
-    )));
+    let home = std::env::temp_dir();
+    let consent = ConsentSource::new(RuntimeSlot::Host, home.clone());
+    let supervisor = production_supervisor(RuntimeSlot::Host, &home, "0.0.0-test", consent);
+    assert_eq!(supervisor.session_cap(), product.sessions);
     assert_eq!(product.protocol_frame_bytes, DEFAULT_MAX_FRAME_BYTES);
     assert_eq!(host.limits().turn_buffer_bytes, product.incoming_bytes);
     assert_eq!(host.outbound_buffer_bytes(), product.outbound_bytes);

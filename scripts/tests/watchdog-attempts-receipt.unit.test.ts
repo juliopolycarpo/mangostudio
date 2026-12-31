@@ -3,6 +3,7 @@
 // count the QA report cannot tell that the job ran twice.
 
 import { describe, expect, it } from 'bun:test';
+import type { ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
@@ -25,6 +26,25 @@ class CaptureSink extends Writable {
     return Buffer.concat(this.chunks).toString();
   }
 }
+
+/** Printed by an attempt once its setup is done and it is about to hang. */
+const HANG_READY_LINE = 'watchdog-fixture-ready';
+
+/**
+ * Starts the watchdog clock when the hanging attempt says it is up. The retry
+ * never prints the line, so it gets no deadline and a slow start cannot fail it.
+ */
+const hungAttemptTiming = {
+  timeoutSeconds: 0.5,
+  timeoutStartsWhen: (child: ChildProcess): Promise<void> =>
+    new Promise((resolve) => {
+      let seen = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        seen += chunk.toString();
+        if (seen.includes(HANG_READY_LINE)) resolve();
+      });
+    }),
+} satisfies Partial<WatchdogOptions>;
 
 const makeScratchDir = useScratchDirs();
 const makeTemp = (): string => makeScratchDir('mango-watchdog-attempts-');
@@ -107,11 +127,12 @@ describe('shard-meta attempts', () => {
       const fs = require("node:fs");
       if (fs.existsSync(${JSON.stringify(marker)})) process.exit(0);
       fs.writeFileSync(${JSON.stringify(marker)}, "");
+      console.log(${JSON.stringify(HANG_READY_LINE)});
       setInterval(() => {}, 1000);
     `;
 
     const result = await runTestsWithWatchdog(
-      optionsIn(dir, { command: ['bun', '-e', script], timeoutSeconds: 2 })
+      optionsIn(dir, { command: ['bun', '-e', script], ...hungAttemptTiming })
     );
 
     expect(result).toMatchObject({ exitCode: 0, attempts: 2 });
@@ -134,6 +155,7 @@ describe('shard-meta attempts', () => {
     const fs = require("node:fs");
     if (fs.existsSync(${JSON.stringify(marker)})) process.exit(0);
     fs.writeFileSync(${JSON.stringify(marker)}, "");
+    console.log(${JSON.stringify(HANG_READY_LINE)});
     setInterval(() => {}, 1000);
   `;
 
@@ -145,7 +167,7 @@ describe('shard-meta attempts', () => {
     const result = await runTestsWithWatchdog(
       optionsIn(dir, {
         command: ['bun', '-e', hangThenCleanScript(join(dir, 'first-attempt-ran'))],
-        timeoutSeconds: 1,
+        ...hungAttemptTiming,
         stdout,
         readAttemptLog: (path) => {
           readPaths.push(path);
@@ -174,7 +196,7 @@ describe('shard-meta attempts', () => {
     const result = await runTestsWithWatchdog(
       optionsIn(dir, {
         command: ['bun', '-e', hangThenCleanScript(join(dir, 'first-attempt-ran'))],
-        timeoutSeconds: 1,
+        ...hungAttemptTiming,
         readAttemptLog: () => Promise.resolve(''),
       })
     );
@@ -221,10 +243,11 @@ describe('shard-meta attempts', () => {
       if (fs.existsSync(${JSON.stringify(marker)})) process.exit(0);
       fs.writeFileSync(${JSON.stringify(marker)}, "");
       console.log("(fail) earlier finding");
+      console.log(${JSON.stringify(HANG_READY_LINE)});
       setInterval(() => {}, 1000);
     `;
     const result = await runTestsWithWatchdog(
-      optionsIn(dir, { command: ['bun', '-e', script], timeoutSeconds: 1, stdout })
+      optionsIn(dir, { command: ['bun', '-e', script], ...hungAttemptTiming, stdout })
     );
     expect(result.exitCode).toBe(1);
     expect(stdout.text()).toContain('(fail) earlier finding');

@@ -670,7 +670,8 @@ async fn revocation_closes_even_while_a_terminal_operation_is_busy() {
     let entry = service.require("one").unwrap();
     let _busy = entry.operation.lock().await;
 
-    tokio::time::timeout(std::time::Duration::from_millis(100), async {
+    // The write lock is held for the whole test, so a revocation that waits never finishes.
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let service = Arc::new(service);
         service.revoke_entries(true);
         finish_close_jobs(&service).await;
@@ -689,7 +690,7 @@ async fn close_does_not_wait_for_a_blocked_terminal_write() {
     let _busy = entry.operation.lock().await;
 
     tokio::time::timeout(
-        std::time::Duration::from_millis(100),
+        std::time::Duration::from_secs(10),
         service.close(SessionParams {
             session_id: "one".into(),
         }),
@@ -1824,8 +1825,9 @@ async fn close_during_preparation_does_not_wait_for_read_only_host_work() {
         panic!("expected terminal preparation to reach the paused host lookup | received {error}");
     }
 
+    // Preparation stays paused until released below, so a close that waits for it times out.
     let closed = tokio::time::timeout(
-        Duration::from_millis(300),
+        Duration::from_secs(10),
         service.close(SessionParams {
             session_id: "terminal-1".into(),
         }),

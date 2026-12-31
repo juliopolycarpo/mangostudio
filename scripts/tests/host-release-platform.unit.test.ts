@@ -6,13 +6,22 @@ import { hostReleasePlatform, identifyLibc } from '../lib/host-release-platform'
 import { ALL_BINARY_TARGETS } from '../lib/release-targets';
 
 describe('hostReleasePlatform', () => {
-  test('resolves to a release platform on this operating system and CPU, or to nothing', () => {
-    const host = hostReleasePlatform();
-    if (host === null) return;
+  const supported =
+    ['linux', 'darwin', 'win32'].includes(process.platform) &&
+    ['x64', 'arm64'].includes(process.arch);
 
+  test.skipIf(!supported)('names the release platform of this operating system and CPU', () => {
+    const host = hostReleasePlatform();
     const os = process.platform === 'win32' ? 'windows' : process.platform;
-    expect(ALL_BINARY_TARGETS.map((target) => target.arch)).toContain(host);
-    expect(host.startsWith(`${os}-${process.arch}`), `${host} on ${os}-${process.arch}`).toBe(true);
+    const expected = `${os}-${process.arch}`;
+
+    expect(host, `expected a ${expected} release platform | received: null`).not.toBeNull();
+    expect(ALL_BINARY_TARGETS.map((target) => String(target.arch))).toContain(String(host));
+    expect(String(host), `${host} on ${expected}`).toStartWith(expected);
+  });
+
+  test.skipIf(supported)('resolves to nothing on an unsupported host', () => {
+    expect(hostReleasePlatform()).toBeNull();
   });
 });
 

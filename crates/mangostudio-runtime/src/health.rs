@@ -1183,16 +1183,16 @@ async fn run_version_probe(
 }
 
 /// The bound on one `--version` run: [`GIT_PROBE_TIMEOUT`], except in a test
-/// that shortened it to exercise a hang without waiting two seconds.
+/// that overrode it to drive a hang on its own clock.
 fn version_probe_timeout() -> std::time::Duration {
     #[cfg(test)]
-    if let Some(shortened) = *lock(&VERSION_PROBE_TIMEOUT_OVERRIDE) {
-        return shortened;
+    if let Some(overridden) = *lock(&VERSION_PROBE_TIMEOUT_OVERRIDE) {
+        return overridden;
     }
     GIT_PROBE_TIMEOUT
 }
 
-/// A test's shortened [`version_probe_timeout`]. Process-wide, so only a test
+/// A test's override of [`version_probe_timeout`]. Process-wide, so only a test
 /// holding `git_probe_test_lock` may set it.
 #[cfg(test)]
 static VERSION_PROBE_TIMEOUT_OVERRIDE: std::sync::Mutex<Option<std::time::Duration>> =
@@ -1958,6 +1958,20 @@ mod tests {
         std::fs::read_to_string(log).map_or(0, |text| text.lines().count())
     }
 
+    /// Waits until a [`recording_gh`] has logged its first run.
+    #[cfg(unix)]
+    async fn wait_for_invocation(log: &Path) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while invocation_count(log) == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "expected the fake gh to log its run in {} | received: no line",
+                log.display()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
     /// What `hello` carries for `path_var`, as `build_capability_manifest`
     /// builds it: the snapshot taken without waiting for `gh --version`.
     #[cfg(unix)]
@@ -2057,14 +2071,14 @@ mod tests {
         tokio::spawn(async move { health_gh(&home, &path_var).await })
     }
 
-    /// Shortens [`super::version_probe_timeout`] until dropped. The caller
+    /// Overrides [`super::version_probe_timeout`] until dropped. The caller
     /// holds `git_probe_test_lock`, which is what makes a process-wide value
     /// safe to set.
     #[cfg(unix)]
-    struct ShortenedProbeTimeout;
+    struct OverriddenProbeTimeout;
 
     #[cfg(unix)]
-    impl ShortenedProbeTimeout {
+    impl OverriddenProbeTimeout {
         fn to(timeout: std::time::Duration) -> Self {
             *super::lock(&super::VERSION_PROBE_TIMEOUT_OVERRIDE) = Some(timeout);
             Self
@@ -2072,7 +2086,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    impl Drop for ShortenedProbeTimeout {
+    impl Drop for OverriddenProbeTimeout {
         fn drop(&mut self) {
             *super::lock(&super::VERSION_PROBE_TIMEOUT_OVERRIDE) = None;
         }
@@ -2129,17 +2143,19 @@ mod tests {
 
     /// A `gh` that never answers: `hello` does not wait for it, and a
     /// `runtime.health` after it waits for the one run's timeout, not for that
-    /// run's and then another of its own. The timeout is shortened through
-    /// [`ShortenedProbeTimeout`] so the hang costs a fraction of a second.
+    /// run's and then another of its own. The timeout is set out of reach
+    /// through [`OverriddenProbeTimeout`] and the clock advanced past it once
+    /// `gh` is running, so a slow process start cannot spend it.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_hung_gh_costs_hello_and_health_one_probe_timeout_together() {
         let _exclusive = git_probe_test_lock().lock().await;
         invalidate_git_probe_cache();
-        let _short = ShortenedProbeTimeout::to(std::time::Duration::from_millis(300));
+        let timeout = std::time::Duration::from_secs(30);
+        let _override = OverriddenProbeTimeout::to(timeout);
         let state = scratch_home("hello-gh-hung-state");
         let log = state.join("runs");
-        let (dir, path_var) = recording_gh("hello-gh-hung", &log, "exec sleep 30");
+        let (dir, path_var) = recording_gh("hello-gh-hung", &log, "exec sleep 120");
         let gh = dir.join("gh");
 
         let hello = hello_gh(&state, &path_var).await;
@@ -2150,6 +2166,10 @@ mod tests {
 
         let health = spawn_health_gh(&state, &path_var);
         wait_for_waiters(&gh, 1).await;
+        wait_for_invocation(&log).await;
+        tokio::time::pause();
+        tokio::time::advance(timeout).await;
+        tokio::time::resume();
         assert_eq!(
             health.await.expect("the health task must not panic"),
             serde_json::json!({ "available": false }),

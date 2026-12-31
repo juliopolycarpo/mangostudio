@@ -327,6 +327,12 @@ impl Supervisor {
         })
     }
 
+    /// The cap this supervisor was built with, so a test can pin the production one.
+    #[cfg(test)]
+    pub(crate) fn session_cap(&self) -> usize {
+        self.ports.session_cap
+    }
+
     fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Slot>> {
         lock(&self.slots)
     }

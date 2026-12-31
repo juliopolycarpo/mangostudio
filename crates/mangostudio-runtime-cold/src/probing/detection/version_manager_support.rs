@@ -611,17 +611,20 @@ mod tests {
     }
 
     /// A named fake proving `read_managed_versions` checks every version
-    /// directory concurrently rather than one at a time: every
-    /// `path_exists` call records the instant it ran, and this test asserts
-    /// none of them waited for an earlier one to finish first.
+    /// directory concurrently rather than one at a time: no `path_exists` call
+    /// answers until both directories' calls are waiting.
     struct RecordingFs {
         calls: std::sync::Mutex<Vec<String>>,
+        both_checking: tokio::sync::Barrier,
     }
 
     impl ManagedVersionFileSystem for RecordingFs {
         fn path_exists<'a>(&'a self, path: &'a str) -> BoxFuture<'a, bool> {
             self.calls.lock().unwrap().push(path.to_string());
-            Box::pin(async { true })
+            Box::pin(async {
+                self.both_checking.wait().await;
+                true
+            })
         }
 
         fn read_directory<'a>(&'a self, _path: &'a str) -> BoxFuture<'a, Result<Vec<String>, ()>> {
@@ -644,16 +647,21 @@ mod tests {
     async fn read_managed_versions_skips_non_version_directories_and_sorts_descending() {
         let fs = Arc::new(RecordingFs {
             calls: std::sync::Mutex::new(Vec::new()),
+            both_checking: tokio::sync::Barrier::new(2),
         });
         let node_binary_path_for: Arc<dyn Fn(&str) -> String + Send + Sync> =
             Arc::new(|dir: &str| format!("/root/{dir}/bin/node"));
 
-        let versions = read_managed_versions(
-            Arc::clone(&fs) as Arc<dyn ManagedVersionFileSystem>,
-            "/root",
-            node_binary_path_for,
+        let versions = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            read_managed_versions(
+                Arc::clone(&fs) as Arc<dyn ManagedVersionFileSystem>,
+                "/root",
+                node_binary_path_for,
+            ),
         )
-        .await;
+        .await
+        .expect("expected both version directories checked at once | received: one at a time");
 
         let ordered: Vec<&str> = versions.iter().map(|v| v.version.as_str()).collect();
         assert_eq!(ordered, vec!["22.13.0", "20.11.0"]);
