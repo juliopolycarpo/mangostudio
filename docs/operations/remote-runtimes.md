@@ -346,7 +346,8 @@ and the environment card on the hub to tell whether it is connected.
 `installed` / `enabled` / `running` triple as the other platforms; `running` means
 the task state is `Running` and a runtime runs under it. While the wrapper waits to
 start a failed runtime again, `running` is `false`, and `start` or `install` starts it at
-once. `uninstall` stops and unregisters it.
+once. In the wrapper's first 20 seconds the runtime counts as starting, so both leave it to
+the wrapper. `uninstall` stops and unregisters it.
 
 ## Doctor
 
