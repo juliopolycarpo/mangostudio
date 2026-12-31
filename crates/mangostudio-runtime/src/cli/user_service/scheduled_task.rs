@@ -209,6 +209,23 @@ pub(super) fn terminate_runner_tree() -> String {
         .replace("PASS_FLOOR_MS", &TREE_PASS_FLOOR_MS.to_string())
 }
 
+/// Ends a runtime of this slot that outlived its task: someone deleted the task by hand while it
+/// ran. There is nothing to stop or unregister, so only the slot's processes are looked for.
+///
+/// Usage: `absent_task_script(Duration::from_secs(27), &slot)`.
+pub(super) fn absent_task_script(wait: Duration, slot: &SlotProcesses<'_>) -> String {
+    format!(
+        "$ErrorActionPreference = 'Stop'\n\
+         $deadline = (Get-Date).AddMilliseconds({wait_ms})\n\
+         $runners = @()\n\
+         {orphans}\n\
+         {terminate}",
+        wait_ms = wait.as_millis(),
+        orphans = capture_slot_orphans(slot),
+        terminate = terminate_runner_tree(),
+    )
+}
+
 /// Builds one Scheduled Task verb; every stop, its wait, and the runner tree's
 /// termination end `wait` from launch.
 ///
@@ -257,7 +274,7 @@ pub(super) fn verb_script(
 mod tests {
     use std::time::Duration;
 
-    use super::{ServiceAction, SlotProcesses, verb_script};
+    use super::{ServiceAction, SlotProcesses, absent_task_script, verb_script};
 
     fn slot() -> SlotProcesses<'static> {
         SlotProcesses {
@@ -312,6 +329,21 @@ mod tests {
                 "expected {needle:?} in the orphan fallback | received:\n{script}"
             );
         }
+    }
+
+    #[test]
+    fn a_deleted_task_still_has_its_runtime_ended_without_asking_task_scheduler() {
+        let script = absent_task_script(Duration::from_secs(5), &slot());
+        let orphans = position(&script, "$orphans = @(Get-CimInstance Win32_Process");
+        let kill = position(&script, "Stop-Process -Id $member.ProcessId -Force");
+        assert!(
+            orphans < kill,
+            "expected orphan capture < kill | received positions {orphans}, {kill}"
+        );
+        assert!(
+            !script.contains("ScheduledTask "),
+            "expected no Scheduled Task command | received:\n{script}"
+        );
     }
 
     fn position(script: &str, needle: &str) -> usize {

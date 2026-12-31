@@ -757,7 +757,7 @@ pub(super) fn run(
 mod windows {
     use super::scheduled_task::{
         KILL_GRACE, RUNNER_START_ALLOWANCE, SlotProcesses, TASK, TREE_PASS_ALLOWANCE,
-        capture_waiting, verb_script,
+        absent_task_script, capture_waiting, verb_script,
     };
     use super::*;
     use crate::powershell::ps_quote;
@@ -1069,7 +1069,15 @@ mod windows {
                 return Ok(with_mode(status, task_mode, home));
             }
             ServiceAction::Uninstall | ServiceAction::Stop | ServiceAction::Restart => {
-                inspect_task_owner(home, exec)?;
+                let installed = inspect_task_owner(home, exec)?["installed"] == true;
+                if !installed && action == ServiceAction::Restart {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!(
+                            "Scheduled Task {TASK} is not installed; expected `mangostudio-runtime service install` first"
+                        ),
+                    ));
+                }
                 let _claim = if force {
                     None
                 } else {
@@ -1091,12 +1099,13 @@ mod windows {
                     slot_dir: &slot_dir,
                     shim: &shim_path,
                 };
-                require(
-                    exec,
-                    &verb_script(action, remaining - VERB_MARGIN, &slot),
-                    remaining,
-                    "Scheduled Task service action",
-                )?;
+                let wait = remaining - VERB_MARGIN;
+                let script = if installed {
+                    verb_script(action, wait, &slot)
+                } else {
+                    absent_task_script(wait, &slot)
+                };
+                require(exec, &script, remaining, "Scheduled Task service action")?;
             }
             ServiceAction::Start => {
                 let status = inspect_task_owner(home, exec)?;
@@ -1278,6 +1287,36 @@ mod windows_tests {
         let status = operate(ServiceAction::Status, None, false, &home, &exec).unwrap();
         assert_eq!(status["installed"], false);
         assert!(status.get("error").is_none());
+    }
+
+    #[test]
+    fn stop_and_uninstall_end_a_runtime_whose_task_was_deleted_and_restart_says_so() {
+        let home = scratch_dir("win-service-deleted-task");
+        for action in [
+            ServiceAction::Stop,
+            ServiceAction::Uninstall,
+            ServiceAction::Restart,
+        ] {
+            let exec = FakeTaskExec {
+                calls: Mutex::new(Vec::new()),
+                timeouts: Mutex::new(Vec::new()),
+                output: r#"{"installed":false}"#.into(),
+            };
+            let outcome = operate(action, None, true, &home, &exec);
+            let calls = exec.calls.lock().unwrap();
+            if action == ServiceAction::Restart {
+                let error = outcome.unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::NotFound);
+                assert_eq!(calls.len(), 1, "expected only the status query");
+                continue;
+            }
+            outcome.unwrap();
+            let sweep = &calls[1];
+            assert!(
+                sweep.contains("$orphans") && !sweep.contains("ScheduledTask "),
+                "expected {action:?} to look only for the slot's processes | received:\n{sweep}"
+            );
+        }
     }
 
     #[test]
