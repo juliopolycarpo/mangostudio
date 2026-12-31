@@ -187,8 +187,11 @@ describe('NewlineSplitter', () => {
     });
 
     it('match the lengths of splitting the whole stream, for every chunking of random streams', () => {
-      for (const { seed, stream, pushes, options } of oracleCases(300)) {
-        if (options.onOverflow !== 'truncate') continue;
+      const truncating = oracleCases(300).filter(
+        ({ options }) => options.onOverflow === 'truncate'
+      );
+      expect(truncating.length, 'expected truncate-mode oracle cases').toBeGreaterThan(0);
+      for (const { seed, stream, pushes, options } of truncating) {
         const splitter = new NewlineSplitter(options);
 
         const received: SplitLine[] = [];

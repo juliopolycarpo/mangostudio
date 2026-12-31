@@ -75,6 +75,10 @@ test.skipIf(process.platform === 'win32')(
 );
 
 test('probe observation fixture never calls an inconclusive result a listener', () => {
+  expect(
+    outcomes.map((fixture) => fixture.outcome),
+    'expected the fixture to cover inconclusive results'
+  ).toContain('inconclusive');
   for (const fixture of outcomes)
     expect(String(probeError(fixture.error).outcome)).toBe(fixture.outcome);
 });

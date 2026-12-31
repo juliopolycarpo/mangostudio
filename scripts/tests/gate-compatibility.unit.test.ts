@@ -191,6 +191,7 @@ for (const fixture of fixtures) {
     for (const scenario of scenarios) {
       test(`${scenario.name}: only proven skips, failures and cancellations fail`, () => {
         const required = expectedGateNeeds(workflow);
+        expect(required, 'expected the gate to need the change detection job').toContain('changes');
         for (const producer of PRODUCERS) {
           const skips = skipsForCase(extractJobBlock(workflow, producer), scenario);
           expect([...skips].sort()).toEqual([...scenario.allowedSkips]);

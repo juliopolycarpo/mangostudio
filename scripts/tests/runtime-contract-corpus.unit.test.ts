@@ -236,6 +236,8 @@ describe('runtime contract corpus', () => {
       const methodNames = Object.keys(RUNTIME_CONTRACT.definition.methods);
       const topicNames = Object.keys(RUNTIME_CONTRACT.definition.events ?? {});
 
+      expect(methodNames, 'expected the contract methods').toContain('terminal.list');
+      expect(topicNames.length, 'expected at least one contract topic').toBeGreaterThan(0);
       for (const name of methodNames) {
         for (const side of ['params', 'result'] as const) {
           const seeds = fixtures.filter(
