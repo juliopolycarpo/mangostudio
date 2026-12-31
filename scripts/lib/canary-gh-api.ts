@@ -4,6 +4,7 @@
 // the retry runs through `GitHubRetry.ghCommandSync`: the same classification,
 // policy and budget as `CanaryGitHub`, with blocking waits.
 import { describeGhStderr, type GhCommandRunner, ghRunner } from './canary-github';
+import { parseGitHubPages } from './github-pages';
 import { GitHubRetry, malformedResponse, STANDARD_RETRY_POLICY } from './github-retry';
 
 /** Structurally satisfies `CanaryValidationApi`, `CanaryPromotionApi` and `CanaryCoverageApi`. */
@@ -42,44 +43,8 @@ export function createCanaryGhApi(
       }
     },
     list(path, key) {
-      const site = { request: `paginated GET ${path}` };
       const text = read(`GET ${path} (all pages)`, ['api', '--paginate', '--slurp', path]);
-      let pages: unknown;
-      try {
-        pages = JSON.parse(text);
-      } catch {
-        throw malformedResponse(site, 'a JSON page collection', text);
-      }
-      if (!Array.isArray(pages) || pages.length === 0) {
-        throw malformedResponse(site, 'nonempty paginated array', text);
-      }
-      let expectedCount: number | undefined;
-      const items = pages.flatMap((page: unknown) => {
-        if (
-          !page ||
-          typeof page !== 'object' ||
-          !Array.isArray((page as Record<string, unknown>)[key])
-        ) {
-          throw malformedResponse(site, `page.${key} array`, page);
-        }
-        const count = (page as Record<string, unknown>).total_count;
-        if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
-          throw malformedResponse(site, 'page.total_count nonnegative safe integer', count);
-        }
-        if (expectedCount !== undefined && count !== expectedCount) {
-          throw malformedResponse(site, `stable total_count ${expectedCount}`, count);
-        }
-        expectedCount = count;
-        return (page as Record<string, unknown>)[key] as unknown[];
-      });
-      if (items.length !== expectedCount) {
-        throw malformedResponse(
-          site,
-          `complete ${key} collection (${expectedCount} entries)`,
-          items.length
-        );
-      }
-      return items;
+      return parseGitHubPages(text, path, key);
     },
   };
 }
