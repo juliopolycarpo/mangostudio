@@ -576,7 +576,7 @@ fn run_setup(args: SetupArgs, env: &impl EnvSource, version: &str) -> i32 {
             if outcome.allow.shell {
                 eprintln!("{SHELL_TRUST_NOTICE}");
             }
-            i32::from(outcome.exit_code())
+            0
         }
         Err(error) => report_error(args.json, &error.to_string()),
     }

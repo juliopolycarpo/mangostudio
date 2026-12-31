@@ -12,7 +12,7 @@ pub trait Clock: Send + Sync + 'static {
     fn now(&self) -> Instant;
 }
 
-/// The real wall clock. [`Clock::now`] is [`Instant::now`], nothing else.
+/// The system's monotonic clock. [`Clock::now`] is [`Instant::now`], nothing else.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemClock;
 

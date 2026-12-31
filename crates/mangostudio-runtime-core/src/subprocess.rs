@@ -3,22 +3,9 @@
 //! module starts is reaped before [`run_bounded_child`] returns — killed
 //! and awaited, never merely dropped.
 //!
-//! Nothing in `transport` has spawned a child process before this
-//! module; `health`'s `git --version` probe is its first caller.
-//! [`tokio::process::Command::kill_on_drop`] is a real safety net, but it is
-//! a *best-effort* one for a process this module is asked to give up on
-//! early — this module never leans on it as the primary cleanup path.
-//!
-//! # Spawning is not routed through [`crate::blocking::run_blocking`]
-//!
-//! `tokio::process::Command::spawn` looks async-friendly, but its own
-//! source (`tokio-1.53.2/src/process/mod.rs`) calls
-//! `std::process::Command::spawn` — the ordinary, synchronous
-//! `fork`+`exec`/`posix_spawn` — directly on whatever task calls it, not
-//! through Tokio's blocking pool. That is exactly the "synchronous OS call
-//! on an executor thread" [`crate::blocking`]'s module docs describe, so
-//! this module runs the spawn itself inside [`crate::blocking::run_blocking`]
-//! rather than calling `Command::spawn` straight from an async context.
+//! [`run_bounded_child`] runs on [`DefaultProcessSpawner`]: the supervisor
+//! spawns off the executor, enforces the deadline and the capture caps, and
+//! ends the child's process tree.
 use std::collections::HashMap;
 use std::io;
 use std::path::Path;
@@ -236,18 +223,12 @@ pub struct ChildOutcome {
     pub status_success: bool,
     /// The child's raw exit code, when the platform can report one.
     ///
-    /// `None` when the child was terminated by a signal rather than
-    /// exiting on its own (Unix only — `kill_and_reap`'s own `SIGKILL`
-    /// path lands here, but that path never reaches this struct at all,
-    /// since a killed child is reported as [`ChildRunError::TimedOut`] or
-    /// [`ChildRunError::Cancelled`] instead). [`std::process::ExitStatus::code`]
-    /// is already portable: on Unix it is the low byte of the exit status
-    /// (`0`–`255`); on Windows it is the full 32-bit exit code as a signed
-    /// `i32`, which is what lets a caller distinguish `winget`'s own
-    /// negative "no packages found" code from an ordinary non-zero
-    /// failure — `status_success` alone cannot tell those apart, and
-    /// `crate::probing::host`'s winget ownership probe is the first
-    /// caller that needs to.
+    /// `None` when the child was terminated by a signal rather than exiting on
+    /// its own (Unix only). [`std::process::ExitStatus::code`] is already
+    /// portable: on Unix it is the low byte of the exit status (`0`–`255`);
+    /// on Windows it is the full 32-bit exit code as a signed `i32`, which
+    /// lets the winget ownership probe tell `winget`'s negative "no packages
+    /// found" code from an ordinary failure. `status_success` alone cannot.
     pub exit_code: Option<i32>,
     /// The POSIX name of the signal that ended the child on its own
     /// (`SIGSEGV`, …), when one did. Never a signal this function sent: a
@@ -478,10 +459,8 @@ mod tests {
     ///
     /// Also proves the descendant itself is killed, not merely that this
     /// call stops waiting on it: the direct child has already exited by the
-    /// time the reader join times out, so there is no live `Child` left for
-    /// `kill_and_reap` to signal — only `child_pid`, captured before the
-    /// child was ever awaited, can still name the process group the
-    /// descendant shares with it.
+    /// time the output drain times out, so only its process group still
+    /// reaches the descendant.
     #[tokio::test]
     async fn a_backgrounded_descendant_holding_the_pipe_does_not_hang_the_call() {
         let dir = scratch_dir("orphan-pipe");
@@ -520,14 +499,10 @@ mod tests {
         assert_process_is_gone(&descendant_pid_file).await;
     }
 
-    /// Regression test for `kill_and_reap` killing only the direct child:
-    /// a script that backgrounds a descendant before sleeping past its own
-    /// deadline used to leave that descendant running as an orphan after
-    /// `run_bounded_child` returned `TimedOut` — `child.start_kill()`
-    /// signals exactly one pid, and a plain `sleep &` never calls
-    /// `setpgid` itself, so it shared the child's process group with
-    /// nothing there to reach it. `spawn`'s `process_group(0)` plus
-    /// `kill_and_reap`'s group-wide `kill(-pid, SIGKILL)` now reaches both.
+    /// A script that backgrounds a descendant and then sleeps past its
+    /// deadline must not leave that descendant running. A plain `sleep &`
+    /// stays in the child's process group, so killing the child's pid alone
+    /// would miss it; the group-wide kill reaches both.
     #[tokio::test]
     async fn a_backgrounded_descendant_that_never_touches_the_pipe_is_still_killed() {
         let dir = scratch_dir("orphan-process");

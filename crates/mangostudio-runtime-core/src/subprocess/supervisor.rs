@@ -1391,8 +1391,7 @@ mod request_defaults {
     }
 }
 
-/// Cap edges for [`read_capped`], which the launched-child tests only reach indirectly.
-/// Unlike the supervisor tests below, these need no process and run on every platform.
+/// Which stop request wins, and which later ones are still dispatched.
 #[cfg(test)]
 mod stop_requests {
     use super::{ProcessTerminalCause, StopRequest, StopState};
@@ -1539,6 +1538,8 @@ mod worker_unwind {
     }
 }
 
+/// Cap edges for [`read_capped`], which the launched-child tests only reach indirectly.
+/// Unlike the supervisor tests below, these need no process and run on every platform.
 #[cfg(test)]
 mod capped_reads {
     use std::time::Duration;
