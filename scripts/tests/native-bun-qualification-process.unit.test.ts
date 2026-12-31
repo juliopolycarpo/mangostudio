@@ -79,7 +79,7 @@ async function emptySnapshot(): Promise<NativeProcess[]> {
 }
 
 async function waitForFixturePid(path: string): Promise<number> {
-  const deadline = Date.now() + 3_000;
+  const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     try {
       const text = await readFile(path, 'utf8');
@@ -520,7 +520,8 @@ describe('native command cancellation', () => {
           root: dir,
           out: dir,
           env: { ...process.env },
-          timeoutSeconds: 3,
+          // The abort ends it; this only has to outlast the start on a busy machine.
+          timeoutSeconds: 30,
           pollIntervalMs: 20,
           signal: controller.signal,
           guardCompilerHelpers: false,
@@ -548,7 +549,8 @@ describe('native command cancellation', () => {
       } finally {
         if (worker !== undefined && isAlive(worker)) signalPid(worker, 'SIGKILL');
       }
-    }
+    },
+    45_000
   );
 });
 
