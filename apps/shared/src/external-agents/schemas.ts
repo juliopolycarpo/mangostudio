@@ -1028,9 +1028,12 @@ export type ExternalAgentDescriptorListResponse = Static<
 >;
 
 /** Runtime-owned discovery omits the hub's environment id, which the hub projects afterwards. */
-export const ExternalAgentRuntimeDescriptorSchema = Type.Omit(ExternalAgentDescriptorSchema, [
-  'environmentId',
-]);
+export const ExternalAgentRuntimeDescriptorSchema = Type.Omit(
+  ExternalAgentDescriptorSchema,
+  ['environmentId'],
+  // `Omit` drops the source's options, and this family's shapes are closed.
+  { additionalProperties: false }
+);
 
 export type ExternalAgentRuntimeDescriptor = Static<typeof ExternalAgentRuntimeDescriptorSchema>;
 
