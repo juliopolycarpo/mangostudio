@@ -186,9 +186,9 @@ async fn a_hub_hello_identity_names_the_stdio_childs_next_audit_line() {
 /// cleanly" apart from "was killed" — only the OS exit status can.
 ///
 /// This exercises the handler registered by `ShutdownSignals::install`
-/// without completing a handshake. The child must first finish process
-/// startup, because no userspace handler can catch a signal sent before the
-/// binary runs.
+/// without completing a handshake: the hub sends nothing. The child's own
+/// `hello` is the readiness signal, since the CLI installs the handlers before
+/// it enters the runtime that writes that line.
 #[cfg(unix)]
 #[test]
 fn a_sigint_sent_before_any_handshake_still_exits_cleanly_not_killed() {
@@ -204,14 +204,14 @@ fn a_sigint_sent_before_any_handshake_still_exits_cleanly_not_killed() {
         .spawn()
         .expect("the binary runs");
 
-    // A pure process-startup race (fork/exec, dynamic linking, the Tokio
-    // runtime's own bootstrap) exists before this crate's code runs at
-    // all, and no userspace fix can close it — sending the signal with no
-    // delay mostly measures *that* race, not the one this test exists for.
-    // Give a contended CI host enough time to execute this binary's handler
-    // registration. No hub bytes are sent, so the handshake still cannot
-    // complete before the signal regardless of this delay.
-    std::thread::sleep(std::time::Duration::from_millis(250));
+    let mut stdout =
+        std::io::BufReader::new(child.stdout.take().expect("the child's stdout is piped"));
+    let mut hello = String::new();
+    std::io::BufRead::read_line(&mut stdout, &mut hello).expect("the child's stdout is readable");
+    assert!(
+        hello.contains("\"hello\""),
+        "expected the child's hello line | received: {hello:?}"
+    );
     nix::sys::signal::kill(
         nix::unistd::Pid::from_raw(child.id().try_into().expect("a pid fits in i32")),
         nix::sys::signal::Signal::SIGINT,

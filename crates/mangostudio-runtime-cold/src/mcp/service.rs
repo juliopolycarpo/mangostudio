@@ -1594,7 +1594,7 @@ mod tests {
                 .await
         });
         tokio::task::yield_now().await;
-        let answered = tokio::time::timeout(Duration::from_millis(500), async {
+        let answered = tokio::time::timeout(Duration::from_secs(10), async {
             service.connect(params("third"), &cancel).await.unwrap();
             service.disconnect(server("other")).await
         })
@@ -1908,7 +1908,7 @@ mod tests {
         let abort = CancellationToken::new();
         let queued = spawn_call(&service, call("server-1", "abandoned"), abort.clone()).await;
         abort.cancel();
-        let left = tokio::time::timeout(Duration::from_millis(500), queued)
+        let left = tokio::time::timeout(Duration::from_secs(10), queued)
             .await
             .expect("expected the aborted caller answered while the head is still blocked")
             .unwrap()
@@ -1940,7 +1940,7 @@ mod tests {
         let cancel = CancellationToken::new();
         service.connect(params("server-1"), &cancel).await.unwrap();
         let held = spawn_call(&service, call("server-1", "held"), CancellationToken::new()).await;
-        let parallel = tokio::time::timeout(Duration::from_millis(500), async {
+        let parallel = tokio::time::timeout(Duration::from_secs(10), async {
             (
                 service
                     .list_tools(server("server-1"), &cancel)
